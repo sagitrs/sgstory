@@ -1,7 +1,8 @@
 {
   "unit": {
     "files": [
-      "tests/cli/unit/engine.test.mjs"
+      "tests/cli/unit/engine.test.mjs",
+      "tests/cli/unit/provision-order.test.mjs"
     ],
     "cases": [
       "RNG deterministic same seed",
@@ -53,7 +54,11 @@
       "inspect returns a failed result when the game handler throws",
       "diagnostic dumps are cut at the named bound",
       "obsolete saves name both sides and keep session and file",
-      "load failure text names obsolete and corrupt saves"
+      "load failure text names obsolete and corrupt saves",
+      "provision quote commits only on payment and cannot be charged twice",
+      "old pay and cancel inputs do not apply to a reselected or restored order",
+      "a valid provision quote can lose stock before payment",
+      "unrestorable provision steps and partial settlements leave the session intact"
     ],
     "knife": {
       "name": "U1",
@@ -65,7 +70,8 @@
   },
   "e2e": {
     "files": [
-      "tests/cli/e2e/player.test.mjs"
+      "tests/cli/e2e/player.test.mjs",
+      "tests/cli/e2e/provision-order.test.mjs"
     ],
     "cases": [
       "player choices queries refusal and full ending",
@@ -80,7 +86,10 @@
       "player debug truncates a page larger than the diagnostic bound",
       "player inspect works after the run ends",
       "player reentering inspect resets the browsing stack",
-      "player debug argument shapes are accepted or refused by name"
+      "player debug argument shapes are accepted or refused by name",
+      "player resumes quantity quote and paid receipt in new processes",
+      "player cancels the first and last steps then selects a different quantity",
+      "player resumes an unfillable quote without losing stock changes or paying"
     ],
     "knife": {
       "name": "E1",

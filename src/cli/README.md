@@ -18,6 +18,12 @@ node src/cli/main.mjs --game tests/cli/fixtures/road.mjs --seed 42 --save-dir "$
 
 EOF是退出码0；等待时SIGINT是130。两者、quit均不自动保存。同步动作不会留下半个会话；SIGINT不能中途取消已执行的同步动作。正在进行的保存可能完成，只有已完成的保存会保留；不承诺跨进程并发写、断电耐久、取消异步处理器或网络文件系统事务。
 
+## A transaction that can be paused
+
+For a two-step purchase, run the [provision order example](examples/provision-order.mjs).
+Its [walkthrough and checkpoint table](../../docs/plans/cli/provision-order.md)
+cover saving a quote, cancelling it and paying only on confirmation.
+
 ## 游戏接口与归属
 
 可信本地 `.mjs` 默认导出定义：

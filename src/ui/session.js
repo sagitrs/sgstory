@@ -19,11 +19,11 @@ export function parseSeedDraft(value) {
   return !text ? null : Number.isSafeInteger(number) && String(number) === text ? number : text;
 }
 
-// The state object is the attempt token for this synchronous UI transaction.
+// The state object is the attempt token for this asynchronous UI transaction.
 // An old control cannot file a receipt after the destination has been published.
 export function resetRunSession({ read, save, publish }) {
   let busy = false;
-  return (expected, action, newSeed) => {
+  return async (expected, action, newSeed) => {
     if (busy) return 'blocked';
     const { state, history, feedback } = read();
     if (state !== expected || pendingReveal(feedback) || !runActions(state.phase).includes(action)) return 'blocked';
@@ -40,7 +40,7 @@ export function resetRunSession({ read, save, publish }) {
         }
       }
       const nextFeedback = emptyFeedback();
-      if (!save(next, nextHistory, nextFeedback)) return 'failed';
+      if (!await save(next, nextHistory, nextFeedback)) return 'failed';
       publish(next, nextHistory, nextFeedback);
       return 'saved';
     } finally {

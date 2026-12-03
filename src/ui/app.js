@@ -17,7 +17,7 @@ import { HAND_PAGE_SIZE, historyList, hud, localeToggle, mapGraph, MAX_UNPAGED_H
 const root = document.querySelector('#game');
 let storage;
 try { storage = window.localStorage; } catch { /* Play remains available without storage. */ }
-const slot = openRunSlot(storage);
+const slot = await openRunSlot(storage);
 let { state, history, feedback: results = emptyFeedback(), recovery = false } = slot.run;
 let replacementStarted = false;
 let slotGroup;
@@ -28,6 +28,7 @@ let t = translator(locale);
 let vm = buildViewModel(state, locale);
 let pagedHand = false;
 let storageFailed = slot.unavailable;
+let savePending = false;
 let dispatchError = null;
 let page = 0;
 let feedback = {};
@@ -102,17 +103,26 @@ function currentResult() {
   }
 }
 
+// A purchase stays visible beside the sold shelf until a newer outcome or
+// a different scene. Restore it visually, but don't re-announce on reload.
+function shopPurchase() {
+  const group = results.recent.at(-1);
+  return vm.phase === 'shop' && group && arrivesAt(group, state) &&
+    ['BUY_CARD', 'BUY_RELIC'].includes(group.action.type) ? group : null;
+}
+
 function paintOutcomeSlot() {
-  const summary = slotGroup && outcomePresenter(state, locale).slotSummary(slotGroup);
+  const group = shopPurchase() ?? slotGroup;
+  const summary = group && outcomePresenter(state, locale).slotSummary(group);
   outcomeSlot.textContent = summary?.text ?? '';
   outcomeSlot.dataset.tone = summary?.tone ?? 'normal';
   outcomeSlot.hidden = !summary?.text || !!dispatchError || storageFailed || recovery;
 }
 
-function showSummary(group, { inStage = false } = {}) {
+function showSummary(group, { persistent = false } = {}) {
   const summary = group && outcomePresenter(state, locale).summary(group);
   clearTimeout(slotTimer);
-  slotGroup = summary?.text && !inStage ? group : null;
+  slotGroup = summary?.text && !persistent ? group : null;
   paintOutcomeSlot();
   if (!summary?.text) return;
   // Mutate this one persistent region once per commit, even for identical
@@ -279,8 +289,28 @@ function showSaveConflict() {
   saveConflict.showModal();
 }
 
-function persist(next, nextHistory, nextResults, { reset = false, replace = false } = {}) {
-  const result = slot.commit(next, nextHistory, nextResults, { replace });
+// Reject input during the exclusive turn instead of queuing commands from
+// controls whose rendered baseline may be replaced by the pending command.
+async function runCommand(command) {
+  if (savePending || saveConflict.open) return 'blocked';
+  savePending = true;
+  root.setAttribute('data-save-pending', '');
+  try { return await command(); }
+  finally {
+    savePending = false;
+    root.removeAttribute('data-save-pending');
+  }
+}
+for (const type of ['pointerdown', 'click', 'keydown', 'submit', 'cancel']) {
+  root.addEventListener(type, event => {
+    if (!savePending) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+}
+
+async function persist(next, nextHistory, nextResults, { reset = false, replace = false } = {}) {
+  const result = await slot.commit(next, nextHistory, nextResults, { replace });
   if (result === 'stale') showSaveConflict();
   else if (result === 'saved') recovery = storageFailed = false;
   else if (!reset) storageFailed = result === 'failed';
@@ -293,12 +323,12 @@ function focusHeading() {
   heading.focus({ preventScroll: true });
 }
 
-function update(next, outcome) {
+async function update(next, outcome) {
   const nextResults = outcome ? commitFeedback(results, outcome) : emptyFeedback();
   // Commit the snapshot and unread reveal together before publishing. Ordinary
   // I/O failures allow memory-only play, unlike a stale writer conflict.
   replacementStarted ||= recovery && state.phase === 'base' && next.phase === 'blessing';
-  if (persist(next, history, nextResults, { replace: replacementStarted }) === 'stale') return;
+  if (await persist(next, history, nextResults, { replace: replacementStarted }) === 'stale') return;
   const focused = document.activeElement?.dataset;
   const oldActors = [...(vm.enemies ?? []), ...(vm.player ? [vm.player] : [])];
   const previous = vm.phase;
@@ -327,7 +357,7 @@ function update(next, outcome) {
     openOutcome();
     return;
   }
-  if (outcome?.facts.length) showSummary(results.recent.at(-1), { inStage: ['defeat', 'reward'].includes(vm.phase) });
+  if (outcome?.facts.length) showSummary(results.recent.at(-1), { persistent: ['defeat', 'reward'].includes(vm.phase) || !!shopPurchase() });
   if (focused) {
     const same = [...visible.querySelectorAll('[data-card-id], [data-target-id], [data-control]')].find(node =>
       (focused.cardId && node.dataset.cardId === focused.cardId) ||
@@ -340,7 +370,7 @@ function update(next, outcome) {
 
 const resetSession = resetRunSession({
   read: () => ({ state, history, feedback: results }),
-  save: (next, nextHistory, nextResults) => persist(next, nextHistory, nextResults, { reset: true, replace: true }) === 'saved',
+  save: async (next, nextHistory, nextResults) => await persist(next, nextHistory, nextResults, { reset: true, replace: true }) === 'saved',
   publish(next, nextHistory, nextResults) {
     interaction.clear();
     drawer.close(false);
@@ -363,15 +393,16 @@ const resetSession = resetRunSession({
 });
 
 function reset(...args) {
-  if (saveConflict.open) return 'blocked';
-  const result = resetSession(...args);
-  return saveConflict.open ? 'blocked' : result;
+  return runCommand(async () => {
+    const result = await resetSession(...args);
+    return saveConflict.open ? 'blocked' : result;
+  });
 }
 
-function execute(action) {
-  if (saveConflict.open || pendingReveal(results) || dialog.open || inspectorDialog.open) return;
+async function execute(action) {
+  if (savePending || saveConflict.open || pendingReveal(results) || dialog.open || inspectorDialog.open) return;
   if (action.type === 'PLAY_CARD' && action.cardInstanceId === 'return-to-base' && vm.receipt && action.targetId === 'base') {
-    if (reset(state, 'return') === 'failed') drawer.returnFailed();
+    if (await reset(state, 'return') === 'failed') drawer.returnFailed();
     return;
   }
   let next, outcome;
@@ -381,7 +412,7 @@ function execute(action) {
     renderNotice();
     return;
   }
-  update(next, outcome);
+  await runCommand(() => update(next, outcome));
 }
 
 function openOutcome() {
@@ -407,13 +438,15 @@ function openOutcome() {
 }
 
 function acknowledgeOutcome() {
-  if (saveConflict.open || !outcomeDialog.open || !pendingReveal(results)) return;
-  const nextResults = { ...results, pendingId: null };
-  if (persist(state, history, nextResults) === 'stale') return;
-  results = nextResults;
-  renderNotice();
-  outcomeDialog.close();
-  focusHeading();
+  if (!outcomeDialog.open || !pendingReveal(results)) return;
+  return runCommand(async () => {
+    const nextResults = { ...results, pendingId: null };
+    if (await persist(state, history, nextResults) === 'stale') return;
+    results = nextResults;
+    renderNotice();
+    outcomeDialog.close();
+    focusHeading();
+  });
 }
 outcomeDialog.addEventListener('cancel', event => {
   event.preventDefault();
@@ -426,7 +459,7 @@ outcomeDialog.addEventListener('keydown', event => {
 });
 
 const interaction = bindInteraction(root, {
-  getContext: context, onChange: paint, onAction: execute,
+  getContext: context, onChange: paint, onAction: execute, inputBlocked: () => savePending,
   onInspectActor: id => { if (!saveConflict.open && !pendingReveal(results) && !inspectorDialog.open) drawer.open('actor-detail', id); },
   onReject: id => {
     const tile = cardTiles.get(id);
@@ -536,6 +569,8 @@ updateDocumentLocale();
 // Preserve the legacy feedback/history cleanup for valid snapshots only.
 // Never rewrite an unreadable snapshot or advance a complete save on boot.
 render();
-if (slot.repair) persist(state, history, results);
-renderNotice();
-if (pendingReveal(results) && !saveConflict.open) openOutcome();
+await runCommand(async () => {
+  if (slot.repair) await persist(state, history, results);
+  renderNotice();
+  if (pendingReveal(results) && !saveConflict.open) openOutcome();
+});

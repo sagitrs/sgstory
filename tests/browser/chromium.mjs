@@ -17,16 +17,15 @@ export async function openChromium(binary, { url, profileDir = tmpdir(), touchPo
     '--no-sandbox', '--disable-background-networking', `--user-data-dir=${profile}`],
   { stdio: ['ignore', 'ignore', 'inherit', 'pipe', 'pipe'] });
   const pending = new Map();
-  const errors = [];
-  const requests = new Map();
-  const listeners = new Map();
-  const on = (method, listener) => {
-    const set = listeners.get(method) ?? new Set();
-    listeners.set(method, set);
-    set.add(listener);
-    return () => set.delete(listener);
-  };
-  let buffer = '', id = 0, sessionId;
+  const sessions = new Map();
+  let buffer = '', id = 0, fatal;
+  function rejectPending(error) {
+    for (const runner of pending.values()) {
+      clearTimeout(runner.timer);
+      runner.reject(error);
+    }
+    pending.clear();
+  }
   chrome.stdio[4].setEncoding('utf8');
   chrome.stdio[4].on('data', chunk => {
     buffer += chunk;
@@ -43,7 +42,17 @@ export async function openChromium(binary, { url, profileDir = tmpdir(), touchPo
         if (reply.error) reject(new Error(JSON.stringify(reply.error)));
         else resolve(reply.result);
       }
-      for (const listener of listeners.get(reply.method) ?? []) listener(reply.params);
+      const page = sessions.get(reply.sessionId);
+      if (!page || fatal) continue;
+      const { errors, requests, listeners } = page;
+      try {
+        for (const listener of listeners.get(reply.method) ?? []) listener(reply.params);
+      } catch (error) {
+        // A failed event assertion must reject the harness immediately, not
+        // wait for the test to inspect the response (which may never arrive).
+        fatal = error;
+        rejectPending(error);
+      }
       if (reply.method === 'Network.requestWillBeSent') requests.set(reply.params.requestId, reply.params.request.url);
       if (reply.method === 'Network.loadingFailed' && !reply.params.canceled) {
         errors.push({ loadingFailed: true, url: requests.get(reply.params.requestId), errorText: reply.params.errorText });
@@ -55,7 +64,8 @@ export async function openChromium(binary, { url, profileDir = tmpdir(), touchPo
           (reply.method === 'Network.responseReceived' && reply.params.response.status >= 400)) errors.push(reply.params);
     }
   });
-  const command = (method, params = {}) => new Promise((resolve, reject) => {
+  const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+    if (fatal) return reject(fatal);
     const callId = ++id;
     const timer = setTimeout(() => {
       pending.delete(callId);
@@ -68,11 +78,7 @@ export async function openChromium(binary, { url, profileDir = tmpdir(), touchPo
   const done = new Promise(resolve => {
     const stop = error => {
       terminated = true;
-      for (const runner of pending.values()) {
-        clearTimeout(runner.timer);
-        runner.reject(error);
-      }
-      pending.clear();
+      rejectPending(error);
       resolve();
     };
     chrome.once('exit', code => stop(new Error(`Chromium exited with ${code}`)));
@@ -84,9 +90,18 @@ export async function openChromium(binary, { url, profileDir = tmpdir(), touchPo
     if (server) await new Promise(resolve => server.close(resolve));
     await rm(profile, { recursive: true, force: true, maxRetries: 3 });
   };
-  try {
-    const { targetId } = await command('Target.createTarget', { url: 'about:blank' });
-    ({ sessionId } = await command('Target.attachToTarget', { targetId, flatten: true }));
+  async function newPage() {
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+    const errors = [], requests = new Map(), listeners = new Map();
+    sessions.set(sessionId, { errors, requests, listeners });
+    const on = (method, listener) => {
+      const set = listeners.get(method) ?? new Set();
+      listeners.set(method, set);
+      set.add(listener);
+      return () => set.delete(listener);
+    };
+    const command = (method, params) => send(method, params, sessionId);
     for (const domain of ['Page', 'Runtime', 'Log', 'Network']) await command(`${domain}.enable`);
     await command('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     await command('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: touchPoints });
@@ -124,6 +139,14 @@ export async function openChromium(binary, { url, profileDir = tmpdir(), touchPo
       const { data } = await command('Page.captureScreenshot', { format: 'png' });
       await writeFile(path, Buffer.from(data, 'base64'));
     };
-    return { url, command, evaluate, until, tap, key, shot, close, errors, on };
-  } catch (error) { await close(); throw error; }
+    const settled = () => until(() => !document.querySelector('#game[data-save-pending]'));
+    const closePage = async () => {
+      if (!sessions.has(sessionId)) return;
+      await send('Target.closeTarget', { targetId });
+      sessions.delete(sessionId);
+    };
+    return { url, command, evaluate, until, tap, key, shot, settled, errors, on, closePage };
+  }
+  try { return { ...await newPage(), newPage, close }; }
+  catch (error) { await close(); throw error; }
 }

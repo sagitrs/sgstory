@@ -27,7 +27,8 @@ export async function rcInput(browser, { record = () => {} } = {}) {
     assert.equal(phase, state.phase, 'rendered and saved phase disagree');
     return { raw, envelope, state };
   };
-  const phase = expected => until(phase => document.querySelector('.bands')?.dataset.phase === phase, expected);
+  const phase = expected => until(phase => document.querySelector('.bands')?.dataset.phase === phase &&
+    !document.querySelector('#game[data-save-pending]'), expected);
   const present = selector => evaluate(selector => !!document.querySelector(selector), selector);
   const point = async (selector, { hit = true } = {}) => evaluate((selector, hit) => {
     const el = document.querySelector(selector);
@@ -56,7 +57,7 @@ export async function rcInput(browser, { record = () => {} } = {}) {
   const checked = async (count, fn, label) => {
     const before = commits;
     await fn();
-    // Evaluate is a CDP barrier after the real input event handlers finish.
+    await browser.settled(); // Includes the asynchronous IDB commit and UI publication.
     const { notice, conflicts } = await evaluate(() => ({ notice: document.querySelector('.notice')?.textContent,
       conflicts: !!document.querySelector('.save-conflict[open]') }));
     const observed = commits - before;

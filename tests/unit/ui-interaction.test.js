@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dropStates, idleGesture, stepGesture } from '../../src/ui/interaction.js';
+import { DRAG_THRESHOLD, dropStates, idleGesture, QUICK_COMMIT_THRESHOLD, stepGesture } from '../../src/ui/interaction.js';
 import { buildViewModel } from '../../src/ui/viewmodel.js';
 import { createRun, dispatch } from '../../src/engine/run.js';
 
@@ -40,7 +40,7 @@ test('pointer-down and 24px upward stay pressed; pointer-up selects without a co
   assert.deepEqual(ctrl.highlights, { 'enemy-1': 'valid', 'enemy-2': 'valid' });
 });
 
-test('upward movement beyond 24px arms drag; legal hover activates; release dispatches once', () => {
+test('upward movement beyond 24px starts drag; legal hover arms; release dispatches once', () => {
   const ctrl = controller();
   down(ctrl);
   assert.equal(ctrl.send('move', coords(95, 175, 'player')), null);
@@ -53,6 +53,92 @@ test('upward movement beyond 24px arms drag; legal hover activates; release disp
   assert.deepEqual(ctrl.send('up', coords(85, 120, 'enemy-2')), command('strike', 'enemy-2'));
   assert.deepEqual(ctrl.gesture, idleGesture());
   assert.equal(ctrl.send('up', coords(85, 120, 'enemy-2')), null);
+});
+
+test('quick commit arms at exactly 56px; pull-back, pointercancel and Escape clear it', () => {
+  assert.equal(DRAG_THRESHOLD, 24);
+  assert.equal(QUICK_COMMIT_THRESHOLD, 56);
+  const solo = { ...cards[0], legalTargets: ['enemy-1'] };
+  for (const card of [solo, ...cards.slice(1, 5), { ...cards[2], legalTargets: ['enemy-1'] }]) {
+    const [first] = card.legalTargets;
+    const resultTarget = ['none', 'all-enemies'].includes(card.targetMode) ? null : first;
+    const ctrl = controller({ cards: [card] });
+    const moveTo = (rise, hit) => ctrl.send('move', coords(100, 200 - rise, hit));
+    const releaseAt = (rise, hit) => ctrl.send('up', coords(100, 200 - rise, hit));
+    const start = () => down(ctrl, card.id);
+    const checkTargets = state => Object.fromEntries(card.legalTargets.map(id => [id, state]));
+
+    start();
+    moveTo(55);
+    assert.equal(ctrl.gesture.mode, 'dragging');
+    assert.equal(ctrl.gesture.activeId, null);
+    assert.equal(ctrl.gesture.armed, false);
+    assert.deepEqual(ctrl.highlights, checkTargets('valid'));
+    assert.equal(releaseAt(55), null);
+
+    start();
+    moveTo(56);
+    assert.equal(ctrl.gesture.activeId, first);
+    assert.equal(ctrl.gesture.armed, true);
+    assert.deepEqual(ctrl.highlights, checkTargets('active'));
+    assert.deepEqual(releaseAt(56), command(card.id, resultTarget));
+    assert.deepEqual(ctrl.gesture, idleGesture());
+
+    start();
+    moveTo(70);
+    moveTo(55);
+    assert.equal(ctrl.gesture.activeId, null);
+    assert.equal(ctrl.gesture.armed, false);
+    assert.deepEqual(ctrl.highlights, checkTargets('valid'));
+    assert.equal(releaseAt(55), null);
+    assert.deepEqual(ctrl.gesture, idleGesture());
+
+    // A release without an intervening move event still uses final geometry.
+    start();
+    moveTo(56);
+    assert.equal(releaseAt(55), null);
+    start();
+    moveTo(55);
+    assert.deepEqual(releaseAt(56), command(card.id, resultTarget));
+
+    for (const input of ['cancel', 'clear']) {
+      start();
+      moveTo(70);
+      assert.equal(ctrl.gesture.armed, true);
+      assert.equal(ctrl.send(input, { pointerId: 1 }), null);
+      assert.deepEqual(ctrl.gesture, idleGesture());
+      assert.equal(releaseAt(70), null);
+    }
+
+    start();
+    const hit = card.legalTargets.at(-1);
+    moveTo(10, hit);
+    assert.equal(ctrl.gesture.activeId, hit);
+    assert.equal(ctrl.gesture.armed, true);
+    assert.deepEqual(releaseAt(10, hit), command(card.id, resultTarget));
+  }
+});
+
+test('ambiguous attack or map advance never arms by distance alone', () => {
+  for (const card of [cards[0], { id: 'advance', playable: true, legalTargets: ['node-a', 'node-b'] }]) {
+    const ctrl = controller({ cards: [card], directNodes: card.id === 'advance' ? card.legalTargets : [] });
+    for (const rise of [56, 120, 200]) {
+      down(ctrl, card.id);
+      const offTarget = coords(100, 200 - rise);
+      ctrl.send('move', offTarget);
+      assert.equal(ctrl.gesture.mode, 'dragging');
+      assert.equal(ctrl.gesture.armed, false);
+      assert.equal(ctrl.gesture.activeId, null);
+      assert.equal(ctrl.send('up', offTarget), null);
+      assert.deepEqual(ctrl.gesture, idleGesture());
+    }
+    down(ctrl, card.id);
+    const hit = card.legalTargets[1];
+    ctrl.send('move', coords(100, 160, hit));
+    assert.equal(ctrl.gesture.armed, true);
+    assert.deepEqual(ctrl.highlights, { [card.legalTargets[0]]: 'valid', [hit]: 'active' });
+    assert.deepEqual(ctrl.send('up', coords(100, 160, hit)), command(card.id, hit));
+  }
 });
 
 test('outside or illegal release cancels even after active hover; pointercancel clears selection too', () => {

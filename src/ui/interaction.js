@@ -1,9 +1,12 @@
 export const DRAG_THRESHOLD = 24;
+export const QUICK_COMMIT_THRESHOLD = 56;
 export const idleGesture = () => ({ mode: 'idle', selectedId: null });
 
 const play = (card, hit) => ({ type: 'PLAY_CARD', cardInstanceId: card.id,
-  targetId: card.targetMode === 'none' ? null : hit });
+  targetId: ['none', 'all-enemies'].includes(card.targetMode) ? null : hit });
 const canDrop = (card, id) => card?.playable && card.legalTargets.includes(id);
+const canQuickCommit = card => card?.playable && card.legalTargets.length > 0 &&
+  (card.legalTargets.length === 1 || card.targetMode === 'all-enemies');
 
 // Pure input reducer. A hit is a target ID, not a DOM element. Only a completed
 // tap or drop produces a command; nothing here changes the run.
@@ -16,7 +19,7 @@ export function stepGesture(gesture, input, { cards, directNodes = [] }) {
     const card = byId(id);
     if (!card) return select(null);
     if (card.playable && card.repeatable && gesture.selectedId === id) {
-      return commit(play(card, card.targetMode === 'all-enemies' ? null : card.legalTargets[0] ?? null));
+      return commit(play(card, card.legalTargets[0] ?? null));
     }
     return select(id);
   };
@@ -32,14 +35,21 @@ export function stepGesture(gesture, input, { cards, directNodes = [] }) {
     if (input.type !== 'move' && input.type !== 'up') return stay();
     const card = byId(gesture.cardId);
     const { x, y, hit } = input;
-    const dragging = gesture.mode === 'dragging' || (card?.playable && gesture.start.y - y > DRAG_THRESHOLD);
+    const rise = gesture.start.y - y;
+    const quick = canQuickCommit(card);
+    const legalHit = canDrop(card, hit);
+    const dragging = gesture.mode === 'dragging' || (card?.playable && (rise > DRAG_THRESHOLD || (quick && legalHit)));
     const moved = gesture.moved || Math.hypot(x - gesture.start.x, y - gesture.start.y) > DRAG_THRESHOLD;
-    const activeId = dragging && canDrop(card, hit) ? hit : null;
+    // Evaluate the final sample too: a release may cross either side of the threshold.
+    let activeId = null;
+    if (dragging && legalHit) activeId = hit;
+    else if (dragging && quick && rise >= QUICK_COMMIT_THRESHOLD) activeId = card.legalTargets[0];
+    const armed = activeId !== null;
     if (input.type === 'up') {
-      if (dragging) return activeId ? commit(play(card, activeId)) : select(null);
+      if (dragging) return armed ? commit(play(card, activeId)) : select(null);
       return moved || input.onCard === false ? select(null) : tap(gesture.cardId);
     }
-    return stay({ ...gesture, mode: dragging ? 'dragging' : 'pressed', point: { x, y }, activeId, moved });
+    return stay({ ...gesture, mode: dragging ? 'dragging' : 'pressed', point: { x, y }, activeId, armed, moved });
   }
   if (input.type === 'tap-card') return tap(input.cardId);
   if (input.type === 'tap-target') {
@@ -53,8 +63,9 @@ export function stepGesture(gesture, input, { cards, directNodes = [] }) {
 
 export function dropStates(gesture, { cards }) {
   const card = cards.find(card => card.id === (gesture.mode === 'dragging' ? gesture.cardId : gesture.selectedId));
+  const allActive = gesture.armed && card?.targetMode === 'all-enemies';
   return Object.fromEntries((card?.playable ? card.legalTargets : [])
-    .map(id => [id, id === gesture.activeId ? 'active' : 'valid']));
+    .map(id => [id, allActive || id === gesture.activeId ? 'active' : 'valid']));
 }
 
 export function bindInteraction(root, { getContext, onChange, onAction }) {
@@ -113,7 +124,7 @@ export function bindInteraction(root, { getContext, onChange, onAction }) {
     } else {
       const target = event.target.closest('[data-target-id]');
       if (target) run({ type: 'tap-target', targetId: target.dataset.targetId });
-      else if (!event.target.closest('dialog')) clear();
+      else if (!event.target.closest('dialog, [data-control="locale"]')) clear();
     }
   });
   function clear() {

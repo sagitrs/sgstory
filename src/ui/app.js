@@ -1,16 +1,22 @@
 import { createRun, dispatch } from '../engine/run.js';
 import { bindInteraction, dropStates, idleGesture } from './interaction.js';
 import { mountTargetingArrow } from './overlay-arrow.js';
-import { buildViewModel, getLivePreview, titleCase } from './viewmodel.js';
+import { buildViewModel, getLivePreview } from './viewmodel.js';
+import { label, loadLocale, otherLocale, saveLocale, translateReason, translator } from './i18n.js';
 import { loadRun, saveRun } from './storage.js';
 import { art, cardDetail, esc, tag } from './components/primitives.js';
-import { hud, mapGraph, receiptSummary, stage, tray } from './components/screens.js';
+import { hud, localeToggle, mapGraph, receiptSummary, stage, tray } from './components/screens.js';
 
 const root = document.querySelector('#game');
 let storage;
 try { storage = window.localStorage; } catch { /* Play remains available without storage. */ }
 let { state, history } = loadRun(storage);
-let vm = buildViewModel(state);
+let locale = loadLocale(storage, navigator);
+let t = translator(locale);
+let vm = buildViewModel(state, locale);
+let drawerId;
+let storageFailed = false;
+let dispatchError = null;
 let page = 0;
 let feedback = {};
 let gesture = idleGesture();
@@ -37,6 +43,12 @@ root.addEventListener('error', event => {
   if (event.target.tagName === 'IMG') imageStatus(event.target, false);
 }, true);
 
+function updateDocumentLocale() {
+  document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
+  document.title = t('documentTitle');
+  document.querySelector('meta[name="description"]').content = t('documentDescription');
+}
+
 function render() {
   visible.dataset.phase = vm.phase;
   root.dataset.phase = vm.phase;
@@ -46,7 +58,7 @@ function render() {
   const phase = vm.phase;
   visible.innerHTML = `${hud(vm)}<main class="stage" data-testid="stage">
     ${art(vm.theme, 'backdrop')}<div class="stage-content">${stage(vm, feedback)}</div></main>
-    <section class="tray" aria-label="Card tray" data-testid="tray">${tray(vm, page)}</section>`;
+    <section class="tray" aria-label="${esc(t('cardTray'))}" data-testid="tray">${tray(vm, page)}</section>`;
   textKey = undefined;
   previews.clear();
   paint(gesture);
@@ -58,11 +70,14 @@ function paint(next) {
   const id = dragging ? next.cardId : next.selectedId;
   const card = vm.cards.find(item => item.id === id);
   const highlights = dropStates(next, context());
-  const selectedTargets = dragging ? [next.activeId].filter(Boolean) : card?.legalTargets ?? [];
+  let selectedTargets = dragging ? [next.activeId].filter(Boolean) : card?.legalTargets ?? [];
+  const allEnemies = card?.targetMode === 'all-enemies';
+  // One engine trace already contains every affected enemy for an area card.
+  if (allEnemies) selectedTargets = selectedTargets.slice(0, 1);
   const badges = {};
   for (const targetId of selectedTargets) {
-    const key = `${id}:${targetId}`;
-    if (!previews.has(key)) previews.set(key, getLivePreview(state, card, targetId));
+    const key = `${id}:${allEnemies ? '*' : targetId}`;
+    if (!previews.has(key)) previews.set(key, getLivePreview(state, card, targetId, locale));
     Object.assign(badges, previews.get(key).targets);
   }
   let active;
@@ -81,7 +96,10 @@ function paint(next) {
   let origin;
   for (const tile of visible.querySelectorAll('[data-card-id]')) {
     const selected = id === tile.dataset.cardId;
-    tile.dataset.cardState = selected ? (dragging ? 'dragging' : 'selected') : 'idle';
+    const armed = selected && dragging && next.armed;
+    tile.dataset.cardState = selected ? (dragging ? (armed ? 'armed' : 'dragging') : 'selected') : 'idle';
+    if (armed) tile.dataset.armed = 'true';
+    else delete tile.dataset.armed;
     tile.setAttribute('aria-pressed', String(selected));
     if (selected) origin = tile;
   }
@@ -89,16 +107,23 @@ function paint(next) {
   if (key !== textKey) {
     textKey = key;
     const detail = visible.querySelector('.detail');
-    detail.innerHTML = card ? cardDetail(card) : `<span class="gesture-hint">${vm.phase === 'map' ?
-      'Tap a reachable node, or drag Advance onto it.' : 'Drag a card onto a target, or tap to select.'}</span>`;
+    const hint = next.armed ? `<span class="armed-prompt">${esc(t('release'))}</span> ` : '';
+    detail.innerHTML = card ? hint + cardDetail(card) :
+      `<span class="gesture-hint">${esc(t(vm.phase === 'map' ? 'mapHint' : 'gestureHint'))}</span>`;
+    detail.scrollTop = 0;
   }
   if (dragging && origin) arrow.show(center(origin.getBoundingClientRect()), active ?
     center(active.getBoundingClientRect()) : next.point, !!active);
   else arrow.hide();
 }
 
+function renderNotice() {
+  notice.textContent = dispatchError ? translateReason(locale, dispatchError) : storageFailed ? t('saveUnavailable') : '';
+}
+
 function persist() {
-  notice.textContent = saveRun(storage, state, history) ? '' : 'Local saving is unavailable.';
+  storageFailed = !saveRun(storage, state, history);
+  renderNotice();
 }
 
 function update(next) {
@@ -108,7 +133,8 @@ function update(next) {
   const mode = vm.mode;
   interaction.clear();
   state = next;
-  vm = buildViewModel(next);
+  dispatchError = null;
+  vm = buildViewModel(next, locale);
   if (previous !== vm.phase || mode !== vm.mode) page = 0;
   feedback = {};
   if (vm.phase === 'combat' && previous === 'combat') {
@@ -135,7 +161,8 @@ function execute(action) {
   let next;
   try { next = dispatch(state, action); }
   catch (error) {
-    notice.textContent = error.message;
+    dispatchError = error.message;
+    renderNotice();
     return;
   }
   if (vm.receipt && next.phase === 'base') history = [next.lastReceipt, ...history].slice(0, 50);
@@ -144,17 +171,68 @@ function execute(action) {
 
 const interaction = bindInteraction(root, { getContext: context, onChange: paint, onAction: execute });
 
-function inspect(title, content) {
-  dialog.innerHTML = `<header><h2 id="drawer-title">${esc(title)}</h2>
-    <form method="dialog"><button aria-label="Close inspection" data-testid="close-drawer" autofocus>Close</button></form></header>
-    <div class="drawer-content">${content}</div>`;
-  dialog.showModal();
-}
-
-const empty = copy => `<p class="empty">${copy}</p>`;
+const empty = copy => `<p class="empty">${esc(copy)}</p>`;
 function listCards(cards) {
   return cards.length ? `<ul class="inspect-list">${cards.map(card => `<li>${art(card)}<div>
-    ${cardDetail(card)}${card.cost != null ? tag(`${card.cost} Energy`) : ''}</div></li>`).join('')}</ul>` : empty('No cards here.');
+    ${cardDetail(card)}${card.cost != null ? tag(t('energyAmount', card.cost)) : ''}</div></li>`).join('')}</ul>` : empty(t('noCards'));
+}
+
+function drawerCopy(id) {
+  switch (id) {
+    case 'map': return [t('mapTitle', vm.floor), mapGraph(vm.map, false, locale)];
+    case 'deck': return [t('deckTitle', vm.deck.length), listCards(vm.deck)];
+    case 'relics': return [t('relicsAndBlessings'), vm.modifiers.length ? `<ul class="inspect-list">${vm.modifiers.map(mod =>
+      `<li>${art(mod)}<div><strong>${esc(mod.name)}</strong> ${tag(t(mod.scope ? 'blessing' : 'relic'))}
+      <p>${esc(mod.description)}</p></div></li>`).join('')}</ul>` : empty(t('noModifiers'))];
+    case 'history': return [t('runHistory'), history.length ? `<ol class="history">${history.map(receipt => `<li>
+      <strong>${esc(label(locale, 'phase', receipt.outcome))}</strong> <span>${esc(t('seedLabel', receipt.seed))}</span>
+      ${receiptSummary(receipt, locale)}</li>`).join('')}</ol>` : empty(t('noHistory'))];
+    default: {
+      const pile = vm.piles?.find(pile => pile.id === id);
+      if (!pile) return null;
+      // An inspection reveals which cards are in a pile, not their draw order.
+      const cards = [...pile.cards].sort((a, b) => a.name.localeCompare(b.name, locale));
+      return [t('pileTitle', pile.name, cards.length), listCards(cards)];
+    }
+  }
+}
+
+function inspect(id) {
+  const copy = drawerCopy(id);
+  if (!copy) return;
+  const [title, content] = copy;
+  drawerId = id;
+  // A modal makes the underlying HUD inert, so mirror its locale control here.
+  dialog.innerHTML = `<header><h2 id="drawer-title">${esc(title)}</h2><div class="drawer-actions">${localeToggle(locale, true)}
+    <form method="dialog"><button aria-label="${esc(t('closeInspection'))}" data-testid="close-drawer" autofocus>${esc(t('close'))}</button></form>
+    </div></header><div class="drawer-content">${content}</div>`;
+  if (!dialog.open) dialog.showModal();
+}
+
+dialog.addEventListener('close', () => {
+  // The original opener may have been replaced by a locale render.
+  visible.querySelector(`[data-control="${drawerId}"]`)?.focus({ preventScroll: true });
+});
+
+function switchLocale() {
+  if (gesture.mode !== 'idle') interaction.clear();
+  const seedDraft = visible.querySelector('#seed')?.value;
+  const stageScroll = visible.querySelector('.stage-content').scrollTop;
+  const drawerScroll = dialog.scrollTop;
+  locale = otherLocale(locale);
+  t = translator(locale);
+  saveLocale(storage, locale);
+  updateDocumentLocale();
+  vm = buildViewModel(state, locale);
+  render();
+  if (seedDraft !== undefined) visible.querySelector('#seed').value = seedDraft;
+  visible.querySelector('.stage-content').scrollTop = stageScroll;
+  renderNotice();
+  if (dialog.open) {
+    inspect(drawerId);
+    dialog.scrollTop = drawerScroll;
+    dialog.querySelector('[data-control="locale"]').focus({ preventScroll: true });
+  } else visible.querySelector('[data-control="locale"]').focus({ preventScroll: true });
 }
 root.addEventListener('click', event => {
   const control = event.target.closest('[data-control]');
@@ -170,22 +248,8 @@ root.addEventListener('click', event => {
         visible.querySelector('.pager button:enabled'))?.focus();
       break;
     }
-    case 'map': inspect(`Floor ${vm.floor} map`, mapGraph(vm.map)); break;
-    case 'deck': inspect(`Run deck · ${vm.deck.length}`, listCards(vm.deck)); break;
-    case 'relics': inspect('Relics & blessings', vm.modifiers.length ? `<ul class="inspect-list">${vm.modifiers.map(mod =>
-      `<li>${art(mod)}<div><strong>${esc(mod.name)}</strong> ${tag(mod.scope ? 'Blessing' : 'Relic')}
-      <p>${esc(mod.description)}</p></div></li>`).join('')}</ul>` : empty('No relics or blessings yet.')); break;
-    case 'history': inspect('Run History', history.length ? `<ol class="history">${history.map(receipt => `<li>
-      <strong>${titleCase(receipt.outcome)}</strong> <span>Seed: ${esc(receipt.seed)}</span>${receiptSummary(receipt)}</li>`).join('')}</ol>` :
-      empty('Completed runs will appear here.')); break;
-    default: {
-      const pile = vm.piles?.find(pile => pile.id === id);
-      if (pile) {
-        // An inspection reveals which cards are in a pile, not their draw order.
-        const cards = [...pile.cards].sort((a, b) => a.name.localeCompare(b.name));
-        inspect(`${pile.name} pile · ${cards.length}`, listCards(cards));
-      }
-    }
+    case 'locale': switchLocale(); break;
+    default: inspect(id);
   }
 });
 root.addEventListener('submit', event => {
@@ -196,5 +260,6 @@ root.addEventListener('submit', event => {
   const seed = Number.isSafeInteger(number) && String(number) === draft ? number : draft || crypto.randomUUID();
   update(createRun({ seed }));
 });
+updateDocumentLocale();
 render();
 persist();

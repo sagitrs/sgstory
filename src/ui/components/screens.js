@@ -1,19 +1,28 @@
 import { art, cardTile, esc, icon, previewSlot, tag, targetButton } from './primitives.js';
-import { titleCase } from '../viewmodel.js';
+import { label, otherLocale, translator } from '../i18n.js';
 
-const control = (id, label) => `<button type="button" data-control="${id}" data-testid="${id}">${label}</button>`;
+const control = (id, content) => `<button type="button" data-control="${id}" data-testid="${id}">${content}</button>`;
+
+export function localeToggle(locale, inDrawer = false) {
+  const t = translator(locale);
+  return `<button type="button" data-control="locale" data-testid="${inDrawer ? 'drawer-locale-toggle' : 'locale-toggle'}"
+    aria-label="${esc(t('switchLocale'))}"><span lang="${otherLocale(locale) === 'zh' ? 'zh-CN' : 'en'}">${esc(t('localeButton'))}</span></button>`;
+}
+
 export function hud(vm) {
+  const t = translator(vm.locale);
   return `<header class="hud" data-testid="hud">
-    <div class="hud-stats"><strong class="floor-chip">F${vm.floor}</strong>
-    <span class="health" aria-label="${vm.hp} of ${vm.maxHp} HP">♥ ${vm.hp}/${vm.maxHp}</span>
-    <span class="gold">${vm.gold} G</span></div>
-    <nav aria-label="Inspect run">${control('deck', 'Deck')}${control('map', 'Map')}
-    <button type="button" data-control="relics" data-testid="relics" aria-label="Inspect relics and blessings (${vm.relics.length} relics)">
-    ${icon('relic')} ${vm.relics.length}</button></nav>
+    <div class="hud-stats"><strong class="floor-chip">${esc(t('floorChip', vm.floor))}</strong>
+    <span class="health" aria-label="${esc(t('healthLabel', vm.hp, vm.maxHp))}">♥ ${vm.hp}/${vm.maxHp}</span>
+    <span class="gold">${esc(t('goldShort', vm.gold))}</span></div>
+    <nav aria-label="${esc(t('inspectRun'))}">${control('deck', esc(t('deck')))}${control('map', esc(t('map')))}
+    <button type="button" data-control="relics" data-testid="relics" aria-label="${esc(t('inspectRelics', vm.relics.length))}">
+    ${icon('relic')} ${esc(t('relicCount', vm.relics.length))}</button>${localeToggle(vm.locale)}</nav>
   </header>`;
 }
 
-export function mapGraph(map, interactive = false) {
+export function mapGraph(map, interactive = false, locale = 'en') {
+  const t = translator(locale);
   const { nodes, edges, width, height } = map;
   const lookup = new Map(nodes.map(node => [node.id, node]));
   const markerId = interactive ? 'map-tip' : 'inspect-map-tip';
@@ -29,9 +38,9 @@ export function mapGraph(map, interactive = false) {
     const attributes = interactive ? `type="button" data-target-id="${esc(node.id)}" data-testid="map-${esc(node.id)}"
       ${node.reachable ? '' : 'disabled'}` : '';
     return `<${type} ${attributes} class="map-node" data-node-state="${nodeState}"
-      aria-label="Row ${node.row + 1}: ${node.label}, ${nodeState}" ${node.current ? 'aria-current="location"' : ''}
+      aria-label="${esc(t('rowLabel', node.row + 1, node.label, label(locale, 'nodeState', nodeState)))}" ${node.current ? 'aria-current="location"' : ''}
       style="--node-x:${node.x / width * 100}%;--node-y:${node.y / height * 100}%">
-      ${art(node)}<span>${node.label}</span>${interactive ? previewSlot : ''}</${type}>`;
+      ${art(node)}<span>${esc(node.label)}</span>${interactive ? previewSlot : ''}</${type}>`;
   });
   return `<div class="map-graph" data-testid="diamond-map"><svg class="map-edges" viewBox="0 0 ${width} ${height}"
     preserveAspectRatio="none" aria-hidden="true"><defs><marker id="${markerId}" markerWidth="7" markerHeight="7"
@@ -39,14 +48,15 @@ export function mapGraph(map, interactive = false) {
     ${tiles.join('')}</div>`;
 }
 
-function actorView(actor, feedback = '') {
+function actorView(actor, locale, feedback = '') {
+  const t = translator(locale);
   const { id, name, hp, maxHp, block, statuses, intent } = actor;
   return `<button type="button" class="actor ${id === 'player' ? 'hero' : 'enemy'}" data-target-id="${esc(id)}"
     data-testid="target-${esc(id)}" data-feedback="${feedback}">
     ${intent ? `<span class="intent" data-testid="intent-${esc(id)}" data-intent="${esc(intent.icon)}"
-      title="${esc(`${intent.name} (${titleCase(intent.icon)})`)}">${icon(intent.icon)} <span>${esc(intent.label)}</span></span>` : ''}
+      title="${esc(t('intentTitle', intent.name, label(locale, 'intent', intent.icon)))}">${icon(intent.icon)} <span>${esc(intent.label)}</span></span>` : ''}
     ${art(actor)}<span class="actor-info"><strong>${esc(name)}</strong>
-    <span class="vitals"><span>${hp}/${maxHp} HP</span><span class="shield" aria-label="${block} Block">${icon('block')} ${block}</span></span>
+    <span class="vitals"><span>${esc(t('health', hp, maxHp))}</span><span class="shield" aria-label="${esc(t('blockAmount', block))}">${icon('block')} ${block}</span></span>
     <span class="hp-bar" aria-hidden="true" style="--hp:${hp / maxHp * 100}%"></span>
     ${statuses.length ? `<span class="status-list" data-dense="${statuses.length > 3}">${statuses.map(({ label, short, amount }) =>
       `<span class="chip" title="${esc(label)}" aria-label="${esc(label)} ${amount}">${esc(statuses.length > 3 ? short : label)} ${amount}</span>`).join('')}</span>` : ''}
@@ -54,59 +64,60 @@ function actorView(actor, feedback = '') {
 }
 
 function battle(vm, feedback) {
+  const t = translator(vm.locale);
+  const type = vm.battle.type === 'combat' ? label(vm.locale, 'phase', 'combat') : label(vm.locale, 'node', vm.battle.type);
   return `<div class="battlefield" data-enemy-count="${vm.enemies.length}">${art(vm.battle, 'battle-art')}
-    <div class="scene-heading"><p class="eyebrow">${titleCase(vm.battle.type)} · Turn ${vm.battle.turn}</p>
+    <div class="scene-heading"><p class="eyebrow">${esc(t('battleHeader', type, vm.battle.turn))}</p>
     <h1>${esc(vm.battle.name)}</h1></div>
-    <div class="enemies" style="--foes:${vm.enemies.length}">${vm.enemies.map(enemy => actorView(enemy, feedback[enemy.id])).join('')}</div>
-    <div class="player-area">${actorView(vm.player, feedback.player)}
-      <div class="combat-tools"><div class="energy" data-testid="energy" aria-label="${vm.player.energy} of ${vm.player.maxEnergy} Energy">
-        <strong>${vm.player.energy}<small>/${vm.player.maxEnergy}</small></strong><span>Energy</span></div>
-      <div class="piles">${vm.piles.map(pile => control(pile.id, `${pile.name} <b>${pile.cards.length}</b>`)).join('')}</div></div>
+    <div class="enemies" style="--foes:${vm.enemies.length}">${vm.enemies.map(enemy => actorView(enemy, vm.locale, feedback[enemy.id])).join('')}</div>
+    <div class="player-area">${actorView(vm.player, vm.locale, feedback.player)}
+      <div class="combat-tools"><div class="energy" data-testid="energy" aria-label="${esc(t('energyLabel', vm.player.energy, vm.player.maxEnergy))}">
+        <strong>${vm.player.energy}<small>/${vm.player.maxEnergy}</small></strong><span>${esc(t('energy'))}</span></div>
+      <div class="piles">${vm.piles.map(pile => control(pile.id, `${esc(pile.name)} <b>${pile.cards.length}</b>`)).join('')}</div></div>
     </div></div>`;
 }
 
-const heading = (eyebrow, title, subtitle = '') => `<div class="scene-heading"><p class="eyebrow">${eyebrow}</p>
+const heading = (eyebrow, title, subtitle = '') => `<div class="scene-heading"><p class="eyebrow">${esc(eyebrow)}</p>
   <h1>${esc(title)}</h1>${subtitle ? `<p>${esc(subtitle)}</p>` : ''}</div>`;
 
-export function receiptSummary(receipt) {
-  return `<dl class="receipt"><div><dt>Floor</dt><dd>${receipt.floor}</dd></div>
-    <div><dt>Battles won</dt><dd>${receipt.battlesWon}</dd></div>
-    <div><dt>Final HP</dt><dd>${receipt.hp}/${receipt.maxHp}</dd></div>
-    <div><dt>Gold</dt><dd>${receipt.gold}</dd></div>
-    <div><dt>Cards</dt><dd>${receipt.deck.length}</dd></div>
-    <div><dt>Relics</dt><dd>${receipt.relics.length}</dd></div></dl>`;
+export function receiptSummary(receipt, locale = 'en') {
+  const t = translator(locale);
+  return `<dl class="receipt"><div><dt>${esc(t('floor'))}</dt><dd>${receipt.floor}</dd></div>
+    <div><dt>${esc(t('battlesWon'))}</dt><dd>${receipt.battlesWon}</dd></div>
+    <div><dt>${esc(t('finalHp'))}</dt><dd>${receipt.hp}/${receipt.maxHp}</dd></div>
+    <div><dt>${esc(t('goldLabel'))}</dt><dd>${receipt.gold}</dd></div>
+    <div><dt>${esc(t('cards'))}</dt><dd>${receipt.deck.length}</dd></div>
+    <div><dt>${esc(t('relics'))}</dt><dd>${receipt.relics.length}</dd></div></dl>`;
 }
 
-export function stage(vm, feedback) {
-  const first = extra => targetButton(vm.targets[0], extra);
+export function stage(vm, feedback = {}) {
+  const t = translator(vm.locale);
+  const first = () => targetButton(vm.targets[0]);
   switch (vm.phase) {
-    case 'base': return `${heading('Tower entrance', vm.title, vm.subtitle)}
+    case 'base': return `${heading(t('entrance'), vm.title, vm.subtitle)}
       <div class="scene-targets">${first()}</div>
-      <form id="new-run" class="seed-form"><label for="seed">Run seed</label><div>
-      <input id="seed" name="seed" data-testid="seed" value="${esc(vm.seed)}" placeholder="Random if blank" maxlength="64" autocomplete="off">
-      <button type="submit" data-testid="new-run">New Run</button></div></form>${control('history', 'Run History')}`;
-    case 'blessing': return `${heading('Starting blessing', vm.title, vm.subtitle)}
-      <div class="scene-targets">${first()}</div><p class="scene-note">Offer one blessing at the altar.</p>`;
-    case 'map': return `${heading('Choose your route', vm.title)}${mapGraph(vm.map, true)}`;
+      <form id="new-run" class="seed-form"><label for="seed">${esc(t('runSeed'))}</label><div>
+      <input id="seed" name="seed" data-testid="seed" value="${esc(vm.seed)}" placeholder="${esc(t('randomSeed'))}" maxlength="64" autocomplete="off">
+      <button type="submit" data-testid="new-run">${esc(t('newRun'))}</button></div></form>${control('history', esc(t('runHistory')))}`;
+    case 'blessing': return `${heading(t('startingBlessing'), vm.title, vm.subtitle)}
+      <div class="scene-targets">${first()}</div><p class="scene-note">${esc(t('offerBlessing'))}</p>`;
+    case 'map': return `${heading(t('chooseRoute'), vm.title)}${mapGraph(vm.map, true, vm.locale)}`;
     case 'combat': return battle(vm, feedback);
-    case 'reward': return `${heading('Spoils of battle', 'Claim your reward',
-      vm.reward.source === 'boss' ? 'Take the rare card or skip it.' : 'Take one card or skip the draft.')}
-      <div class="scene-targets">${first()}</div><div class="spoils">${tag(`+${vm.reward.gold} Gold`, 'gold')}
+    case 'reward': return `${heading(t('spoils'), t('claimReward'), t(vm.reward.source === 'boss' ? 'rewardBoss' : 'rewardNormal'))}
+      <div class="scene-targets">${first()}</div><div class="spoils">${tag(t('gold', `+${vm.reward.gold}`), 'gold')}
       ${vm.reward.relic ? `<span class="relic-prize">${art(vm.reward.relic)} ${esc(vm.reward.relic.name)}</span>` : ''}</div>`;
-    case 'event': return `${heading('Encounter', vm.targets[0].name, vm.vignette)}<div class="scene-targets">${first()}</div>`;
-    case 'rest': return `${heading('Respite', 'A moment of warmth', vm.mode === 'smith' ?
-      'Choose a card to upgrade at the campfire.' : 'Recover 30% max HP or improve one card.')}
+    case 'event': return `${heading(t('encounter'), vm.targets[0].name, vm.vignette)}<div class="scene-targets">${first()}</div>`;
+    case 'rest': return `${heading(t('respite'), t('warmth'), t(vm.mode === 'smith' ? 'smithAtCampfire' : 'restOrSmith'))}
       <div class="scene-targets">${first()}</div>`;
-    case 'treasure': return `${heading('Treasure', 'A sealed chest', 'A relic and gold await inside.')}
+    case 'treasure': return `${heading(t('treasure'), t('sealedChest'), t('chestContents'))}
       <div class="scene-targets">${first()}</div>`;
-    case 'shop': return `${heading('Trading post', `${vm.title} Merchant`, vm.mode === 'remove' ?
-      'Choose a deck card to remove at the pedestal.' : 'Buy supplies or pay to thin your deck.')}
+    case 'shop': return `${heading(t('tradingPost'), t('merchant', vm.title), t(vm.mode === 'remove' ? 'removeAtPedestal' : 'shopOptions'))}
       <div class="scene-targets two">${targetButton(vm.targets[0])}${targetButton(vm.targets[1],
-      tag(`${vm.removalPrice} G`, 'gold') + (vm.removalUsed ? tag('Service used') : ''))}</div>`;
+      tag(t('goldShort', vm.removalPrice), 'gold') + (vm.removalUsed ? tag(t('serviceUsed')) : ''))}</div>`;
     case 'victory': case 'defeat': {
-      const title = vm.phase === 'defeat' ? 'The tower prevails' : vm.floor === 23 ? 'Tower conquered' : `${vm.title} conquered`;
-      return `${heading('Run receipt', title)}<p class="scene-note receipt-seed">Seed: ${esc(vm.receipt.seed)}</p>
-        ${receiptSummary(vm.receipt)}<div class="scene-targets">${first()}</div>`;
+      const title = vm.phase === 'defeat' ? t('towerPrevails') : vm.floor === 23 ? t('towerConquered') : t('floorConquered', vm.title);
+      return `${heading(t('runReceipt'), title)}<p class="scene-note receipt-seed">${esc(t('seedLabel', vm.receipt.seed))}</p>
+        ${receiptSummary(vm.receipt, vm.locale)}<div class="scene-targets">${first()}</div>`;
     }
   }
 }
@@ -122,6 +133,7 @@ function trayPages(vm) {
 }
 
 export function tray(vm, page) {
+  const t = translator(vm.locale);
   const isCombat = vm.phase === 'combat';
   const groups = trayPages(vm);
   const pages = groups.length;
@@ -129,15 +141,15 @@ export function tray(vm, page) {
   const cards = groups[page];
   const cols = isCombat ? Math.max(1, Math.min(5, cards.length)) : cards.length <= 4 ? Math.max(1, cards.length) : 3;
   const rows = Math.max(1, Math.ceil(cards.length / cols));
-  return `<div class="tray-controls"><h2>${isCombat ? 'Hand' : 'Action cards'} <small>${vm.cards.length}</small></h2>
-    ${pages > 1 ? `<nav class="pager" aria-label="Card pages">
-      <button type="button" data-control="prev" aria-label="Previous card page" ${page === 0 ? 'disabled' : ''}>‹</button>
-      <span>${page + 1}/${pages}</span><button type="button" data-control="next" aria-label="Next card page"
+  return `<div class="tray-controls"><h2>${esc(isCombat ? label(vm.locale, 'pile', 'hand') : t('actionCards'))} <small>${vm.cards.length}</small></h2>
+    ${pages > 1 ? `<nav class="pager" aria-label="${esc(t('cardPages'))}">
+      <button type="button" data-control="prev" aria-label="${esc(t('previousPage'))}" ${page === 0 ? 'disabled' : ''}>‹</button>
+      <span>${page + 1}/${pages}</span><button type="button" data-control="next" aria-label="${esc(t('nextPage'))}"
       ${page + 1 === pages ? 'disabled' : ''}>›</button></nav>` : ''}
-    ${isCombat ? control('end-turn', 'End Turn') : ''}</div>
+    ${isCombat ? control('end-turn', esc(t('endTurn'))) : ''}</div>
     <div class="detail" id="card-detail" data-testid="card-detail" aria-live="polite"></div>
     <div class="hand ${rows > 1 ? 'compact' : ''}" style="--columns:${cols};--rows:${rows}" data-testid="hand"
       ${isCombat ? `data-hand-density="${vm.handDensity}"` : ''}>
-    ${cards.map((card, index) => cardTile(card, index, cards.length, vm.handDensity === 'normal')).join('') ||
-      '<p class="empty">Your hand is empty.</p>'}</div>`;
+    ${cards.map((card, index) => cardTile(card, index, cards.length, vm.handDensity === 'normal', vm.locale)).join('') ||
+      `<p class="empty">${esc(t('emptyHand'))}</p>`}</div>`;
 }

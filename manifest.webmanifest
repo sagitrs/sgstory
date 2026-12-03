@@ -1,6 +1,7 @@
 {
   "id": "./",
-  "name": "sgstory — Cinder Kiln",
+  "name": "sgstory — Floors 20–23",
+  "description": "A deckbuilding climb through Cinder Kiln, Glass Marsh, and Starlit Spire.",
   "short_name": "sgstory",
   "start_url": "./",
   "scope": "./",

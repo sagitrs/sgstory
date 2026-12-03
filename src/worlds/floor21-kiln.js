@@ -1,11 +1,5 @@
 import { DIAMOND_ROWS, deepFreeze } from '../engine/types.js';
-
-const attack = (amount, hits) => hits === undefined ? { type: 'attack', amount } : { type: 'attack', amount, hits };
-const block = amount => ({ type: 'block', amount });
-const status = (stat, amount, target = 'self') => ({ type: 'status', status: stat, amount, target });
-const draw = amount => ({ type: 'draw', amount });
-const card = (id, name, rarity, type, cost, targetMode, effects, upgrade, flags = {}) =>
-  ({ id, name, rarity, type, cost, targetMode, effects, upgrade, flags });
+import { attack, block, card, draw, encounter, enemy, guard, hit, intent, status } from './builders.js';
 
 const cards = [
   card('kiln-tap', 'Kiln Tap', 'common', 'attack', 1, 'single-enemy',
@@ -35,12 +29,6 @@ const cards = [
     [attack(12), status('vulnerable', 2, 'all-enemies')], { effects: [attack(16), status('vulnerable', 2, 'all-enemies')] },
     { exhaust: true }),
 ];
-
-const intent = (type, name, ...effects) => ({ type, name, effects });
-const hit = (name, amount, hits) => intent('attack', name, attack(amount, hits));
-const guard = (name, amount) => intent('block', name, block(amount));
-const enemy = (id, name, maxHp, ...intents) => ({ id, name, maxHp, intents });
-const encounter = (id, name, ...enemies) => ({ id, name, enemies });
 
 export const floor21Kiln = deepFreeze({
   id: 'floor21-kiln',

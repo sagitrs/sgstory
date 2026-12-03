@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createRun, dispatch } from '../../src/engine/run.js';
 import { deserializeState, replayRun, serializeState } from '../../src/engine/serialize.js';
-import { attacking, chooseBlessing, fixtures, nodeAt, quickPack, select, skip, winQuickFight } from '../helpers.js';
+import { floor22Marsh } from '../../src/worlds/floor22-marsh.js';
+import { floor23Spire } from '../../src/worlds/floor23-spire.js';
+import { attacking, chooseBlessing, fixtures, nodeAt, quickDungeon, quickPack, quickRouteToBoss,
+  select, skip, winQuickFight } from '../helpers.js';
 
 function roundTrip(state) {
   const json = serializeState(state);
@@ -38,6 +41,71 @@ test('snapshot round-trips base, altar, map, fight, rewards, every scene, victor
   const victory = roundTrip(skip(bossReward));
   const returned = roundTrip(dispatch(victory, { type: 'RETURN_TO_BASE', seed: 12 }));
   assert.equal(returned.lastReceipt.outcome, 'victory');
+});
+
+test('F22 snapshots preserve summons, status pressure and the multi-floor path', () => {
+  const registry = fixtures(quickPack(21), quickDungeon(floor22Marsh, { keepBoss: true }), floor23Spire);
+  const kilnAltar = select(createRun({ registry }), 'portal-f21');
+  const marshAltar = roundTrip(skip(winQuickFight(quickRouteToBoss(kilnAltar, 'warm-anvil'))));
+  assert.equal(marshAltar.floor, 22);
+  assert.deepEqual(marshAltar.clearedFloors, [21]);
+  const boss = quickRouteToBoss(marshAltar, 'dew-crown');
+  assert.equal(boss.combat.enemies[0].statuses.poison, 3);
+  const summon = dispatch(roundTrip(boss), { type: 'END_TURN' });
+  assert.deepEqual(summon.combat.enemies.map(foe => [foe.definition.id, foe.hp]),
+    [['sovereign-of-shards', 104], ['shard-minion', 8]]);
+  assert.equal(summon.combat.nextEnemyId, 3);
+  assert.equal(summon.player.hp, boss.player.hp, 'a newly summoned enemy does not attack yet');
+
+  const debuffed = dispatch(roundTrip(summon), { type: 'END_TURN' });
+  assert.deepEqual(debuffed.combat.player.statuses, { weak: 2, frail: 2 });
+  const poisoned = roundTrip(dispatch(debuffed, { type: 'END_TURN' }));
+  assert.equal(poisoned.combat.player.statuses.poison, 3);
+  assert.equal(poisoned.path.length, 15);
+  assert.deepEqual([...new Set(poisoned.path.map(step => step.floor))], [20, 21, 22]);
+
+  const tampered = structuredClone(summon);
+  tampered.combat.enemies[1].definition.name = 'Other Minion';
+  assert.throws(() => deserializeState(serializeState(tampered)), /enemy definition differs from encounter/);
+});
+
+test('F23 snapshots preserve Ritual, Strength, shield, and multi-hit continuation', () => {
+  const registry = fixtures(quickPack(21), quickDungeon(floor22Marsh), quickDungeon(floor23Spire, { keepBoss: true }));
+  const kiln = select(createRun({ registry }), 'portal-f21');
+  const marsh = skip(winQuickFight(quickRouteToBoss(kiln, 'warm-anvil')));
+  const spire = roundTrip(skip(winQuickFight(quickRouteToBoss(marsh, 'clearwater-oath'))));
+  assert.equal(spire.floor, 23);
+  const boss = roundTrip(quickRouteToBoss(spire, 'zenith-vow'));
+  assert.deepEqual(boss.clearedFloors, [21, 22]);
+  assert.equal(boss.path.length, 22);
+  const action = { type: 'END_TURN' };
+  const shielded = roundTrip(dispatch(boss, action));
+  const [foe] = shielded.combat.enemies;
+  assert.equal(foe.definition.id, 'celestial-arbiter');
+  assert.equal(foe.block, 17);
+  assert.deepEqual(foe.statuses, { ritual: 2, strength: 2 });
+  assert.deepEqual(foe.definition.intents[foe.intentIndex].effects, [{ type: 'attack', amount: 9, hits: 3 }]);
+  const attacked = dispatch(shielded, action);
+  assert.equal(attacked.player.hp, shielded.player.hp - (33 - shielded.combat.player.block));
+  assert.equal(roundTrip(attacked).combat.enemies[0].statuses.strength, 4);
+  assert.equal(serializeState(dispatch(roundTrip(shielded), action)), serializeState(attacked));
+});
+
+test('bounded hero stats round-trip without a starter-only pin; combat still must match the run', () => {
+  const base = createRun();
+  Object.assign(base.player, { hp: 81, maxHp: 81, maxEnergy: 4, drawPerTurn: 6, maxHandSize: 12 });
+  const battle = select(chooseBlessing(select(roundTrip(base), 'portal-f21'), 'warm-anvil'), 'f21-r1-n0');
+  assert.equal(roundTrip(battle).combat.hand.length, 6);
+  assert.equal(battle.combat.player.energy, 4);
+  for (const key of ['maxHp', 'maxEnergy', 'drawPerTurn', 'maxHandSize']) {
+    for (const value of [0, 1.5, 1000, '7']) {
+      const bad = { ...base, player: { ...base.player, [key]: value } };
+      assert.throws(() => deserializeState(serializeState(bad)), new RegExp(key));
+    }
+    const mismatch = structuredClone(battle);
+    mismatch.combat.player[key]++;
+    assert.throws(() => deserializeState(serializeState(mismatch)), /differs from run/);
+  }
 });
 
 test('defeat and previous receipt round-trip', () => {
@@ -81,7 +149,7 @@ test('deserialize rejects malformed, incompatible and internally inconsistent sn
   };
   invalid(base, item => item.schemaVersion = '0.0.1', /incompatible schema version/);
   invalid(base, item => item.rng.state = -1, /RNG snapshot/);
-  invalid(base, item => item.registry.pop() && item.registry.pop(), /missing base/);
+  invalid(base, item => item.registry.shift(), /missing base/);
   invalid(base, item => item.extra = true, /unknown field/);
   invalid(base, item => item.deck[0].cardId = 'absent', /unknown card/);
   invalid(base, item => item.deck[1].id = item.deck[0].id, /duplicate ID/);

@@ -9,13 +9,17 @@ import { previewCardPlay, resolveCardDefinition } from '../../src/engine/effects
 import { createRun, createRunReceipt, dispatch, getRemovalPrice } from '../../src/engine/run.js';
 import { deepFreeze } from '../../src/engine/types.js';
 import { buildViewModel, cardView, enemyIntentView, formatPreview, getLivePreview } from '../../src/ui/viewmodel.js';
-import { art } from '../../src/ui/components/primitives.js';
+import { art, icon } from '../../src/ui/components/primitives.js';
+import { stage, tray } from '../../src/ui/components/screens.js';
 import { loadRun, saveRun, SAVE_KEY } from '../../src/ui/storage.js';
 import { floor20Base } from '../../src/worlds/floor20-base.js';
 import { floor21Kiln } from '../../src/worlds/floor21-kiln.js';
+import { floor22Marsh } from '../../src/worlds/floor22-marsh.js';
+import { floor23Spire } from '../../src/worlds/floor23-spire.js';
 import { STARTER_CARDS } from '../../src/worlds/starter.js';
 import { createStaticServer } from '../../tools/serve.mjs';
-import { attacking, chooseBlessing, enemy, fight, fixtures, nodeAt, play, quickPack, select, skill, skip, winQuickFight } from '../helpers.js';
+import { attacking, chooseBlessing, enemy, fight, fixtures, nodeAt, play, quickDungeon, quickPack, quickRouteToBoss,
+  select, skill, skip, winQuickFight } from '../helpers.js';
 
 const open = (pack = quickPack(21)) => createRun({ seed: 'ui-test', registry: fixtures(pack) });
 const altar = state => play(state, 'portal', 'portal-f21');
@@ -155,7 +159,7 @@ test('victory and defeat show engine receipts and return to base without mutatin
   }
 });
 
-test('structured starter and Kiln rule text stays exact for base and upgraded versions', () => {
+test('structured starter and Kiln rule text and badges stay exact for base and upgraded versions', () => {
   const expected = [
     ['Deal 6 dmg', 'Deal 9 dmg'], ['Gain 5 Block', 'Gain 8 Block'],
     ['Deal 8 dmg · Apply 2 Vulnerable', 'Deal 10 dmg · Apply 3 Vulnerable'],
@@ -168,11 +172,103 @@ test('structured starter and Kiln rule text stays exact for base and upgraded ve
   ];
   const defs = [...STARTER_CARDS, ...floor21Kiln.pools.cards];
   assert.deepEqual(defs.map(def => [false, true].map(upgraded => cardView(resolveCardDefinition(def, upgraded)).rules)), expected);
+  const micro = [
+    ['6 DMG', '9 DMG'], ['5 BLK', '8 BLK'], ['8 DMG · 2V', '10 DMG · 3V'],
+    ['8 DMG', '11 DMG'], ['7 BLK', '10 BLK'], ['5 ALL', '8 ALL'], ['5 DMG · 1V', '7 DMG · 2V'],
+    ['3 BLK', '5 BLK'], ['+2 STR', '+3 STR'], ['+3 MET', '+4 MET'], ['3×2 ALL', '4×2 ALL'],
+    ['9 BLK · D1', '12 BLK · D1'], ['19 DMG · 2V', '25 DMG · 2V'], ['+3 THN', '+5 THN'], ['12 ALL · 2V', '16 ALL · 2V'],
+  ];
+  assert.deepEqual(defs.map(def => [false, true].map(upgraded => cardView(resolveCardDefinition(def, upgraded)).micro)), micro);
   const keywords = Object.fromEntries(defs.map(def => [def.id, cardView(resolveCardDefinition(def, true)).keywords]));
   assert.deepEqual(keywords['sparks-in-hand'], ['Exhaust', 'Retain', 'Upgraded']);
   assert.deepEqual(keywords['bellows-stance'], ['Power', 'Upgraded']);
   assert.deepEqual(keywords['foundry-apron'], ['Innate', 'Upgraded']);
   assert.deepEqual(keywords['white-heat'], ['Ethereal', 'Upgraded']);
+});
+
+test('all Marsh and Spire cards get exact base and upgraded rules and micro summaries', () => {
+  // Each row: base rules, upgraded rules, base badge, upgraded badge.
+  const expected = {
+    'reed-prick': ['Deal 5 dmg · Apply 3 Poison', 'Deal 7 dmg · Apply 4 Poison', '5 DMG · 3P', '7 DMG · 4P'],
+    'mire-mist': ['Apply 5 Poison', 'Apply 7 Poison', '5 PSN', '7 PSN'],
+    'opal-shell': ['Gain 6 Block · Draw 1 card', 'Gain 9 Block · Draw 1 card', '6 BLK · D1', '9 BLK · D1'],
+    'silt-snag': ['Deal 6 dmg · Apply 1 Weak', 'Deal 8 dmg · Apply 2 Weak', '6 DMG · 1W', '8 DMG · 2W'],
+    'quick-strain': ['Draw 2 cards', 'Draw 3 cards', 'Draw 2', 'Draw 3'],
+    'vial-burst': ['Apply 4 Poison to ALL', 'Apply 6 Poison to ALL', '4 PSN ALL', '6 PSN ALL'],
+    'mirror-veil': ['Gain 10 Block', 'Gain 14 Block', '10 BLK', '14 BLK'],
+    'brittle-edge': ['Deal 13 dmg · Gain 2 Frail', 'Deal 17 dmg · Gain 2 Frail', '13 DMG', '17 DMG'],
+    'bog-flare': ['Deal 5 dmg to ALL', 'Deal 8 dmg to ALL', '5 ALL', '8 ALL'],
+    'emerald-bloom': ['Apply 8 Poison to ALL · Apply 2 Weak to ALL', 'Apply 10 Poison to ALL · Apply 2 Weak to ALL',
+      '8 PSN ALL', '10 PSN ALL'],
+    'prism-lattice': ['Gain 2 Dexterity', 'Gain 3 Dexterity', '+2 DEX', '+3 DEX'],
+    'clear-reflux': ['Gain 11 Block · Draw 2 cards', 'Gain 14 Block · Draw 3 cards', '11 BLK · D2', '14 BLK · D3'],
+    'star-needle': ['Deal 4×2 dmg', 'Deal 6×2 dmg', '4×2 DMG', '6×2 DMG'],
+    'orbit-guard': ['Gain 8 Block', 'Gain 11 Block', '8 BLK', '11 BLK'],
+    'dawn-reserve': ['Gain 1 Energy', 'Gain 2 Energy', '+1 EN', '+2 EN'],
+    'comet-sweep': ['Deal 6 dmg to ALL', 'Deal 9 dmg to ALL', '6 ALL', '9 ALL'],
+    'light-step': ['Draw 1 card', 'Draw 2 cards', 'Draw 1', 'Draw 2'],
+    'meteor-thread': ['Deal 5×3 dmg', 'Deal 7×3 dmg', '5×3 DMG', '7×3 DMG'],
+    'polished-axis': ['Gain 2 Dexterity', 'Gain 3 Dexterity', '+2 DEX', '+3 DEX'],
+    'sun-furnace': ['Gain 2 Strength', 'Gain 3 Strength', '+2 STR', '+3 STR'],
+    'spare-orbit': ['Gain 1 Energy · Draw 1 card', 'Gain 1 Energy · Draw 2 cards', '+1 EN', '+1 EN'],
+    'fixed-star': ['Keep Block between turns · Gain 5 Block', 'Keep Block between turns · Gain 7 Block', 'Keep BLK', 'Keep BLK'],
+    'halo-of-spines': ['Gain 4 Thorns', 'Gain 6 Thorns', '+4 THN', '+6 THN'],
+    'zenith-array': ['Deal 5×3 dmg to ALL', 'Deal 6×4 dmg to ALL', '5×3 ALL', '6×4 ALL'],
+  };
+  const actual = Object.fromEntries([floor22Marsh, floor23Spire].flatMap(pack => pack.pools.cards).map(def => {
+    const base = cardView(resolveCardDefinition(def));
+    const upgraded = cardView(resolveCardDefinition(def, true));
+    return [def.id, [base.rules, upgraded.rules, base.micro, upgraded.micro]];
+  }));
+  assert.deepEqual(actual, expected);
+});
+
+test('combat hand switches badges off at six cards and restores them at five', () => {
+  const normal = firstFight(toMap(open()));
+  const kilnTithe = chooseBlessing(altar(open()), 'kiln-tithe');
+  const crowded = firstFight(kilnTithe);
+  assert.equal(crowded.combat.hand.length, 6);
+  const defend = crowded.combat.hand.find(card => card.cardId === 'defend');
+  const backToFive = play(crowded, defend.id, 'player');
+  for (const [state, density, count] of [[normal, 'normal', 5], [crowded, 'crowded', 6], [backToFive, 'normal', 5]]) {
+    const vm = buildViewModel(state);
+    assert.equal(vm.handDensity, density);
+    assert.equal(vm.cards.length, count);
+    assert.ok(vm.cards.every(card => card.micro));
+    const html = tray(vm, 0);
+    assert.match(html, new RegExp(`data-hand-density="${density}"`));
+    assert.equal((html.match(/class="card-micro"/g) ?? []).length, density === 'normal' ? count : 0);
+    assert.match(html, /aria-label="[^"]*(?:Block|dmg)/i, 'full rules remain available to screen readers');
+  }
+  assert.doesNotMatch(tray(buildViewModel(altar(open())), 0), /data-hand-density|card-micro/);
+});
+
+test('Marsh and Spire themes, merchants and Victory history follow the current floor', () => {
+  const registry = fixtures(quickPack(21), quickDungeon(floor22Marsh), quickDungeon(floor23Spire));
+  const base = createRun({ seed: 'tower-history', registry });
+  let next = finishWithSkip(quickRouteToBoss(altar(base), 'warm-anvil'));
+  for (const [pack, blessingId] of [[floor22Marsh, 'dew-crown'], [floor23Spire, 'zenith-vow']]) {
+    const blessing = buildViewModel(next);
+    assert.equal(blessing.title, pack.name);
+    assert.deepEqual(blessing.theme, { ...pack.theme.palette, fallbackIcon: pack.theme.icon, artPath: null, hasArt: false });
+    assert.notEqual(icon(blessing.theme.fallbackIcon), icon('skill'));
+    const map = chooseBlessing(next, blessingId);
+    const mid = finishWithSkip(advance(finishWithSkip(firstFight(map)), 2));
+    const shop = buildViewModel(select(mid, nodeAt(mid, 3, 'shop')));
+    assert.match(stage(shop), new RegExp(`${pack.name} Merchant`));
+    const boss = quickRouteToBoss(next, blessingId);
+    assert.equal(buildViewModel(boss).battle.name, pack.pools.enemies.boss[0].name);
+    next = finishWithSkip(boss);
+  }
+  const victory = buildViewModel(next);
+  assert.match(stage(victory), /Tower conquered/);
+  assert.equal(victory.phase, 'victory');
+  assert.equal(victory.receipt.floor, 23);
+  const returned = play(next, victory.cards[0].id, victory.targets[0].id);
+  const cache = new Map();
+  const storage = { getItem: key => cache.get(key), setItem: (key, value) => cache.set(key, value) };
+  assert.ok(saveRun(storage, returned, [returned.lastReceipt]));
+  assert.deepEqual(loadRun(storage), { state: { ...base, lastReceipt: victory.receipt }, history: [victory.receipt] });
 });
 
 test('live preview labels match engine trace after status math, Block, multi-hit and lethality', () => {

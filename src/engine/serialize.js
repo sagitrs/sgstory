@@ -1,5 +1,4 @@
 import { createWorldRegistry, getWorldPack } from '../worlds/index.js';
-import { WAYFARER } from '../worlds/starter.js';
 import { createRun, dispatch, getActiveModifiers, getRemovalPrice, getRunCardDefinitions,
   SCHEMA_VERSION, SHOP_CARD_PRICES } from './run.js';
 import { validateRngState, validateSeed } from './rng.js';
@@ -14,6 +13,8 @@ const ids = entries => entries.map(entry => entry.id);
 const slots = pack => ({ combat: pack.pools.enemies.normal, elite: pack.pools.enemies.elite,
   boss: pack.pools.enemies.boss, event: pack.pools.events });
 const fought = node => ['boss', 'combat', 'elite'].includes(node.type);
+// Snapshot bounds allow hero growth without accepting impractical turn or hand sizes.
+const heroLimits = { maxHp: 999, maxEnergy: 20, drawPerTurn: 20, maxHandSize: 15 };
 
 function instanceList(list, defs, prefix, nextId, p, min = 0) {
   array(list, p, min);
@@ -29,8 +30,8 @@ function instanceList(list, defs, prefix, nextId, p, min = 0) {
   unique(ids(list), p);
 }
 
-function health(actor, p) {
-  integer(actor.maxHp, `${p}.maxHp`, 1);
+function health(actor, p, maxHp = Number.MAX_SAFE_INTEGER) {
+  integer(actor.maxHp, `${p}.maxHp`, 1, maxHp);
   integer(actor.hp, `${p}.hp`, 0, actor.maxHp);
 }
 
@@ -40,8 +41,7 @@ function progress(run, registry, p) {
   integer(run.battlesWon, `${p}.battlesWon`);
   integer(run.removals, `${p}.removals`);
   integer(run.gold, `${p}.gold`);
-  health(run, p);
-  check(run.maxHp === WAYFARER.maxHp, p, 'unexpected hero max HP');
+  health(run, p, heroLimits.maxHp);
   const allRelics = registry.flatMap(pack => pack.pools?.relics ?? []);
   array(run.relics, `${p}.relics`);
   run.relics.forEach(id => member(id, ids(allRelics), `${p}.relics`));
@@ -221,7 +221,7 @@ export function validateState(state) {
   check((state.phase === 'base') === (state.floor === 20), 'snapshot.phase', 'base/floor mismatch');
   shape(state.player, ['hp', 'maxHp', 'gold', 'maxEnergy', 'drawPerTurn', 'maxHandSize'], [], 'player');
   for (const key of ['maxEnergy', 'drawPerTurn', 'maxHandSize']) {
-    check(state.player[key] === WAYFARER[key], `player.${key}`, 'unexpected hero stat');
+    integer(state.player[key], `player.${key}`, 1, heroLimits[key]);
   }
   check((state.phase === 'defeat') === (state.player.hp === 0), 'snapshot', 'HP does not match phase');
   progress({ ...state, ...state.player }, registry, 'snapshot');

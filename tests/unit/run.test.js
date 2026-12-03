@@ -4,8 +4,12 @@ import {
   createRun, createRunReceipt, dispatch, getActionCards, getActiveModifiers, getRemovalPrice, SHOP_CARD_PRICES,
 } from '../../src/engine/run.js';
 import { deepFreeze } from '../../src/engine/types.js';
+import { floor21Kiln } from '../../src/worlds/floor21-kiln.js';
+import { floor22Marsh } from '../../src/worlds/floor22-marsh.js';
+import { floor23Spire } from '../../src/worlds/floor23-spire.js';
 import { STARTER_DECK } from '../../src/worlds/starter.js';
-import { attacking, chooseBlessing, fixtures, nodeAt, play, quickPack, select, skip, winQuickFight } from '../helpers.js';
+import { attacking, chooseBlessing, fixtures, nodeAt, play, quickDungeon, quickPack, quickRouteToBoss,
+  select, skip, winQuickFight } from '../helpers.js';
 
 function atBlessing(pack = quickPack(21), ...more) {
   return select(createRun({ seed: 'controller', registry: fixtures(pack, ...more) }), 'portal-f21');
@@ -187,19 +191,22 @@ test('shop inventory, rarity bands, purchases and one escalating removal per sho
 });
 
 test('bosses grant a Rare reward, a relic, and heal between registered floors until F23', () => {
-  const packs = [21, 22, 23, 24].map(floor => quickPack(floor, pack => {
-    pack.pools.blessings[0].effects = [{ type: 'lose-hp', amount: 31 }];
-  }));
-  let state = atBlessing(...packs);
-  for (const floor of [21, 22, 23]) {
+  const packs = [floor21Kiln, floor22Marsh, floor23Spire].map(original => {
+    const pack = quickDungeon(original);
+    // Leave an odd HP deficit even after the pre-boss rest to prove rounding.
+    pack.pools.blessings[0].effects = [{ type: 'lose-hp', amount: pack.floor === 23 ? 31 : 53 }];
+    return pack;
+  });
+  let state = atBlessing(...packs, quickPack(24));
+  for (const pack of packs) {
+    const { floor, pools } = pack;
     assert.equal(state.floor, floor);
     assert.equal(state.phase, 'blessing');
-    if (floor > 21) assert.ok(!getActiveModifiers(state).some(modifier => modifier.id.endsWith('warm-anvil')));
-    const map = onMap(state, floor === 21 ? 'warm-anvil' : `f${floor}-warm-anvil`);
-    const shop = enterMidpoint(map, 'shop');
-    const rest = beforeBoss(dispatch(shop, { type: 'LEAVE_SHOP' }));
-    const ready = dispatch(rest, { type: 'SMITH', cardInstanceId: rest.deck.find(card => !card.upgraded).id });
-    const battle = select(ready, nodeAt(ready, 6, 'boss'));
+    assert.deepEqual(new Set(state.scene.optionIds), new Set(pools.blessings.map(def => def.id)));
+    for (const earlier of packs.filter(pack => pack.floor < floor)) {
+      assert.ok(!getActiveModifiers(state).some(modifier => modifier.id === earlier.pools.blessings[0].id));
+    }
+    const battle = quickRouteToBoss(state, pools.blessings[0].id);
     const boss = winQuickFight(battle);
     assert.ok(boss.scene.gold >= 60 && boss.scene.gold <= 80);
     assert.equal(boss.player.gold - battle.player.gold, boss.scene.gold);
@@ -212,7 +219,9 @@ test('bosses grant a Rare reward, a relic, and heal between registered floors un
   }
 
   assert.equal(state.phase, 'victory');
-  assert.deepEqual(getActionCards(state).map(card => card.id), ['return-to-base']);
+  assert.deepEqual(getActionCards(state), [{
+    id: 'return-to-base', name: 'Return to Floor 20', legalTargets: ['base'], command: { type: 'RETURN_TO_BASE' },
+  }]);
   const receipt = createRunReceipt(state);
   assert.deepEqual(receipt.clearedFloors, [21, 22, 23]);
   assert.equal(receipt.path.length, 22);
@@ -222,7 +231,7 @@ test('bosses grant a Rare reward, a relic, and heal between registered floors un
   assert.equal(base.player.hp, 75);
   assert.equal(base.player.gold, 99);
   assert.deepEqual(base.deck, STARTER_DECK);
-  assert.deepEqual(base.relics, []);
+  assert.deepEqual(base, { ...createRun({ seed: state.seed, registry: state.registry }), lastReceipt: receipt });
   assert.deepEqual(createRunReceipt(base), receipt);
   assert.equal(dispatch(state, { type: 'RETURN_TO_BASE', seed: 'next adventure' }).seed, 'next adventure');
 });

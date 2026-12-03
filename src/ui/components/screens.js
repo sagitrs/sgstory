@@ -99,13 +99,15 @@ export function stage(vm, feedback) {
       <div class="scene-targets">${first()}</div>`;
     case 'treasure': return `${heading('Treasure', 'A sealed chest', 'A relic and gold await inside.')}
       <div class="scene-targets">${first()}</div>`;
-    case 'shop': return `${heading('Trading post', 'Kiln Merchant', vm.mode === 'remove' ?
+    case 'shop': return `${heading('Trading post', `${vm.title} Merchant`, vm.mode === 'remove' ?
       'Choose a deck card to remove at the pedestal.' : 'Buy supplies or pay to thin your deck.')}
       <div class="scene-targets two">${targetButton(vm.targets[0])}${targetButton(vm.targets[1],
       tag(`${vm.removalPrice} G`, 'gold') + (vm.removalUsed ? tag('Service used') : ''))}</div>`;
-    case 'victory': case 'defeat': return `${heading('Run receipt', vm.phase === 'victory' ? 'Kiln conquered' : 'The tower prevails')}
-      <p class="scene-note receipt-seed">Seed: ${esc(vm.receipt.seed)}</p>
-      ${receiptSummary(vm.receipt)}<div class="scene-targets">${first()}</div>`;
+    case 'victory': case 'defeat': {
+      const title = vm.phase === 'defeat' ? 'The tower prevails' : vm.floor === 23 ? 'Tower conquered' : `${vm.title} conquered`;
+      return `${heading('Run receipt', title)}<p class="scene-note receipt-seed">Seed: ${esc(vm.receipt.seed)}</p>
+        ${receiptSummary(vm.receipt)}<div class="scene-targets">${first()}</div>`;
+    }
   }
 }
 
@@ -134,6 +136,8 @@ export function tray(vm, page) {
       ${page + 1 === pages ? 'disabled' : ''}>›</button></nav>` : ''}
     ${isCombat ? control('end-turn', 'End Turn') : ''}</div>
     <div class="detail" id="card-detail" data-testid="card-detail" aria-live="polite"></div>
-    <div class="hand ${rows > 1 ? 'compact' : ''}" style="--columns:${cols};--rows:${rows}" data-testid="hand">
-    ${cards.map((card, index) => cardTile(card, index, cards.length)).join('') || '<p class="empty">Your hand is empty.</p>'}</div>`;
+    <div class="hand ${rows > 1 ? 'compact' : ''}" style="--columns:${cols};--rows:${rows}" data-testid="hand"
+      ${isCombat ? `data-hand-density="${vm.handDensity}"` : ''}>
+    ${cards.map((card, index) => cardTile(card, index, cards.length, vm.handDensity === 'normal')).join('') ||
+      '<p class="empty">Your hand is empty.</p>'}</div>`;
 }

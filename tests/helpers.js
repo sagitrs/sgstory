@@ -40,8 +40,18 @@ export function nodeAt(state, row, type) {
   return node.id;
 }
 
+export function quickDungeon(original, { keepBoss = false } = {}) {
+  const pack = structuredClone(original);
+  const { normal, elite, boss } = pack.pools.enemies;
+  for (const foe of [...normal, ...elite, ...(keepBoss ? [] : boss)].flatMap(encounter => encounter.enemies)) {
+    foe.maxHp = 1;
+    foe.intents = [structuredClone(wait)];
+  }
+  return pack;
+}
+
 export function quickPack(floor, edit = () => {}) {
-  const pack = structuredClone(floor21Kiln);
+  const pack = quickDungeon(floor21Kiln);
   if (floor !== 21) {
     pack.id = `floor${floor}-fixture`;
     pack.floor = floor;
@@ -49,10 +59,6 @@ export function quickPack(floor, edit = () => {}) {
     for (const key of ['cards', 'relics', 'blessings']) {
       for (const item of pack.pools[key]) item.id = `f${floor}-${item.id}`;
     }
-  }
-  for (const enemy of Object.values(pack.pools.enemies).flat().flatMap(encounter => encounter.enemies)) {
-    enemy.maxHp = 1;
-    enemy.intents = [{ type: 'wait', name: 'Wait', effects: [] }];
   }
   edit(pack);
   return pack;
@@ -74,4 +80,14 @@ export function winQuickFight(state) {
   }
   assert.equal(state.phase, 'reward');
   return state;
+}
+
+// Bypass optional event choices while taking real engine transitions through a quick dungeon.
+export function quickRouteToBoss(altar, blessingId) {
+  let state = chooseBlessing(altar, blessingId);
+  for (const row of [1, 2]) state = skip(winQuickFight(select(state, nodeAt(state, row, 'combat'))));
+  state = dispatch(select(state, nodeAt(state, 3, 'shop')), { type: 'LEAVE_SHOP' });
+  state = skip(winQuickFight(select(state, nodeAt(state, 4, 'combat'))));
+  state = dispatch(select(state, nodeAt(state, 5, 'rest')), { type: 'REST' });
+  return select(state, nodeAt(state, 6, 'boss'));
 }

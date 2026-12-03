@@ -1,6 +1,8 @@
 import { array, deepFreeze, unique, validateWorldPack } from '../engine/types.js';
 import { floor20Base } from './floor20-base.js';
 import { floor21Kiln } from './floor21-kiln.js';
+import { floor22Marsh } from './floor22-marsh.js';
+import { floor23Spire } from './floor23-spire.js';
 import { STARTER_CARDS } from './starter.js';
 
 export { validateWorldPack };
@@ -31,5 +33,5 @@ export function listWorldPacks(registry) {
 }
 
 export function createDefaultWorldRegistry() {
-  return createWorldRegistry([floor20Base, floor21Kiln]);
+  return createWorldRegistry([floor20Base, floor21Kiln, floor22Marsh, floor23Spire]);
 }

@@ -3,6 +3,10 @@ import { test } from 'node:test';
 import { attackDamage, getEnemyIntent, previewCardPlay, statusAmount } from '../../src/engine/effects.js';
 import { createRun, createRunReceipt, dispatch, getActionCards, getActiveModifiers } from '../../src/engine/run.js';
 import { deserializeState, replayRun, serializeState } from '../../src/engine/serialize.js';
+import { floor21Kiln } from '../../src/worlds/floor21-kiln.js';
+import { fixtures } from '../helpers.js';
+
+const registry = fixtures(floor21Kiln);
 
 const preferredCards = [
   'bellows-stance', 'backlash-plate', 'seam-splitter', 'kiln-tap', 'cooling-jacket', 'foundry-apron',
@@ -89,7 +93,7 @@ function chooseAction(state, route) {
 }
 
 function simulate(seed, route, roundTrip = false) {
-  let state = createRun({ seed });
+  let state = createRun({ seed, registry });
   const bossIntents = new Set();
   const actions = [];
   for (let step = 0; step < 240 && !['victory', 'defeat'].includes(state.phase); step++) {
@@ -122,7 +126,7 @@ test('real F20–F21 Kiln runs are byte-deterministic across all midpoint branch
     const json = serializeState(state);
     assert.deepEqual(simulate(seed, route).actions, actions);
     assert.equal(serializeState(simulate(seed, route).state), json);
-    assert.equal(serializeState(replayRun(seed, actions, { expectedSnapshot: json })), json);
+    assert.equal(serializeState(replayRun(seed, actions, { registry, expectedSnapshot: json })), json);
     const base = dispatch(state, drop('return-to-base', 'base'));
     assert.equal(base.floor, 20);
     assert.equal(base.phase, 'base');

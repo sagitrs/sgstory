@@ -17,12 +17,13 @@ export function artSlot(fallbackIcon, ...entries) {
   return { artPath, hasArt: artPath !== null, fallbackIcon };
 }
 
+const targetsAll = (def, effect) => effect.target === 'all-enemies' || (def.targetMode === 'all-enemies' &&
+  (effect.target === 'target' || (!effect.target && effect.type === 'attack')));
+
 export function formatCardRules(def, definitions = []) {
-  const all = effect => effect.target === 'all-enemies' || (def.targetMode === 'all-enemies' &&
-    (effect.target === 'target' || (!effect.target && effect.type === 'attack')));
   return def.effects.map(effect => {
     const { amount, type } = effect;
-    const suffix = all(effect) ? ' to ALL' : '';
+    const suffix = targetsAll(def, effect) ? ' to ALL' : '';
     switch (type) {
       case 'attack': return `Deal ${hitText(amount, effect.hits)} dmg${suffix}`;
       case 'block': return `Gain ${amount} Block`;
@@ -41,12 +42,42 @@ export function formatCardRules(def, definitions = []) {
   }).join(' · ') || def.description || 'No effect';
 }
 
+const microDebuffs = { vulnerable: 'V', weak: 'W', frail: 'F', poison: 'P' };
+
+// Printed values, not a combat forecast. Keep the badge to one primary value
+// and, for damage or block, one compact rider; full effects stay in the detail.
+export function formatCardMicro(def) {
+  const [effect, rider] = def.effects;
+  if (!effect) return def.cost === null ? 'Unplayable' : 'No effect';
+  const { amount } = effect;
+  const all = targetsAll(def, effect);
+  const shortRider = rider?.type === 'status' && rider.target && rider.target !== 'self' &&
+    Object.hasOwn(microDebuffs, rider.status) ?
+    `${rider.amount}${microDebuffs[rider.status]}` : rider?.type === 'draw' ? `D${rider.amount}` : '';
+  const suffix = shortRider ? ` · ${shortRider}` : '';
+  switch (effect.type) {
+    case 'attack': return `${hitText(amount, effect.hits)} ${all ? 'ALL' : 'DMG'}${suffix}`;
+    case 'block': return `${amount} BLK${suffix}`;
+    case 'status': {
+      const self = !effect.target || effect.target === 'self';
+      return `${self ? signed(amount) : amount} ${statusNames[effect.status]}${all ? ' ALL' : ''}`;
+    }
+    case 'draw': return `Draw ${amount}`;
+    case 'energy': return `+${amount} EN`;
+    case 'heal': return `+${amount} HP`;
+    case 'lose-hp': return `-${amount} HP`;
+    case 'retain-block': return 'Keep BLK';
+    case 'add-card': return `Add ${amount ?? 1}`;
+    default: return 'See rules';
+  }
+}
+
 export function cardView(resolved, id = resolved.id, definitions) {
   const { name, type, cost, rarity, targetMode, flags = {} } = resolved;
   const tag = ['exhaust', 'innate', 'retain', 'ethereal', 'upgraded'].filter(key => flags[key]).map(titleCase);
   if (type === 'power') tag.unshift('Power');
   return { id, name, type, cost, rarity, targetMode, keywords: tag,
-    rules: formatCardRules(resolved, definitions), ...artSlot(type, resolved) };
+    rules: formatCardRules(resolved, definitions), micro: formatCardMicro(resolved), ...artSlot(type, resolved) };
 }
 
 function cardFromInstance(instance, definitions, upgraded = instance.upgraded) {
@@ -208,6 +239,7 @@ export function buildViewModel(state) {
     case 'blessing': model.targets = [target('altar', 'Floor Altar', 'blessing')]; break;
     case 'map': model.targets = map.nodes.filter(node => node.reachable); break;
     case 'combat': {
+      model.handDensity = cards.length <= 5 ? 'normal' : 'crowded';
       const { player, enemies, turn, summons } = combat;
       const encounter = named(pack.pools.enemies[node.type === 'combat' ? 'normal' : node.type], node.contentId);
       model.battle = { name: encounter.name, type: node.type, turn, ...artSlot('combat', encounter) };

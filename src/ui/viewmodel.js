@@ -275,7 +275,8 @@ function describeCombatConnection(state, cardId, targetId, locale, t) {
   return { ...preview(parts.length ? parts : [t('previewNoChange')], tone, Object.fromEntries(deltas)), compactText };
 }
 
-function smithDiff(def, definitions, locale, t) {
+export function smithDiff(def, definitions, locale, { title = 'previewUpgrade' } = {}) {
+  const t = translator(locale);
   const before = resolveCardDefinition(def);
   const after = resolveCardDefinition(def, true);
   const parts = [];
@@ -304,7 +305,7 @@ function smithDiff(def, definitions, locale, t) {
     else parts.push(key ? t(key, amounts) : range(rule(effect), rule(next)));
   }
   parts.push(...remaining.map(effect => `+${rule(effect)}`));
-  return t('previewUpgrade', `${nameOf(locale, before)} → ${nameOf(locale, after)}`, joinPreview(parts));
+  return t(title, `${nameOf(locale, before)} → ${nameOf(locale, after)}`, joinPreview(parts));
 }
 
 function describeSceneConnection(state, action, targetId, locale, t) {
@@ -334,7 +335,7 @@ function describeSceneConnection(state, action, targetId, locale, t) {
     case 'SMITH': {
       if (!instance) return preview([t('previewSmith')], 'positive');
       const cards = definitions();
-      return preview([smithDiff(named(cards, instance.cardId), cards, locale, t)], 'positive');
+      return preview([smithDiff(named(cards, instance.cardId), cards, locale)], 'positive');
     }
     case 'REMOVE_CARD':
       if (!instance) return preview([t('previewPickRemoval', price)], 'cost');
@@ -573,7 +574,7 @@ function inspectorCards(instances, definitions, locale, heroId) {
   });
 }
 
-function inspectorModifier(def, floor, category, definitions, locale) {
+export function inspectorModifier(def, floor, category, definitions, locale) {
   const t = translator(locale);
   const effectText = effect => {
     switch (effect.type) {
@@ -712,7 +713,8 @@ export function buildViewModel(state, locale = 'en') {
       model.targets = [scene.source === 'treasure' ? target('reward', t('treasureSpoils'), 'treasure') :
         target('reward', t('reward'), 'reward')];
       model.reward = { source: scene.source, gold: scene.gold,
-        relic: scene.relicId ? modifierView(named(relics, scene.relicId)) : null };
+        relic: scene.relicId ? modifierView(named(relics, scene.relicId)) : null,
+        relicTablet: inspectorZones[0].stacks.find(stack => stack.category === 'relic' && stack.definitionId === scene.relicId) };
       break;
     case 'event':
       model.targets = [target('event', nameOf(locale, event), 'event', event)];

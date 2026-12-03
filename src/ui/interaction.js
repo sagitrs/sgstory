@@ -150,6 +150,11 @@ export function bindInteraction(root, { getContext, onChange, onAction, onReject
   root.addEventListener('lostpointercapture', event => {
     if (capturedCard === event.target) track(event, 'cancel');
   });
+  doc.addEventListener('mousedown', event => {
+    // A compatibility mouse event after a committed touch must not steal
+    // focus from the newly opened modal, even if its click is suppressed.
+    if (suppressClick) event.preventDefault();
+  }, true);
   doc.addEventListener('click', event => {
     // Pointer-up may have replaced the target or opened a dialog beneath the finger.
     // Prevent repeat actions, including default activation of a retargeted button.

@@ -1,4 +1,5 @@
 import { art, cardTile, esc, icon, previewSlot, tag, targetButton } from './primitives.js';
+import { relicResult } from './outcome.js';
 import { statusChips } from '../viewmodel.js';
 import { getHeroClass } from '../../worlds/index.js';
 import { label, otherLocale, translator, worldCopy } from '../i18n.js';
@@ -14,7 +15,8 @@ export function localeToggle(locale, inDrawer = false) {
 export function hud(vm) {
   const t = translator(vm.locale);
   return `<header class="hud" data-testid="hud">
-    <div class="hud-stats"><strong class="floor-chip">${esc(t('floorChip', vm.floor))}</strong>
+    <div class="hud-stats"><button type="button" class="floor-chip" data-control="recent-results" data-testid="recent-results"
+      aria-label="${esc(t('floorChip', vm.floor))} · ${esc(t('recentResults'))}" aria-haspopup="dialog">${esc(t('floorChip', vm.floor))}</button>
     <span class="health" aria-label="${esc(t('healthLabel', vm.hp, vm.maxHp))}">♥ ${vm.hp}/${vm.maxHp}</span>
     <span class="gold">${esc(t('goldShort', vm.gold))}</span></div>
     <nav aria-label="${esc(t('inspectRun'))}">${control('deck', esc(t('deck')))}${control('map', esc(t('map')))}
@@ -119,26 +121,28 @@ export function seedForm(vm, draft) {
     <button type="submit" data-testid="new-run">${esc(t('newRun'))}</button></div></form>`;
 }
 
-export function stage(vm, feedback = {}) {
+export function stage(vm, feedback = {}, result = {}) {
   const t = translator(vm.locale);
-  const first = () => `<div class="scene-targets">${targetButton(vm.targets[0])}</div>`;
+  const first = (extra = '') => `<div class="scene-targets">${targetButton(vm.targets[0], extra)}</div>`;
   switch (vm.phase) {
     case 'base': return `${heading(vm.title)}${first()}
       <div class="base-controls">${control('run-setup', esc(t('runSetup')))}${control('history', esc(t('history')))}</div>`;
-    case 'blessing': return `${heading(t('startingBlessing'))}${first()}`;
+    case 'blessing': return `${heading(t('startingBlessing'))}${first(result.arrival?.length ?
+      `<span class="arrival-result">${result.arrival.map(({ text, tone }) => `<span data-tone="${tone}">${esc(text)}</span>`).join('')}</span>` : '')}`;
     case 'map': return `${heading(t('chooseRoute'))}${mapGraph(vm.map, true, vm.locale)}`;
     case 'combat': return battle(vm, feedback);
     case 'reward': {
-      const { source, gold, relic } = vm.reward;
+      const { source, gold, relic, relicTablet } = vm.reward;
       if (source === 'treasure') {
         return `${heading(t('treasureOpened'))}${tag(t('gold', `+${gold}`), 'gold')}
-          ${relic ? `<div class="relic-prize">${art(relic)}<div><h2>${esc(relic.name)}</h2>
-            <p>${esc(relic.description)}</p></div></div>` : `<p>${esc(t('floorRelicsCollected'))}</p>`}${first()}`;
+          ${relic ? relicResult(relicTablet, t(relicTablet.count > 1 ? 'outcomeDuplicate' : 'outcomeGained', relicTablet.count),
+            relic.description) : `<p>${esc(t('floorRelicsCollected'))}</p>`}${first()}`;
       }
       return `${heading(t('claimReward'))}
         <div class="spoils-line">${tag(t('gold', `+${gold}`), 'gold')}
           ${relic ? `<button type="button" data-control="reward-relic" aria-label="${esc(t('inspectOfferRelic', relic.name))}">
-            ${icon('relic')}${esc(relic.name)} · ${esc(t('details'))}</button>` : ''}</div>${first()}`;
+            ${icon('relic')}${esc(relic.name)} · ${esc(t('details'))}</button>` : ''}</div>
+        ${result.combat ? `<p class="reward-resolution" data-tone="${result.combat.tone}">${esc(result.combat.text)}</p>` : ''}${first()}`;
     }
     case 'event': return `${heading(vm.targets[0].name)}<div class="vignette" tabindex="0"><p>${esc(vm.vignette)}</p></div>${first()}`;
     case 'rest': return `${heading(t('warmth'))}${first()}`;
@@ -149,6 +153,8 @@ export function stage(vm, feedback = {}) {
     case 'victory': case 'defeat': {
       const title = vm.phase === 'defeat' ? t('towerPrevails') : vm.floor === 23 ? t('towerConquered') : t('floorConquered', vm.title);
       return `${heading(title)}<p class="receipt-seed">${esc(t('seedLabel', vm.receipt.seed))}</p>
+        ${result.defeat ? `<dl class="defeat-cause" data-tone="danger"><dt>${esc(t('defeatCause'))}</dt>
+          <dd>${esc(result.defeat)}</dd></dl>` : ''}
         ${receiptSummary(vm.receipt, vm.locale)}${first()}`;
     }
   }

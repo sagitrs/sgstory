@@ -6,7 +6,7 @@ The legacy `0.0.x` line is preserved read-only on the `archive/0.0.x-pre-0.1.0` 
 
 ## 0.1.0
 
-`0.1.0` is a clean-slate rebuild: a mobile-portrait, pure modern JavaScript (ES modules) Web/PWA card-driven tower-climber covering Floors 20–23. It uses a unified drag-to-target interaction kernel that stays click-compatible, and strict Slay the Spire combat rules. Work is tracked in Issue [#2080](https://github.com/sagitrs/sgstory/issues/2080).
+`0.1.0` is a mobile-first, card-driven tower climber for the Web, built with native JavaScript ES modules. It uses Slay the Spire combat rules and supports both drag-to-target and tap-to-select play. Work is tracked in Issue [#2080](https://github.com/sagitrs/sgstory/issues/2080).
 
 ## Directory layout
 
@@ -38,8 +38,39 @@ each origin plus a seeded coin flip for the third; boss drafts are all Rare.
 Shops stock three Class cards and three cards from the current World.
 Origin badges identify which pool a card came from.
 
-Earlier development snapshots from before the two classes do not resume.
-Completed Warrior and Rogue runs appear with their class in Run History.
+Cards come in five types: Attack, Skill, Power, Status, and Curse. The four
+rarity tiers are Common, Uncommon, Rare, and Special; starter cards have their
+own Starter label. The unified, read-only Card & Relic Inspector shows your
+deck, relics, and combat piles without exposing Draw-pile order. Portrait
+layouts give the stage and card tray different amounts of room depending on
+the phase. Action outcomes summarize what changed, show a reveal when needed,
+and remain available in Recent results. The initial art batch covers 18 of 107
+entries with bespoke WebP artwork; the rest use crisp SVG fallbacks.
+
+### Settings and local saves
+
+Use the gear to choose a language, retry the same seed, abandon to Base, start
+a New run with an optional seed, or view Run History. The available actions
+depend on the current phase. Run History records completed Warrior and Rogue
+runs. Saves are local to this browser and origin, not synced across devices.
+If another tab saves first, reload before continuing. If a save cannot be
+loaded, the game keeps it until you start a replacement run. Earlier snapshots
+from before the two classes are not supported.
+
+`0.1.0` is an **online-first Web/PWA**. It provides a web app manifest for
+standalone launch on supported browsers, but has no service worker or offline
+app shell. A loaded session can keep playing and saving locally when the
+connection drops; cold offline launch or reload is not guaranteed.
+
+### Deterministic replay and Balance Arena
+
+A run's seed and ordered actions can be replayed by the headless engine. Use
+the Balance Arena CLI to compare deterministic bot runs and inspect their
+outcomes, including crashes and softlocks:
+
+```sh
+npm run balance -- --seeds 50 --heroes warrior,rogue --bots all
+```
 
 ## Tests
 

@@ -455,6 +455,10 @@ h1:focus { outline: none; }
   background: var(--panel); border: 1px solid var(--line); padding: 4px 8px; border-radius: 5px;
   text-align: center; font-size: .75rem; pointer-events: none;
 }
+.notice[data-recovery] {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 8px);
+  border-color: var(--accent); padding: 8px 10px; font-size: .875rem;
+}
 .drawer {
   width: min(95%, 368px); max-height: 75dvh; padding: 0;
   color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
@@ -466,6 +470,9 @@ h1:focus { outline: none; }
 .drawer-actions { display: flex; flex: none; gap: 4px; }
 .drawer-content { padding: 9px; }
 .drawer .map-graph { height: 360px; }
+.save-conflict p { margin: 14px 12px; overflow-wrap: anywhere; }
+.save-conflict footer { display: flex; justify-content: flex-end; padding: 0 12px 12px; }
+.save-conflict button { min-height: 44px; }
 .drawer[data-settings][open] {
   display: flex; flex-direction: column; overflow: hidden;
   --sheet-top: max(8px, var(--safe-top, env(safe-area-inset-top)));

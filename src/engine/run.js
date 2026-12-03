@@ -1,5 +1,5 @@
-import { createDefaultWorldRegistry, createWorldRegistry, getWorldPack } from '../worlds/index.js';
-import { STARTER_CARDS, STARTER_DECK, WAYFARER } from '../worlds/starter.js';
+import { createDefaultWorldRegistry, createWorldRegistry, DEFAULT_HERO_ID, getClassCards, getHeroClass,
+  getWorldPack } from '../worlds/index.js';
 import { createRng, restoreRng } from './rng.js';
 import { endTurn, playCard, startCombat } from './combat.js';
 import { generateTopology, getReachableNodeIds } from './topology.js';
@@ -17,30 +17,40 @@ export const SHOP_CARD_PRICES = Object.freeze({
   common: Object.freeze([45, 55]), uncommon: Object.freeze([70, 85]), rare: Object.freeze([135, 155]),
 });
 
-export const getRunCardDefinitions = registry => [
-  ...STARTER_CARDS, ...registry.flatMap(pack => [...(pack.pools?.cards ?? []), ...(pack.pools?.extraCards ?? [])]),
-];
+function requireHero(heroId) {
+  const hero = getHeroClass(heroId);
+  check(hero, 'heroId', 'unregistered hero class');
+  return hero;
+}
+
+export function getRunCardDefinitions(registry, heroId = DEFAULT_HERO_ID) {
+  const { starterCards, classCards } = requireHero(heroId);
+  return [
+    ...starterCards, ...classCards,
+    ...registry.flatMap(pack => [...(pack.pools?.cards ?? []), ...(pack.pools?.extraCards ?? [])]),
+  ];
+}
 const currentPack = state => getWorldPack(state.registry, state.floor);
 const currentNode = state => state.graph.nodes.find(node => node.id === state.currentNodeId);
-const cardDef = (state, cardId) => getRunCardDefinitions(state.registry).find(card => card.id === cardId);
+const cardDef = (state, cardId) => getRunCardDefinitions(state.registry, state.heroId).find(card => card.id === cardId);
 const smithable = state => state.deck.filter(card => !card.upgraded && cardDef(state, card.cardId).upgrade);
 export const getRemovalPrice = state => 75 + 25 * state.removals;
 
-export function createRun({ seed = 0, registry = createDefaultWorldRegistry() } = {}) {
-  return freshRun(seed, createWorldRegistry(registry));
+export function createRun({ seed = 0, registry = createDefaultWorldRegistry(), heroId = DEFAULT_HERO_ID } = {}) {
+  return freshRun(seed, createWorldRegistry(registry), heroId);
 }
 
-function freshRun(seed, registry, lastReceipt = null) {
+function freshRun(seed, registry, heroId, lastReceipt = null) {
   const rng = createRng(seed);
   const base = getWorldPack(registry, BASE_FLOOR);
   check(base, 'createRun', 'Floor 20 is not registered');
-  const { maxHp, gold, maxEnergy, drawPerTurn, maxHandSize } = WAYFARER;
+  const { maxHp, gold, maxEnergy, drawPerTurn, maxHandSize, starterDeck } = requireHero(heroId);
   const graph = generateTopology(base, rng);
   return {
-    schemaVersion: SCHEMA_VERSION, seed: Object.is(seed, -0) ? 0 : seed, registry, rng: rng.serialize(),
+    schemaVersion: SCHEMA_VERSION, heroId, seed: Object.is(seed, -0) ? 0 : seed, registry, rng: rng.serialize(),
     phase: 'base', floor: BASE_FLOOR, graph, currentNodeId: null, visitedNodeIds: [], path: [],
     player: { hp: maxHp, maxHp, gold, maxEnergy, drawPerTurn, maxHandSize },
-    deck: structuredClone(STARTER_DECK), nextCardId: STARTER_DECK.length + 1,
+    deck: structuredClone(starterDeck), nextCardId: starterDeck.length + 1,
     relics: [], blessings: [], removals: 0, clearedFloors: [], battlesWon: 0,
     combat: null, scene: null, lastReceipt,
   };
@@ -104,7 +114,7 @@ function enterNode(state, node, rng) {
       state.phase = 'combat';
       state.combat = startCombat({
         player: { hp, maxHp, maxEnergy, drawPerTurn, maxHandSize }, deck: state.deck,
-        cards: getRunCardDefinitions(state.registry), encounter, modifiers, rng: rng.serialize(),
+        cards: getRunCardDefinitions(state.registry, state.heroId), encounter, modifiers, rng: rng.serialize(),
       });
       return resolveCombat(state);
     }
@@ -143,7 +153,7 @@ function makeShop(state, rng) {
   const owned = relics.filter(def => state.relics.includes(def.id));
   return {
     type: 'shop', mode: 'browse', removed: false,
-    cards: rng.shuffle(cards).slice(0, 5).map(def => ({
+    cards: [...rng.shuffle(getClassCards(state.heroId)).slice(0, 3), ...rng.shuffle(cards).slice(0, 3)].map(def => ({
       id: def.id, price: rng.nextInt(...SHOP_CARD_PRICES[def.rarity]), purchased: false,
     })),
     relics: [...rng.shuffle(unowned), ...rng.shuffle(owned)].slice(0, 2).map(def => ({
@@ -153,14 +163,21 @@ function makeShop(state, rng) {
 }
 
 function cardReward(state, rng, source) {
-  let pool = [...currentPack(state).pools.cards];
-  return Array.from({ length: source === 'boss' ? 1 : 3 }, () => {
-    const rarities = Object.keys(REWARD_WEIGHTS[source]).filter(rarity => pool.some(def => def.rarity === rarity));
-    const rarity = rng.pickWeighted(rarities.map(item => ({ item, weight: REWARD_WEIGHTS[source][item] })));
-    const def = rng.pick(pool.filter(card => card.rarity === rarity));
-    pool = pool.filter(card => card !== def);
-    return def.id;
-  });
+  const classCards = getClassCards(state.heroId);
+  const worldCards = currentPack(state).pools.cards;
+  const weights = REWARD_WEIGHTS[source];
+  function pick(pool, except) {
+    const available = pool.filter(card => card.id !== except);
+    const rarities = Object.keys(weights).filter(rarity => weights[rarity] > 0 && available.some(def => def.rarity === rarity));
+    const rarity = rng.pickWeighted(rarities.map(item => ({ item, weight: weights[item] })));
+    return rng.pick(available.filter(card => card.rarity === rarity)).id;
+  }
+
+  const classId = pick(classCards);
+  const worldId = pick(worldCards);
+  // Three slots cannot split evenly: reserve one of each, then flip a fair coin.
+  const thirdId = rng.nextInt(0, 1) === 0 ? pick(classCards, classId) : pick(worldCards, worldId);
+  return [classId, worldId, thirdId];
 }
 
 function resolveCombat(state) {
@@ -324,7 +341,7 @@ export function dispatch(state, action) {
   }
   if (action.type === 'RETURN_TO_BASE') {
     requirePhase(state, action, 'victory', 'defeat');
-    return freshRun(Object.hasOwn(action, 'seed') ? action.seed : state.seed, state.registry, createRunReceipt(state));
+    return freshRun(Object.hasOwn(action, 'seed') ? action.seed : state.seed, state.registry, state.heroId, createRunReceipt(state));
   }
 
   const next = structuredClone({ ...state, registry: null, combat: null });
@@ -443,9 +460,9 @@ export function createRunReceipt(state) {
     check(state.lastReceipt, 'createRunReceipt', 'run has not ended');
     return structuredClone(state.lastReceipt);
   }
-  const { seed, floor, player, deck, relics, blessings, path, clearedFloors, battlesWon, removals } = state;
+  const { seed, heroId, floor, player, deck, relics, blessings, path, clearedFloors, battlesWon, removals } = state;
   return structuredClone({
-    schemaVersion: SCHEMA_VERSION, seed, outcome: state.phase, floor, hp: player.hp, maxHp: player.maxHp,
+    schemaVersion: SCHEMA_VERSION, heroId, seed, outcome: state.phase, floor, hp: player.hp, maxHp: player.maxHp,
     gold: player.gold, deck, relics, blessings, path, clearedFloors, battlesWon, removals,
   });
 }

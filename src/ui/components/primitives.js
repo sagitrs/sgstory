@@ -46,23 +46,31 @@ export function art(view, className = '') {
 export const tag = (text, kind = '') => `<span class="chip ${kind}">${esc(text)}</span>`;
 export const previewSlot = '<span class="preview" data-preview hidden></span>';
 
-export function cardTile(card, index, count, showMicro = false, locale = 'en') {
+export function originAttributes({ origin }) {
+  if (!origin) return '';
+  return ` data-origin="${esc(origin.kind)}"${origin.floor === undefined ? '' : ` data-origin-floor="${esc(origin.floor)}"`}`;
+}
+
+const originPill = ({ origin }, full = false) => origin ? tag(full ? origin.full : origin.short, 'origin-pill') : '';
+
+export function cardTile(card, index, count, showMicro = false, locale = 'en', showOrigin = false) {
   const t = translator(locale);
   const angle = (index % 5 - (Math.min(count - Math.floor(index / 5) * 5, 5) - 1) / 2);
-  return `<button type="button" class="card" data-card-id="${esc(card.id)}" data-card-type="${esc(card.type)}"
+  return `<button type="button" class="card" data-card-id="${esc(card.id)}" data-card-type="${esc(card.type)}"${originAttributes(card)}
     data-testid="card-${esc(card.id)}" style="--fan:${angle};--arc:${Math.abs(angle)}"
     aria-label="${esc([card.name, card.cost != null ? t('energyAmount', card.cost) : '', card.price != null ? t('gold', card.price) : '',
-      card.rules, ...card.keywords, card.disabledReason].filter(Boolean).join(locale === 'zh' ? '；' : '. '))}"
+      card.origin?.full, card.rules, ...card.keywords, card.disabledReason].filter(Boolean).join(locale === 'zh' ? '；' : '. '))}"
     aria-pressed="false"${card.playable ? '' : ' aria-disabled="true"'}>
-    ${art(card)}<span class="card-head">${card.cost === undefined ? '' : `<span class="cost">${card.cost ?? '–'}</span>`}
-    ${card.price == null ? '' : `<span class="price">${esc(t('goldShort', card.price))}</span>`}</span><span class="card-name">${esc(card.name)}</span>
+    <span class="card-head">${card.cost === undefined ? '' : `<span class="cost">${card.cost ?? '–'}</span>`}
+    ${showOrigin ? originPill(card) : ''}${card.price == null ? '' : `<span class="price">${esc(t('goldShort', card.price))}</span>`}</span>
+    ${art(card)}<span class="card-name">${esc(card.name)}</span>
     ${showMicro && card.micro ? `<span class="card-micro" aria-hidden="true">${esc(card.micro)}</span>` : ''}
     <span class="card-rule">${esc(card.rules)}</span></button>`;
 }
 
-export function cardDetail(card) {
+export function cardDetail(card, compactOrigin = false) {
   if (!card) return '';
-  return `<strong>${esc(card.name)}</strong> <span>${esc(card.rules)}</span>
+  return `${originPill(card, !compactOrigin)} <strong>${esc(card.name)}</strong> <span>${esc(card.rules)}</span>
     ${card.keywords.map(word => tag(word)).join(' ')} ${card.disabledReason ? tag(card.disabledReason, 'warning') : ''}`;
 }
 

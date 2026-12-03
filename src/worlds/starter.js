@@ -1,8 +1,6 @@
 import { deepFreeze } from '../engine/types.js';
 
-export const WAYFARER = deepFreeze({
-  id: 'wayfarer', name: 'The Wayfarer', maxHp: 75, gold: 99, maxEnergy: 3, drawPerTurn: 5, maxHandSize: 10,
-});
+const origin = { pool: 'starter', heroId: 'wayfarer' };
 
 const attack = amount => ({ type: 'attack', amount });
 const block = amount => ({ type: 'block', amount });
@@ -10,15 +8,15 @@ const vulnerable = amount => ({ type: 'status', target: 'target', status: 'vulne
 
 export const STARTER_CARDS = deepFreeze([
   {
-    id: 'strike', name: 'Strike', type: 'attack', rarity: 'starter', cost: 1, targetMode: 'single-enemy',
+    ...origin, id: 'strike', name: 'Strike', type: 'attack', rarity: 'starter', cost: 1, targetMode: 'single-enemy',
     effects: [attack(6)], upgrade: { effects: [attack(9)] },
   },
   {
-    id: 'defend', name: 'Defend', type: 'skill', rarity: 'starter', cost: 1, targetMode: 'self',
+    ...origin, id: 'defend', name: 'Defend', type: 'skill', rarity: 'starter', cost: 1, targetMode: 'self',
     effects: [block(5)], upgrade: { effects: [block(8)] },
   },
   {
-    id: 'breaching-blow', name: 'Breaching Blow', type: 'attack', rarity: 'starter', cost: 2, targetMode: 'single-enemy',
+    ...origin, id: 'breaching-blow', name: 'Breaching Blow', type: 'attack', rarity: 'starter', cost: 2, targetMode: 'single-enemy',
     effects: [attack(8), vulnerable(2)], upgrade: { effects: [attack(10), vulnerable(3)] },
   },
 ]);

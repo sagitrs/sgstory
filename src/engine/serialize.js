@@ -1,4 +1,4 @@
-import { createWorldRegistry, getWorldPack } from '../worlds/index.js';
+import { createWorldRegistry, getClassCards, getHeroClass, getWorldPack } from '../worlds/index.js';
 import { createRun, dispatch, getActiveModifiers, getRemovalPrice, getRunCardDefinitions,
   SCHEMA_VERSION, SHOP_CARD_PRICES } from './run.js';
 import { validateRngState, validateSeed } from './rng.js';
@@ -87,9 +87,9 @@ function progress(run, registry, p) {
   });
 }
 
-function receipt(value, registry, defs) {
+function receipt(value, registry, heroId) {
   const p = 'lastReceipt';
-  shape(value, ['schemaVersion', 'seed', 'outcome', 'floor', 'hp', 'maxHp', 'gold', 'deck', 'relics',
+  shape(value, ['schemaVersion', 'heroId', 'seed', 'outcome', 'floor', 'hp', 'maxHp', 'gold', 'deck', 'relics',
     'blessings', 'path', 'clearedFloors', 'battlesWon', 'removals'], [], p);
   check(value.schemaVersion === SCHEMA_VERSION, p, 'incompatible schema version');
   validateSeed(value.seed);
@@ -97,7 +97,8 @@ function receipt(value, registry, defs) {
   check(value.floor > 20 && (value.hp === 0) === (value.outcome === 'defeat'), p, 'inconsistent outcome');
   progress(value, registry, p);
   if (value.outcome === 'victory') check(value.path.at(-1)?.type === 'boss', p, 'victory requires a boss');
-  instanceList(value.deck, defs, 'card', Infinity, `${p}.deck`, 1);
+  check(value.heroId === heroId, `${p}.heroId`, 'differs from run');
+  instanceList(value.deck, getRunCardDefinitions(registry, heroId), 'card', Infinity, `${p}.deck`, 1);
 }
 
 function combatSnapshot(state, defs, node, pack) {
@@ -174,16 +175,22 @@ function sceneSnapshot(state, pack, node) {
     else if (scene.source !== 'treasure' || scene.relicId !== null) {
       member(scene.relicId, ids(pack.pools.relics).filter(id => state.relics.includes(id)), `${p}.relicId`);
     }
-    const count = scene.source === 'treasure' ? 0 : scene.source === 'boss' ? 1 : 3;
+    const count = scene.source === 'treasure' ? 0 : 3;
     array(scene.cardIds, `${p}.cardIds`, count, count);
     unique(scene.cardIds, `${p}.cardIds`);
-    const pool = pack.pools.cards.filter(card => scene.source !== 'boss' || card.rarity === 'rare');
-    scene.cardIds.forEach(id => member(id, ids(pool), `${p}.cardIds`));
+    if (count) {
+      const eligible = cards => ids(cards.filter(card => scene.source !== 'boss' || card.rarity === 'rare'));
+      const classIds = eligible(getClassCards(state.heroId));
+      const worldIds = eligible(pack.pools.cards);
+      member(scene.cardIds[0], classIds, `${p}.cardIds[0]`);
+      member(scene.cardIds[1], worldIds, `${p}.cardIds[1]`);
+      member(scene.cardIds[2], [...classIds, ...worldIds], `${p}.cardIds[2]`);
+    }
   } else if (phase === 'rest') {
     shape(scene, ['type', 'mode'], [], p);
     member(scene.mode, ['browse', 'smith'], `${p}.mode`);
     if (scene.mode === 'smith') {
-      const defs = getRunCardDefinitions(state.registry);
+      const defs = getRunCardDefinitions(state.registry, state.heroId);
       check(state.deck.some(card => !card.upgraded && defs.find(def => def.id === card.cardId).upgrade), p, 'nothing to smith');
     }
   } else if (phase === 'shop') {
@@ -193,23 +200,27 @@ function sceneSnapshot(state, pack, node) {
     check(!scene.removed || state.removals > 0, p, 'removal history missing');
     if (scene.mode === 'remove') check(!scene.removed && state.deck.length > 1 && state.player.gold >= getRemovalPrice(state),
       p, 'removal not available');
+    const classCards = getClassCards(state.heroId);
     for (const key of ['cards', 'relics']) {
-      const count = key === 'cards' ? 5 : 2;
+      const pool = key === 'cards' ? [...classCards, ...pack.pools.cards] : pack.pools.relics;
+      const count = key === 'cards' ? 6 : 2;
       array(scene[key], `${p}.${key}`, count, count);
       for (const offer of scene[key]) {
         shape(offer, ['id', 'price', 'purchased'], [], `${p}.offer`);
-        const def = pack.pools[key].find(def => offer.id === def.id);
+        const def = pool.find(def => offer.id === def.id);
         check(def, p, 'offer references unknown item');
         integer(offer.price, `${p}.offer.price`, ...(key === 'cards' ? SHOP_CARD_PRICES[def.rarity] : [120, 160]));
         bool(offer.purchased, `${p}.offer.purchased`);
       }
       unique(ids(scene[key]), `${p}.${key}`);
     }
+    check(scene.cards.filter(offer => classCards.some(card => card.id === offer.id)).length === 3,
+      `${p}.cards`, 'requires three Class and three current World offers');
   } else shape(scene, ['type'], [], p);
 }
 
 export function validateState(state) {
-  shape(state, ['schemaVersion', 'seed', 'registry', 'rng', 'phase', 'floor', 'graph', 'currentNodeId', 'visitedNodeIds',
+  shape(state, ['schemaVersion', 'heroId', 'seed', 'registry', 'rng', 'phase', 'floor', 'graph', 'currentNodeId', 'visitedNodeIds',
     'path', 'player', 'deck', 'nextCardId', 'relics', 'blessings', 'removals', 'clearedFloors', 'battlesWon',
     'combat', 'scene', 'lastReceipt'], [], 'snapshot');
   check(state.schemaVersion === SCHEMA_VERSION, 'snapshot.schemaVersion', 'incompatible schema version');
@@ -227,10 +238,12 @@ export function validateState(state) {
   }
   check((state.phase === 'defeat') === (state.player.hp === 0), 'snapshot', 'HP does not match phase');
   progress({ ...state, ...state.player }, registry, 'snapshot');
-  const defs = getRunCardDefinitions(registry);
-  integer(state.nextCardId, 'nextCardId', 11);
+  const hero = getHeroClass(state.heroId);
+  check(hero, 'snapshot.heroId', 'unregistered hero class');
+  const defs = getRunCardDefinitions(registry, hero.id);
+  integer(state.nextCardId, 'nextCardId', hero.starterDeck.length + 1);
   instanceList(state.deck, defs, 'card', state.nextCardId, 'deck', 1);
-  if (state.lastReceipt !== null) receipt(state.lastReceipt, registry, defs);
+  if (state.lastReceipt !== null) receipt(state.lastReceipt, registry, hero.id);
 
   validateTopology(state.graph);
   const layout = generateTopology(pack);
@@ -282,9 +295,9 @@ export function deserializeState(json) {
 }
 
 // With no external oracle, verify a second run resumed from a mid-replay snapshot.
-export function replayRun(seed, actions, { registry, expectedSnapshot } = {}) {
+export function replayRun(seed, actions, { registry, heroId, expectedSnapshot } = {}) {
   array(actions, 'replay actions');
-  const initial = createRun({ seed, registry });
+  const initial = createRun({ seed, registry, heroId });
   const actual = actions.reduce(dispatch, initial);
   const midpoint = Math.floor(actions.length / 2);
   const expected = expectedSnapshot === undefined ? actions.slice(midpoint).reduce(dispatch,

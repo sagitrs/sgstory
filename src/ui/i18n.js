@@ -43,6 +43,8 @@ const copy = {
   pileTitle: [(pile, n) => `${pile} pile · ${n}`, (pile, n) => `${pile}堆 · ${n} 张`],
   noCards: ['No cards here.', '这里没有卡牌。'], noHistory: ['Completed runs will appear here.', '完成的冒险会记录在这里。'],
   close: ['Close', '关闭'], closeInspection: ['Close inspection', '关闭详情'],
+  originClass: ['Class', '职业'], originWorld: ['World', '异界'],
+  cardOrigin: [(origin, name) => `${origin} · ${name}`, (origin, name) => `${origin} · ${name}`],
   cardTray: ['Card tray', '卡牌栏'], actionCards: ['Action cards', '行动牌'], endTurn: ['End Turn', '结束回合'],
   cardPages: ['Card pages', '卡牌分页'], previousPage: ['Previous card page', '上一页卡牌'], nextPage: ['Next card page', '下一页卡牌'],
   emptyHand: ['Your hand is empty.', '手中没有卡牌。'],
@@ -57,7 +59,7 @@ const copy = {
   newRun: ['New Run', '新开一局'], startingBlessing: ['Starting blessing', '启程祝福'],
   offerBlessing: ['Offer one blessing at the altar.', '在祭坛上选取一项祝福。'], chooseRoute: ['Choose your route', '选择路线'],
   spoils: ['Spoils of battle', '战利品'], claimReward: ['Claim your reward', '领取奖励'],
-  rewardBoss: ['Take the rare card or skip it.', '领取这张稀有牌，或跳过。'],
+  rewardBoss: ['Take one rare card or skip the draft.', '选取一张稀有牌，或跳过。'],
   rewardNormal: ['Take one card or skip the draft.', '选取一张卡牌，或跳过。'],
   encounter: ['Encounter', '奇遇'], respite: ['Respite', '歇息'], warmth: ['A moment of warmth', '篝火余温'],
   smithAtCampfire: ['Choose a card to upgrade at the campfire.', '在篝火旁选择一张卡牌升级。'],
@@ -169,6 +171,8 @@ const copy = {
 };
 
 const labels = {
+  heroOrigin: { wayfarer: ['Wayfarer', '旅人'] },
+  worldOrigin: { 21: ['Kiln', '烬炉'], 22: ['Marsh', '镜沼'], 23: ['Spire', '星塔'] },
   pile: { drawPile: ['Draw', '抽牌'], discardPile: ['Discard', '弃牌'], exhaustPile: ['Exhaust', '消耗'], hand: ['Hand', '手牌'] },
   status: {
     strength: ['Strength', '力量'], dexterity: ['Dexterity', '敏捷'], vulnerable: ['Vulnerable', '易伤'], weak: ['Weak', '虚弱'],
@@ -201,7 +205,7 @@ export const translator = locale => (key, ...args) => {
 };
 export const label = (locale, group, id) => labels[group]?.[id]?.[localeIndex(locale)];
 
-// Registry IDs are unchanged. Intent names are the only canonical keys for
+// Intent names are the only canonical keys for
 // definitions without IDs. Missing third-party copy gets a localized fallback.
 const worldText = {
   'floor20-base': { name: '灰烬十字路口', subtitle: '高塔之下，一座幽静的石厅' },
@@ -211,18 +215,21 @@ const worldText = {
   'portal-f21': { name: '通往21层的传送门' },
   wayfarer: { name: '旅人' },
   strike: { name: '打击' }, defend: { name: '防御' }, 'breaching-blow': { name: '破甲重击' },
-  'kiln-tap': { name: '炉锤' }, 'brass-buckler': { name: '黄铜圆盾' }, 'slag-sweep': { name: '炉渣横扫' },
-  'seam-splitter': { name: '裂缝劈斩' }, 'sparks-in-hand': { name: '掌中火星' }, 'bellows-stance': { name: '风箱架势' },
-  'cooling-jacket': { name: '冷却护套' }, 'cog-shower': { name: '齿轮雨' }, 'foundry-apron': { name: '铸工围裙' },
-  'white-heat': { name: '白热' }, 'backlash-plate': { name: '反震甲' }, 'pour-the-crucible': { name: '倾泻熔浆' },
-  'reed-prick': { name: '芦刺' }, 'mire-mist': { name: '沼雾' }, 'opal-shell': { name: '欧泊壳' },
-  'silt-snag': { name: '淤泥绊' }, 'quick-strain': { name: '急滤' }, 'vial-burst': { name: '药瓶爆裂' },
-  'mirror-veil': { name: '镜幕' }, 'brittle-edge': { name: '脆刃' }, 'bog-flare': { name: '沼火' },
-  'emerald-bloom': { name: '翠毒绽放' }, 'prism-lattice': { name: '棱镜晶格' }, 'clear-reflux': { name: '清液回流' },
-  'star-needle': { name: '星芒针' }, 'orbit-guard': { name: '环轨守御' }, 'dawn-reserve': { name: '晨曦储能' },
-  'comet-sweep': { name: '彗星横扫' }, 'light-step': { name: '轻步' }, 'meteor-thread': { name: '流星连缀' },
-  'polished-axis': { name: '抛光转轴' }, 'sun-furnace': { name: '日炎熔炉' }, 'spare-orbit': { name: '备用轨道' },
-  'fixed-star': { name: '恒星' }, 'halo-of-spines': { name: '棘刺光环' }, 'zenith-array': { name: '天顶阵列' },
+  grit: { name: '斗志' }, 'twin-cut': { name: '双斩' }, cleave: { name: '横劈' },
+  'war-drum': { name: '战鼓' }, 'blade-flurry': { name: '疾刃连斩' },
+  opening: { name: '寻隙' }, 'marked-cut': { name: '留痕斩' }, riposte: { name: '回身反击' },
+  'heavy-hand': { name: '千钧一击' }, 'sundering-arc': { name: '裂甲弧斩' }, focus: { name: '凝神' },
+  'second-wind': { name: '重振旗鼓' }, brace: { name: '固守' }, 'hold-fast': { name: '稳住阵脚' },
+  'shield-bash': { name: '盾击' }, 'iron-skin': { name: '铁肤' }, 'barbed-mail': { name: '倒刺甲' }, 'shield-wall': { name: '盾墙' },
+  'steam-vent': { name: '蒸汽阀' }, 'brass-buckler': { name: '黄铜圆盾' }, 'kiln-tap': { name: '炉锤' },
+  'slag-bomb': { name: '炉渣弹' }, 'forge-tonic': { name: '炉工补剂' }, 'brass-brace': { name: '黄铜护臂' },
+  'flash-boiler': { name: '速热锅炉' }, 'bellows-stance': { name: '风箱架势' },
+  'glass-darts': { name: '玻璃飞镖' }, 'opal-shell': { name: '欧泊壳' }, 'dew-draught': { name: '凝露饮剂' },
+  'mirror-veil': { name: '镜幕' }, 'clear-reflux': { name: '清液回流' }, 'prism-lattice': { name: '棱镜晶格' },
+  'venom-flask': { name: '蚀毒瓶' }, 'quick-strain': { name: '急滤' },
+  'dawn-reserve': { name: '晨曦储能' }, 'orbit-guard': { name: '环轨守御' }, 'meteor-ray': { name: '流星射线' },
+  'comet-pulse': { name: '彗星脉冲' }, 'fixed-star': { name: '恒星' }, 'zenith-array': { name: '天顶阵列' },
+  'first-spark': { name: '初星火花' }, 'sun-furnace': { name: '日炎熔炉' },
   'warm-anvil': { name: '温热铁砧', description: '本层每场战斗开始时，获得 1 点力量。' },
   'stoked-hearth': { name: '旺火炉膛', description: '本层每个你的回合结束时，获得 2 点格挡。' },
   'kiln-tithe': { name: '炉火献礼', description: '立即获得 35 金币；本局每场战斗开始时多抽 1 张牌。' },

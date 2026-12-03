@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import {
-  createDefaultWorldRegistry, createWorldRegistry, getWorldPack, listWorldPacks,
+  createDefaultWorldRegistry, createWorldRegistry, getClassCards, getHeroClass, getWorldPack, listHeroClasses, listWorldPacks,
   registerWorldPack, validateWorldPack,
 } from '../../src/worlds/index.js';
-import { STARTER_CARDS, STARTER_DECK, WAYFARER } from '../../src/worlds/starter.js';
+import { STARTER_CARDS, STARTER_DECK } from '../../src/worlds/starter.js';
 import { floor20Base } from '../../src/worlds/floor20-base.js';
 import { floor21Kiln } from '../../src/worlds/floor21-kiln.js';
 import { floor22Marsh } from '../../src/worlds/floor22-marsh.js';
@@ -13,7 +13,7 @@ import { floor23Spire } from '../../src/worlds/floor23-spire.js';
 import {
   ACTION_TYPES, CARD_FLAGS, CARD_TYPES, INTENT_TYPES, NODE_TYPES, PHASES, RARITIES,
   STATUS_IDS, TARGET_MODES, TIMED_DEBUFFS, validateBlessingDef, validateCardDef,
-  validateEnemyDef, validateEventDef, validateRelicDef,
+  validateEnemyDef, validateEventDef, validateHeroClass, validateRelicDef,
 } from '../../src/engine/types.js';
 import { resolveCardDefinition } from '../../src/engine/effects.js';
 import { generateTopology } from '../../src/engine/topology.js';
@@ -29,9 +29,18 @@ test('canonical constants are frozen and timed debuffs exclude combat stats', ()
 });
 
 test('Wayfarer has exact starter stats, instances, effects and upgrade stats', () => {
-  assert.deepEqual(WAYFARER, {
+  const hero = getHeroClass('wayfarer');
+  const { starterCards, starterDeck, classCards, ...stats } = hero;
+  assert.deepEqual(stats, {
     id: 'wayfarer', name: 'The Wayfarer', maxHp: 75, gold: 99, maxEnergy: 3, drawPerTurn: 5, maxHandSize: 10,
   });
+  assert.equal(starterCards, STARTER_CARDS);
+  assert.equal(starterDeck, STARTER_DECK);
+  assert.equal(getClassCards(hero.id), classCards);
+  assert.deepEqual(listHeroClasses(), [hero]);
+  assert.ok(Object.isFrozen(listHeroClasses()) && Object.isFrozen(classCards[0].effects[0]));
+  assert.equal(getHeroClass('unknown'), undefined);
+  assert.equal(getClassCards('unknown'), undefined);
   assert.deepEqual(STARTER_DECK.map(card => card.cardId),
     [...Array(5).fill('strike'), ...Array(4).fill('defend'), 'breaching-blow']);
   assert.equal(new Set(STARTER_DECK.map(card => card.id)).size, 10);
@@ -39,6 +48,8 @@ test('Wayfarer has exact starter stats, instances, effects and upgrade stats', (
   STARTER_CARDS.forEach(card => validateCardDef(card));
   for (const [card, [cost, base, plus]] of STARTER_CARDS.map((card, i) =>
     [card, [[1, [6], [9]], [1, [5], [8]], [2, [8, 2], [10, 3]]][i]])) {
+    assert.equal(card.pool, 'starter');
+    assert.equal(card.heroId, hero.id);
     assert.equal(card.cost, cost);
     assert.deepEqual(card.effects.map(effect => effect.amount), base);
     const upgraded = resolveCardDefinition(card, true);
@@ -48,31 +59,56 @@ test('Wayfarer has exact starter stats, instances, effects and upgrade stats', (
   }
 });
 
+test('Wayfarer class cards support all three lanes and meaningful upgrades', () => {
+  const hero = getHeroClass('wayfarer');
+  const cards = getClassCards(hero.id);
+  const effects = cards.flatMap(card => card.effects);
+  assert.equal(validateHeroClass(hero), hero);
+  assert.equal(cards.length, 18);
+  assert.deepEqual(['common', 'uncommon', 'rare'].map(rarity => cards.filter(card => card.rarity === rarity).length), [9, 6, 3]);
+  for (const card of cards) {
+    assert.equal(card.pool, 'class');
+    assert.equal(card.heroId, hero.id);
+    const { effects, cost } = resolveCardDefinition(card, true);
+    assert.notDeepEqual({ effects, cost }, { effects: card.effects, cost: card.cost }, card.id);
+  }
+  assert.ok(effects.some(effect => effect.hits === 4));
+  for (const status of ['strength', 'ritual', 'vulnerable', 'metallicize', 'thorns']) {
+    assert.ok(effects.some(effect => effect.status === status), status);
+  }
+  const corrupt = structuredClone(hero);
+  corrupt.classCards.filter(card => card.rarity === 'rare').slice(1).forEach(card => { card.rarity = 'uncommon'; });
+  assert.throws(() => validateHeroClass(corrupt), /at least 2 rare/);
+});
+
 test('default registry has all four playable packs and globally unique content', () => {
   const registry = createDefaultWorldRegistry();
   assert.deepEqual(registry, [floor20Base, floor21Kiln, floor22Marsh, floor23Spire]);
   assert.equal(validateWorldPack(registry[0]).name, 'Ashen Crossroads');
-  const entries = [...registry, ...STARTER_CARDS, ...floor20Base.topology.nodes];
+  const entries = [...registry, ...STARTER_CARDS, ...getClassCards('wayfarer'), ...floor20Base.topology.nodes];
   for (const pack of registry.slice(1)) {
     validateWorldPack(pack);
     const { cards, blessings, relics, enemies: { normal, elite, boss }, events } = pack.pools;
     assert.deepEqual([cards.length, blessings.length, relics.length, normal.length, elite.length, boss.length, events.length],
-      [12, 3, 3, 3, 1, 1, 2], pack.name);
+      [8, 3, 3, 3, 1, 1, 2], pack.name);
     const graph = generateTopology(pack);
     assert.equal(graph.topologyType, 'diamond-dag');
     assert.deepEqual(graph.rows.map(row => row.length), [1, 2, 3, 3, 2, 2, 1]);
     const rarities = cards.map(card => card.rarity);
-    assert.deepEqual(['common', 'uncommon', 'rare'].map(rarity => rarities.filter(item => item === rarity).length), [5, 4, 3]);
+    assert.deepEqual(['common', 'uncommon', 'rare'].map(rarity => rarities.filter(item => item === rarity).length), [3, 3, 2]);
     for (const card of cards) {
+      assert.equal(card.pool, 'world');
+      assert.equal(card.floor, pack.floor);
       const plus = resolveCardDefinition(card, true);
       assert.equal(plus.name, `${card.name}+`);
       assert.ok(plus.flags.upgraded);
+      assert.notDeepEqual([plus.effects, plus.cost], [card.effects, card.cost], card.id);
     }
     const encounters = [...normal, ...elite, ...boss];
     entries.push(...cards, ...blessings, ...relics, ...encounters,
       ...encounters.flatMap(fight => [...fight.enemies, ...(fight.summons ?? [])]), ...events, ...events.flatMap(event => event.choices));
   }
-  assert.equal(entries.filter(entry => entry.upgrade).length, 39);
+  assert.equal(entries.filter(entry => entry.upgrade).length, 45);
   assert.ok(entries.every(entry => /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(entry.id)));
   assert.equal(new Set(entries.map(entry => entry.id)).size, entries.length);
   assert.equal(new Set(registry.map(pack => pack.theme.icon)).size, 4);
@@ -83,8 +119,8 @@ test('Marsh and Spire identities include distinct card mechanics, event choices 
   const marsh = floor22Marsh.pools;
   const spire = floor23Spire.pools;
   for (const [pools, flags, effects, statuses] of [
-    [marsh, ['exhaust', 'retain', 'ethereal'], ['draw'], ['poison', 'weak', 'frail']],
-    [spire, ['retain'], ['energy', 'retain-block'], ['strength', 'dexterity', 'thorns']],
+    [marsh, ['exhaust', 'retain', 'innate'], ['draw', 'heal'], ['poison', 'weak', 'dexterity']],
+    [spire, ['retain', 'innate', 'exhaust'], ['energy', 'draw'], ['strength', 'dexterity', 'metallicize']],
   ]) {
     const cardEffects = pools.cards.flatMap(card => card.effects);
     for (const flag of flags) assert.ok(pools.cards.some(card => card.flags[flag]), flag);
@@ -114,14 +150,14 @@ test('the Kiln keeps its original combat identity and boss cycle', () => {
   assert.equal(validateWorldPack(floor20Base).name, 'Ashen Crossroads');
   assert.equal(validateWorldPack(floor21Kiln).name, 'Cinder Kiln');
   const { cards, blessings, relics, enemies, events } = floor21Kiln.pools;
-  assert.deepEqual([cards.length, blessings.length, relics.length, enemies.normal.length, events.length], [12, 3, 3, 3, 2]);
+  assert.deepEqual([cards.length, blessings.length, relics.length, enemies.normal.length, events.length], [8, 3, 3, 3, 2]);
   assert.deepEqual(enemies.elite.map(encounter => encounter.name), ['Furnace Warden']);
   const boss = enemies.boss[0].enemies[0];
   assert.equal(boss.name, 'The Piston Colossus');
   assert.deepEqual(boss.intents.map(intent => intent.name), ['Guard', 'Charge', 'Heavy Slam']);
   assert.ok(cards.every(card => card.upgrade));
-  for (const flag of ['exhaust', 'innate', 'retain', 'ethereal']) assert.ok(cards.some(card => card.flags[flag]));
-  for (const status of ['strength', 'vulnerable', 'metallicize', 'thorns']) {
+  for (const flag of ['exhaust', 'retain']) assert.ok(cards.some(card => card.flags[flag]));
+  for (const status of ['strength', 'weak', 'dexterity']) {
     assert.ok(cards.some(card => card.effects.some(effect => effect.status === status)));
   }
   assert.ok(cards.some(card => card.targetMode === 'all-enemies'));
@@ -171,13 +207,24 @@ test('registry registration is immutable, isolated, sorted and validates uniquen
   const collision = quickPack(22);
   collision.pools.cards[0].id = 'strike';
   assert.throws(() => registerWorldPack(full, collision), /registry card IDs/);
+  collision.pools.cards[0].id = 'twin-cut';
+  assert.throws(() => registerWorldPack(full, collision), /registry card IDs/);
+  collision.pools.cards[0].id = 'steam-vent';
+  assert.throws(() => registerWorldPack(full, collision), /registry card IDs/);
+  collision.pools.cards[0].id = 'other-vent';
+  collision.pools.extraCards = [{ id: 'twin-cut', name: 'Collision', type: 'status', rarity: 'special',
+    cost: null, targetMode: 'none', effects: [] }];
+  assert.throws(() => registerWorldPack(full, collision), /registry card IDs/);
+  collision.pools.extraCards[0].id = 'test-daze';
+  assert.deepEqual(createWorldRegistry(JSON.parse(JSON.stringify(full))), full);
+  assert.ok(Object.isFrozen(registerWorldPack(full, collision)[2].pools.extraCards[0]));
 });
 
 test('definition validators reject malformed cards, status keys, intents, hooks and events', () => {
   const pools = floor21Kiln.pools;
   assert.throws(() => validateCardDef({ ...pools.cards[0], cost: -1 }), /cost/);
   assert.throws(() => validateCardDef({ ...pools.cards[0], flags: { mystery: true } }), /unknown field/);
-  assert.throws(() => validateCardDef({ ...pools.cards[0], targetMode: 'none' }), /target mode/);
+  assert.throws(() => validateCardDef({ ...STARTER_CARDS[0], targetMode: 'none' }), /target mode/);
   assert.throws(() => validateRelicDef({ ...pools.relics[0], hooks: { onAttack: [] } }), /unknown field/);
   assert.throws(() => validateBlessingDef({ ...pools.blessings[0], scope: 'forever' }), /scope/);
   const enemy = pools.enemies.boss[0].enemies[0];
@@ -194,7 +241,14 @@ test('World Pack strict schema rejects incomplete pools and dangling cross-refer
     change(pack);
     assert.throws(() => validateWorldPack(pack), err);
   }
-  corrupt(p => p.pools.cards.pop(), /12/);
+  corrupt(p => p.pools.cards.pop(), /exactly 8/);
+  corrupt(p => p.pools.cards.push({ ...p.pools.cards[0], id: 'spare' }), /exactly 8/);
+  corrupt(p => p.pools.cards[0].floor = 22, /invalid origin/);
+  corrupt(p => p.pools.cards[0].pool = 'invalid', /pool/);
+  corrupt(p => p.pools.cards.find(card => card.rarity === 'rare').rarity = 'uncommon', /at least 2 rare/);
+  corrupt(p => p.pools.cards.filter(card => card.rarity === 'uncommon').forEach(card => { card.rarity = 'common'; }),
+    /at least 1 uncommon/);
+  corrupt(p => p.pools.cards[0].upgrade.effects.push({ type: 'add-card', pile: 'hand', cardId: 'missing' }), /cardId/);
   corrupt(p => delete p.pools.cards[0].upgrade, /upgradeable/);
   corrupt(p => p.topology.slots.combat.push('unknown-fight'), /slots.combat/);
   corrupt(p => p.theme.palette.background = 'red', /RRGGBB/);

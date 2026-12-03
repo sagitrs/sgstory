@@ -1,0 +1,55 @@
+import { deepFreeze } from '../engine/types.js';
+import { attack, block, card, draw, energy, status } from './builders.js';
+import { STARTER_CARDS, STARTER_DECK } from './starter.js';
+
+const vulnerable = (amount, target = 'target') => status('vulnerable', amount, target);
+const classCards = [
+  // Strength amplifies every hit, and Ritual pays off in longer fights.
+  card('grit', 'Grit', 'common', 'skill', 1, 'self',
+    [status('strength', 2)], { effects: [status('strength', 3)] }, { exhaust: true }),
+  card('twin-cut', 'Twin Cut', 'common', 'attack', 1, 'single-enemy',
+    [attack(4, 2)], { effects: [attack(6, 2)] }),
+  card('cleave', 'Cleave', 'common', 'attack', 1, 'all-enemies',
+    [attack(7)], { effects: [attack(10)] }),
+  card('war-drum', 'War Drum', 'uncommon', 'power', 2, 'self',
+    [status('ritual', 1)], { cost: 1 }),
+  card('blade-flurry', 'Blade Flurry', 'rare', 'attack', 2, 'single-enemy',
+    [attack(3, 4)], { effects: [attack(4, 4)] }),
+
+  // Vulnerable and cycling set up efficient burst turns.
+  card('opening', 'Opening', 'common', 'skill', 0, 'single-enemy',
+    [vulnerable(1), draw(1)], { effects: [vulnerable(2), draw(1)] }, { exhaust: true }),
+  card('marked-cut', 'Marked Cut', 'common', 'attack', 1, 'single-enemy',
+    [attack(6), vulnerable(1)], { effects: [attack(8), vulnerable(2)] }),
+  card('riposte', 'Riposte', 'common', 'attack', 1, 'single-enemy',
+    [attack(3), block(4), draw(1)], { effects: [attack(5), block(5), draw(1)] }),
+  card('heavy-hand', 'Heavy Hand', 'uncommon', 'attack', 2, 'single-enemy',
+    [attack(21)], { effects: [attack(28)] }),
+  card('sundering-arc', 'Sundering Arc', 'uncommon', 'attack', 2, 'all-enemies',
+    [attack(8), vulnerable(1, 'all-enemies')], { effects: [attack(11), vulnerable(2, 'all-enemies')] }),
+  card('focus', 'Focus', 'uncommon', 'skill', 1, 'self',
+    [draw(3)], { effects: [draw(4)] }),
+  card('second-wind', 'Second Wind', 'rare', 'skill', 0, 'self',
+    [energy(2)], { effects: [energy(2), draw(1)] }, { exhaust: true }),
+
+  // Guard and persistent defenses buy time for scaling or Thorns.
+  card('brace', 'Brace', 'common', 'skill', 1, 'self',
+    [block(8)], { effects: [block(11)] }),
+  card('hold-fast', 'Hold Fast', 'common', 'skill', 1, 'self',
+    [block(6), draw(1)], { effects: [block(9), draw(1)] }, { retain: true }),
+  card('shield-bash', 'Shield Bash', 'common', 'attack', 1, 'single-enemy',
+    [attack(5), block(5)], { effects: [attack(7), block(7)] }),
+  card('iron-skin', 'Iron Skin', 'uncommon', 'power', 1, 'self',
+    [status('metallicize', 3)], { effects: [status('metallicize', 4)] }),
+  card('barbed-mail', 'Barbed Mail', 'uncommon', 'power', 1, 'self',
+    [status('thorns', 2)], { effects: [status('thorns', 4)] }),
+  card('shield-wall', 'Shield Wall', 'rare', 'skill', 2, 'all-enemies',
+    [block(14), status('weak', 1, 'all-enemies'), status('dexterity', 1)],
+    { effects: [block(17), status('weak', 2, 'all-enemies'), status('dexterity', 1)] }, { exhaust: true }),
+];
+
+export const WAYFARER = deepFreeze({
+  id: 'wayfarer', name: 'The Wayfarer', maxHp: 75, gold: 99, maxEnergy: 3, drawPerTurn: 5, maxHandSize: 10,
+  starterCards: STARTER_CARDS, starterDeck: STARTER_DECK,
+  classCards: classCards.map(def => ({ ...def, pool: 'class', heroId: 'wayfarer' })),
+});

@@ -44,8 +44,10 @@ async function load(state, locale) {
     localStorage.setItem(saveKey, snapshot);
     localStorage.setItem(localeKey, lc);
   }, SAVE_KEY, data, LOCALE_KEY, locale);
+  await evaluate(() => { window.reloading = true; });
   await command('Page.reload');
-  await until((phase, lc) => document.querySelector('#game')?.dataset.phase === phase && document.documentElement.lang === lc,
+  await until((phase, lc) => !window.reloading && document.querySelector('#game')?.dataset.phase === phase &&
+    document.documentElement.lang === lc && !document.querySelector('#game[data-save-pending]'),
     state.phase, locale === 'zh' ? 'zh-CN' : 'en');
   await evaluate(async () => { await document.fonts.ready; });
 }

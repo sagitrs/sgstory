@@ -25,7 +25,8 @@ if (path) {
 }
 
 const browser = await openChromium(process.env.CHROMIUM_BIN ?? 'chromium');
-const { command, evaluate, until, tap, key } = browser;
+const { command, evaluate, until, key } = browser;
+const tap = async selector => { await browser.tap(selector); await browser.settled(); };
 const dimensions = (width, height) => command('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
 const gear = '.hud [data-control="settings"]';
 const floor = '.floor-chip';
@@ -68,8 +69,8 @@ async function load(state, locale, { feedback, history = [] } = {}) {
 async function reload(phase, locale) {
   await evaluate(() => { window.pendingReload = true; });
   await command('Page.reload');
-  await until((phase, lang) => !window.pendingReload && document.querySelector('.bands')?.dataset.phase === phase && document.documentElement.lang === lang,
-    phase, locale === 'zh' ? 'zh-CN' : 'en');
+  await until((phase, lang) => !window.pendingReload && document.querySelector('.bands')?.dataset.phase === phase && document.documentElement.lang === lang &&
+    !document.querySelector('#game[data-save-pending]'), phase, locale === 'zh' ? 'zh-CN' : 'en');
   await evaluate(async () => { await document.fonts.ready; });
 }
 
@@ -95,6 +96,7 @@ async function watchWrites({ fail = false, reenter = false } = {}) {
 }
 
 async function checkInstall(expected, source, history) {
+  await browser.settled();
   const data = await readSave();
   assert.equal(data.snapshot, serializeState(expected));
   assert.deepEqual(data.history, history);

@@ -140,17 +140,18 @@ try {
       await mkdir(dir);
       await node(['tests/browser/compat.mjs', dir], 'G5-browser.log');
       receipt.chromiumErrors = 0;
+      receipt.r3 = await json('G5-screenshots/R3-browser.json');
       receipt.cases = historicSaves.map(({ raw, ...entry }) => ({ ...entry, rawSha256: sha256(raw), seedType: typeof entry.initialSeed,
         reader: summary.sha, nextActionParity: true }));
       return { genuineSaves: receipt.cases.length, writers: [...new Set(receipt.cases.map(c => c.writer))], unitTests: receipt.unit.pass,
-        chromiumErrors: 0 };
+        ...receipt.r3, chromiumErrors: 0 };
     } catch (error) { receipt.failure = error.stack; throw error; }
     finally { await writeJson(out, 'G5-compat.json', receipt); }
   });
   await gate('G6', async () => {
     await long('tools/release/build-and-verify-g6.mjs', 'G6');
-    const { files, art, licenseIncluded, zipSha256, mounts } = await json('G6-bundle.json');
-    return { files: files.length, art, licenseIncluded, zipSha256, mounts: Object.keys(mounts),
+    const { files, fileHashes, art, licenseIncluded, zipSha256, mounts } = await json('G6-bundle.json');
+    return { files: files.length, art, licenseIncluded, licenseSha256: fileHashes.LICENSE.sha256, zipSha256, mounts: Object.keys(mounts),
       httpGets: Object.values(mounts).reduce((sum, mount) => sum + mount.http.length, 0),
       chromiumErrors: Object.values(mounts).reduce((sum, mount) => sum + mount.unexpectedChromiumErrors, 0) };
   });

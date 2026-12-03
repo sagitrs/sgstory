@@ -322,6 +322,7 @@ try {
       const p = await point(control('outcome-continue'));
       await tapAt(p, device);
       await tapAt(p, device, { clickCount: 2 });
+      await browser.settled(); // Keep both inputs rapid, but assert after durable acknowledgment.
       assert.equal(await evaluate(() => !!document.querySelector('dialog[open]')), false);
     }, { feedback: commitFeedback(emptyFeedback(), outcome), ack: true });
   }

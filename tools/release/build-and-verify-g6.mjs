@@ -8,12 +8,14 @@ import { playJourney } from '../../tests/browser/journeys.mjs';
 import { card, control, rcInput, setting, target } from '../../tests/browser/rc-input.mjs';
 import { binary, chromiumVersion, clean, evidenceDir, exec, git, identity, repo, sha256, writeEvidence, writeJson } from './evidence.mjs';
 
-const out = await evidenceDir();
-const report = { ...identity(), chromium: chromiumVersion(), python: exec('python3', ['--version']).trim(), mounts: {} };
 const fileName = 'sgstory-v0.1.0.zip';
-const archive = join(out, fileName);
-const extracted = join(out, 'extracted');
-const shots = join(out, 'G6-screenshots');
+const licenseSha256 = 'b10b9b085af0f4c9d4e4f00742904a373e0b125d860a24bce9618626088d5160';
+
+export function requireReleaseLicense(files, readBlob) {
+  assert.equal(files.filter(path => path === 'LICENSE').length, 1, 'expected exactly one tracked regular root LICENSE');
+  assert.equal(sha256(readBlob('LICENSE')), licenseSha256, 'root LICENSE differs from the reviewed distribution terms');
+}
+let out, report, archive, extracted, shots;
 const runtime = ['index.html', 'manifest.webmanifest', 'src', 'assets', 'tools/serve.mjs', 'package.json', 'README.md', 'LICENSE'];
 const mimes = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
   '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
@@ -38,9 +40,13 @@ async function build() {
       /^(assets\/icon\.svg|assets\/art\/ledger\.json|assets\/art\/(cards|enemies|heroes|relics|worlds)\/[\w-]+\.webp)$/.test(path), `Stray runtime path: ${path}`);
     return path;
   });
-  for (const file of runtime.filter(file => !['src', 'assets', 'LICENSE'].includes(file))) assert.ok(files.includes(file), `missing ${file}`);
+  const committedBlob = path => exec('git', ['show', `${report.sha}:${path}`], { encoding: 'buffer' });
+  requireReleaseLicense(files, committedBlob);
+  for (const file of runtime.filter(file => !['src', 'assets'].includes(file))) assert.ok(files.includes(file), `missing ${file}`);
+  assert.equal(files.length, 62);
   report.files = files;
   report.licenseIncluded = files.includes('LICENSE');
+  assert.equal(report.licenseIncluded, true);
   const pkg = JSON.parse(await readFile(join(repo, 'package.json')));
   assert.equal(pkg.version, '0.1.0');
   exec('python3', ['-c', pyZip, archive], { input: JSON.stringify(files) });
@@ -51,11 +57,12 @@ async function build() {
   const fileHashes = {};
   for (const file of files) {
     const checkout = await readFile(join(repo, file));
-    const committed = exec('git', ['show', `${report.sha}:${file}`], { encoding: 'buffer' });
+    const committed = committedBlob(file);
     assert.deepEqual(committed, checkout, `${file}: checkout bytes differ from the candidate blob`);
     assert.deepEqual(await readFile(join(extracted, file)), checkout, `${file}: archive drift`);
     fileHashes[file] = { bytes: checkout.length, sha256: sha256(checkout) };
   }
+  assert.equal(fileHashes.LICENSE.sha256, licenseSha256);
   report.fileHashes = fileHashes;
   report.zipSha256 = sha256(await readFile(archive));
   await writeEvidence(out, 'SHA256SUMS.txt', `${report.zipSha256}  ${fileName}\n`);
@@ -149,6 +156,8 @@ async function verifyMount(createStaticServer, prefix, dimensionsByPath) {
       assert.equal(sha256(body), hash.sha256, path);
       receipt.http.push({ path, url: response.url, status: response.status, contentType, ...hash });
     }
+    assert.equal(receipt.http.length, 63);
+    assert.equal(receipt.http.find(get => get.path === 'LICENSE')?.sha256, licenseSha256);
     await withBrowser(async (browser, network) => {
       const { command, evaluate } = browser;
       const input = await rcInput(browser);
@@ -298,17 +307,27 @@ async function verifyMount(createStaticServer, prefix, dimensionsByPath) {
   } finally { await new Promise(resolve => server.close(resolve)); }
 }
 
-try {
-  await build();
-  await mkdir(shots);
-  const dimensionsByPath = await ledger();
-  const { createStaticServer } = await import(pathToFileURL(join(extracted, 'tools/serve.mjs')));
-  for (const prefix of ['/', '/sgstory/']) await verifyMount(createStaticServer, prefix, dimensionsByPath);
-  report.contract = 'Online-first: loaded-session offline play/save and reconnect/reload verified. No cold offline shell.';
-  report.manual = 'Remote main Pages and physical standalone/safe-area launch are not certified by this local archive test.';
-  clean();
-  console.log(`G6 verified ${report.files.length} files, ${report.art.accepted} WebPs (${report.art.bytes} bytes), two mounts, two locales and offline resume`);
-} catch (error) {
-  report.failure = error.stack;
-  throw error;
-} finally { await writeJson(out, 'G6-bundle.json', report); }
+async function main() {
+  out = await evidenceDir();
+  report = { ...identity(), chromium: chromiumVersion(), python: exec('python3', ['--version']).trim(), mounts: {} };
+  archive = join(out, fileName);
+  extracted = join(out, 'extracted');
+  shots = join(out, 'G6-screenshots');
+  try {
+    await build();
+    await mkdir(shots);
+    const dimensionsByPath = await ledger();
+    const { createStaticServer } = await import(pathToFileURL(join(extracted, 'tools/serve.mjs')));
+    for (const prefix of ['/', '/sgstory/']) await verifyMount(createStaticServer, prefix, dimensionsByPath);
+    assert.equal(Object.values(report.mounts).reduce((sum, mount) => sum + mount.http.length, 0), 126);
+    report.contract = 'Online-first: loaded-session offline play/save and reconnect/reload verified. No cold offline shell.';
+    report.manual = 'Remote main Pages and physical standalone/safe-area launch are not certified by this local archive test.';
+    clean();
+    console.log(`G6 verified ${report.files.length} files, ${report.art.accepted} WebPs (${report.art.bytes} bytes), two mounts, two locales and offline resume`);
+  } catch (error) {
+    report.failure = error.stack;
+    throw error;
+  } finally { await writeJson(out, 'G6-bundle.json', report); }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();

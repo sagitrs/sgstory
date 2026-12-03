@@ -4,13 +4,33 @@ import { createRun, dispatch, getRunCardDefinitions } from '../../src/engine/run
 import { deserializeState, serializeState } from '../../src/engine/serialize.js';
 import { tray } from '../../src/ui/components/screens.js';
 import { emptyFeedback } from '../../src/ui/feedback.js';
-import { loadRun, openRunSlot, SAVE_KEY } from '../../src/ui/storage.js';
+import { loadRun, openCoordinatedSlot, openRunSlot, SAVE_KEY } from '../../src/ui/storage.js';
 import { buildViewModel } from '../../src/ui/viewmodel.js';
 import { historicalCombat, historicSaves, largeHand, rulesDigest } from '../fixtures/compat.js';
 
 function memory(data = null) {
   return { getItem(key) { assert.equal(key, SAVE_KEY); return data; },
     setItem(key, next) { assert.equal(key, SAVE_KEY); data = next; } };
+}
+
+// One FIFO exclusive store, with metadata staged until commit. localStorage
+// is deliberately outside its rollback boundary.
+function coordinator() {
+  let meta, tail = Promise.resolve();
+  const store = { abort: null, read: () => meta };
+  store.exclusive = operate => {
+    const turn = tail.then(() => {
+      if (store.abort === 'before') throw Error('aborted before admission');
+      let staged = meta;
+      const result = operate(meta, value => { staged = value; });
+      if (store.abort === 'after') throw Error('aborted after operation');
+      meta = staged;
+      return result;
+    });
+    tail = turn.catch(() => {});
+    return turn;
+  };
+  return store;
 }
 
 for (const { file, raw, initialSeed, phase, heroId, stateDigest, nextAction, nextStateDigest } of historicSaves) {
@@ -90,44 +110,102 @@ test('rejects changed mechanics even alongside legitimate cosmetic differences',
   }
 });
 
-test('unreadable raw slot survives until an explicit replacement saves', () => {
+test('unreadable raw slot survives until an explicit replacement saves', async () => {
   const state = createRun({ seed: '001' });
   for (const raw of ['{lost', JSON.stringify({ snapshot: '{}' }), 'null', '']) {
     const storage = memory(raw);
-    const slot = openRunSlot(storage);
+    const slot = await openCoordinatedSlot(storage, coordinator().exclusive);
     assert.equal(slot.run.recovery, true);
     assert.equal(slot.repair, undefined);
-    assert.equal(slot.commit(state, [], emptyFeedback()), 'recovery');
+    assert.equal(await slot.commit(state, [], emptyFeedback()), 'recovery');
     assert.equal(storage.getItem(SAVE_KEY), raw);
-    assert.equal(slot.commit(state, [], emptyFeedback(), { replace: true }), 'saved');
+    assert.equal(await slot.commit(state, [], emptyFeedback(), { replace: true }), 'saved');
     assert.equal(loadRun(storage).state.seed, '001');
   }
 });
 
-test('outer revision upgrades legacy slots, isolates partial corruption and rejects stale writes', () => {
+test('outer revision upgrades legacy slots, isolates partial corruption and rejects stale writes', async () => {
   const { raw } = historicSaves.find(entry => entry.file.includes('history'));
   const legacy = JSON.parse(raw);
   legacy.feedbackV1 = { recent: '<b>bad</b>' };
   legacy.history.push(null, { seed: 'bad' });
   const storage = memory(JSON.stringify(legacy));
-  const writer = openRunSlot(storage);
-  const stale = openRunSlot(storage);
+  const { exclusive } = coordinator();
+  const writer = await openCoordinatedSlot(storage, exclusive);
+  const stale = await openCoordinatedSlot(storage, exclusive);
   assert.equal(writer.run.recovery, undefined);
   assert.equal(writer.run.history.length, 1);
   assert.equal(writer.run.feedback, undefined);
   assert.equal(writer.repair, true);
   const next = createRun({ seed: -123 });
-  assert.equal(writer.commit(next, writer.run.history, emptyFeedback()), 'saved');
+  assert.deepEqual(await Promise.all([
+    writer.commit(next, writer.run.history, emptyFeedback()),
+    stale.commit(stale.run.state, stale.run.history, emptyFeedback(), { replace: true }),
+  ]), ['saved', 'stale']);
   const written = storage.getItem(SAVE_KEY);
   assert.equal(typeof JSON.parse(written).revision, 'string');
   assert.equal(JSON.parse(JSON.parse(written).snapshot).revision, undefined);
-  assert.equal(stale.commit(stale.run.state, stale.run.history, emptyFeedback(), { replace: true }), 'stale');
+  assert.equal(await stale.commit(stale.run.state, stale.run.history, emptyFeedback(), { replace: true }), 'stale');
   assert.equal(storage.getItem(SAVE_KEY), written);
   // Identical payload still advances the revision; deletion is a conflict too.
-  assert.equal(writer.commit(next, writer.run.history, emptyFeedback()), 'saved');
+  assert.equal(await writer.commit(next, writer.run.history, emptyFeedback()), 'saved');
   assert.notEqual(JSON.parse(storage.getItem(SAVE_KEY)).revision, JSON.parse(written).revision);
   storage.setItem(SAVE_KEY, null);
-  assert.equal(writer.commit(next, [], emptyFeedback()), 'stale');
+  assert.equal(await writer.commit(next, [], emptyFeedback()), 'stale');
+});
+
+test('a generation change rejects a stale reader even when exact raw bytes are restored', async () => {
+  const storage = memory();
+  const { exclusive } = coordinator();
+  const a = await openCoordinatedSlot(storage, exclusive);
+  const b = await openCoordinatedSlot(storage, exclusive);
+  assert.equal(await a.commit(createRun(), [], emptyFeedback()), 'saved');
+  storage.setItem(SAVE_KEY, null); // out-of-band restore to exactly b's expectation
+  await openCoordinatedSlot(storage, exclusive);
+  assert.equal(await b.commit(createRun(), [], emptyFeedback()), 'stale');
+  assert.equal(storage.getItem(SAVE_KEY), null);
+});
+
+test('abort after localStorage write halts both readers and reconciles a single terminal receipt', async () => {
+  const start = historicSaves.find(entry => entry.file.includes('terminal'));
+  const storage = memory(start.raw);
+  const c = coordinator();
+  const a = await openCoordinatedSlot(storage, c.exclusive);
+  const b = await openCoordinatedSlot(storage, c.exclusive);
+  const terminal = dispatch(a.run.state, { type: 'RETURN_TO_BASE' });
+  const apply = slot => slot.commit(terminal, [terminal.lastReceipt], emptyFeedback(), { replace: true });
+  const before = c.read();
+  c.abort = 'after';
+  assert.equal(await apply(a), 'stale');
+  const durable = storage.getItem(SAVE_KEY);
+  assert.notEqual(durable, start.raw);
+  assert.equal(c.read(), before, 'IDB update rolled back, but the slot did not');
+  c.abort = null;
+  assert.equal(await apply(b), 'stale');
+  assert.equal(await apply(a), 'stale');
+  assert.equal(storage.getItem(SAVE_KEY), durable);
+  const reload = await openCoordinatedSlot(storage, c.exclusive);
+  assert.equal(c.read().generation, before.generation + 1);
+  assert.equal(reload.run.state.phase, 'base');
+  assert.deepEqual(reload.run.history, [terminal.lastReceipt]);
+  assert.equal(await reload.commit(createRun(), reload.run.history, emptyFeedback()), 'saved');
+  assert.equal(loadRun(storage).history.length, 1);
+});
+
+test('missing IndexedDB and aborted admission fail closed, including replacement', async () => {
+  const storage = memory(historicalCombat.raw);
+  const c = coordinator();
+  const missing = await openRunSlot(storage); // Node has no IndexedDB.
+  const active = await openCoordinatedSlot(storage, c.exclusive);
+  c.abort = 'before';
+  assert.equal(missing.unavailable, true);
+  for (const slot of [missing, active]) for (const replace of [false, true]) {
+    assert.equal(await slot.commit(createRun(), [], emptyFeedback(), { replace }), 'failed');
+    assert.equal(storage.getItem(SAVE_KEY), historicalCombat.raw);
+  }
+  c.abort = null;
+  assert.equal(await active.commit(createRun(), [], emptyFeedback()), 'saved');
+  assert.equal(await missing.commit(createRun(), [], emptyFeedback()), 'stale', 'stale loser cannot publish memory-only');
 });
 
 test('every accepted 11–15 card hand pages safely without duplicating or hiding cards', () => {

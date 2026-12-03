@@ -86,6 +86,21 @@ test('treasure reveal copy distinguishes claiming loot from skipping a card draf
   }
 });
 
+test('inline preview vocabulary is bilingual, with localized stats, damage, destination and upgrade templates', () => {
+  for (const [key, args] of [
+    ['previewHp', ['17→9']], ['previewBlock', ['0→5 (+5)']], ['previewEnergy', ['2→4']],
+    ['previewLethal', ['17→0']], ['previewDefeat', []], ['previewThorns', ['75→73']], ['previewAllDamage', [12]],
+    ['previewKills', [1, 2]], ['previewDraw', [2]], ['previewDrawBonus', [1]], ['previewGold', ['151→103']],
+    ['previewBuyRelic', ['◆']], ['previewPickRemoval', [75]], ['previewRemove', ['◆', '10→9']],
+    ['previewUpgradeDamage', [6, 9]], ['previewUpgrade', ['◆ → ◆+', '6→9']],
+    ['previewLeaveEvent', []], ['previewCollect', []], ['previewSkip', []], ['previewReturn', []],
+  ]) bilingual(locale => translator(locale)(key, ...args), key);
+  assert.equal(translator('en')('previewPortal', 22, 'Mirror Marsh'), 'Enter F22 · Mirror Marsh');
+  assert.equal(translator('zh')('previewPortal', 22, '镜沼泽'), '前往 22层 · 镜沼泽');
+  assert.equal(translator('en')('previewKills', 1, 2), 'Kills 1/2');
+  assert.equal(translator('zh')('previewKills', 1, 2), '击杀 1/2');
+});
+
 test('locale persistence uses only the locale key and overrides navigator defaults', () => {
   const values = new Map();
   const storage = { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) };

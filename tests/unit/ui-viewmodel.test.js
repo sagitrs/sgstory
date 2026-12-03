@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { previewCardPlay, resolveCardDefinition } from '../../src/engine/effects.js';
-import { createRun, createRunReceipt, dispatch, getRemovalPrice } from '../../src/engine/run.js';
+import { createRun, createRunReceipt, dispatch, getActionCards, getRemovalPrice } from '../../src/engine/run.js';
 import { deepFreeze, PHASES } from '../../src/engine/types.js';
-import { buildViewModel, cardView, enemyIntentView, formatPreview, getLivePreview } from '../../src/ui/viewmodel.js';
+import { buildViewModel, cardView, describeConnectionPreview, enemyIntentView, formatPreview, getLivePreview } from '../../src/ui/viewmodel.js';
 import { art, esc, icon } from '../../src/ui/components/primitives.js';
 import { hud, stage, tray } from '../../src/ui/components/screens.js';
 import { label, translator, worldCopy } from '../../src/ui/i18n.js';
@@ -20,7 +20,7 @@ import { floor22Marsh } from '../../src/worlds/floor22-marsh.js';
 import { floor23Spire } from '../../src/worlds/floor23-spire.js';
 import { STARTER_CARDS } from '../../src/worlds/starter.js';
 import { createStaticServer } from '../../tools/serve.mjs';
-import { attacking, chooseBlessing, enemy, fight, fixtures, nodeAt, play, quickDungeon, quickPack, quickRouteToBoss,
+import { attack, attacking, block, chooseBlessing, enemy, fight, fixtures, nodeAt, offensive, play, quickDungeon, quickPack, quickRouteToBoss,
   select, skill, skip, winQuickFight } from '../helpers.js';
 
 const open = (pack = quickPack(21)) => createRun({ seed: 'ui-test', registry: fixtures(pack) });
@@ -440,6 +440,210 @@ test('live preview labels match engine trace after status math, Block, multi-hit
   assert.equal(formatPreview(previewCardPlay(onlySweep, 'card-1', 'enemy-1')).targets['enemy-1'], '3×2 DMG');
   const lethal = fight([skill('hit', [{ type: 'attack', amount: 12 }], { targetMode: 'single-enemy' })], { enemies: [enemy({ maxHp: 12 })] });
   assert.equal(formatPreview(previewCardPlay(lethal, 'card-1', 'enemy-1')).targets['enemy-1'], '12 DMG · LETHAL');
+});
+
+function connection(state, cardId, targetId, tone, en, zh) {
+  deepFreeze(state);
+  return ['en', 'zh'].map((locale, i) => {
+    const result = describeConnectionPreview(state, cardId, targetId, locale);
+    assert.equal(result.tone, tone, `${cardId}: ${locale}`);
+    assert.equal(result.lineText, i ? zh : en, `${cardId}: ${locale}`);
+    return result.targetDeltas;
+  });
+}
+
+const combatState = combat => ({ phase: 'combat', combat });
+
+test('combat connections expose exact damage, Block, lethality and structured target badges in both locales', () => {
+  for (const [hp, guard, tone, en, zh, afterHp, afterBlock] of [
+    [17, 0, 'normal', '8 DMG · HP 17→9', '8 伤 · 生命 17→9', 9, 0],
+    [17, 5, 'normal', 'Break 5 · HP 17→14 · BLK 5→0', '破甲 5 · 生命 17→14 · 护甲 5→0', 14, 0],
+    [17, 14, 'normal', 'Blocked · BLK 14→6', '全格挡 · 护甲 14→6', 17, 6],
+    [8, 0, 'lethal', 'LETHAL! HP 8→0', '击杀! 生命 8→0', 0, 0],
+  ]) {
+    const combat = fight([offensive('swing', [attack(8)])], { enemies: [enemy({ maxHp: hp })] });
+    combat.enemies[0].block = guard;
+    const [enDeltas, zhDeltas] = connection(combatState(combat), 'card-1', 'enemy-1', tone, en, zh);
+    for (const [i, deltas] of [enDeltas, zhDeltas].entries()) {
+      const badgeText = (afterHp === 0 ? i ? '击杀! ' : 'LETHAL! ' : '') + `${hp}→${afterHp}` +
+        (guard ? ` · ${i ? '护甲' : 'BLK'} ${guard}→${afterBlock}` : '');
+      assert.deepEqual(deltas['enemy-1'], { hpBefore: hp, hpAfter: afterHp, hpLoss: hp - afterHp,
+        blockBefore: guard, blockAfter: afterBlock, blockDelta: afterBlock - guard, lethal: afterHp === 0, tone, badgeText });
+      assert.equal(deltas.player.hpLoss, 0);
+    }
+  }
+  const strike = offensive('thorns-test', [attack(8)]);
+  const recoil = combatState(fight([strike], { enemies: [enemy({ maxHp: 17, statuses: { thorns: 2 } })] }));
+  const [delta] = connection(recoil, 'card-1', 'enemy-1', 'danger', '8 DMG · HP 17→9 · Thorns HP 75→73',
+    '8 伤 · 生命 17→9 · 反伤 生命 75→73');
+  assert.deepEqual(delta.player, { hpBefore: 75, hpAfter: 73, hpLoss: 2, blockBefore: 0, blockAfter: 0,
+    blockDelta: 0, lethal: false, tone: 'danger', badgeText: '75→73' });
+  const lethalRecoil = combatState(fight([strike], { enemies: [enemy({ maxHp: 8, statuses: { thorns: 2 } })] }));
+  connection(lethalRecoil, 'card-1', 'enemy-1', 'lethal', 'LETHAL! HP 8→0 · Thorns HP 75→73', '击杀! 生命 8→0 · 反伤 生命 75→73');
+  const lethal = combatState(fight([strike], { enemies: [enemy({ maxHp: 8, statuses: { thorns: 4 } })], player: { hp: 3 } }));
+  connection(lethal, 'card-1', 'enemy-1', 'danger', 'Fatal! · LETHAL! HP 8→0 · Thorns HP 3→0', '致命! · 击杀! 生命 8→0 · 反伤 生命 3→0');
+});
+
+test('area and utility connections describe the resolved card play in both locales', () => {
+  const sweep = floor21Kiln.pools.cards.find(card => card.id === 'pour-the-crucible');
+  const strike = STARTER_CARDS[2];
+  const area = combatState(fight([sweep, strike], { enemies: [enemy({ maxHp: 8 }), enemy({ maxHp: 17 })] }));
+  const [en, zh] = connection(area, 'card-1', 'enemy-2', 'lethal', 'ALL 12 DMG · Kills 1/2 · +2 Vuln · Exhaust',
+    '全体 12 伤 · 击杀 1/2 · +2 易伤 · 消耗');
+  assert.equal(en['enemy-1'].badgeText, 'LETHAL! 8→0');
+  assert.equal(zh['enemy-1'].badgeText, '击杀! 8→0');
+  assert.equal(en['enemy-2'].badgeText, '17→5 · +2 Vuln');
+  assert.deepEqual(describeConnectionPreview(area, 'card-1', 'enemy-1').targetDeltas, en);
+  connection(area, 'card-2', 'enemy-2', 'normal', '8 DMG · HP 17→9 · +2 Vuln', '8 伤 · 生命 17→9 · +2 易伤');
+  const all = combatState(fight([sweep], { enemies: [enemy({ maxHp: 8 }), enemy({ maxHp: 9 })] }));
+  connection(all, 'card-1', 'enemy-1', 'lethal', 'ALL 12 DMG · ALL LETHAL! · Exhaust', '全体 12 伤 · 全灭! · 消耗');
+
+  const find = (pack, id) => pack.pools.cards.find(card => card.id === id);
+  const utility = combatState(fight([STARTER_CARDS[1], find(floor21Kiln, 'bellows-stance'), find(floor23Spire, 'dawn-reserve'),
+    find(floor21Kiln, 'foundry-apron'), skill('rash', [{ type: 'lose-hp', amount: 3 }]), skill('mend', [{ type: 'heal', amount: 6 }])],
+  { player: { hp: 60, drawPerTurn: 6 }, deckIds: ['defend', 'bellows-stance', 'dawn-reserve', 'foundry-apron', 'rash', 'mend', 'defend'] }));
+  // Supply a deterministic hand with one leftover card to draw.
+  utility.combat.hand = [...utility.combat.hand, ...utility.combat.drawPile].filter(card => card.id !== 'card-7');
+  utility.combat.drawPile = [{ id: 'card-7', cardId: 'defend', upgraded: false }];
+  const [guard] = connection(utility, 'card-1', 'player', 'positive', 'BLK 0→5 (+5)', '护甲 0→5 (+5)');
+  assert.equal(guard.player.blockDelta, 5);
+  connection(utility, 'card-2', 'player', 'positive', '+2 Strength · Power', '+2 力量 · 能力');
+  connection(utility, 'card-3', 'player', 'positive', 'Energy 3→4 · Exhaust', '能量 3→4 · 消耗');
+  connection(utility, 'card-4', 'player', 'positive', 'BLK 0→9 (+9) · Draw 1', '护甲 0→9 (+9) · 抽1牌');
+  connection(utility, 'card-5', 'player', 'danger', 'HP 60→57 (-3)', '生命 60→57 (-3)');
+  connection(utility, 'card-6', 'player', 'positive', 'HP 60→66 (+6)', '生命 60→66 (+6)');
+  const rider = offensive('guarded-hit', [attack(8), block(5)]);
+  connection(combatState(fight([rider], { enemies: [enemy({ maxHp: 17 })] })), 'card-1', 'enemy-1', 'normal',
+    '8 DMG · HP 17→9 · BLK 0→5 (+5)', '8 伤 · 生命 17→9 · 护甲 0→5 (+5)');
+});
+
+test('portal, blessings and every map node have concrete bilingual connection copy', () => {
+  const base = createRun({ seed: 2080 });
+  connection(base, 'portal', 'portal-f21', 'normal', 'Enter F21 · Cinder Kiln', '前往 21层 · 烬炉工坊');
+  const blessing = altar(base);
+  connection(blessing, 'kiln-tithe', 'altar', 'positive', 'Gold 99→134 · +1 Draw/fight', '金币 99→134 · 每战+1抽');
+  connection(blessing, 'warm-anvil', 'altar', 'positive', 'Start fights +1 Strength · This floor', '每战初始 +1 力量 · 仅本层');
+  for (const pack of base.registry.filter(pack => pack.pools)) {
+    const state = deepFreeze({ ...blessing, floor: pack.floor, player: { ...blessing.player, hp: 72 },
+      scene: { type: 'blessing', optionIds: pack.pools.blessings.map(def => def.id) } });
+    for (const { id } of pack.pools.blessings) {
+      for (const locale of ['en', 'zh']) {
+        const result = describeConnectionPreview(state, id, 'altar', locale);
+        assert.equal(result.tone, 'positive');
+        assert.match(result.lineText, /\d/);
+        if (locale === 'zh') assert.doesNotMatch(result.lineText, /[a-z]/i);
+      }
+    }
+    if (pack.floor === 22) connection(state, 'clearwater-oath', 'altar', 'positive', 'HP 72→75 (+3) · Start fights +5 BLK',
+      '生命 72→75 (+3) · 每战初始 +5 甲');
+  }
+  const map = toMap(base);
+  const names = { combat: ['Battle', '战斗'], elite: ['Elite', '精英战'], event: ['Event', '事件'],
+    rest: ['Rest', '休息点'], treasure: ['Chest', '宝箱'], shop: ['Shop', '商店'], boss: ['Boss', '首领战'] };
+  for (const [type, [en, zh]] of Object.entries(names)) {
+    const node = map.graph.nodes.find(node => node.type === type);
+    const { from } = map.graph.edges.find(edge => edge.to === node.id);
+    connection({ ...map, currentNodeId: from, visitedNodeIds: [from] }, 'advance', node.id, 'normal', `Enter ${en}`, `进入 ${zh}`);
+  }
+});
+
+test('all canonical event choices use the exact engine deltas and do not consume run RNG', () => {
+  const base = createRun({ seed: 2080 });
+  for (const pack of base.registry.filter(pack => pack.pools)) {
+    for (const event of pack.pools.events) {
+      const state = deepFreeze({ ...base, floor: pack.floor, phase: 'event', currentNodeId: 'event-node',
+        graph: { nodes: [{ id: 'event-node', contentId: event.id } ] }, scene: { type: 'event' }, player: { ...base.player, hp: 52 } });
+      const original = structuredClone(state);
+      for (const { id } of event.choices) {
+        const after = play(state, id, 'event');
+        for (const locale of ['en', 'zh']) {
+          const result = describeConnectionPreview(state, id, 'event', locale);
+          if (locale === 'zh') assert.doesNotMatch(result.lineText, /[a-z]/i);
+          for (const [before, next] of [[52, after.player.hp], [99, after.player.gold], [10, after.deck.length]]) {
+            if (before !== next) assert.ok(result.lineText.includes(`${before}→${next}`), id);
+          }
+          if (after.relics.length) assert.ok(result.lineText.includes(translator(locale)('previewRelics', 1)), id);
+          if (after.deck.some(card => card.upgraded)) assert.ok(result.lineText.includes(translator(locale)('previewRandomUpgrade', 1)), id);
+          assert.deepEqual(result, describeConnectionPreview(state, id, 'event', locale));
+        }
+        assert.deepEqual(state, original);
+      }
+      if (event.id === 'ash-toll') {
+        connection(state, 'pay-toll', 'event', 'cost', 'Gold 99→69 · +1 Relic', '金币 99→69 · +1 遗物');
+        connection(state, 'warm-up', 'event', 'positive', 'HP 52→60 (+8)', '生命 52→60 (+8)');
+        connection(state, 'walk-on', 'event', 'normal', 'Leave (no change)', '离开（无变化）');
+      }
+      if (event.id === 'astral-orrery') {
+        connection({ ...state, player: { ...state.player, hp: 7 } }, 'claim-the-lens', 'event', 'danger',
+          'Fatal! · HP 7→0 (-7)', '致命! · 生命 7→0 (-7)');
+      }
+    }
+  }
+});
+
+test('shop, rest, treasure, rewards and receipts have exact bilingual connection outcomes', () => {
+  const mid = beforeMidpoint();
+  const actualShop = select(mid, 'f21-r3-n1');
+  const shop = { ...actualShop, player: { ...actualShop.player, gold: 151 }, scene: { ...actualShop.scene,
+    cards: [{ id: 'kiln-tap', price: 48, purchased: false }], relics: [{ id: 'safety-valve', price: 142, purchased: false }] } };
+  connection(shop, 'buy-kiln-tap', 'merchant', 'cost', 'Gold 151→103 · Deck 10→11', '金币 151→103 · 加入牌组 (10→11张)');
+  connection(shop, 'relic-safety-valve', 'merchant', 'cost', 'Gold 151→9 · Gain Safety Valve', '金币 151→9 · 获得「安全阀」');
+  connection(shop, 'remove', 'pedestal', 'cost', 'Pick card to remove (-75 G)', '选择移出1张牌 (-75 金币)');
+  const remove = play(shop, 'remove', 'pedestal');
+  connection(remove, 'card-1', 'pedestal', 'cost', 'Gold 151→76 · Remove Strike (10→9)', '金币 151→76 · 移出「打击」(10→9张)');
+  connection(remove, 'cancel', 'pedestal', 'normal', 'Cancel', '取消选择');
+  connection(shop, 'leave-shop', 'merchant', 'normal', 'Leave shop · To map', '离开商店 · 返回地图');
+  const rest = advance(eventLeave(advance(play(shop, 'leave-shop', 'merchant'), 4)), 5);
+  for (const [hp, en, zh] of [[48, 'HP 48→70 (+22)', '生命 48→70 (+22)'], [70, 'HP 70→75 (+5)', '生命 70→75 (+5)'],
+    [75, 'Full HP (75)', '生命已满（75）']]) {
+    connection({ ...rest, player: { ...rest.player, hp } }, 'rest', 'campfire', 'positive', en, zh);
+  }
+  connection(rest, 'smith', 'campfire', 'positive', 'Pick 1 card to upgrade', '选择升级1张牌');
+  const smith = play(rest, 'smith', 'campfire');
+  connection(smith, 'card-1', 'campfire', 'positive', 'Upgrade: Strike → Strike+ (6→9 DMG)', '升级: 打击 → 打击+ (6伤→9伤)');
+  connection(smith, 'cancel', 'campfire', 'normal', 'Cancel', '取消选择');
+  const chest = select(mid, 'f21-r3-n2');
+  connection(chest, 'open', 'chest', 'positive', 'Open chest · Gold & Relic', '打开宝箱 · 获得金币与遗物');
+  connection(play(chest, 'open', 'chest'), 'skip-reward', 'reward', 'positive', 'Collect & return', '收下战利品 · 返回地图');
+  const reward = winQuickFight(firstFight(toMap(open())));
+  connection(reward, `reward-${reward.scene.cardIds[0]}`, 'reward', 'positive', 'Add to deck (10→11)', '加入牌组 (10→11张)');
+  connection(reward, 'skip-reward', 'reward', 'normal', 'Skip · To map', '跳过选牌 · 返回地图');
+  for (const phase of ['victory', 'defeat']) {
+    connection({ ...mid, phase }, 'return-to-base', 'base', 'normal', 'Save receipt · Return to F20', '保存战报 · 返回 20层基地');
+  }
+});
+
+test('all 39 smith previews show exact changed effects; cost, hit count and flag changes are not omitted', () => {
+  const base = createRun();
+  const cards = [...STARTER_CARDS, ...base.registry.flatMap(pack => pack.pools?.cards ?? [])];
+  const state = deepFreeze({ ...base, floor: 23, phase: 'rest', scene: { type: 'rest', mode: 'smith' },
+    deck: cards.map(({ id }) => ({ id: `instance-${id}`, cardId: id, upgraded: false })) });
+  assert.equal(getActionCards(state).length - 1, 39);
+  for (const def of cards) {
+    for (const locale of ['en', 'zh']) {
+      const result = describeConnectionPreview(state, `instance-${def.id}`, 'campfire', locale);
+      const name = worldCopy(locale, def);
+      assert.equal(result.tone, 'positive');
+      assert.ok(result.lineText.includes(`${name} → ${name}+ (`), def.id);
+      assert.match(result.lineText.split(' (')[1], /\d+[^→]*→\d+/, def.id);
+      if (locale === 'zh') assert.doesNotMatch(result.lineText, /[a-z]/i, def.id);
+    }
+  }
+  connection(state, 'instance-fixed-star', 'campfire', 'positive', 'Upgrade: Fixed Star → Fixed Star+ (Cost 2→1 · 5→7 BLK)',
+    '升级: 恒星 → 恒星+ (耗能 2→1 · 5→7 甲)');
+  connection(state, 'instance-zenith-array', 'campfire', 'positive', 'Upgrade: Zenith Array → Zenith Array+ (5×3→6×4 DMG)',
+    '升级: 天顶阵列 → 天顶阵列+ (5×3伤→6×4伤)');
+  const pack = quickPack(21, pack => {
+    const card = pack.pools.cards[1];
+    card.flags = { exhaust: true };
+    card.upgrade = { effects: [{ type: 'heal', amount: 5 }], flags: { exhaust: false, retain: true, innate: true } };
+    card.effects = [{ type: 'heal', amount: 3 }];
+  });
+  const custom = open(pack);
+  connection({ ...custom, floor: 21, phase: 'rest', scene: { type: 'rest', mode: 'smith' },
+    deck: [{ id: 'test', cardId: 'brass-buckler', upgraded: false }] }, 'test', 'campfire', 'positive',
+  'Upgrade: Brass Buckler → Brass Buckler+ (−Exhaust · +Innate · +Retain · Heal 3→5)',
+  '升级: 黄铜圆盾 → 黄铜圆盾+ (−消耗 · +固有 · +保留 · 治疗 3→5)');
 });
 
 test('intent badges use exact current Strength, Weak and Vulnerable, and label support effects', () => {

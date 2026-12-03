@@ -51,10 +51,15 @@ test('preview agrees with actual multi-hit AoE, Block, Thorns, statuses, draw, h
   assert.deepEqual(preview, {
     playable: true, reason: null, cost: 1, targetMode: 'all-enemies', legalTargets: ['enemy-1', 'enemy-2'],
     blockGain: 6, hits: 3, targets: [
-      { id: 'enemy-1', damagePerHit: 11, hits: 2, totalDamage: 22, blocked: 8, hpLoss: 12, lethal: true, statusesApplied: {} },
-      { id: 'enemy-2', damagePerHit: 7, hits: 3, totalDamage: 21, blocked: 4, hpLoss: 17, lethal: false, statusesApplied: { vulnerable: 2 } },
+      { id: 'enemy-1', damagePerHit: 11, hits: 2, totalDamage: 22, blocked: 8, hpLoss: 12, lethal: true, statusesApplied: {},
+        hpBefore: 12, hpAfter: 0, blockBefore: 8, blockAfter: 0 },
+      { id: 'enemy-2', damagePerHit: 7, hits: 3, totalDamage: 21, blocked: 4, hpLoss: 17, lethal: false,
+        statusesApplied: { vulnerable: 2 }, hpBefore: 30, hpAfter: 13, blockBefore: 4, blockAfter: 0 },
     ],
     playerStatusesApplied: { strength: 1 }, draw: 1, energyGain: 2, heal: 4, exhausts: true, isPower: false,
+    recoil: { blocked: 4, hpLoss: 0 },
+    player: { hpBefore: 71, hpAfter: 75, hpLoss: 0, heal: 4, blockBefore: 0, blockAfter: 2, blockGain: 6,
+      energyBefore: 3, energyAfter: 4, lethal: false },
   });
   assert.deepEqual(previewCardPlay(state, id), preview);
   const after = playCard(state, id, 'enemy-2');
@@ -69,6 +74,45 @@ test('preview agrees with actual multi-hit AoE, Block, Thorns, statuses, draw, h
     assert.equal(after.enemies[i].block, state.enemies[i].block - result.blocked);
   }
   assert.equal(after.enemies[1].statuses.vulnerable, preview.targets[1].statusesApplied.vulnerable);
+});
+
+test('preview snapshots exact HP and Block for clean hits, Block breaks, full Blocks and lethal hits', () => {
+  for (const [startingBlock, hp, expectedHp, expectedBlock] of [[0, 17, 9, 0], [5, 17, 14, 0], [10, 17, 17, 2], [2, 6, 0, 0]]) {
+    const state = fight([offensive('swing', [attack(8)])], { enemies: [enemy({ maxHp: hp })] });
+    state.enemies[0].block = startingBlock;
+    const trace = previewCardPlay(deepFreeze(state), 'card-1', 'enemy-1');
+    const result = trace.targets[0];
+    assert.deepEqual([result.hpBefore, result.hpAfter, result.blockBefore, result.blockAfter, result.lethal],
+      [hp, expectedHp, startingBlock, expectedBlock, expectedHp === 0]);
+    const after = playCard(state, 'card-1', 'enemy-1');
+    assert.deepEqual([result.hpAfter, result.blockAfter], [after.enemies[0].hp, after.enemies[0].block]);
+  }
+});
+
+test('player loss counts Thorns and lose-hp before healing, while lethal recoil halts later effects', () => {
+  const combo = offensive('costly', [attack(8), { type: 'lose-hp', amount: 3 }, { type: 'heal', amount: 5 },
+    block(2), { type: 'energy', amount: 2 }], { cost: 1 });
+  const state = fight([combo], { enemies: [enemy({ maxHp: 17, statuses: { thorns: 4 } })], player: { hp: 60 } });
+  state.player.block = 1;
+  const trace = previewCardPlay(deepFreeze(state), 'card-1', 'enemy-1');
+  assert.deepEqual(trace.player, { hpBefore: 60, hpAfter: 59, hpLoss: 6, heal: 5, blockBefore: 1, blockAfter: 2,
+    blockGain: 2, energyBefore: 3, energyAfter: 4, lethal: false });
+  assert.deepEqual(trace.recoil, { blocked: 1, hpLoss: 3 });
+  const after = playCard(state, 'card-1', 'enemy-1').player;
+  assert.deepEqual([trace.player.hpAfter, trace.player.blockAfter, trace.player.energyAfter], [after.hp, after.block, after.energy]);
+
+  const doubleKo = fight([combo], { enemies: [enemy({ maxHp: 8, statuses: { thorns: 4 } })], player: { hp: 3 } });
+  const fatal = previewCardPlay(deepFreeze(doubleKo), 'card-1', 'enemy-1');
+  assert.equal(fatal.targets[0].lethal, true);
+  assert.deepEqual(fatal.player, { hpBefore: 3, hpAfter: 0, hpLoss: 3, heal: 0, blockBefore: 0, blockAfter: 0,
+    blockGain: 0, energyBefore: 3, energyAfter: 2, lethal: true });
+  assert.equal(playCard(doubleKo, 'card-1', 'enemy-1').phase, 'defeat');
+
+  const selfDamage = fight([skill('cost', [{ type: 'lose-hp', amount: 3 }])], { player: { hp: 2 } });
+  selfDamage.player.block = 5;
+  const self = previewCardPlay(deepFreeze(selfDamage), 'card-1', 'player');
+  assert.equal(self.player.lethal, true);
+  assert.deepEqual([self.player.hpAfter, self.player.hpLoss, self.player.blockAfter], [0, 2, 5]);
 });
 
 test('upgrade flags and costs resolve without altering the definition', () => {

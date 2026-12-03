@@ -15,10 +15,12 @@ const cards = [
     [status('metallicize', 2)], { effects: [status('metallicize', 3)] }),
   card('zenith-array', 'Zenith Array', 'uncommon', 'attack', 2, 'single-enemy',
     [attack(7, 3)], { effects: [attack(7, 4)] }, { exhaust: true }),
-  card('first-spark', 'First Spark', 'rare', 'skill', 0, 'self',
+  { ...card('first-spark', 'First Spark', 'rare', 'skill', 0, 'self',
     [energy(1), draw(1)], { effects: [energy(1), draw(2)] }, { innate: true, exhaust: true }),
-  card('sun-furnace', 'Sun Furnace', 'rare', 'power', 2, 'self',
+    art: './assets/art/cards/first-spark.webp' },
+  { ...card('sun-furnace', 'Sun Furnace', 'rare', 'power', 2, 'self',
     [status('strength', 2), status('dexterity', 2)], { cost: 1 }),
+    art: './assets/art/cards/sun-furnace.webp' },
 ].map(def => ({ ...def, pool: 'world', floor: 23 }));
 
 export const floor23Spire = deepFreeze({

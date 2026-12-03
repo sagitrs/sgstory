@@ -18,10 +18,12 @@ const cards = [
     [block(5), poison(2), draw(1)], { effects: [block(7), poison(3), draw(1)] }),
   card('prism-lattice', 'Prism Lattice', 'uncommon', 'power', 1, 'self',
     [status('dexterity', 2)], { effects: [status('dexterity', 3)] }),
-  card('venom-flask', 'Venom Flask', 'rare', 'skill', 1, 'single-enemy',
+  { ...card('venom-flask', 'Venom Flask', 'rare', 'skill', 1, 'single-enemy',
     [poison(6), weak(2)], { effects: [poison(8), weak(2)] }, { exhaust: true }),
-  card('quick-strain', 'Quick Strain', 'rare', 'skill', 0, 'self',
+    art: './assets/art/cards/venom-flask.webp' },
+  { ...card('quick-strain', 'Quick Strain', 'rare', 'skill', 0, 'self',
     [draw(2)], { effects: [draw(3)] }, { innate: true, exhaust: true }),
+    art: './assets/art/cards/quick-strain.webp' },
 ].map(def => ({ ...def, pool: 'world', floor: 22 }));
 
 const shard = { ...enemy('shard-minion', 'Shard Minion', 8, hit('Glass Fang', 5)), art: './assets/art/enemies/shard-minion.webp' };

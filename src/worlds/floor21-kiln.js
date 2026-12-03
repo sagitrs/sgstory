@@ -2,22 +2,30 @@ import { DIAMOND_ROWS, deepFreeze } from '../engine/types.js';
 import { attack, block, card, draw, encounter, enemy, energy, guard, hit, intent, status } from './builders.js';
 
 const cards = [
-  card('steam-vent', 'Steam Vent', 'common', 'skill', 0, 'all-enemies',
+  { ...card('steam-vent', 'Steam Vent', 'common', 'skill', 0, 'all-enemies',
     [status('weak', 1, 'all-enemies')], { effects: [status('weak', 2, 'all-enemies')] }, { exhaust: true }),
-  card('brass-buckler', 'Brass Buckler', 'common', 'skill', 1, 'self',
+    art: './assets/art/cards/steam-vent.webp' },
+  { ...card('brass-buckler', 'Brass Buckler', 'common', 'skill', 1, 'self',
     [block(7)], { effects: [block(10)] }, { retain: true }),
-  card('kiln-tap', 'Kiln Tap', 'common', 'attack', 0, 'single-enemy',
+    art: './assets/art/cards/brass-buckler.webp' },
+  { ...card('kiln-tap', 'Kiln Tap', 'common', 'attack', 0, 'single-enemy',
     [attack(2), draw(1)], { effects: [attack(4), draw(1)] }),
-  card('slag-bomb', 'Slag Bomb', 'uncommon', 'attack', 1, 'all-enemies',
+    art: './assets/art/cards/kiln-tap.webp' },
+  { ...card('slag-bomb', 'Slag Bomb', 'uncommon', 'attack', 1, 'all-enemies',
     [attack(9)], { effects: [attack(13)] }, { exhaust: true }),
-  card('forge-tonic', 'Forge Tonic', 'uncommon', 'skill', 1, 'self',
+    art: './assets/art/cards/slag-bomb.webp' },
+  { ...card('forge-tonic', 'Forge Tonic', 'uncommon', 'skill', 1, 'self',
     [block(6), { type: 'heal', amount: 3 }], { effects: [block(9), { type: 'heal', amount: 4 }] }, { exhaust: true }),
-  card('brass-brace', 'Brass Brace', 'uncommon', 'skill', 1, 'self',
+    art: './assets/art/cards/forge-tonic.webp' },
+  { ...card('brass-brace', 'Brass Brace', 'uncommon', 'skill', 1, 'self',
     [block(5), status('strength', 1)], { effects: [block(7), status('strength', 1)] }, { exhaust: true }),
-  card('flash-boiler', 'Flash Boiler', 'rare', 'skill', 0, 'self',
+    art: './assets/art/cards/brass-brace.webp' },
+  { ...card('flash-boiler', 'Flash Boiler', 'rare', 'skill', 0, 'self',
     [energy(1), draw(2)], { effects: [energy(2), draw(2)] }, { exhaust: true }),
-  card('bellows-stance', 'Bellows Stance', 'rare', 'power', 1, 'self',
+    art: './assets/art/cards/flash-boiler.webp' },
+  { ...card('bellows-stance', 'Bellows Stance', 'rare', 'power', 1, 'self',
     [status('strength', 1), status('dexterity', 1)], { effects: [status('strength', 2), status('dexterity', 1)] }),
+    art: './assets/art/cards/bellows-stance.webp' },
 ].map(def => ({ ...def, pool: 'world', floor: 21 }));
 
 export const floor21Kiln = deepFreeze({

@@ -54,7 +54,7 @@ test('base class cards compare complete starter decks and shared origins follow 
       const combat = buildViewModel(firstFight(chooseBlessing(altar(base, id), 'warm-anvil')), locale);
       assert.equal(combat.player.name, classes[i]);
       const origin = `${translator(locale)('originClass')} · ${classes[i]}`;
-      for (const item of [...combat.cards, ...combat.deck, ...combat.piles.flatMap(pile => pile.cards)]) {
+      for (const item of [...combat.cards, ...combat.deck, ...combat.piles.flatMap(pile => pile.stacks)]) {
         assert.equal(item.origin.full, origin);
       }
     }
@@ -99,7 +99,7 @@ test('combat model includes live actors and pile counts; normal, elite and boss 
   assert.equal(vm.player.energy, 3);
   assert.deepEqual(vm.player.statuses, [{ id: 'strength', amount: 1, label: 'Strength', short: 'STR' }]);
   assert.equal(vm.enemies.length, state.combat.enemies.length);
-  assert.deepEqual(vm.piles.map(pile => pile.cards.length), [5, 0, 0]);
+  assert.deepEqual(vm.piles.map(pile => pile.count), [5, 0, 0]);
   assert.equal(vm.cards.length, 5);
   const reward = buildViewModel(winQuickFight(state));
   assert.equal(reward.phase, 'reward');

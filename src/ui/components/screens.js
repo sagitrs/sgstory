@@ -18,7 +18,7 @@ export function hud(vm) {
     <span class="gold">${esc(t('goldShort', vm.gold))}</span></div>
     <nav aria-label="${esc(t('inspectRun'))}">${control('deck', esc(t('deck')))}${control('map', esc(t('map')))}
     <button type="button" data-control="relics" data-testid="relics" aria-label="${esc(t('inspectRelics', vm.relics.length))}">
-    ${icon('relic')} ${esc(t('relicCount', vm.relics.length))}</button>${localeToggle(vm.locale)}</nav>
+    ${icon('relic')} ${vm.relics.length}</button>${localeToggle(vm.locale)}</nav>
   </header>`;
 }
 
@@ -75,7 +75,7 @@ function battle(vm, feedback) {
     <div class="player-area">${actorView(vm.player, vm.locale, feedback.player)}
       <div class="combat-tools"><div class="energy" data-testid="energy" aria-label="${esc(t('energyLabel', vm.player.energy, vm.player.maxEnergy))}">
         <strong>${vm.player.energy}<small>/${vm.player.maxEnergy}</small></strong><span>${esc(t('energy'))}</span></div>
-      <div class="piles">${vm.piles.map(pile => control(pile.id, `${esc(pile.name)} <b>${pile.cards.length}</b>`)).join('')}</div></div>
+      <div class="piles">${vm.piles.map(pile => control(pile.id, `${esc(pile.name)} <b>${pile.count}</b>`)).join('')}</div></div>
     </div></div>`;
 }
 

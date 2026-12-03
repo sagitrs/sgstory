@@ -23,6 +23,8 @@ const shapes = {
   rest: 'M12 21c-5 0-8-3-6-8 1 2 3 2 3 2 0-5 4-6 3-12 6 5 8 10 6 14-1 2-3 4-6 4z',
   advance: 'M6 18l12-12M9 6h9v9',
   relic: 'M7 5l5-3 5 3 4 6-9 10-9-10zm-4 6h18M7 5l5 16 5-16',
+  pendant: 'M5 2l7 6 7-6M12 8v2m0 0 5 4v4l-5 4-5-4v-4zm0 4 2 2-2 2-2-2z',
+  'altar-card': 'M3 21h18M6 21l2-6m8 0 2 6M5 12h14v3H5zm7-10 1.3 3.2L17 6.5l-3.7 1.3L12 11l-1.3-3.2L7 6.5l3.7-1.3z',
   reward: 'M6 4h12v6a6 6 0 0 1-12 0zm0 2H3v4a3 3 0 0 0 3 3m12-7h3v4a3 3 0 0 1-3 3m-6 3v5m-5 0h10',
   enemy: 'M3 9l4-6 5 4 5-4 4 6-2 8-7 5-7-5zM7 11l3 2m7-2-3 2',
   player: 'M5 21v-4a7 7 0 0 1 14 0v4zm3-12a4 4 0 1 1 8 0v2H8z',
@@ -63,10 +65,10 @@ const gemPaths = {
   rare: '<path d="M5 2h6l4 5-7 8-7-8Z" fill="currentColor"/><path d="M5 2h6l-1 5H6Z" fill="#fff4c1"/><path d="m8 15 2-8h5Z" fill="#9a5a1f"/>',
   special: '<path d="m8 0 2.4 5.6L16 8l-5.6 2.4L8 16l-2.4-5.6L0 8l5.6-2.4Z" fill="currentColor"/><path d="M8 0v8H0l5.6-2.4Z" fill="#d4ffff"/><path d="M16 8l-5.6 2.4L8 16V8Z" fill="#ddb3ff"/>',
 };
-const rarityGem = card => Object.hasOwn(gemPaths, card.displayRarity) ?
+export const rarityGem = card => Object.hasOwn(gemPaths, card.displayRarity) ?
   `<svg class="rarity-gem" viewBox="0 0 16 16" aria-hidden="true">${gemPaths[card.displayRarity]}</svg>` : '';
 
-const printedName = card => card.upgraded ?
+export const printedName = card => card.upgraded ?
   `${esc(card.name.slice(0, -1))}<span class="upgrade-mark">+</span>` : esc(card.name);
 
 export function cardTile(card, index, count, { showMicro = false, locale = 'en', lod = 'compact' } = {}) {

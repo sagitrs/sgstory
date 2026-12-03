@@ -4,7 +4,8 @@ import { mountTargetingArrow } from './overlay-arrow.js';
 import { buildViewModel, describeConnectionPreview } from './viewmodel.js';
 import { loadLocale, otherLocale, saveLocale, translateReason, translator } from './i18n.js';
 import { loadRun, saveRun } from './storage.js';
-import { art, cardAttributes, cardDetail, esc, tag } from './components/primitives.js';
+import { art, cardAttributes, cardDetail, esc } from './components/primitives.js';
+import { mountInspector } from './components/inspector.js';
 import { historyList, hud, localeToggle, mapGraph, stage, tray } from './components/screens.js';
 
 const root = document.querySelector('#game');
@@ -36,7 +37,13 @@ dialog.setAttribute('aria-labelledby', 'drawer-title');
 const notice = document.createElement('p');
 notice.className = 'notice';
 notice.setAttribute('role', 'status');
-root.replaceChildren(visible, notice, dialog);
+const inspectorDialog = document.createElement('dialog');
+inspectorDialog.className = 'inspector';
+inspectorDialog.setAttribute('aria-labelledby', 'inspector-title');
+const restoreOpener = id => [...visible.querySelectorAll('[data-control]')]
+  .find(control => control.dataset.control === id)?.focus({ preventScroll: true });
+const inspector = mountInspector(inspectorDialog, () => vm, restoreOpener);
+root.replaceChildren(visible, notice, dialog, inspectorDialog);
 const arrow = mountTargetingArrow(root);
 
 function imageStatus(image, loaded) {
@@ -215,34 +222,9 @@ visible.addEventListener('scroll', event => {
   if (event.target.matches('.stage-content')) refreshArrow();
 }, true);
 
-const empty = copy => `<p class="empty">${esc(copy)}</p>`;
-function listCards(cards) {
-  return cards.length ? `<ul class="inspect-list">${cards.map(card => `<li${cardAttributes(card, 'detail')}>${art(card)}<div>
-    ${cardDetail(card, true, card.cost != null ? tag(t('energyAmount', card.cost)) : '')}</div></li>`).join('')}</ul>` : empty(t('noCards'));
-}
-
-function drawerCopy(id) {
-  switch (id) {
-    case 'map': return [t('mapTitle', vm.floor), mapGraph(vm.map, false, locale)];
-    case 'deck': return [t('deckTitle', vm.deck.length), listCards(vm.deck)];
-    case 'relics': return [t('relicsAndBlessings'), vm.modifiers.length ? `<ul class="inspect-list">${vm.modifiers.map(mod =>
-      `<li>${art(mod)}<div><strong>${esc(mod.name)}</strong> ${tag(t(mod.scope ? 'blessing' : 'relic'))}
-      <p>${esc(mod.description)}</p></div></li>`).join('')}</ul>` : empty(t('noModifiers'))];
-    case 'history': return [t('runHistory'), historyList(history, locale)];
-    default: {
-      const pile = vm.piles?.find(pile => pile.id === id);
-      if (!pile) return null;
-      // An inspection reveals which cards are in a pile, not their draw order.
-      const cards = [...pile.cards].sort((a, b) => a.name.localeCompare(b.name, locale));
-      return [t('pileTitle', pile.name, cards.length), listCards(cards)];
-    }
-  }
-}
-
-function inspect(id) {
-  const copy = drawerCopy(id);
-  if (!copy) return;
-  const [title, content] = copy;
+function openDrawer(id) {
+  const [title, content] = id === 'map' ? [t('mapTitle', vm.floor), mapGraph(vm.map, false, locale)] :
+    [t('runHistory'), historyList(history, locale)];
   drawerId = id;
   // A modal makes the underlying HUD inert, so mirror its locale control here.
   dialog.innerHTML = `<header><h2 id="drawer-title">${esc(title)}</h2><div class="drawer-actions">${localeToggle(locale, true)}
@@ -253,7 +235,7 @@ function inspect(id) {
 
 dialog.addEventListener('close', () => {
   // The original opener may have been replaced by a locale render.
-  visible.querySelector(`[data-control="${drawerId}"]`)?.focus({ preventScroll: true });
+  restoreOpener(drawerId);
 });
 
 function switchLocale() {
@@ -270,8 +252,9 @@ function switchLocale() {
   if (seedDraft !== undefined) visible.querySelector('#seed').value = seedDraft;
   visible.querySelector('.stage-content').scrollTop = stageScroll;
   renderNotice();
-  if (dialog.open) {
-    inspect(drawerId);
+  if (inspectorDialog.open) inspector.refreshLocale();
+  else if (dialog.open) {
+    openDrawer(drawerId);
     dialog.scrollTop = drawerScroll;
     dialog.querySelector('[data-control="locale"]').focus({ preventScroll: true });
   } else visible.querySelector('[data-control="locale"]').focus({ preventScroll: true });
@@ -291,7 +274,8 @@ root.addEventListener('click', event => {
       break;
     }
     case 'locale': switchLocale(); break;
-    default: inspect(id);
+    case 'map': case 'history': openDrawer(id); break;
+    default: inspector.open(id);
   }
 });
 root.addEventListener('submit', event => {

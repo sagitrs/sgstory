@@ -112,6 +112,41 @@ test('inline preview vocabulary is bilingual, with localized stats, damage, dest
   assert.equal(translator('zh')('previewKills', 1, 2), '击杀 1/2');
 });
 
+test('Inspector labels match the locked English and Simplified Chinese copy', () => {
+  const pairs = {
+    copy: [
+      ['inspectorTitle', 'Card Inspector', '卡牌检视'], ['deck', 'Deck', '牌组'], ['relics', 'Relics', '遗物'],
+      ['blessings', 'Blessings', '祝福'], ['allCards', 'All', '全部'], ['any', 'Any', '全部'],
+      ['rarity', 'Rarity', '稀有度'], ['origin', 'Origin', '来源'], ['originClass', 'Class', '职业'],
+      ['upgradedOnly', 'Upgraded only', '仅已升级'], ['auto', 'Auto', '自动'], ['filters', 'Filters', '筛选'],
+      ['clearFilters', 'Clear filters', '清除筛选'], ['sort', 'Sort', '排序'], ['back', 'Back', '返回'],
+      ['orderHidden', 'Order hidden', '顺序隐藏'], ['noRelics', 'No Relics yet', '暂无遗物'],
+      ['noBlessings', 'No Blessings yet', '暂无祝福'], ['noMatches', 'No matches', '无匹配项'],
+    ],
+    inspectorZone: [['run', 'Run', '本局'], ['drawPile', 'Draw pile', '抽牌堆'],
+      ['discardPile', 'Discard pile', '弃牌堆'], ['exhaustPile', 'Exhaust pile', '消耗堆']],
+    cardType: [['attack', 'Attack', '攻击'], ['skill', 'Skill', '技能'], ['power', 'Power', '能力'],
+      ['status', 'Status', '状态'], ['curse', 'Curse', '诅咒']],
+    rarity: [['starter', 'Starter', '初始'], ['common', 'Common', '普通'], ['uncommon', 'Uncommon', '罕见'],
+      ['rare', 'Rare', '稀有'], ['special', 'Special', '特殊']],
+    worldOrigin: [['21', 'Kiln', '烬炉'], ['22', 'Marsh', '镜沼'], ['23', 'Spire', '星塔']],
+    timing: [['onCombatStart', 'Combat start', '战斗开始'], ['onTurnStart', 'Turn start', '回合开始'],
+      ['onTurnEnd', 'Turn end', '回合结束'], ['pickup', 'On pickup', '获得时']],
+    scope: [['floor', 'This floor', '仅本层'], ['run', 'This run', '整局']],
+    inspectorSort: [['name', 'Name A–Z', '名称 A–Z'], ['copies', 'Copies high–low', '数量多到少'],
+      ['energy', 'Energy low–high', '能量低到高']],
+  };
+  for (const [group, entries] of Object.entries(pairs)) {
+    for (const [key, en, zh] of entries) {
+      const read = locale => group === 'copy' ? translator(locale)(key) : label(locale, group, key);
+      assert.deepEqual(locales.map(read), [en, zh], `${group}.${key}`);
+    }
+  }
+  for (const key of ['exhaust', 'innate', 'retain', 'ethereal', 'power', 'unplayable']) {
+    bilingual(locale => label(locale, 'keywordHelp', key), key);
+  }
+});
+
 test('locale persistence uses only the locale key and overrides navigator defaults', () => {
   const values = new Map();
   const storage = { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) };

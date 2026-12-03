@@ -96,26 +96,72 @@ function validatedFeedback(value, snapshot, state) {
   return { recent, pendingId };
 }
 
-export function loadRun(storage) {
+function readSlot(storage) {
+  try { return storage?.getItem(SAVE_KEY); } catch { return undefined; }
+}
+
+function decodeRun(raw) {
   let saved;
-  try { saved = JSON.parse(storage?.getItem(SAVE_KEY)); } catch { /* Storage may be unavailable. */ }
+  try { if (typeof raw === 'string') saved = JSON.parse(raw); } catch { /* Keep malformed raw data for recovery. */ }
   const history = Array.isArray(saved?.history) ? saved.history.filter(validHistoryEntry).slice(0, HISTORY_LIMIT) : [];
   let state;
   try { state = deserializeState(saved?.snapshot); }
-  catch { return { state: createRun(), history }; }
+  catch { return { run: { state: createRun(), history, ...(typeof raw === 'string' && { recovery: true }) } }; }
   let feedback;
   try { feedback = validatedFeedback(saved.feedbackV1, saved.snapshot, state); } catch { /* Discard feedback only. */ }
-  return { state, history, ...(feedback?.recent.length && { feedback }) };
+  return {
+    run: { state, history, ...(feedback?.recent.length && { feedback }) },
+    repair: !feedback || !Array.isArray(saved.history) || saved.history.length !== history.length,
+  };
 }
 
+export function loadRun(storage) {
+  return decodeRun(readSlot(storage)).run;
+}
+
+function encodeRun(state, history, feedback) {
+  const snapshot = serializeState(state);
+  const feedbackV1 = { ...feedback, snapshotKey: snapshotKey(snapshot) };
+  const revision = globalThis.crypto.getRandomValues(new Uint32Array(4)).join('-');
+  return JSON.stringify({ revision, snapshot, history: history.slice(0, HISTORY_LIMIT), feedbackV1 });
+}
+
+// Standalone envelope writer. The browser uses openRunSlot for guarded commits.
 export function saveRun(storage, state, history, feedback = emptyFeedback()) {
   try {
     if (!storage) return false;
-    const snapshot = serializeState(state);
-    const feedbackV1 = { ...feedback, snapshotKey: snapshotKey(snapshot) };
-    storage.setItem(SAVE_KEY, JSON.stringify({ snapshot, history: history.slice(0, HISTORY_LIMIT), feedbackV1 }));
+    storage.setItem(SAVE_KEY, encodeRun(state, history, feedback));
     return true;
   } catch {
     return false;
   }
+}
+
+export function openRunSlot(storage) {
+  let expected = readSlot(storage);
+  const { run, repair } = decodeRun(expected);
+  let recovery = !!run.recovery;
+  return {
+    run,
+    repair,
+    unavailable: expected === undefined,
+    commit(state, history, feedback, { replace = false } = {}) {
+      if (expected === undefined) return 'failed'; // Never replace a slot we couldn't read.
+      if (recovery && !replace) return 'recovery';
+      try {
+        const data = encodeRun(state, history, feedback);
+        const live = readSlot(storage);
+        if (live === undefined) return 'failed';
+        // Exact outer-envelope comparison includes the revision. It also
+        // distinguishes legacy writes, deletion and changes to corrupt data.
+        if (live !== expected) return 'stale';
+        storage.setItem(SAVE_KEY, data);
+        expected = data;
+        recovery = false;
+        return 'saved';
+      } catch {
+        return 'failed';
+      }
+    },
+  };
 }

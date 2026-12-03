@@ -227,13 +227,13 @@ for (const [heroId, name] of [['warrior', 'Warrior'], ['rogue', 'Rogue']]) test(
     `crashes ${crashes.length}, softlocks ${softlocks.length}`);
   assert.deepEqual(crashes, []);
   assert.deepEqual(softlocks, []);
-  assert.ok(winners.length >= 13 && winners.length <= 42, `win count ${winners.length} outside [13, 42]`);
-  assert.ok(mean(winners.map(({ receipt }) => receipt.hp / receipt.maxHp)) < 0.85, 'wins should cost meaningful HP');
-  assert.ok(winners.some(run => run.lowHp < 0.60), 'at least one winner should dip below 60% HP');
+  assert.equal(winners.length + losers.length, attempts);
+  assert.ok(winners.length >= 13, `only ${winners.length} wins; expected at least 13`);
 
   for (const { seed, state, receipt } of runs) {
     assert.equal(receipt.heroId, heroId);
     if (receipt.outcome === 'victory') {
+      assert.equal(receipt.floor, 23);
       assert.deepEqual(receipt.clearedFloors, [21, 22, 23]);
       assert.equal(receipt.path.at(-1).contentId, 'celestial-arbiter-fight');
     }

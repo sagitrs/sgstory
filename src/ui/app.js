@@ -8,16 +8,18 @@ import { bindInteraction, dropStates, idleGesture } from './interaction.js';
 import { mountTargetingArrow } from './overlay-arrow.js';
 import { buildViewModel, describeConnectionPreview } from './viewmodel.js';
 import { loadLocale, otherLocale, saveLocale, translateReason, translator } from './i18n.js';
-import { loadRun, saveRun } from './storage.js';
+import { openRunSlot } from './storage.js';
 import { art, esc } from './components/primitives.js';
 import { actorDetail, relicDetail, selectedCardDetail } from './components/details.js';
 import { mountInspector } from './components/inspector.js';
-import { historyList, hud, localeToggle, mapGraph, stage, tray } from './components/screens.js';
+import { HAND_PAGE_SIZE, historyList, hud, localeToggle, mapGraph, MAX_UNPAGED_HAND, stage, tray } from './components/screens.js';
 
 const root = document.querySelector('#game');
 let storage;
 try { storage = window.localStorage; } catch { /* Play remains available without storage. */ }
-let { state, history, feedback: results = emptyFeedback() } = loadRun(storage);
+const slot = openRunSlot(storage);
+let { state, history, feedback: results = emptyFeedback(), recovery = false } = slot.run;
+let replacementStarted = false;
 let slotGroup;
 let slotTimer;
 let outcomeSlot;
@@ -25,7 +27,7 @@ let locale = loadLocale(storage, navigator);
 let t = translator(locale);
 let vm = buildViewModel(state, locale);
 let pagedHand = false;
-let storageFailed = false;
+let storageFailed = slot.unavailable;
 let dispatchError = null;
 let page = 0;
 let feedback = {};
@@ -47,6 +49,14 @@ dialog.setAttribute('aria-labelledby', 'drawer-title');
 const notice = document.createElement('p');
 notice.className = 'notice';
 notice.setAttribute('role', 'alert');
+const saveConflict = document.createElement('dialog');
+saveConflict.className = 'drawer save-conflict';
+saveConflict.setAttribute('aria-labelledby', 'save-conflict-title');
+saveConflict.setAttribute('aria-describedby', 'save-conflict-body');
+saveConflict.addEventListener('cancel', event => event.preventDefault());
+saveConflict.addEventListener('click', event => {
+  if (event.target.closest('[data-reload-save]')) window.location.reload();
+});
 const status = document.createElement('p');
 status.className = 'outcome-status';
 status.setAttribute('role', 'status');
@@ -62,7 +72,7 @@ inspectorDialog.setAttribute('aria-labelledby', 'inspector-title');
 const restoreOpener = id => [...visible.querySelectorAll('[data-control]')]
   .find(control => control.dataset.control === id)?.focus({ preventScroll: true });
 const inspector = mountInspector(inspectorDialog, () => vm, restoreOpener);
-root.replaceChildren(visible, notice, status, dialog, inspectorDialog, outcomeDialog);
+root.replaceChildren(visible, notice, status, dialog, inspectorDialog, outcomeDialog, saveConflict);
 const arrow = mountTargetingArrow(root);
 
 function imageStatus(image, loaded) {
@@ -96,7 +106,7 @@ function paintOutcomeSlot() {
   const summary = slotGroup && outcomePresenter(state, locale).slotSummary(slotGroup);
   outcomeSlot.textContent = summary?.text ?? '';
   outcomeSlot.dataset.tone = summary?.tone ?? 'normal';
-  outcomeSlot.hidden = !summary?.text || !!dispatchError || storageFailed;
+  outcomeSlot.hidden = !summary?.text || !!dispatchError || storageFailed || recovery;
 }
 
 function showSummary(group, { inStage = false } = {}) {
@@ -122,6 +132,7 @@ function render() {
   for (const [css, color] of Object.entries({ bg: vm.theme.background, surface: vm.theme.surface,
     accent: vm.theme.accent, text: vm.theme.text })) root.style.setProperty(`--${css}`, color);
   document.querySelector('meta[name="theme-color"]').content = vm.theme.background;
+  if (vm.band === 'combat') page = Math.min(page, Math.max(0, Math.ceil(vm.cards.length / HAND_PAGE_SIZE) - 1));
   visible.innerHTML = `${hud(vm)}<main class="stage" data-testid="stage">
     ${art(vm.theme, 'backdrop')}<div class="stage-content">${stage(vm, feedback, currentResult())}</div></main>
     <section class="tray" aria-label="${esc(t('cardTray'))}" data-testid="tray">${tray(vm, page, pagedHand)}</section>`;
@@ -148,8 +159,10 @@ function render() {
   paint(gesture);
 }
 
-// 44px toolbar, 4px separation, two 6px gutters and the tray's 20px foot.
-const needsHandPages = () => vm.band === 'combat' && vm.cards.length >= 9 && trayView.getBoundingClientRect().height < 380;
+// Hands over ten always page. Nine and ten keep the existing tray-height
+// threshold (toolbar, separation, gutters and tray foot).
+const needsHandPages = () => vm.band === 'combat' && (vm.cards.length > MAX_UNPAGED_HAND ||
+  (vm.cards.length >= 9 && trayView.getBoundingClientRect().height < 380));
 
 function forecastFor(card, targetId) {
   if (!card?.playable || targetId == null) return null;
@@ -252,13 +265,26 @@ function paint(next) {
 }
 
 function renderNotice() {
-  notice.textContent = dispatchError ? translateReason(locale, dispatchError) : storageFailed ? t('saveUnavailable') : '';
+  notice.toggleAttribute('data-recovery', recovery);
+  notice.textContent = recovery ? t('saveRecovery') + (storageFailed ? ` ${t('saveUnavailable')}` : '') :
+    dispatchError ? translateReason(locale, dispatchError) : storageFailed ? t('saveUnavailable') : '';
   if (outcomeSlot) paintOutcomeSlot();
 }
 
-function persist() {
-  storageFailed = !saveRun(storage, state, history, results);
-  renderNotice();
+function showSaveConflict() {
+  interaction.clear();
+  saveConflict.innerHTML = `<header><h2 id="save-conflict-title">${esc(t('saveConflictTitle'))}</h2></header>
+    <p id="save-conflict-body">${esc(t('saveConflictBody'))}</p>
+    <footer><button type="button" data-reload-save autofocus>${esc(t('reloadSave'))}</button></footer>`;
+  saveConflict.showModal();
+}
+
+function persist(next, nextHistory, nextResults, { reset = false, replace = false } = {}) {
+  const result = slot.commit(next, nextHistory, nextResults, { replace });
+  if (result === 'stale') showSaveConflict();
+  else if (result === 'saved') recovery = storageFailed = false;
+  else if (!reset) storageFailed = result === 'failed';
+  return result;
 }
 
 function focusHeading() {
@@ -268,6 +294,11 @@ function focusHeading() {
 }
 
 function update(next, outcome) {
+  const nextResults = outcome ? commitFeedback(results, outcome) : emptyFeedback();
+  // Commit the snapshot and unread reveal together before publishing. Ordinary
+  // I/O failures allow memory-only play, unlike a stale writer conflict.
+  replacementStarted ||= recovery && state.phase === 'base' && next.phase === 'blessing';
+  if (persist(next, history, nextResults, { replace: replacementStarted }) === 'stale') return;
   const focused = document.activeElement?.dataset;
   const oldActors = [...(vm.enemies ?? []), ...(vm.player ? [vm.player] : [])];
   const previous = vm.phase;
@@ -275,7 +306,7 @@ function update(next, outcome) {
   interaction.clear();
   state = next;
   dispatchError = null;
-  results = outcome ? commitFeedback(results, outcome) : emptyFeedback();
+  results = nextResults;
   if (['base', 'reward', 'defeat', 'victory'].includes(next.phase) || pendingReveal(results)) {
     clearTimeout(slotTimer);
     slotGroup = null;
@@ -290,10 +321,8 @@ function update(next, outcome) {
       else if (old && actor.block !== old.block) feedback[actor.id] = 'block';
     }
   }
-  // Commit the destination snapshot and the unread reveal together before
-  // replacing any destination controls. A write failure does not undo play.
-  persist();
   render();
+  renderNotice();
   if (pendingReveal(results)) {
     openOutcome();
     return;
@@ -309,9 +338,9 @@ function update(next, outcome) {
   }
 }
 
-const reset = resetRunSession({
+const resetSession = resetRunSession({
   read: () => ({ state, history, feedback: results }),
-  save: (next, nextHistory, nextResults) => saveRun(storage, next, nextHistory, nextResults),
+  save: (next, nextHistory, nextResults) => persist(next, nextHistory, nextResults, { reset: true, replace: true }) === 'saved',
   publish(next, nextHistory, nextResults) {
     interaction.clear();
     drawer.close(false);
@@ -325,7 +354,7 @@ const reset = resetRunSession({
     page = 0;
     feedback = {};
     dispatchError = null;
-    storageFailed = false;
+    replacementStarted = false;
     vm = buildViewModel(state, locale);
     render();
     renderNotice();
@@ -333,8 +362,14 @@ const reset = resetRunSession({
   },
 });
 
+function reset(...args) {
+  if (saveConflict.open) return 'blocked';
+  const result = resetSession(...args);
+  return saveConflict.open ? 'blocked' : result;
+}
+
 function execute(action) {
-  if (pendingReveal(results) || dialog.open || inspectorDialog.open) return;
+  if (saveConflict.open || pendingReveal(results) || dialog.open || inspectorDialog.open) return;
   if (action.type === 'PLAY_CARD' && action.cardInstanceId === 'return-to-base' && vm.receipt && action.targetId === 'base') {
     if (reset(state, 'return') === 'failed') drawer.returnFailed();
     return;
@@ -372,9 +407,11 @@ function openOutcome() {
 }
 
 function acknowledgeOutcome() {
-  if (!outcomeDialog.open || !pendingReveal(results)) return;
-  results = { ...results, pendingId: null };
-  persist();
+  if (saveConflict.open || !outcomeDialog.open || !pendingReveal(results)) return;
+  const nextResults = { ...results, pendingId: null };
+  if (persist(state, history, nextResults) === 'stale') return;
+  results = nextResults;
+  renderNotice();
   outcomeDialog.close();
   focusHeading();
 }
@@ -390,7 +427,7 @@ outcomeDialog.addEventListener('keydown', event => {
 
 const interaction = bindInteraction(root, {
   getContext: context, onChange: paint, onAction: execute,
-  onInspectActor: id => { if (!pendingReveal(results) && !inspectorDialog.open) drawer.open('actor-detail', id); },
+  onInspectActor: id => { if (!saveConflict.open && !pendingReveal(results) && !inspectorDialog.open) drawer.open('actor-detail', id); },
   onReject: id => {
     const tile = cardTiles.get(id);
     if (!tile) return;
@@ -467,7 +504,7 @@ function switchLocale(next = otherLocale(locale), source) {
 }
 root.addEventListener('click', event => {
   const control = event.target.closest('[data-control]');
-  if (!control || gesture.mode !== 'idle') return;
+  if (!control || saveConflict.open || gesture.mode !== 'idle') return;
   const id = control.dataset.control;
   // Native dialogs make the HUD inert for real input; keep programmatic
   // activations under the same priority rules (including during reload).
@@ -496,6 +533,9 @@ root.addEventListener('click', event => {
   }
 });
 updateDocumentLocale();
-persist();
+// Preserve the legacy feedback/history cleanup for valid snapshots only.
+// Never rewrite an unreadable snapshot or advance a complete save on boot.
 render();
-if (pendingReveal(results)) openOutcome();
+if (slot.repair) persist(state, history, results);
+renderNotice();
+if (pendingReveal(results) && !saveConflict.open) openOutcome();

@@ -1,9 +1,9 @@
-import { createWorldRegistry, getClassCards, getHeroClass, getWorldPack } from '../worlds/index.js';
+import { createDefaultWorldRegistry, createWorldRegistry, getClassCards, getHeroClass, getWorldPack } from '../worlds/index.js';
 import { createRun, dispatch, getActiveModifiers, getRemovalPrice, getRunCardDefinitions,
   SCHEMA_VERSION, SHOP_CARD_PRICES } from './run.js';
 import { validateRngState, validateSeed } from './rng.js';
 import { generateTopology, validateTopology } from './topology.js';
-import { array, check, id, integer, isAltarCard, member, PHASES, sameData as same, shape, unique, validateStatuses } from './types.js';
+import { array, check, id, integer, isAltarCard, member, PHASES, sameData as same, shape, unique, validateOptionalArt, validateStatuses } from './types.js';
 
 const bool = (value, p) => check(typeof value === 'boolean', p, 'expected boolean');
 const ids = entries => entries.map(entry => entry.id);
@@ -100,6 +100,28 @@ function receipt(value, registry) {
   instanceList(value.deck, getRunCardDefinitions(registry, value.heroId), 'card', Infinity, `${p}.deck`, 1);
 }
 
+// Only strip art at positions where the definition schema allows it. An
+// unexpected field (including `art` in an effect, flag, intent or hook) still
+// fails equality, as does adding/removing an upgrade or changing its rules.
+function withoutArt(def, card = false) {
+  const { art, ...rules } = def;
+  if (card && rules.upgrade && typeof rules.upgrade === 'object' && !Array.isArray(rules.upgrade)) {
+    rules.upgrade = withoutArt(rules.upgrade);
+  }
+  return rules;
+}
+
+function sameDefinition(saved, expected, p, card = false) {
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return false;
+  if (same(saved, expected)) return true;
+  validateOptionalArt(saved, p);
+  if (card && saved.upgrade && typeof saved.upgrade === 'object') validateOptionalArt(saved.upgrade, `${p}.upgrade`);
+  return same(withoutArt(saved, card), withoutArt(expected, card));
+}
+
+const sameDefinitions = (saved, expected, p, card = false) => Array.isArray(saved) &&
+  saved.length === expected.length && saved.every((def, i) => sameDefinition(def, expected[i], `${p}[${i}]`, card));
+
 function combatSnapshot(state, defs, node, pack) {
   const p = 'combat';
   const value = state.combat;
@@ -109,7 +131,8 @@ function combatSnapshot(state, defs, node, pack) {
   integer(value.turn, `${p}.turn`, 1);
   validateRngState(value.rng);
   check(same(value.rng, state.rng), p, 'RNG differs from run');
-  check(same(value.cards, defs) && same(value.modifiers, getActiveModifiers(state)), p, 'combat definitions differ from registry');
+  check(sameDefinitions(value.cards, defs, `${p}.cards`, true) &&
+    sameDefinitions(value.modifiers, getActiveModifiers(state), `${p}.modifiers`), p, 'combat definitions differ from registry');
   shape(value.player, ['id', 'hp', 'maxHp', 'maxEnergy', 'drawPerTurn', 'maxHandSize', 'statuses',
     'block', 'energy', 'retainBlock'], [], `${p}.player`);
   for (const key of ['hp', 'maxHp', 'maxEnergy', 'drawPerTurn', 'maxHandSize']) {
@@ -121,15 +144,15 @@ function combatSnapshot(state, defs, node, pack) {
   integer(value.player.energy, `${p}.player.energy`);
   validateStatuses(value.player.statuses, `${p}.player.statuses`);
   const encounter = slots(pack)[node.type].find(item => item.id === node.contentId);
-  check(same(value.summons, encounter.summons ?? []), p, 'summon definitions differ from encounter');
+  check(sameDefinitions(value.summons, encounter.summons ?? [], `${p}.summons`), p, 'summon definitions differ from encounter');
   array(value.enemies, `${p}.enemies`, encounter.enemies.length);
   integer(value.nextEnemyId, `${p}.nextEnemyId`, value.enemies.length + 1, value.enemies.length + 1);
   for (const [i, enemy] of value.enemies.entries()) {
     const ep = `${p}.enemies[${i}]`;
     shape(enemy, ['id', 'definition', 'hp', 'maxHp', 'block', 'statuses', 'intentIndex'], [], ep);
     check(enemy.id === `enemy-${i + 1}`, ep, 'invalid enemy ID');
-    const allowed = i < encounter.enemies.length ? [encounter.enemies[i]] : value.summons;
-    check(allowed.some(def => same(def, enemy.definition)), ep, 'enemy definition differs from encounter');
+    const allowed = i < encounter.enemies.length ? [encounter.enemies[i]] : encounter.summons ?? [];
+    check(allowed.some(def => sameDefinition(enemy.definition, def, `${ep}.definition`)), ep, 'enemy definition differs from encounter');
     check(enemy.maxHp === enemy.definition.maxHp, ep, 'max HP differs from definition');
     health(enemy, ep);
     integer(enemy.block, `${ep}.block`);
@@ -246,7 +269,7 @@ export function validateState(state) {
 
   validateTopology(state.graph);
   const layout = generateTopology(pack);
-  const coordinates = nodes => nodes.map(({ contentId, ...node }) => node);
+  const coordinates = nodes => nodes.map(({ contentId, art, ...node }) => node);
   check(state.graph.floor === state.floor && state.graph.topologyType === layout.topologyType &&
     same(state.graph.rows, layout.rows) && same(state.graph.edges, layout.edges) &&
     same(coordinates(state.graph.nodes), coordinates(layout.nodes)), 'graph', 'layout differs from pack');
@@ -282,10 +305,73 @@ export function serializeState(state) {
   return JSON.stringify(state);
 }
 
+function refreshArt(saved, live) {
+  if (!live) return;
+  if (Object.hasOwn(live, 'art')) saved.art = live.art;
+  else delete saved.art;
+}
+
+function refreshList(saved, live, refresh = refreshArt) {
+  for (const def of saved ?? []) refresh(def, live?.find(item => item.id === def.id));
+}
+
+function refreshCardArt(saved, live) {
+  refreshArt(saved, live);
+  // An art-only upgrade in a custom pack still defines an upgrade. Do not
+  // turn that definition into an invalid empty object when live has no path.
+  if (saved.upgrade && live && (live.upgrade?.art || Object.keys(withoutArt(saved.upgrade)).length)) {
+    refreshArt(saved.upgrade, live.upgrade ?? {});
+  }
+}
+
+// Embedded world packs are the authority for saved mechanics (including
+// custom registries). Use the shipping catalog only for art on matching IDs.
+// Heroes and shared cards are already looked up in their live catalogs.
+let liveRegistry;
+function refreshSnapshotArt(state) {
+  liveRegistry ??= createDefaultWorldRegistry();
+  for (const pack of state.registry) {
+    const live = getWorldPack(liveRegistry, pack.floor);
+    if (live?.id !== pack.id) continue;
+    refreshArt(pack, live);
+    refreshArt(pack.theme, live.theme);
+    if (live.targets) pack.targets = structuredClone(live.targets);
+    else delete pack.targets;
+    refreshList(pack.topology.nodes, live.topology.nodes);
+    for (const key of ['cards', 'extraCards']) refreshList(pack.pools?.[key], live.pools?.[key], refreshCardArt);
+    for (const key of ['relics', 'blessings']) refreshList(pack.pools?.[key], live.pools?.[key]);
+    refreshList(pack.pools?.events, live.pools?.events, (event, def) => {
+      refreshArt(event, def);
+      refreshList(event.choices, def?.choices);
+    });
+    for (const type of ['normal', 'elite', 'boss']) {
+      refreshList(pack.pools?.enemies[type], live.pools?.enemies[type], (encounter, def) => {
+        refreshArt(encounter, def);
+        refreshList(encounter.enemies, def?.enemies);
+        refreshList(encounter.summons, def?.summons);
+      });
+    }
+  }
+
+  const pack = getWorldPack(state.registry, state.floor);
+  if (pack.topology.nodes) refreshList(state.graph.nodes, pack.topology.nodes);
+  else for (const node of state.graph.nodes) delete node.art; // Diamond art comes from pack.targets, not the saved graph.
+  if (!state.combat) return;
+  const { combat } = state;
+  const node = state.graph.nodes.find(node => node.id === state.currentNodeId);
+  const encounter = slots(pack)[node.type].find(item => item.id === node.contentId);
+  refreshList(combat.cards, getRunCardDefinitions(state.registry, state.heroId), refreshCardArt);
+  refreshList(combat.modifiers, getActiveModifiers(state));
+  refreshList(combat.summons, encounter.summons);
+  combat.enemies.forEach(({ definition }, i) => refreshArt(definition, encounter.enemies[i] ??
+    encounter.summons?.find(def => def.id === definition.id)));
+}
+
 export function deserializeState(json) {
   try {
     check(typeof json === 'string', 'snapshot', 'expected JSON text');
     const state = validateState(JSON.parse(json));
+    refreshSnapshotArt(state);
     state.registry = createWorldRegistry(state.registry);
     return state;
   } catch (cause) {

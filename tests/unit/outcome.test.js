@@ -256,7 +256,8 @@ test('envelope binds unread facts to the snapshot, is atomic, bounded, and drops
   assert.ok(saveRun(storage, state, [], feedback));
   assert.equal(writes, 1);
   const envelope = JSON.parse(saved);
-  assert.deepEqual(Object.keys(envelope), ['snapshot', 'history', 'feedbackV1']);
+  assert.deepEqual(Object.keys(envelope), ['revision', 'snapshot', 'history', 'feedbackV1']);
+  assert.equal(typeof envelope.revision, 'string');
   assert.equal(envelope.snapshot, serializeState(state));
   assert.deepEqual(loadRun(storage).feedback, feedback);
   for (const corrupt of [undefined, {}, { ...envelope.feedbackV1, snapshotKey: 'bad' },

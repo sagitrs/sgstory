@@ -154,6 +154,8 @@ export function stage(vm, feedback = {}, result = {}) {
 }
 
 const handRows = [[], [1], [2], [3], [2, 2], [3, 2], [3, 3], [4, 3], [4, 4], [3, 3, 3], [4, 3, 3]];
+export const MAX_UNPAGED_HAND = handRows.length - 1;
+export const HAND_PAGE_SIZE = 5;
 const pinnedIds = ['cancel', 'leave-shop', 'skip-reward'];
 
 function rowsOf(items, lengths, print) {
@@ -173,7 +175,8 @@ export function tray(vm, page, pageDenseHand = false) {
   const pinned = picker || shelf || landscape ? vm.cards.filter(card => pinnedIds.includes(card.id) || card.id === 'remove') : [];
   const choices = vm.cards.filter(card => !pinned.includes(card));
   if (vm.band === 'shop-remove') choices.sort((a, b) => Number(b.type === 'curse') - Number(a.type === 'curse'));
-  const capacity = picker ? 6 : pageDenseHand ? 5 : Math.max(1, choices.length);
+  const capacity = picker ? 6 : combat && (pageDenseHand || choices.length > MAX_UNPAGED_HAND) ?
+    HAND_PAGE_SIZE : Math.max(1, choices.length);
   const pages = Math.max(1, Math.ceil(choices.length / capacity));
   page = Math.max(0, Math.min(page, pages - 1));
   const cards = choices.slice(page * capacity, (page + 1) * capacity);

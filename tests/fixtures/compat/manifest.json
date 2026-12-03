@@ -1,0 +1,673 @@
+[
+  {
+    "file": "acab9dd8-rogue-73-combat.json",
+    "writer": "acab9dd818bd7dc66ca989b4fe3f579ce3145f0f",
+    "scenario": "Seed 73 Rogue: embark → Warm Anvil → f21-r1-n0",
+    "initialSeed": 73,
+    "actions": [
+      {
+        "type": "EMBARK",
+        "heroId": "rogue",
+        "nodeId": "portal-f21"
+      },
+      {
+        "type": "CHOOSE_BLESSING",
+        "blessingId": "warm-anvil"
+      },
+      {
+        "type": "SELECT_NODE",
+        "nodeId": "f21-r1-n0"
+      }
+    ],
+    "phase": "combat",
+    "heroId": "rogue",
+    "stateDigest": "73abb1ea8f7ab0cbb03a98e396dbd4b215025086f090db41ecef5e4d04f9158c",
+    "nextAction": {
+      "type": "END_TURN"
+    },
+    "nextStateDigest": "d673afffea215e5654d204f80ca2575cd5ef18e7f988e9ce6abfebb00adf75a8"
+  },
+  {
+    "file": "acab9dd8-warrior-base.json",
+    "writer": "acab9dd818bd7dc66ca989b4fe3f579ce3145f0f",
+    "scenario": "Pre-art Base before the first embark",
+    "initialSeed": 0,
+    "actions": [],
+    "phase": "base",
+    "heroId": "warrior",
+    "stateDigest": "a60956be6b0cfb8d5e7e9dafc38fdbf5b81e8a83646eccd4c1dec69b3a0c581c",
+    "nextAction": {
+      "type": "EMBARK",
+      "heroId": "warrior",
+      "nodeId": "portal-f21"
+    },
+    "nextStateDigest": "961f73af4db40b7644e4f4f4376d581a81f015464d8d702fed069a47401c9e8c"
+  },
+  {
+    "file": "acab9dd8-warrior-combat.json",
+    "writer": "acab9dd818bd7dc66ca989b4fe3f579ce3145f0f",
+    "scenario": "Pre-art Warrior: first fight after Warm Anvil",
+    "initialSeed": 0,
+    "actions": [
+      {
+        "type": "EMBARK",
+        "heroId": "warrior",
+        "nodeId": "portal-f21"
+      },
+      {
+        "type": "CHOOSE_BLESSING",
+        "blessingId": "warm-anvil"
+      },
+      {
+        "type": "SELECT_NODE",
+        "nodeId": "f21-r1-n0"
+      }
+    ],
+    "phase": "combat",
+    "heroId": "warrior",
+    "stateDigest": "096292ebcbaa61b707d9f89d699d1917f94c5adab79b88896bc75e2cb9ee787d",
+    "nextAction": {
+      "type": "END_TURN"
+    },
+    "nextStateDigest": "54a67db5f02a53ba45dc4b2e13a3c9aa8a2ad2d8248297a2eda534ac2b287b8b"
+  },
+  {
+    "file": "acab9dd8-rogue-reward.json",
+    "writer": "acab9dd818bd7dc66ca989b4fe3f579ce3145f0f",
+    "scenario": "Pre-art Rogue: first battle won, draft open",
+    "initialSeed": 73,
+    "actions": [
+      {
+        "type": "EMBARK",
+        "heroId": "rogue",
+        "nodeId": "portal-f21"
+      },
+      {
+        "type": "CHOOSE_BLESSING",
+        "blessingId": "warm-anvil"
+      },
+      {
+        "type": "SELECT_NODE",
+        "nodeId": "f21-r1-n0"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-12",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-1",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-2",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-3",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-5",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-11",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-4",
+        "targetId": "enemy-1"
+      }
+    ],
+    "phase": "reward",
+    "heroId": "rogue",
+    "stateDigest": "6ffb5f21f26601979246a48f6646ba1bd720a4ec5a5a0e632ac3a0acc39df966",
+    "nextAction": {
+      "type": "SKIP_REWARD"
+    },
+    "nextStateDigest": "d36bdcd5727c7bf79f38db62edc751c778517977a0d0b58e1fdd3258d1f9bd98"
+  },
+  {
+    "file": "acab9dd8-rogue-temporary.json",
+    "writer": "acab9dd818bd7dc66ca989b4fe3f579ce3145f0f",
+    "scenario": "Pre-art Rogue: Furnace Warden injected temporary Burn",
+    "initialSeed": 73,
+    "actions": [
+      {
+        "type": "EMBARK",
+        "heroId": "rogue",
+        "nodeId": "portal-f21"
+      },
+      {
+        "type": "CHOOSE_BLESSING",
+        "blessingId": "warm-anvil"
+      },
+      {
+        "type": "SELECT_NODE",
+        "nodeId": "f21-r1-n0"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-12",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-1",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-2",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-3",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-5",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-11",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-4",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "SKIP_REWARD"
+      },
+      {
+        "type": "SELECT_NODE",
+        "nodeId": "f21-r2-n0"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-12",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-2",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-5",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-4",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-1",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-11",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "SKIP_REWARD"
+      },
+      {
+        "type": "SELECT_NODE",
+        "nodeId": "f21-r3-n0"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      }
+    ],
+    "phase": "combat",
+    "heroId": "rogue",
+    "stateDigest": "43f139a89e4a510ecf8028c5ab8176cd785ddd79aa27a7e7e8ec673fcb6b3946",
+    "nextAction": {
+      "type": "END_TURN"
+    },
+    "nextStateDigest": "014ec71dc57f8454fa79ba4f3fbd5e4cee256cf3dd0c67de60642fe6492fad5b"
+  },
+  {
+    "file": "1a34fa78-rogue-73-combat.json",
+    "writer": "1a34fa7801e07de8c96a194a8613d624433f5b44",
+    "scenario": "Seed 73 Rogue: embark → Warm Anvil → f21-r1-n0",
+    "initialSeed": 73,
+    "actions": [
+      {
+        "type": "EMBARK",
+        "heroId": "rogue",
+        "nodeId": "portal-f21"
+      },
+      {
+        "type": "CHOOSE_BLESSING",
+        "blessingId": "warm-anvil"
+      },
+      {
+        "type": "SELECT_NODE",
+        "nodeId": "f21-r1-n0"
+      }
+    ],
+    "phase": "combat",
+    "heroId": "rogue",
+    "stateDigest": "73abb1ea8f7ab0cbb03a98e396dbd4b215025086f090db41ecef5e4d04f9158c",
+    "nextAction": {
+      "type": "END_TURN"
+    },
+    "nextStateDigest": "d673afffea215e5654d204f80ca2575cd5ef18e7f988e9ce6abfebb00adf75a8"
+  },
+  {
+    "file": "1a34fa78-warrior-unread.json",
+    "writer": "1a34fa7801e07de8c96a194a8613d624433f5b44",
+    "scenario": "S13 unread Hold the Clamp reveal (leading-zero text seed)",
+    "initialSeed": "002",
+    "actions": [
+      {
+        "type": "EMBARK",
+        "heroId": "warrior",
+        "nodeId": "portal-f21"
+      },
+      {
+        "type": "CHOOSE_BLESSING",
+        "blessingId": "warm-anvil"
+      },
+      {
+        "type": "SELECT_NODE",
+        "nodeId": "f21-r1-n0"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-3",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-4",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-1",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-10",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-2",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "SKIP_REWARD"
+      },
+      {
+        "type": "SELECT_NODE",
+        "nodeId": "f21-r2-n1"
+      },
+      {
+        "type": "CHOOSE_EVENT",
+        "choiceId": "hold-clamp"
+      }
+    ],
+    "phase": "map",
+    "heroId": "warrior",
+    "stateDigest": "c56c21511864c5cb0819309b8d98bdebc8956da706c742ce39be7ea96b686492",
+    "nextAction": {
+      "type": "SELECT_NODE",
+      "nodeId": "f21-r3-n1"
+    },
+    "nextStateDigest": "78863c4d0457bdad8cf46eaf19a4a77b81eb01bd48f32f42b500ba2e1bfc9f94"
+  },
+  {
+    "file": "36877d20-rogue-73-combat.json",
+    "writer": "36877d209878053d2ca0eceeff3bd9f05fdeeaeb",
+    "scenario": "Seed 73 Rogue: embark → Warm Anvil → f21-r1-n0",
+    "initialSeed": 73,
+    "actions": [
+      {
+        "type": "EMBARK",
+        "heroId": "rogue",
+        "nodeId": "portal-f21"
+      },
+      {
+        "type": "CHOOSE_BLESSING",
+        "blessingId": "warm-anvil"
+      },
+      {
+        "type": "SELECT_NODE",
+        "nodeId": "f21-r1-n0"
+      }
+    ],
+    "phase": "combat",
+    "heroId": "rogue",
+    "stateDigest": "73abb1ea8f7ab0cbb03a98e396dbd4b215025086f090db41ecef5e4d04f9158c",
+    "nextAction": {
+      "type": "END_TURN"
+    },
+    "nextStateDigest": "d673afffea215e5654d204f80ca2575cd5ef18e7f988e9ce6abfebb00adf75a8"
+  },
+  {
+    "file": "36877d20-warrior-base.json",
+    "writer": "36877d209878053d2ca0eceeff3bd9f05fdeeaeb",
+    "scenario": "Base with a literal markup/Unicode text seed",
+    "initialSeed": "<b title=\"x\">灰 & 霧</b>",
+    "actions": [],
+    "phase": "base",
+    "heroId": "warrior",
+    "stateDigest": "60aee6f04722a263639cbfc858913b22583660f8fa86b270dc2044d588845a59",
+    "nextAction": {
+      "type": "EMBARK",
+      "heroId": "warrior",
+      "nodeId": "portal-f21"
+    },
+    "nextStateDigest": "22fe3edc7a4910e2534792ab23d4d0351f392ce3d4efba389273751567d34b58"
+  },
+  {
+    "file": "36877d20-warrior-terminal.json",
+    "writer": "36877d209878053d2ca0eceeff3bd9f05fdeeaeb",
+    "scenario": "Defeat pending receipt filing after passing turns",
+    "initialSeed": "<b title=\"x\">灰 & 霧</b>",
+    "actions": [
+      {
+        "type": "EMBARK",
+        "heroId": "warrior",
+        "nodeId": "portal-f21"
+      },
+      {
+        "type": "CHOOSE_BLESSING",
+        "blessingId": "warm-anvil"
+      },
+      {
+        "type": "SELECT_NODE",
+        "nodeId": "f21-r1-n0"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      }
+    ],
+    "phase": "defeat",
+    "heroId": "warrior",
+    "stateDigest": "e5ce19f698f97a62b641d7574253c3590041ff6c24153370e2ab47a58d88ede3",
+    "nextAction": {
+      "type": "RETURN_TO_BASE"
+    },
+    "nextStateDigest": "d793805896d8d24ad3adf4255a4e5869323a4dc8292f119f5f94e488826d8530"
+  },
+  {
+    "file": "36877d20-warrior-history.json",
+    "writer": "36877d209878053d2ca0eceeff3bd9f05fdeeaeb",
+    "scenario": "Base after terminal return, with one filed defeat receipt",
+    "initialSeed": "<b title=\"x\">灰 & 霧</b>",
+    "actions": [
+      {
+        "type": "EMBARK",
+        "heroId": "warrior",
+        "nodeId": "portal-f21"
+      },
+      {
+        "type": "CHOOSE_BLESSING",
+        "blessingId": "warm-anvil"
+      },
+      {
+        "type": "SELECT_NODE",
+        "nodeId": "f21-r1-n0"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "RETURN_TO_BASE"
+      }
+    ],
+    "phase": "base",
+    "heroId": "warrior",
+    "stateDigest": "d793805896d8d24ad3adf4255a4e5869323a4dc8292f119f5f94e488826d8530",
+    "nextAction": {
+      "type": "EMBARK",
+      "heroId": "warrior",
+      "nodeId": "portal-f21"
+    },
+    "nextStateDigest": "3edf4e5f5f1a5d77f9d522aa5c78a6296aa0ff7915cffdaec72ee8ac25877171"
+  },
+  {
+    "file": "36877d20-warrior-picker.json",
+    "writer": "36877d209878053d2ca0eceeff3bd9f05fdeeaeb",
+    "scenario": "Campfire Smith picker, before choosing the upgrade",
+    "initialSeed": -13,
+    "actions": [
+      {
+        "type": "EMBARK",
+        "heroId": "warrior",
+        "nodeId": "portal-f21"
+      },
+      {
+        "type": "CHOOSE_BLESSING",
+        "blessingId": "warm-anvil"
+      },
+      {
+        "type": "SELECT_NODE",
+        "nodeId": "f21-r1-n0"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-5",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-2",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-4",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-10",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "TAKE_REWARD",
+        "cardId": "shield-bash"
+      },
+      {
+        "type": "SELECT_NODE",
+        "nodeId": "f21-r2-n1"
+      },
+      {
+        "type": "CHOOSE_EVENT",
+        "choiceId": "pay-toll"
+      },
+      {
+        "type": "SELECT_NODE",
+        "nodeId": "f21-r3-n2"
+      },
+      {
+        "type": "OPEN_TREASURE"
+      },
+      {
+        "type": "SKIP_REWARD"
+      },
+      {
+        "type": "SELECT_NODE",
+        "nodeId": "f21-r4-n1"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-8",
+        "targetId": null
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-4",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-2",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "END_TURN"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-10",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "PLAY_CARD",
+        "cardInstanceId": "card-1",
+        "targetId": "enemy-1"
+      },
+      {
+        "type": "TAKE_REWARD",
+        "cardId": "barbed-mail"
+      },
+      {
+        "type": "SELECT_NODE",
+        "nodeId": "f21-r5-n0"
+      },
+      {
+        "type": "SMITH"
+      }
+    ],
+    "phase": "rest",
+    "heroId": "warrior",
+    "stateDigest": "2318a2be02ed97db437bf8a6de6600aa7f05bc85b385c0280834b54112a72975",
+    "nextAction": {
+      "type": "SMITH",
+      "cardInstanceId": "card-1"
+    },
+    "nextStateDigest": "34fb82cec77caa6c5e2c28c67887b20d4af573893ef4ac56ee0b12e3fe1a534b"
+  }
+]

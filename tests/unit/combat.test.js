@@ -16,7 +16,7 @@ test('combat starts with seeded shuffle, innate first, start hooks before first 
     seed: 123, deckIds: ['filler', 'innate', 'filler', 'filler', 'filler', 'filler'],
     enemies: [enemy({ intents: [attacking(4), wait, attacking(8)], randomStart: true })],
     modifiers: [hook({
-      onCombatStart: [block(99), status('strength', 2), { type: 'draw', amount: 1 }],
+      onCombatStart: [status('strength', 2), { type: 'draw', amount: 1 }],
       onTurnStart: [{ type: 'energy', amount: 1 }, block(2)],
     })],
     player: { drawPerTurn: 2 },
@@ -32,6 +32,28 @@ test('combat starts with seeded shuffle, innate first, start hooks before first 
   assert.equal(state.player.energy, 4);
   assert.equal(state.player.block, 2);
   assert.equal(state.turn, 1);
+});
+
+test('combat-start Block and Energy survive Turn 1, then reset on Turn 2 unless Block is retained', () => {
+  const anchor = skill('anchor', [{ type: 'retain-block' }], { cost: 1 });
+  const state = deepFreeze(fight([anchor], {
+    enemies: [enemy({ intents: [attacking(3)] })],
+    modifiers: [hook({ onCombatStart: [block(7), { type: 'energy', amount: 2 }] })],
+  }));
+  assert.equal(state.turn, 1);
+  assert.equal(state.player.block, 7);
+  assert.equal(state.player.energy, 5);
+
+  const next = endTurn(state);
+  assert.equal(next.turn, 2);
+  assert.equal(next.player.hp, state.player.hp, 'opening Block absorbs the first attack');
+  assert.equal(next.player.block, 0);
+  assert.equal(next.player.energy, 3);
+
+  const retained = endTurn(playCard(state, 'card-1'));
+  assert.equal(retained.turn, 2);
+  assert.equal(retained.player.block, 4);
+  assert.equal(retained.player.energy, 3);
 });
 
 test('reshuffles discard mid-draw with the exact continuation RNG and leaves input untouched', () => {

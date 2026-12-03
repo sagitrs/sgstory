@@ -15,8 +15,9 @@ function fireHooks(combat, rng, name) {
 function startPlayerTurn(combat, rng) {
   combat.turn++;
   const player = combat.player;
-  if (!player.retainBlock) player.block = 0;
-  player.energy = player.maxEnergy;
+  // The first turn starts with Block and bonus Energy from combat-start hooks.
+  if (combat.turn > 1 && !player.retainBlock) player.block = 0;
+  player.energy = player.maxEnergy + (combat.turn === 1 ? player.energy : 0);
   tickPoison(combat, player);
   if (combat.phase !== COMBAT_PHASES.PLAYER) return;
   fireHooks(combat, rng, 'onTurnStart');

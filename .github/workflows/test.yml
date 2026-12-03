@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   unit:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, ci13600, sgstory]
     timeout-minutes: 5
     steps:
       - name: Checkout repository
@@ -18,13 +18,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
+      - name: Verify preinstalled Node.js runtime
+        run: |
+          which node
+          node -v
 
       - name: Run unit tests
-        run: npm test
+        run: node --test "tests/**/*.test.js"
 
       - name: Verify clean worktree
         run: |

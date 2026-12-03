@@ -19,13 +19,16 @@ tests/        Node test-runner suites
 
 Strict headless separation: `src/engine/` and `src/worlds/` have zero DOM or browser imports, so the simulation can run unmodified under Node.js.
 
-## Play the Floor 20–21 slice
+## Play Floors 20–23
 
 With Node.js 22 or newer, run `npm start` and open <http://127.0.0.1:4173>.
 Use `npm start -- --port 8080` or set `PORT` to change the port.
 Drag a card upward onto a target, or select it and tap its highlighted target.
 Reachable map nodes can also be tapped directly. The browser saves the current
-run and completed run receipts locally.
+run and completed run receipts locally. Enter the portal at Ashen Crossroads
+(Floor 20), then climb through Cinder Kiln, Glass Marsh, and Starlit Spire.
+Defeat the Celestial Arbiter to return to Floor 20 and save a Victory receipt
+in Run History.
 
 ## Tests
 
@@ -35,6 +38,7 @@ Requires Node.js 22 or newer. There are zero runtime and development dependencie
 npm test
 ```
 
+The suite includes a deterministic 50-seed balance simulation of the full climb.
 Equivalent direct invocation:
 
 ```sh

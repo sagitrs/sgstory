@@ -26,6 +26,8 @@ const shapes = {
   summon: 'M3 16l9-12 9 12-9 4zm4-4h10m-5-8v16',
   mixed: 'M13 2l-9 12h7l-1 8 10-13h-7z', wait: 'M6 3h12m-12 18h12M7 3c0 5 2 6 5 9-3 3-5 4-5 9m10-18c0 5-2 6-5 9 3 3 5 4 5 9',
   anvil: 'M3 8h18l-4 5h-4v5h4v3H7v-3h3v-5H7z',
+  'glass-reeds': 'M12 2l4 6-4 7-4-7zM12 15v5M5 6l3 5-2 6-3-6zM19 6l2 5-3 6-2-6zM3 21c3-2 6-2 9 0s6 2 9 0',
+  'star-orbit': 'M12 4l2 6 6 2-6 2-2 6-2-6-6-2 6-2zM4 8c-3 4 0 8 5 9m6-10c5 1 8 5 5 9M19 3v4m-2-2h4',
 };
 
 export function icon(name) {
@@ -42,7 +44,7 @@ export function art(view, className = '') {
 export const tag = (text, kind = '') => `<span class="chip ${kind}">${esc(text)}</span>`;
 export const previewSlot = '<span class="preview" data-preview hidden></span>';
 
-export function cardTile(card, index, count) {
+export function cardTile(card, index, count, showMicro = false) {
   const angle = (index % 5 - (Math.min(count - Math.floor(index / 5) * 5, 5) - 1) / 2);
   return `<button type="button" class="card" data-card-id="${esc(card.id)}" data-card-type="${esc(card.type)}"
     data-testid="card-${esc(card.id)}" style="--fan:${angle};--arc:${Math.abs(angle)}"
@@ -51,6 +53,7 @@ export function cardTile(card, index, count) {
     aria-pressed="false"${card.playable ? '' : ' aria-disabled="true"'}>
     ${art(card)}<span class="card-head">${card.cost === undefined ? '' : `<span class="cost">${card.cost ?? '–'}</span>`}
     ${card.price == null ? '' : `<span class="price">${card.price} G</span>`}</span><span class="card-name">${esc(card.name)}</span>
+    ${showMicro && card.micro ? `<span class="card-micro" aria-hidden="true">${esc(card.micro)}</span>` : ''}
     <span class="card-rule">${esc(card.rules)}</span></button>`;
 }
 

@@ -8,6 +8,8 @@ import {
 import { STARTER_CARDS, STARTER_DECK, WAYFARER } from '../../src/worlds/starter.js';
 import { floor20Base } from '../../src/worlds/floor20-base.js';
 import { floor21Kiln } from '../../src/worlds/floor21-kiln.js';
+import { floor22Marsh } from '../../src/worlds/floor22-marsh.js';
+import { floor23Spire } from '../../src/worlds/floor23-spire.js';
 import {
   ACTION_TYPES, CARD_FLAGS, CARD_TYPES, INTENT_TYPES, NODE_TYPES, PHASES, RARITIES,
   STATUS_IDS, TARGET_MODES, TIMED_DEBUFFS, validateBlessingDef, validateCardDef,
@@ -46,7 +48,69 @@ test('Wayfarer has exact starter stats, instances, effects and upgrade stats', (
   }
 });
 
-test('default packs validate and the Kiln has all promised content', () => {
+test('default registry has all four playable packs and globally unique content', () => {
+  const registry = createDefaultWorldRegistry();
+  assert.deepEqual(registry, [floor20Base, floor21Kiln, floor22Marsh, floor23Spire]);
+  assert.equal(validateWorldPack(registry[0]).name, 'Ashen Crossroads');
+  const entries = [...registry, ...STARTER_CARDS, ...floor20Base.topology.nodes];
+  for (const pack of registry.slice(1)) {
+    validateWorldPack(pack);
+    const { cards, blessings, relics, enemies: { normal, elite, boss }, events } = pack.pools;
+    assert.deepEqual([cards.length, blessings.length, relics.length, normal.length, elite.length, boss.length, events.length],
+      [12, 3, 3, 3, 1, 1, 2], pack.name);
+    const graph = generateTopology(pack);
+    assert.equal(graph.topologyType, 'diamond-dag');
+    assert.deepEqual(graph.rows.map(row => row.length), [1, 2, 3, 3, 2, 2, 1]);
+    const rarities = cards.map(card => card.rarity);
+    assert.deepEqual(['common', 'uncommon', 'rare'].map(rarity => rarities.filter(item => item === rarity).length), [5, 4, 3]);
+    for (const card of cards) {
+      const plus = resolveCardDefinition(card, true);
+      assert.equal(plus.name, `${card.name}+`);
+      assert.ok(plus.flags.upgraded);
+    }
+    const encounters = [...normal, ...elite, ...boss];
+    entries.push(...cards, ...blessings, ...relics, ...encounters,
+      ...encounters.flatMap(fight => [...fight.enemies, ...(fight.summons ?? [])]), ...events, ...events.flatMap(event => event.choices));
+  }
+  assert.equal(entries.filter(entry => entry.upgrade).length, 39);
+  assert.ok(entries.every(entry => /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(entry.id)));
+  assert.equal(new Set(entries.map(entry => entry.id)).size, entries.length);
+  assert.equal(new Set(registry.map(pack => pack.theme.icon)).size, 4);
+  assert.equal(new Set(registry.map(pack => pack.theme.palette.background)).size, 4);
+});
+
+test('Marsh and Spire identities include distinct card mechanics, event choices and boss patterns', () => {
+  const marsh = floor22Marsh.pools;
+  const spire = floor23Spire.pools;
+  for (const [pools, flags, effects, statuses] of [
+    [marsh, ['exhaust', 'retain', 'ethereal'], ['draw'], ['poison', 'weak', 'frail']],
+    [spire, ['retain'], ['energy', 'retain-block'], ['strength', 'dexterity', 'thorns']],
+  ]) {
+    const cardEffects = pools.cards.flatMap(card => card.effects);
+    for (const flag of flags) assert.ok(pools.cards.some(card => card.flags[flag]), flag);
+    for (const type of effects) assert.ok(cardEffects.some(effect => effect.type === type), type);
+    for (const status of statuses) assert.ok(cardEffects.some(effect => effect.status === status), status);
+    assert.deepEqual(new Set(pools.blessings.map(blessing => blessing.scope)), new Set(['run', 'floor']));
+  }
+  assert.ok(spire.cards.some(card => card.effects.some(effect => effect.hits > 1)));
+  assert.deepEqual(marsh.events.map(event => event.name), ['The Mirror Pool', "Tinkerer's Toll"]);
+  assert.deepEqual(spire.events.map(event => event.name), ['Astral Orrery', 'Memory Ledger']);
+  assert.equal(marsh.enemies.elite[0].name, 'Alchemist Construct');
+  assert.equal(spire.enemies.elite[0].name, 'Void Sentinel');
+  const [shards] = marsh.enemies.boss;
+  assert.equal(shards.name, 'Sovereign of Shards');
+  assert.equal(shards.summons[0].name, 'Shard Minion');
+  assert.ok(shards.enemies[0].intents.some(({ effects }) =>
+    effects.some(effect => effect.type === 'summon' && effect.enemyId === shards.summons[0].id)));
+  const [arbiter] = spire.enemies.boss;
+  assert.equal(arbiter.name, 'The Celestial Arbiter');
+  const capstone = arbiter.enemies[0].intents.flatMap(intent => intent.effects);
+  assert.ok(capstone.some(effect => effect.status === 'ritual'));
+  assert.ok(capstone.some(effect => effect.type === 'block'));
+  assert.ok(capstone.some(effect => effect.type === 'attack' && effect.hits > 1));
+});
+
+test('the Kiln keeps its original combat identity and boss cycle', () => {
   assert.equal(validateWorldPack(floor20Base).name, 'Ashen Crossroads');
   assert.equal(validateWorldPack(floor21Kiln).name, 'Cinder Kiln');
   const { cards, blessings, relics, enemies, events } = floor21Kiln.pools;
@@ -101,7 +165,7 @@ test('registry registration is immutable, isolated, sorted and validates uniquen
   assert.ok(Object.isFrozen(getWorldPack(full, 21).pools.cards[0]));
   const unsorted = createWorldRegistry([floor21Kiln, floor20Base]);
   assert.deepEqual(listWorldPacks(unsorted).map(pack => pack.floor), [20, 21]);
-  assert.deepEqual(full, createDefaultWorldRegistry());
+  assert.deepEqual(full, unsorted);
   assert.throws(() => registerWorldPack(full, pack), /duplicate/);
   assert.throws(() => registerWorldPack(full, { ...quickPack(22), id: 'floor21-kiln' }), /duplicate/);
   const collision = quickPack(22);
@@ -145,7 +209,7 @@ test('engine and packs use neither browser imports nor browser globals', async (
   const root = new URL('../../src/', import.meta.url);
   const entries = (await readdir(root, { recursive: true }))
     .filter(path => /^(engine|worlds)\/.*\.(?:m?js|cjs)$/.test(path));
-  assert.ok(entries.length >= 11);
+  assert.ok(entries.length >= 13);
   for (const path of entries) {
     const source = await readFile(new URL(path, root), 'utf8');
     assert.doesNotMatch(source, /\b(?:window|document|localStorage|navigator|HTMLElement)\b/, path);

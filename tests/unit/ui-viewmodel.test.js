@@ -7,10 +7,12 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { previewCardPlay, resolveCardDefinition } from '../../src/engine/effects.js';
 import { createRun, createRunReceipt, dispatch, getRemovalPrice } from '../../src/engine/run.js';
-import { deepFreeze } from '../../src/engine/types.js';
+import { deepFreeze, PHASES } from '../../src/engine/types.js';
 import { buildViewModel, cardView, enemyIntentView, formatPreview, getLivePreview } from '../../src/ui/viewmodel.js';
 import { art, icon } from '../../src/ui/components/primitives.js';
-import { stage, tray } from '../../src/ui/components/screens.js';
+import { hud, stage, tray } from '../../src/ui/components/screens.js';
+import { label } from '../../src/ui/i18n.js';
+import { createDefaultWorldRegistry } from '../../src/worlds/index.js';
 import { loadRun, saveRun, SAVE_KEY } from '../../src/ui/storage.js';
 import { floor20Base } from '../../src/worlds/floor20-base.js';
 import { floor21Kiln } from '../../src/worlds/floor21-kiln.js';
@@ -223,6 +225,86 @@ test('all Marsh and Spire cards get exact base and upgraded rules and micro summ
   assert.deepEqual(actual, expected);
 });
 
+test('all 39 card views localize base and upgraded effects, compact tags and keywords', () => {
+  const defs = [...STARTER_CARDS, ...createDefaultWorldRegistry().flatMap(pack => pack.pools?.cards ?? [])];
+  assert.equal(defs.length, 39);
+  for (const def of defs) {
+    for (const upgraded of [false, true]) {
+      const resolved = resolveCardDefinition(def, upgraded);
+      const zh = cardView(resolved, undefined, defs, 'zh');
+      for (const text of [zh.name, zh.rules, zh.micro, ...zh.keywords]) {
+        assert.match(text, /[\u4e00-\u9fff]/u, def.id);
+        assert.doesNotMatch(text, /[a-z]/iu, def.id);
+      }
+      assert.equal(zh.name.endsWith('+'), upgraded);
+      assert.equal(zh.keywords.includes('升级'), upgraded);
+      assert.equal(zh.cost, resolved.cost);
+      const clauses = zh.rules.split(' · ');
+      assert.equal(clauses.length, resolved.effects.length, def.id);
+      for (const [i, effect] of resolved.effects.entries()) {
+        const numbers = clauses[i].match(/\d+/g)?.map(Number) ?? [];
+        const amounts = effect.amount === undefined ? [] : [effect.amount];
+        if (effect.hits > 1) amounts.push(effect.hits);
+        assert.deepEqual(numbers, amounts, def.id);
+        if (effect.status) assert.ok(clauses[i].includes(label('zh', 'status', effect.status)), def.id);
+        if (effect.target === 'all-enemies' || (effect.type === 'attack' && resolved.targetMode === 'all-enemies')) {
+          assert.match(clauses[i], /所有敌人/u, def.id);
+        }
+      }
+      const primary = resolved.effects[0];
+      if (primary.amount !== undefined) assert.equal(Number(zh.micro.match(/\d+/)?.[0]), primary.amount, def.id);
+      assert.equal(cardView(resolved, undefined, defs, 'en').name, resolved.name);
+    }
+  }
+  const zh = (id, upgraded = false) => cardView(resolveCardDefinition(defs.find(def => def.id === id), upgraded), undefined, defs, 'zh');
+  for (const [id, upgraded, micro] of [['strike', false, '6 伤'], ['defend', false, '5 甲'],
+    ['breaching-blow', false, '8 伤·2易'], ['pour-the-crucible', false, '12 群·2易'], ['reed-prick', false, '5 伤·3毒'],
+    ['bellows-stance', false, '+2 力'], ['dawn-reserve', false, '+1 能'], ['light-step', true, '抽 2'], ['fixed-star', true, '保留甲']]) {
+    assert.equal(zh(id, upgraded).micro, micro);
+  }
+  assert.equal(zh('brittle-edge', true).rules, '造成 17 点伤害 · 获得 2 层脆弱');
+  assert.deepEqual(zh('sparks-in-hand', true).keywords, ['消耗', '保留', '升级']);
+});
+
+test('all phases produce bilingual HUD, scene, tray and accessibility copy without mutating the run', () => {
+  const base = createRun({ seed: 2080, registry: fixtures(quickPack(21)) });
+  const blessing = altar(base);
+  const map = toMap(base);
+  const normal = firstFight(map);
+  const reward = winQuickFight(normal);
+  const event = select(skip(reward), 'f21-r2-n1');
+  const mid = eventLeave(event);
+  const shop = select(mid, 'f21-r3-n1');
+  const treasure = select(mid, 'f21-r3-n2');
+  const rest = advance(eventLeave(advance(play(shop, 'leave-shop', 'merchant'), 4)), 5);
+  const boss = select(play(rest, 'rest', 'campfire'), 'f21-r6-n0');
+  const victory = skip(winQuickFight(boss));
+  const lethal = structuredClone(normal);
+  // Use a lethal enemy attack so defeat is reached through a regular command.
+  lethal.combat.enemies[0].definition = enemy({ intents: [attacking(100)] });
+  const defeat = dispatch(lethal, { type: 'END_TURN' });
+  const fixturesByPhase = [base, blessing, map, normal, reward, event, shop, play(shop, 'remove', 'pedestal'),
+    treasure, rest, play(rest, 'smith', 'campfire'), boss, victory, defeat];
+  assert.deepEqual(new Set(fixturesByPhase.map(state => state.phase)), new Set(Object.values(PHASES)));
+  for (const state of fixturesByPhase) {
+    const frozen = deepFreeze(state);
+    const en = buildViewModel(frozen, 'en');
+    const zh = buildViewModel(frozen, 'zh');
+    assert.notEqual(zh.title, en.title);
+    assert.deepEqual(zh.cards.map(card => [card.id, card.playable, card.legalTargets]),
+      en.cards.map(card => [card.id, card.playable, card.legalTargets]));
+    assert.deepEqual(zh.receipt, en.receipt);
+    const markup = vm => `${hud(vm)}${stage(vm)}${tray(vm, 0)}`;
+    const zhMarkup = markup(zh);
+    // Ignore markup and opaque IDs. Include all rendered strings and accessible names.
+    const spoken = [...zhMarkup.matchAll(/(?:aria-label|placeholder|title)="([^"]*)"/g)].map(match => match[1]).join(' ');
+    const visible = zhMarkup.replace('<span lang="en">EN</span>', '').replace(/<[^>]*>/g, ' ');
+    assert.match(visible, /[\u4e00-\u9fff]/u);
+    assert.doesNotMatch(`${visible} ${spoken}`.replace(/&[a-z]+;/gi, ''), /[a-z]/iu, state.phase);
+    assert.match(markup(en), /data-testid="locale-toggle"/);
+  }
+});
+
 test('combat hand switches badges off at six cards and restores them at five', () => {
   const normal = firstFight(toMap(open()));
   const kilnTithe = chooseBlessing(altar(open()), 'kiln-tithe');
@@ -289,6 +371,15 @@ test('live preview labels match engine trace after status math, Block, multi-hit
   assert.deepEqual(badge(2, 'player'), { player: '+5 BLK' });
   assert.deepEqual(badge(3, 'enemy-1'), { 'enemy-1': '5×2 DMG', 'enemy-2': '5 DMG · LETHAL' });
   assert.deepEqual(badge(4, 'player'), { player: '+2 STR' });
+  assert.deepEqual(formatPreview(previewCardPlay(combat, 'card-3', null), 'zh').targets,
+    { 'enemy-1': '5×2 伤', 'enemy-2': '5 伤·斩杀' });
+  assert.deepEqual(formatPreview(previewCardPlay(combat, 'card-2', 'player'), 'zh').targets, { player: '+5 甲' });
+  const utility = fight([skill('utility', [{ type: 'energy', amount: 1 }, { type: 'draw', amount: 1 }])], {
+    deckIds: Array(6).fill('utility'),
+  });
+  assert.equal(formatPreview(previewCardPlay(utility, 'card-1', 'player'), 'zh').targets.player, '+1 能量·抽 1');
+  const breach = fight([STARTER_CARDS[2]]);
+  assert.equal(formatPreview(previewCardPlay(breach, 'card-1', 'enemy-1'), 'zh').targets['enemy-1'], '8 伤·+2 易伤');
   assert.deepEqual(combat, snapshot);
   const onlySweep = fight([get('cog-shower')]);
   assert.equal(formatPreview(previewCardPlay(onlySweep, 'card-1', 'enemy-1')).targets['enemy-1'], '3×2 DMG');
@@ -309,6 +400,24 @@ test('intent badges use exact current Strength, Weak and Vulnerable, and label s
   assert.equal(enemyIntentView(foe, player).label, '12×3 DMG');
   foe.intentIndex = 1;
   assert.equal(enemyIntentView(foe, player, source.summons).label, '+7 BLK · +2 Strength · +1 Weak · Summon Little Coal');
+  for (const pack of createDefaultWorldRegistry().filter(pack => pack.pools)) {
+    for (const encounter of Object.values(pack.pools.enemies).flat()) {
+      for (const definition of [...encounter.enemies, ...(encounter.summons ?? [])]) {
+        for (const [intentIndex, intent] of definition.intents.entries()) {
+          const actor = { definition, intentIndex, statuses: {} };
+          const zh = enemyIntentView(actor, player, encounter.summons, [], 'zh');
+          assert.match(zh.name, /[\u4e00-\u9fff]/u);
+          assert.doesNotMatch(`${zh.name} ${zh.label}`, /[a-z]/iu);
+          assert.equal(enemyIntentView(actor, player, encounter.summons, [], 'en').name, intent.name);
+        }
+      }
+    }
+  }
+  const marsh = floor22Marsh.pools.enemies.boss[0];
+  assert.deepEqual(enemyIntentView({ definition: marsh.enemies[0], intentIndex: 0 }, player, marsh.summons, [], 'zh'),
+    { icon: 'summon', name: '唤起倒影', label: '召唤 碎镜仆从' });
+  const arbiter = floor23Spire.pools.enemies.boss[0].enemies[0];
+  assert.equal(enemyIntentView({ definition: arbiter, intentIndex: 0 }, player, [], [], 'zh').label, '+17 甲·+2 仪式');
 });
 
 test('optional art passes through cards, packs, foes, targets and events; absent art uses an emblem', () => {

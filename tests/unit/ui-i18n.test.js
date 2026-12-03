@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { CARD_FLAGS, INTENT_TYPES, NODE_TYPES, PHASES, STATUS_IDS } from '../../src/engine/types.js';
+import { intentName, label, loadLocale, LOCALE_KEY, saveLocale, translateReason, translator, worldCopy } from '../../src/ui/i18n.js';
+import { createDefaultWorldRegistry } from '../../src/worlds/index.js';
+import { STARTER_CARDS, WAYFARER } from '../../src/worlds/starter.js';
+
+const locales = ['en', 'zh'];
+function bilingual(read, key) {
+  for (const locale of locales) {
+    const value = read(locale);
+    assert.ok(value?.trim(), `${locale}: ${key}`);
+    if (locale === 'zh') {
+      assert.match(value, /[\u4e00-\u9fff]/u, key);
+      assert.doesNotMatch(value, /[a-z]/iu, key);
+    } else {
+      assert.match(value, /[a-z]/iu, key);
+    }
+  }
+}
+function entry(def, ...fields) {
+  for (const field of ['name', ...fields]) {
+    bilingual(locale => worldCopy(locale, def, field), `${def.id}.${field}`);
+    assert.equal(worldCopy('en', def, field), def[field]);
+  }
+}
+
+test('all canonical world copy has real translations in both languages', () => {
+  const registry = createDefaultWorldRegistry();
+  assert.equal(registry.length, 4);
+  const totals = { cards: STARTER_CARDS.length, blessings: 0, relics: 0, events: 0 };
+  entry(WAYFARER);
+  STARTER_CARDS.forEach(card => entry(card));
+  for (const pack of registry) {
+    entry(pack, 'subtitle');
+    for (const node of pack.topology.nodes ?? []) entry(node);
+    if (!pack.pools) continue;
+    const { cards, extraCards = [], blessings, relics, enemies, events } = pack.pools;
+    totals.cards += cards.length;
+    [...cards, ...extraCards].forEach(card => entry(card));
+    totals.blessings += blessings.length;
+    totals.relics += relics.length;
+    totals.events += events.length;
+    [...blessings, ...relics].forEach(def => entry(def, 'description'));
+    for (const encounter of Object.values(enemies).flat()) {
+      entry(encounter);
+      for (const enemy of [...encounter.enemies, ...(encounter.summons ?? [])]) {
+        entry(enemy);
+        for (const intent of enemy.intents) bilingual(locale => intentName(locale, intent), intent.name);
+      }
+    }
+    for (const event of events) {
+      entry(event, 'description');
+      event.choices.forEach(choice => entry(choice, 'description'));
+    }
+  }
+  assert.deepEqual(totals, { cards: 39, blessings: 9, relics: 9, events: 6 });
+});
+
+test('every engine enum member displayed by the UI has bilingual labels', () => {
+  const groups = {
+    status: Object.values(STATUS_IDS), shortStatus: Object.values(STATUS_IDS),
+    keyword: [...Object.values(CARD_FLAGS), 'power'], node: Object.values(NODE_TYPES),
+    intent: Object.values(INTENT_TYPES), phase: Object.values(PHASES),
+    action: ['portal', 'advance', 'skip-reward', 'rest', 'smith', 'cancel', 'open', 'remove', 'leave-shop', 'return-to-base'],
+  };
+  for (const [group, ids] of Object.entries(groups)) {
+    for (const id of ids) bilingual(locale => label(locale, group, id), `${group}.${id}`);
+  }
+  assert.equal(translator('zh')('release'), '松手打出');
+  assert.equal(translator('en')('release'), 'Release to play');
+});
+
+test('locale persistence uses only the locale key and overrides navigator defaults', () => {
+  const values = new Map();
+  const storage = { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) };
+  assert.equal(LOCALE_KEY, 'sgstory.locale.v1');
+  assert.equal(saveLocale(storage, 'zh'), true);
+  assert.equal(loadLocale(storage, { language: 'en-US' }), 'zh');
+  assert.equal(saveLocale(storage, 'en'), true);
+  assert.equal(loadLocale(storage, { language: 'zh-CN' }), 'en');
+  assert.equal(saveLocale(storage, 'fr'), false);
+  assert.deepEqual([...values], [[LOCALE_KEY, 'en']]);
+});
+
+test('locale smart default handles invalid data and unavailable or blocked storage', () => {
+  const blocked = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } };
+  for (const storage of [undefined, null, {}, { getItem: () => 'fr' }, { getItem: () => '"zh"' }, blocked]) {
+    for (const language of ['zh-CN', 'zh-TW', 'ZH-Hant']) assert.equal(loadLocale(storage, { language }), 'zh');
+    for (const language of ['en-US', 'fr', '']) assert.equal(loadLocale(storage, { language }), 'en');
+    assert.equal(loadLocale(storage), 'en');
+  }
+  assert.equal(saveLocale(null, 'en'), false);
+  assert.equal(saveLocale(blocked, 'zh'), false);
+});
+
+test('user notices translate engine reasons without exposing command or target IDs', () => {
+  assert.equal(translateReason('zh', 'playCard: Not enough energy'), '能量不足');
+  assert.equal(translateReason('zh', 'shop: not enough gold (requires 75)'), '金币不足');
+  assert.equal(translateReason('zh', 'PLAY_CARD: illegal target: enemy-9'), '目标无效');
+  assert.equal(translateReason('en', 'SELECT_NODE: node is not reachable: f21-r3-n1'), 'That destination is not reachable.');
+  assert.equal(translateReason('zh', 'END_TURN: not legal in phase map'), '当前无法执行该行动。');
+  assert.equal(translateReason('zh', null), null);
+});

@@ -1,3 +1,5 @@
+import { translator } from '../i18n.js';
+
 export const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[char]);
@@ -44,15 +46,16 @@ export function art(view, className = '') {
 export const tag = (text, kind = '') => `<span class="chip ${kind}">${esc(text)}</span>`;
 export const previewSlot = '<span class="preview" data-preview hidden></span>';
 
-export function cardTile(card, index, count, showMicro = false) {
+export function cardTile(card, index, count, showMicro = false, locale = 'en') {
+  const t = translator(locale);
   const angle = (index % 5 - (Math.min(count - Math.floor(index / 5) * 5, 5) - 1) / 2);
   return `<button type="button" class="card" data-card-id="${esc(card.id)}" data-card-type="${esc(card.type)}"
     data-testid="card-${esc(card.id)}" style="--fan:${angle};--arc:${Math.abs(angle)}"
-    aria-label="${esc([card.name, card.cost != null ? `${card.cost} Energy` : '', card.price != null ? `${card.price} Gold` : '',
-      card.rules, ...card.keywords, card.disabledReason].filter(Boolean).join('. '))}"
+    aria-label="${esc([card.name, card.cost != null ? t('energyAmount', card.cost) : '', card.price != null ? t('gold', card.price) : '',
+      card.rules, ...card.keywords, card.disabledReason].filter(Boolean).join(locale === 'zh' ? '；' : '. '))}"
     aria-pressed="false"${card.playable ? '' : ' aria-disabled="true"'}>
     ${art(card)}<span class="card-head">${card.cost === undefined ? '' : `<span class="cost">${card.cost ?? '–'}</span>`}
-    ${card.price == null ? '' : `<span class="price">${card.price} G</span>`}</span><span class="card-name">${esc(card.name)}</span>
+    ${card.price == null ? '' : `<span class="price">${esc(t('goldShort', card.price))}</span>`}</span><span class="card-name">${esc(card.name)}</span>
     ${showMicro && card.micro ? `<span class="card-micro" aria-hidden="true">${esc(card.micro)}</span>` : ''}
     <span class="card-rule">${esc(card.rules)}</span></button>`;
 }

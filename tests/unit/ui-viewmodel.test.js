@@ -138,6 +138,24 @@ test('combat model includes live actors and pile counts; normal, elite and boss 
   assert.equal(eliteReward.cards.length, 4);
 });
 
+test('combat energy markup distinguishes empty, ready, over and either wide digit count', () => {
+  const state = firstFight(toMap(open()));
+  for (const [energy, maxEnergy, status, wide] of [
+    [0, 3, 'empty', false], [1, 3, 'ready', false], [3, 3, 'ready', false], [7, 3, 'over', false],
+    [9, 9, 'ready', false], [10, 3, 'over', true], [3, 10, 'ready', true], [12, 10, 'over', true],
+  ]) {
+    Object.assign(state.combat.player, { energy, maxEnergy });
+    for (const locale of ['zh', 'en']) {
+      const view = stage(buildViewModel(state, locale));
+      const tag = view.match(/<div class="energy"[^>]*>/)?.[0];
+      assert.ok(tag);
+      assert.ok(tag.includes(`data-energy-state="${status}"`));
+      assert.equal(tag.includes('data-energy-digits="wide"'), wide);
+      assert.ok(tag.includes(`aria-label="${translator(locale)('energyLabel', energy, maxEnergy)}"`));
+    }
+  }
+});
+
 test('event, treasure, shop selection and rest/smith expose engine-backed cards, art targets and affordability', () => {
   const next = finishWithSkip(firstFight(toMap(open(quickPack(21, pack => { pack.topology.slots.event = ['ash-toll']; })))));
   const event = select(next, 'f21-r2-n1');

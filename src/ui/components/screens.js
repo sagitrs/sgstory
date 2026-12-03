@@ -82,12 +82,16 @@ function actorView(actor, locale) {
 function battle(vm) {
   const t = translator(vm.locale);
   const type = label(vm.locale, vm.battle.type === 'combat' ? 'phase' : 'node', vm.battle.type);
+  const { energy, maxEnergy } = vm.player;
+  const energyState = energy === 0 ? 'empty' : energy > maxEnergy ? 'over' : 'ready';
+  const wideEnergy = energy >= 10 || maxEnergy >= 10;
   return `<div class="battlefield" data-enemy-count="${vm.enemies.length}">${art(vm.battle, 'battle-art')}
     <h1 class="battle-heading">${esc(vm.battle.name)} · ${esc(t('battleHeader', type, vm.battle.turn))}</h1>
     <div class="enemies" style="--foes:${vm.enemies.length}">${vm.enemies.map(enemy => actorView(enemy, vm.locale)).join('')}</div>
     <div class="player-area">${actorView(vm.player, vm.locale)}
-      <div class="energy" data-testid="energy" aria-label="${esc(t('energyLabel', vm.player.energy, vm.player.maxEnergy))}">
-        <strong>${vm.player.energy}<small>/${vm.player.maxEnergy}</small></strong><span>${esc(t('energy'))}</span></div>
+      <div class="energy" data-testid="energy" data-energy-state="${energyState}"${wideEnergy ? ' data-energy-digits="wide"' : ''}
+        aria-label="${esc(t('energyLabel', energy, maxEnergy))}">
+        <strong>${energy}<small>/${maxEnergy}</small></strong><span>${esc(t('energy'))}</span></div>
       <div class="piles">${vm.piles.map(pile => `<button type="button" data-control="${pile.id}" data-testid="${pile.id}"
         aria-label="${esc(t('pileCount', pile.name, pile.count))}">${icon(pile.id)} <b>${pile.count}</b></button>`).join('')}</div>
     </div></div>`;

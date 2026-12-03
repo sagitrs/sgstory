@@ -112,11 +112,16 @@ function effectTargets(combat, actor, selected, target) {
   return actor === combat.player ? combat.enemies : [combat.player];
 }
 
-function addCard(combat, effect) {
+function addCard(combat, effect, trace) {
   for (let i = 0; i < (effect.amount ?? 1); i++) {
     const instance = { id: `temp-${combat.nextTempId++}`, cardId: effect.cardId, upgraded: false };
-    if (effect.pile === 'hand') putInHand(combat, instance);
-    else combat[effect.pile].push(instance);
+    const pile = effect.pile === 'hand' && !putInHand(combat, instance) ? 'discardPile' : effect.pile;
+    if (effect.pile !== 'hand') combat[pile].push(instance);
+    if (trace) {
+      const added = (trace.cardsAdded ??= []).find(entry => entry.cardId === effect.cardId && entry.pile === pile);
+      if (added) added.amount++;
+      else trace.cardsAdded.push({ cardId: effect.cardId, pile, amount: 1 });
+    }
   }
 }
 
@@ -129,7 +134,14 @@ function resolveAttack(combat, actor, targets, effect, trace) {
       // A blocked hit still triggers Thorns. Resolve both sides of a hit before
       // checking terminal state (player death takes priority on a double KO).
       const thorns = statusAmount(target, 'thorns');
-      if (thorns > 0) applyDamage(actor, thorns);
+      if (thorns > 0) {
+        const recoil = applyDamage(actor, thorns);
+        if (trace && actor === combat.player) {
+          const total = trace.recoil ??= { blocked: 0, hpLoss: 0 };
+          total.blocked += recoil.blocked;
+          total.hpLoss += recoil.hpLoss;
+        }
+      }
       const result = trace?.targets.find(entry => entry.id === target.id);
       if (result) {
         if (!result.hits) result.damagePerHit = damage;
@@ -190,9 +202,10 @@ export function applyEffects(combat, rng, effects, {
       }
       case 'retain-block':
         actor.retainBlock = true;
+        if (trace) trace.retainsBlock = true;
         break;
       case 'add-card':
-        addCard(combat, effect);
+        addCard(combat, effect, trace);
         break;
       case 'summon':
         if (combat.enemies.filter(enemy => enemy.hp > 0).length < 3) {
@@ -266,16 +279,31 @@ export function previewCardPlay(state, cardInstanceId, targetId) {
     isPower: card?.type === 'power',
   };
   if (reason) return trace;
+  trace.recoil = { blocked: 0, hpLoss: 0 };
   const selected = new Set(cardTargets(combat, card, targetId).map(actor => actor.id));
   const affectsAll = card.effects.some(effect => effect.target === 'all-enemies');
   const hitsSelf = card.effects.some(effect => effect.type === 'attack' &&
     (effect.target === 'self' || (!effect.target && card.targetMode === 'self')));
   trace.targets = [...combat.enemies, ...(hitsSelf ? [combat.player] : [])]
     .filter(actor => actor.hp > 0 && (selected.has(actor.id) || affectsAll || actor === combat.player))
-    .map(({ id }) => ({ id, damagePerHit: 0, hits: 0, totalDamage: 0, blocked: 0, hpLoss: 0, lethal: false, statusesApplied: {} }));
+    .map(({ id, hp, block }) => ({ id, hpBefore: hp, blockBefore: block,
+      damagePerHit: 0, hits: 0, totalDamage: 0, blocked: 0, hpLoss: 0, lethal: false, statusesApplied: {} }));
   // Top-level hits describes the card pattern; per-target hits counts those
   // actually resolved before death or a terminal outcome.
   trace.hits = card.effects.reduce((sum, effect) => sum + (effect.type === 'attack' ? effect.hits ?? 1 : 0), 0);
-  resolveCardPlay(structuredClone(combat), card, index, targetId, trace);
+  const after = resolveCardPlay(structuredClone(combat), card, index, targetId, trace);
+  for (const result of trace.targets) {
+    const actor = result.id === combat.player.id ? after.player : after.enemies.find(enemy => enemy.id === result.id);
+    result.hpAfter = actor.hp;
+    result.blockAfter = actor.block;
+  }
+  const { hp: hpBefore, block: blockBefore, energy: energyBefore } = combat.player;
+  const { hp: hpAfter, block: blockAfter, energy: energyAfter } = after.player;
+  // Add back healing so hpLoss measures gross loss, including any loss that
+  // was offset by a later effect on the same card.
+  trace.player = {
+    hpBefore, hpAfter, hpLoss: hpBefore + trace.heal - hpAfter, heal: trace.heal,
+    blockBefore, blockAfter, blockGain: trace.blockGain, energyBefore, energyAfter, lethal: hpAfter === 0,
+  };
   return trace;
 }

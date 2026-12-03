@@ -1,7 +1,7 @@
 import { createRun, dispatch } from '../engine/run.js';
 import { bindInteraction, dropStates, idleGesture } from './interaction.js';
 import { mountTargetingArrow } from './overlay-arrow.js';
-import { buildViewModel, getLivePreview } from './viewmodel.js';
+import { buildViewModel, describeConnectionPreview } from './viewmodel.js';
 import { label, loadLocale, otherLocale, saveLocale, translateReason, translator } from './i18n.js';
 import { loadRun, saveRun } from './storage.js';
 import { art, cardDetail, esc, tag } from './components/primitives.js';
@@ -20,7 +20,11 @@ let dispatchError = null;
 let page = 0;
 let feedback = {};
 let gesture = idleGesture();
-let textKey;
+let paintKey;
+let targetViews;
+let cardTiles;
+let detail;
+let playerVitals;
 const previews = new Map();
 const center = rect => ({ x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2 });
 const context = () => ({ cards: vm.cards, directNodes: vm.phase === 'map' ? vm.targets.map(target => target.id) : [] });
@@ -59,7 +63,13 @@ function render() {
   visible.innerHTML = `${hud(vm)}<main class="stage" data-testid="stage">
     ${art(vm.theme, 'backdrop')}<div class="stage-content">${stage(vm, feedback)}</div></main>
     <section class="tray" aria-label="${esc(t('cardTray'))}" data-testid="tray">${tray(vm, page)}</section>`;
-  textKey = undefined;
+  targetViews = [...visible.querySelectorAll('[data-target-id]')].map(button => ({
+    button, id: button.dataset.targetId, badge: button.querySelector('[data-preview]'), ghost: button.querySelector('[data-hp-ghost]'),
+  }));
+  cardTiles = new Map([...visible.querySelectorAll('[data-card-id]')].map(tile => [tile.dataset.cardId, tile]));
+  detail = visible.querySelector('.detail');
+  playerVitals = [...visible.querySelectorAll('.hero :is(.vitals, .hp-bar, [data-preview])')];
+  paintKey = undefined;
   previews.clear();
   paint(gesture);
 }
@@ -69,52 +79,71 @@ function paint(next) {
   const dragging = next.mode === 'dragging';
   const id = dragging ? next.cardId : next.selectedId;
   const card = vm.cards.find(item => item.id === id);
-  const highlights = dropStates(next, context());
-  let selectedTargets = dragging ? [next.activeId].filter(Boolean) : card?.legalTargets ?? [];
   const allEnemies = card?.targetMode === 'all-enemies';
-  // One engine trace already contains every affected enemy for an area card.
-  if (allEnemies) selectedTargets = selectedTargets.slice(0, 1);
-  const badges = {};
-  for (const targetId of selectedTargets) {
+  const unambiguous = card?.legalTargets.length === 1 || allEnemies;
+  const targetId = dragging ? next.activeId : unambiguous ? card.legalTargets[0] : null;
+  let forecast;
+  if (card?.playable && targetId != null) {
     const key = `${id}:${allEnemies ? '*' : targetId}`;
-    if (!previews.has(key)) previews.set(key, getLivePreview(state, card, targetId, locale));
-    Object.assign(badges, previews.get(key).targets);
+    if (!previews.has(key)) previews.set(key, describeConnectionPreview(state, id, targetId, locale));
+    forecast = previews.get(key);
   }
-  let active;
-  for (const target of visible.querySelectorAll('[data-target-id]')) {
-    const targetId = target.dataset.targetId;
-    target.dataset.dropState = highlights[targetId] ?? 'idle';
-    if (targetId === next.activeId) active = target;
-    const badge = target.querySelector('[data-preview]');
-    if (badge) {
-      const copy = badges[targetId];
-      const show = !!copy && (vm.phase === 'combat' || target === active);
-      badge.hidden = !show;
-      if (show && badge.textContent !== copy) badge.textContent = copy;
+
+  // The pointer moves much more often than the play being previewed changes.
+  const key = `${dragging ? 'drag' : 'tap'}:${id ?? ''}:${targetId ?? ''}`;
+  if (key !== paintKey) {
+    paintKey = key;
+    const highlights = dropStates(next, context());
+    for (const { button, id: actorId, badge, ghost } of targetViews) {
+      button.dataset.dropState = highlights[actorId] ?? 'idle';
+      if (!ghost) continue;
+      const delta = forecast?.targetDeltas[actorId];
+      badge.hidden = !delta?.badgeText;
+      if (!badge.hidden) {
+        badge.textContent = delta.badgeText;
+        badge.dataset.tone = delta.tone;
+      }
+      ghost.hidden = !delta || delta.hpAfter >= delta.hpBefore;
+      if (!ghost.hidden) {
+        const maxHp = Number(ghost.dataset.maxHp);
+        ghost.style.setProperty('--hp-after', `${delta.hpAfter / maxHp * 100}%`);
+        ghost.style.setProperty('--hp-loss', `${(delta.hpBefore - delta.hpAfter) / maxHp * 100}%`);
+        ghost.dataset.tone = delta.tone;
+      }
     }
-  }
-  let origin;
-  for (const tile of visible.querySelectorAll('[data-card-id]')) {
-    const selected = id === tile.dataset.cardId;
-    const armed = selected && dragging && next.armed;
-    tile.dataset.cardState = selected ? (dragging ? (armed ? 'armed' : 'dragging') : 'selected') : 'idle';
-    if (armed) tile.dataset.armed = 'true';
-    else delete tile.dataset.armed;
-    tile.setAttribute('aria-pressed', String(selected));
-    if (selected) origin = tile;
-  }
-  const key = `${id ?? ''}:${dragging ? next.activeId ?? '' : 'tap'}`;
-  if (key !== textKey) {
-    textKey = key;
-    const detail = visible.querySelector('.detail');
+    for (const [tileId, tile] of cardTiles) {
+      const selected = id === tileId;
+      const armed = selected && dragging && next.armed;
+      tile.dataset.cardState = selected ? (dragging ? (armed ? 'armed' : 'dragging') : 'selected') : 'idle';
+      if (armed) tile.dataset.armed = 'true';
+      else delete tile.dataset.armed;
+      tile.setAttribute('aria-pressed', String(selected));
+    }
     const hint = next.armed ? `<span class="armed-prompt">${esc(t('release'))}</span> ` : '';
-    detail.innerHTML = card ? hint + cardDetail(card) :
+    const outcome = forecast?.lineText ?
+      `<span class="detail-preview" data-tone="${esc(forecast.tone)}">${esc(forecast.lineText)}</span>` : '';
+    detail.innerHTML = card ? hint + outcome + cardDetail(card) :
       `<span class="gesture-hint">${esc(t(vm.phase === 'map' ? 'mapHint' : 'gestureHint'))}</span>`;
     detail.scrollTop = 0;
   }
-  if (dragging && origin) arrow.show(center(origin.getBoundingClientRect()), active ?
-    center(active.getBoundingClientRect()) : next.point, !!active);
-  else arrow.hide();
+  const origin = cardTiles.get(id);
+  const active = dragging ? targetViews.find(target => target.id === next.activeId)?.button : null;
+  if (!dragging || !origin) {
+    arrow.hide();
+    return;
+  }
+  const avoid = [];
+  if (active) {
+    // Keep the snap preview clear of the thumb, and don't cover the player's
+    // own vitals when showing a projected Block change or Thorns recoil.
+    const { x, y } = next.point;
+    avoid.push({ left: x - 25, right: x + 25, top: y - 25, bottom: y + 25 });
+    if (forecast?.targetDeltas.player?.badgeText) {
+      avoid.push(...playerVitals.filter(node => !node.hidden).map(node => node.getBoundingClientRect()));
+    }
+  }
+  arrow.show(center(origin.getBoundingClientRect()), active ? center(active.getBoundingClientRect()) : next.point,
+    active ? forecast : null, avoid);
 }
 
 function renderNotice() {
@@ -170,6 +199,11 @@ function execute(action) {
 }
 
 const interaction = bindInteraction(root, { getContext: context, onChange: paint, onAction: execute });
+const refreshArrow = () => { if (gesture.mode === 'dragging') paint(gesture); };
+window.addEventListener('resize', refreshArrow);
+visible.addEventListener('scroll', event => {
+  if (event.target.matches('.stage-content')) refreshArrow();
+}, true);
 
 const empty = copy => `<p class="empty">${esc(copy)}</p>`;
 function listCards(cards) {

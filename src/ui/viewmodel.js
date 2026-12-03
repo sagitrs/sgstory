@@ -1,5 +1,5 @@
-import { attackDamage, getEnemyIntent, inspectCardPlay, previewCardPlay, resolveCardDefinition } from '../engine/effects.js';
-import { createRunReceipt, getActionCards, getActiveModifiers, getRemovalPrice, getRunCardDefinitions } from '../engine/run.js';
+import { attackDamage, getCardDefinition, getEnemyIntent, inspectCardPlay, previewCardPlay, resolveCardDefinition } from '../engine/effects.js';
+import { createRunReceipt, dispatch, getActionCards, getActiveModifiers, getRemovalPrice, getRunCardDefinitions } from '../engine/run.js';
 import { getReachableNodeIds } from '../engine/topology.js';
 import { getWorldPack } from '../worlds/index.js';
 import { WAYFARER } from '../worlds/starter.js';
@@ -124,6 +124,241 @@ export function getLivePreview(state, card, targetId, locale = 'en') {
   if (state.phase !== 'combat') return { summary: card.rules, targets: { [targetId]: card.rules } };
   const engineTarget = ['none', 'all-enemies'].includes(card.targetMode) ? null : targetId;
   return formatPreview(previewCardPlay(state, card.id, engineTarget), locale);
+}
+
+const range = (before, after) => `${before}→${after}`;
+const change = (before, after) => `${range(before, after)}${after === before ? '' : ` (${signed(after - before)})`}`;
+const joinPreview = parts => parts.filter(Boolean).join(' · ');
+const preview = (parts, tone = 'normal', targetDeltas = {}) => ({ lineText: joinPreview(parts), tone, targetDeltas });
+const previewStatus = (locale, id) => label(locale, 'previewStatus', id) ?? label(locale, 'status', id);
+const statusChanges = (statuses, locale) => Object.entries(statuses).filter(([, n]) => n)
+  .map(([id, n]) => `${signed(n)} ${previewStatus(locale, id)}`);
+const spanOf = values => {
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  return min === max ? max : `${min}–${max}`;
+};
+
+function actorDelta(result, tone, badgeText) {
+  const { hpBefore, hpAfter, hpLoss, blockBefore, blockAfter, lethal } = result;
+  return { hpBefore, hpAfter, hpLoss, blockBefore, blockAfter, blockDelta: blockAfter - blockBefore, lethal, tone, badgeText };
+}
+
+function describeCombatConnection(state, cardId, targetId, locale, t) {
+  const { combat } = state;
+  const instance = named(combat.hand, cardId);
+  const card = instance && getCardDefinition(combat, instance);
+  const target = card?.targetMode === 'none' && targetId === 'player' ? null : targetId;
+  const trace = previewCardPlay(state, cardId, target);
+  if (!trace.playable) return preview([translateReason(locale, trace.reason)]);
+  const { player, recoil } = trace;
+  const foes = trace.targets.filter(foe => foe.id !== 'player');
+  const kills = foes.filter(foe => foe.lethal).length;
+  const area = trace.targetMode === 'all-enemies' || foes.length > 1;
+  const parts = [];
+  if (area && foes.length) {
+    const hit = foes.some(foe => foe.hits);
+    if (hit) parts.push(t('previewAllDamage', spanOf(foes.map(foe => foe.totalDamage))));
+    const blocks = foes.map(foe => foe.blocked);
+    if (blocks.some(Boolean)) parts.push(t('previewBreak', spanOf(blocks)));
+    if (kills) parts.push(kills === foes.length ? t('previewAllLethal') : t('previewKills', kills, foes.length));
+    const statuses = new Set(foes.flatMap(foe => Object.keys(foe.statusesApplied)));
+    for (const id of statuses) {
+      const amounts = foes.map(foe => foe.statusesApplied[id]).filter(Boolean);
+      if (!amounts.length) continue;
+      const min = Math.min(...amounts);
+      const max = Math.max(...amounts);
+      const amount = min === max ? signed(min) : `${signed(min)}–${signed(max)}`;
+      const text = `${amount} ${previewStatus(locale, id)}`;
+      parts.push(foes.length > 1 && amounts.length === foes.length ? t('previewAllStatus', text) : text);
+    }
+  } else if (foes.length) {
+    const foe = foes[0];
+    const hp = t('previewHp', range(foe.hpBefore, foe.hpAfter));
+    if (foe.lethal) parts.push(t('previewLethal', hp));
+    else if (foe.hits) {
+      parts.push(foe.blocked ? t(foe.hpLoss ? 'previewBreak' : 'previewBlocked', foe.blocked) : t('damage', foe.totalDamage));
+      if (foe.hpLoss || !foe.blocked) parts.push(hp);
+    }
+    if (foe.blockBefore !== foe.blockAfter) parts.push(t('previewBlock', range(foe.blockBefore, foe.blockAfter)));
+    parts.push(...statusChanges(foe.statusesApplied, locale));
+  }
+
+  const playerBadge = [];
+  if (player.hpLoss || player.heal) {
+    const thornsOnly = recoil.hpLoss && recoil.hpLoss === player.hpLoss && !player.heal;
+    const hp = t('previewHp', thornsOnly ? range(player.hpBefore, player.hpAfter) : change(player.hpBefore, player.hpAfter));
+    parts.push(thornsOnly ? t('previewThorns', hp) : hp);
+    if (recoil.hpLoss && !thornsOnly) parts.push(t('previewThorns', t('hpDelta', -recoil.hpLoss)));
+    playerBadge.push(range(player.hpBefore, player.hpAfter));
+  }
+  if (player.lethal) {
+    parts.unshift(t('previewDefeat'));
+    playerBadge.unshift(t('previewDefeat'));
+  }
+  if (player.blockGain || player.blockBefore !== player.blockAfter) {
+    const block = t('previewBlock', change(player.blockBefore, player.blockAfter));
+    parts.push(block);
+    playerBadge.push(block);
+  }
+  if (recoil.blocked && (player.blockGain || !recoil.hpLoss)) parts.push(t('previewThornsBlock', recoil.blocked));
+  parts.push(...statusChanges(trace.playerStatusesApplied, locale));
+  if (trace.retainsBlock) parts.push(t('microRetainBlock'));
+  if (trace.draw) parts.push(t('previewDraw', trace.draw));
+  if (trace.energyGain || !parts.length && player.energyBefore !== player.energyAfter) {
+    parts.push(t('previewEnergy', range(player.energyBefore, player.energyAfter)));
+  }
+  for (const { cardId: addedId, amount, pile } of trace.cardsAdded ?? []) {
+    parts.push(t('addToPile', amount, nameOf(locale, named(combat.cards, addedId)), label(locale, 'pile', pile)));
+  }
+  if (trace.exhausts) parts.push(label(locale, 'keyword', 'exhaust'));
+  if (trace.isPower) parts.push(label(locale, 'keyword', 'power'));
+
+  const deltas = foes.map(foe => {
+    const hp = range(foe.hpBefore, foe.hpAfter);
+    const badge = joinPreview([foe.lethal ? t('previewLethal', hp) : foe.hits ? hp : '',
+      foe.blockBefore !== foe.blockAfter && t('previewBlock', range(foe.blockBefore, foe.blockAfter)),
+      ...statusChanges(foe.statusesApplied, locale)]);
+    return [foe.id, actorDelta(foe, foe.lethal ? 'lethal' : 'normal', badge)];
+  });
+  const playerTone = player.hpLoss || player.lethal ? 'danger' : 'positive';
+  deltas.push(['player', actorDelta(player, playerTone, joinPreview(playerBadge))]);
+  const tone = player.lethal ? 'danger' : kills ? 'lethal' : player.hpLoss ? 'danger' : foes.length ? 'normal' : 'positive';
+  return preview(parts.length ? parts : [t('previewNoChange')], tone, Object.fromEntries(deltas));
+}
+
+function smithDiff(def, definitions, locale, t) {
+  const before = resolveCardDefinition(def);
+  const after = resolveCardDefinition(def, true);
+  const parts = [];
+  if (before.cost !== after.cost) parts.push(t('previewUpgradeCost', range(before.cost, after.cost)));
+  for (const key of ['exhaust', 'innate', 'retain', 'ethereal']) {
+    if (!!before.flags[key] !== !!after.flags[key]) parts.push(`${after.flags[key] ? '+' : '−'}${label(locale, 'keyword', key)}`);
+  }
+  const effectKey = effect => [effect.type, effect.target ?? (effect.type === 'attack' ? 'target' : 'self'),
+    effect.status, effect.cardId, effect.pile].join(':');
+  const remaining = [...after.effects];
+  const rule = effect => formatCardRules({ ...after, effects: [effect] }, definitions, locale);
+  for (const effect of before.effects) {
+    const index = remaining.findIndex(next => effectKey(next) === effectKey(effect));
+    if (index < 0) {
+      parts.push(`−${rule(effect)}`);
+      continue;
+    }
+    const [next] = remaining.splice(index, 1);
+    if (rule(effect) === rule(next)) continue;
+    const amounts = range(effect.amount, next.amount);
+    const key = { block: 'previewUpgradeBlock', draw: 'previewUpgradeDraw', energy: 'previewEnergy',
+      heal: 'previewUpgradeHeal', 'lose-hp': 'previewUpgradeHpLoss' }[effect.type];
+    if (effect.type === 'attack') {
+      parts.push(t('previewUpgradeDamage', hitText(effect.amount, effect.hits), hitText(next.amount, next.hits)));
+    } else if (effect.type === 'status') parts.push(`${label(locale, 'status', effect.status)} ${amounts}`);
+    else parts.push(key ? t(key, amounts) : range(rule(effect), rule(next)));
+  }
+  parts.push(...remaining.map(effect => `+${rule(effect)}`));
+  return t('previewUpgrade', `${nameOf(locale, before)} → ${nameOf(locale, after)}`, joinPreview(parts));
+}
+
+function describeSceneConnection(state, action, targetId, locale, t) {
+  const { command, price } = action;
+  const { type, cardInstanceId, relicId, blessingId, choiceId } = command;
+  const pack = getWorldPack(state.registry, state.floor);
+  const enter = floor => t('previewPortal', floor, nameOf(locale, getWorldPack(state.registry, floor)));
+  const definitions = () => getRunCardDefinitions(state.registry);
+  const cardName = instance => nameOf(locale, resolveCardDefinition(named(definitions(), instance.cardId), instance.upgraded));
+  const instance = named(state.deck, cardInstanceId);
+  if (price > state.player.gold) return preview([translateReason(locale, 'Not enough gold')], 'cost');
+  switch (type) {
+    case 'SELECT_NODE': {
+      const node = named(state.graph.nodes, targetId);
+      return preview([node.type === 'portal' ? enter(node.toFloor) :
+        t('previewEnter', label(locale, 'previewNode', node.type) ?? label(locale, 'node', node.type))]);
+    }
+    case 'OPEN_TREASURE': return preview([t('previewChest')], 'positive');
+    case 'LEAVE_SHOP': return preview([t('previewLeaveShop')]);
+    case 'RETURN_TO_BASE': return preview([t('previewReturn')]);
+    case 'CANCEL_SELECTION': return preview([t('previewCancel')]);
+    case 'SMITH': {
+      if (!instance) return preview([t('previewSmith')], 'positive');
+      const cards = definitions();
+      return preview([smithDiff(named(cards, instance.cardId), cards, locale, t)], 'positive');
+    }
+    case 'REMOVE_CARD':
+      if (!instance) return preview([t('previewPickRemoval', price)], 'cost');
+      break;
+  }
+
+  // Run the same transition as a drop; cloned state and RNG preserve both the
+  // exact clamping and early exits without exposing random rewards in advance.
+  let after;
+  try { after = dispatch(state, { type: 'PLAY_CARD', cardInstanceId: action.id, targetId }); }
+  catch (error) { return preview([translateReason(locale, error.message)]); }
+  const before = state.player;
+  const player = after.player;
+  const deckRange = range(state.deck.length, after.deck.length);
+  const gold = before.gold !== player.gold && t('previewGold', range(before.gold, player.gold));
+  const hp = before.hp !== player.hp && t('previewHp', change(before.hp, player.hp));
+  const maxHp = before.maxHp !== player.maxHp && t('previewMaxHp', change(before.maxHp, player.maxHp));
+  switch (type) {
+    case 'BUY_CARD': return preview([gold, t('previewBuyCard', deckRange)], 'cost');
+    case 'BUY_RELIC': return preview([gold, t('previewBuyRelic', nameOf(locale, named(pack.pools.relics, relicId)))], 'cost');
+    case 'REMOVE_CARD': return preview([gold, t('previewRemove', cardName(instance), deckRange)], 'cost');
+    case 'REST': return preview([hp || t('previewFullHp', player.hp)], 'positive');
+    case 'TAKE_REWARD': case 'SKIP_REWARD': {
+      if (state.scene.source === 'treasure') return preview([t('previewCollect')], 'positive');
+      const take = type === 'TAKE_REWARD';
+      const boss = state.scene.source === 'boss';
+      const destination = boss ? (after.phase === 'victory' ? t('previewWin') : enter(after.floor)) : '';
+      return preview([t(take ? 'previewAddDeck' : boss ? 'previewSkipCard' : 'previewSkip', deckRange), destination, hp],
+        take || hp ? 'positive' : 'normal');
+    }
+    case 'CHOOSE_BLESSING': {
+      const blessing = named(pack.pools.blessings, blessingId);
+      const hooks = Object.entries(blessing.hooks ?? {}).flatMap(([hook, effects]) => {
+        const key = { onCombatStart: 'previewStart', onTurnStart: 'previewTurnStart', onTurnEnd: 'previewTurnEnd' }[hook];
+        const bonuses = [];
+        const timing = [];
+        for (const effect of effects) {
+          const { type, amount } = effect;
+          if (hook === 'onCombatStart' && type === 'draw') bonuses.push(t('previewDrawBonus', amount));
+          else if (type === 'status') {
+            const status = `${signed(amount)} ${previewStatus(locale, effect.status)}`;
+            timing.push(effect.target === 'all-enemies' ? t('previewAllStatus', status) : status);
+          } else if (type === 'block') timing.push(t('blockBadge', amount));
+          else if (type === 'energy') timing.push(t('gainEnergy', amount));
+          else timing.push(formatCardRules({ effects: [effect] }, definitions(), locale));
+        }
+        return [timing.length && t(key, joinPreview(timing)), ...bonuses];
+      });
+      return preview([gold, maxHp, hp || (blessing.effects?.some(effect => effect.type === 'heal') && t('previewFullHp', player.hp)),
+        ...hooks, blessing.scope === 'floor' && t('previewFloorScope')], 'positive');
+    }
+    case 'CHOOSE_EVENT': {
+      const event = named(pack.pools.events, named(state.graph.nodes, state.currentNodeId)?.contentId);
+      const choice = named(event?.choices, choiceId);
+      const relics = after.relics.length - state.relics.length;
+      const added = after.deck.filter(card => !named(state.deck, card.id));
+      const removed = state.deck.filter(card => !named(after.deck, card.id)).length;
+      const upgrades = after.deck.filter(card => card.upgraded && named(state.deck, card.id)?.upgraded === false).length;
+      const parts = [gold, maxHp, hp, relics && t('previewRelics', relics), upgrades && t('previewRandomUpgrade', upgrades),
+        removed && t('previewRandomRemove', removed), ...added.map(card => t('previewAddNamed', cardName(card))),
+        state.deck.length !== after.deck.length && t('previewDeck', deckRange)];
+      if (!hp && choice.effects.some(effect => effect.type === 'heal')) parts.push(t('previewFullHp', player.hp));
+      if (after.phase === 'defeat') parts.unshift(t('previewDefeat'));
+      return preview(parts.some(Boolean) ? parts : [t('previewLeaveEvent')],
+        after.phase === 'defeat' || player.hp < before.hp ? 'danger' : player.gold < before.gold || removed ? 'cost' :
+        player.hp > before.hp || gold || relics || added.length || upgrades || maxHp ? 'positive' : 'normal');
+    }
+    default: return preview([t('actionUnavailable')]);
+  }
+}
+
+export function describeConnectionPreview(state, cardId, targetId, locale = 'en') {
+  const t = translator(locale);
+  if (state.phase === 'combat') return describeCombatConnection(state, cardId, targetId, locale, t);
+  const action = named(getActionCards(state), cardId);
+  return action?.legalTargets.includes(targetId) ? describeSceneConnection(state, action, targetId, locale, t) :
+    preview([translateReason(locale, action ? 'Illegal target' : 'No such action card')]);
 }
 
 function mapView(state, pack, locale) {

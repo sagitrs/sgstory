@@ -57,7 +57,8 @@ function actorView(actor, locale, feedback = '') {
       title="${esc(t('intentTitle', intent.name, label(locale, 'intent', intent.icon)))}">${icon(intent.icon)} <span>${esc(intent.label)}</span></span>` : ''}
     ${art(actor)}<span class="actor-info"><strong>${esc(name)}</strong>
     <span class="vitals"><span>${esc(t('health', hp, maxHp))}</span><span class="shield" aria-label="${esc(t('blockAmount', block))}">${icon('block')} ${block}</span></span>
-    <span class="hp-bar" aria-hidden="true" style="--hp:${hp / maxHp * 100}%"></span>
+    <span class="hp-bar" aria-hidden="true" style="--hp:${hp / maxHp * 100}%">
+      <span class="hp-ghost" data-hp-ghost data-max-hp="${maxHp}" hidden></span></span>
     ${statuses.length ? `<span class="status-list" data-dense="${statuses.length > 3}">${statuses.map(({ label, short, amount }) =>
       `<span class="chip" title="${esc(label)}" aria-label="${esc(label)} ${amount}">${esc(statuses.length > 3 ? short : label)} ${amount}</span>`).join('')}</span>` : ''}
     </span>${previewSlot}</button>`;

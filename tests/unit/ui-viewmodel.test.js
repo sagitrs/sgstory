@@ -9,7 +9,7 @@ import { previewCardPlay, resolveCardDefinition } from '../../src/engine/effects
 import { createRun, createRunReceipt, dispatch, getActionCards, getRemovalPrice, getRunCardDefinitions } from '../../src/engine/run.js';
 import { deepFreeze, PHASES } from '../../src/engine/types.js';
 import { buildViewModel, cardView, describeConnectionPreview, enemyIntentView, formatPreview, getLivePreview } from '../../src/ui/viewmodel.js';
-import { art, esc, icon } from '../../src/ui/components/primitives.js';
+import { art, cardAttributes, cardDetail, cardTile, esc, icon } from '../../src/ui/components/primitives.js';
 import { historyList, hud, stage, tray } from '../../src/ui/components/screens.js';
 import { label, translator, worldCopy } from '../../src/ui/i18n.js';
 import { createDefaultWorldRegistry, getHeroClass, listHeroClasses } from '../../src/worlds/index.js';
@@ -244,11 +244,11 @@ test('victory and defeat show engine receipts and return to base without mutatin
 test('structured rules and badges reflect selected base and upgraded cards from each pool', () => {
   const definitions = getRunCardDefinitions(createDefaultWorldRegistry());
   const examples = {
-    'breaching-blow': ['Deal 8 dmg · Apply 2 Vulnerable', 'Deal 10 dmg · Apply 3 Vulnerable', '8 DMG · 2V', '10 DMG · 3V'],
+    'breaching-blow': ['Deal 8 dmg · Apply 2 Vulnerable', 'Deal 10 dmg · Apply 3 Vulnerable', '8 DMG·2V', '10 DMG·3V'],
     'twin-cut': ['Deal 4×2 dmg', 'Deal 6×2 dmg', '4×2 DMG', '6×2 DMG'],
     'steam-vent': ['Apply 1 Weak to ALL', 'Apply 2 Weak to ALL', '1 WEAK ALL', '2 WEAK ALL'],
     'quick-strain': ['Draw 2 cards', 'Draw 3 cards', 'Draw 2', 'Draw 3'],
-    'orbit-guard': ['Gain 4 Block · Draw 1 card', 'Gain 6 Block · Draw 1 card', '4 BLK · D1', '6 BLK · D1'],
+    'orbit-guard': ['Gain 4 Block · Draw 1 card', 'Gain 6 Block · Draw 1 card', '4 BLK·D1', '6 BLK·D1'],
   };
   for (const [id, expected] of Object.entries(examples)) {
     const def = definitions.find(card => card.id === id);
@@ -258,11 +258,11 @@ test('structured rules and badges reflect selected base and upgraded cards from 
   }
 });
 
-test('all 130 printings localize effects, compact tags and keywords', () => {
+test('all upgradeable printings localize effects, compact tags and keywords', () => {
   const registry = createDefaultWorldRegistry();
   const defs = [...new Map(listHeroClasses().flatMap(hero => getRunCardDefinitions(registry, hero.id)).map(def => [def.id, def])).values()];
-  assert.equal(defs.length, 65);
-  for (const def of defs) {
+  assert.equal(defs.length, 73);
+  for (const def of defs.filter(def => def.upgrade)) {
     for (const upgraded of [false, true]) {
       const resolved = resolveCardDefinition(def, upgraded);
       const zh = cardView(resolved, undefined, defs, 'zh');
@@ -306,6 +306,52 @@ test('all 130 printings localize effects, compact tags and keywords', () => {
   assert.equal(zh('glass-darts').micro, '2×2 伤');
   assert.equal(zh('quick-strain', true).micro, '抽 3');
   assert.deepEqual(zh('orbit-guard', true).keywords, ['消耗', '保留', '升级']);
+});
+
+test('type, rarity, origin and upgrade occupy independent channels across the three card LODs', () => {
+  const state = altar(open());
+  const defs = getRunCardDefinitions(state.registry, state.heroId);
+  const print = (cardId, locale, upgraded = false) =>
+    cardView(resolveCardDefinition(defs.find(def => def.id === cardId), upgraded), undefined, defs, locale);
+  for (const locale of ['en', 'zh']) {
+    const vm = buildViewModel(state, locale);
+    const blessing = vm.cards.find(card => card.id === 'stoked-hearth');
+    const zh = locale === 'zh';
+    const badge = zh ? '特殊 · 技能' : 'Special · Skill';
+    assert.equal(blessing.grantedCards[0].name, zh ? '炉印' : 'Kiln Brand');
+    assert.equal(blessing.rarityType, badge);
+    assert.match(blessing.rules, zh ? /获得 1 点能量/ : /Gain 1 Energy/);
+    const html = tray(vm, 0);
+    assert.match(html, /data-card-id="stoked-hearth" data-card-lod="draft" data-card-type="skill" data-origin="world" data-origin-floor="21" data-rarity="special"/);
+    assert.ok(html.includes(badge));
+    assert.match(html, /class="rarity-divider"/);
+    const brand = print('kiln-brand', locale, true);
+    const tile = cardTile({ ...brand, playable: true }, 0, 5, { showMicro: true, locale });
+    assert.match(tile, /data-card-lod="compact".*data-card-type="skill".*data-rarity="special" data-upgraded="true"/);
+    assert.match(tile, /class="rarity-gem"/);
+    assert.match(tile, /class="upgrade-mark">\+/);
+    assert.doesNotMatch(tile, /class="rarity-type"/);
+    assert.match(cardAttributes(brand, 'detail'), /data-card-lod="detail"/);
+    assert.match(cardDetail(brand, true), zh ? /特殊.*技能.*烬炉/s : /Special.*Skill.*Kiln/s);
+    for (const [id, type, loss] of [['cinder-burn', 'status', 2], ['dazed', 'status'], ['slag-gunk', 'status'],
+      ['iron-shackle', 'curse'], ['greed-debt', 'curse', 1]]) {
+      const view = print(id, locale);
+      assert.equal(view.displayRarity, 'none');
+      const tile = cardTile({ ...view, playable: view.cost !== null }, 0, 5, { locale, showMicro: true });
+      assert.ok(tile.includes(`data-card-type="${type}"`));
+      assert.match(tile, /data-rarity="none"/);
+      assert.doesNotMatch(tile, /class="rarity-gem"|class="rarity-type"/);
+      const detail = cardDetail(view);
+      if (id === 'slag-gunk') assert.match(detail, zh ? /状态.*消耗/s : /Status.*Exhaust/s);
+      else {
+        assert.match(tile, /data-unplayable>×/);
+        assert.match(detail, zh ? /不可打出/ : /Unplayable/);
+      }
+      assert.doesNotMatch(detail, /class="rarity-pill"|class="origin-pill"/);
+      if (loss) assert.ok(detail.includes(zh ? `回合结束若仍在手牌中，失去 ${loss} 点生命` : `At end of turn in hand, lose ${loss} HP`));
+      if (zh) assert.doesNotMatch(detail.replace(/<[^>]*>/g, ' '), /[a-z]/i);
+    }
+  }
 });
 
 test('all phases produce bilingual HUD, scene, tray and accessibility copy without mutating the run', () => {
@@ -522,11 +568,13 @@ test('portal, blessings and every map node have concrete bilingual connection co
   for (const pack of base.registry.filter(pack => pack.pools)) {
     const state = deepFreeze({ ...blessing, floor: pack.floor, player: { ...blessing.player, hp: 72 },
       scene: { type: 'blessing', optionIds: pack.pools.blessings.map(def => def.id) } });
-    for (const { id } of pack.pools.blessings) {
+    for (const { id, effects } of pack.pools.blessings) {
       for (const locale of ['en', 'zh']) {
         const result = describeConnectionPreview(state, id, 'altar', locale);
         assert.equal(result.tone, 'positive');
-        assert.match(result.lineText, /\d/);
+        const grant = effects?.find(effect => effect.type === 'card');
+        if (grant) assert.ok(result.lineText.includes(worldCopy(locale, pack.pools.extraCards.find(card => card.id === grant.cardId))));
+        else assert.match(result.lineText, /\d/);
         if (locale === 'zh') assert.doesNotMatch(result.lineText, /[a-z]/i);
       }
     }
@@ -609,7 +657,7 @@ test('shop, rest, treasure, rewards and receipts have exact bilingual connection
   }
 });
 
-test('all 65 card definitions give bilingual smith diffs; cost, hits and flags are not omitted', () => {
+test('all upgradeable card definitions give bilingual smith diffs; cost, hits and flags are not omitted', () => {
   const smithState = heroId => {
     const base = createRun({ heroId });
     const cards = getRunCardDefinitions(base.registry, heroId);
@@ -619,7 +667,7 @@ test('all 65 card definitions give bilingual smith diffs; cost, hits and flags a
   const seen = new Set();
   for (const { id } of listHeroClasses()) {
     const state = smithState(id);
-    const cards = getRunCardDefinitions(state.registry, id);
+    const cards = getRunCardDefinitions(state.registry, id).filter(def => def.upgrade);
     assert.equal(getActionCards(state).length - 1, cards.length);
     for (const def of cards) {
       seen.add(def.id);
@@ -633,7 +681,7 @@ test('all 65 card definitions give bilingual smith diffs; cost, hits and flags a
       }
     }
   }
-  assert.equal(seen.size, 65);
+  assert.equal(seen.size, 68);
   const state = smithState('warrior');
   connection(state, 'instance-war-drum', 'campfire', 'positive', 'Upgrade: War Drum → War Drum+ (Cost 2→1)',
     '升级: 战鼓 → 战鼓+ (耗能 2→1)');
@@ -679,8 +727,8 @@ test('intent badges use exact current Strength, Weak and Vulnerable, and label s
     }
   }
   const marsh = floor22Marsh.pools.enemies.boss[0];
-  assert.deepEqual(enemyIntentView({ definition: marsh.enemies[0], intentIndex: 0 }, player, marsh.summons, [], 'zh'),
-    { icon: 'summon', name: '唤起倒影', label: '召唤 碎镜仆从' });
+  assert.deepEqual(enemyIntentView({ definition: marsh.enemies[0], intentIndex: 0 }, player, marsh.summons, getRunCardDefinitions(createDefaultWorldRegistry()), 'zh'),
+    { icon: 'summon', name: '唤起倒影', label: '召唤 碎镜仆从·将 1 张「眩晕」加入弃牌' });
   const arbiter = floor23Spire.pools.enemies.boss[0].enemies[0];
   assert.equal(enemyIntentView({ definition: arbiter, intentIndex: 0 }, player, [], [], 'zh').label, '+17 甲·+2 仪式');
 });

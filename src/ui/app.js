@@ -4,7 +4,7 @@ import { mountTargetingArrow } from './overlay-arrow.js';
 import { buildViewModel, describeConnectionPreview } from './viewmodel.js';
 import { loadLocale, otherLocale, saveLocale, translateReason, translator } from './i18n.js';
 import { loadRun, saveRun } from './storage.js';
-import { art, cardDetail, esc, originAttributes, tag } from './components/primitives.js';
+import { art, cardAttributes, cardDetail, esc, tag } from './components/primitives.js';
 import { historyList, hud, localeToggle, mapGraph, stage, tray } from './components/screens.js';
 
 const root = document.querySelector('#game');
@@ -122,7 +122,7 @@ function paint(next) {
     const hint = next.armed ? `<span class="armed-prompt">${esc(t('release'))}</span> ` : '';
     const outcome = forecast?.lineText ?
       `<span class="detail-preview" data-tone="${esc(forecast.tone)}">${esc(forecast.lineText)}</span>` : '';
-    detail.innerHTML = card ? `<div${originAttributes(card)}>${hint}${outcome}${cardDetail(card)}</div>` :
+    detail.innerHTML = card ? `<div${cardAttributes(card, 'detail')}>${hint}${outcome}${cardDetail(card)}</div>` :
       `<span class="gesture-hint">${esc(t(vm.phase === 'map' ? 'mapHint' : 'gestureHint'))}</span>`;
     detail.scrollTop = 0;
   }
@@ -198,7 +198,17 @@ function execute(action) {
   update(next);
 }
 
-const interaction = bindInteraction(root, { getContext: context, onChange: paint, onAction: execute });
+const interaction = bindInteraction(root, {
+  getContext: context, onChange: paint, onAction: execute,
+  onReject: id => {
+    const tile = cardTiles.get(id);
+    if (!tile) return;
+    // Restart the CSS animation on every rejected gesture.
+    tile.removeAttribute('data-rejected');
+    void tile.offsetWidth;
+    tile.setAttribute('data-rejected', '');
+  },
+});
 const refreshArrow = () => { if (gesture.mode === 'dragging') paint(gesture); };
 window.addEventListener('resize', refreshArrow);
 visible.addEventListener('scroll', event => {
@@ -207,8 +217,8 @@ visible.addEventListener('scroll', event => {
 
 const empty = copy => `<p class="empty">${esc(copy)}</p>`;
 function listCards(cards) {
-  return cards.length ? `<ul class="inspect-list">${cards.map(card => `<li${originAttributes(card)}>${art(card)}<div>
-    ${cardDetail(card, true)}${card.cost != null ? tag(t('energyAmount', card.cost)) : ''}</div></li>`).join('')}</ul>` : empty(t('noCards'));
+  return cards.length ? `<ul class="inspect-list">${cards.map(card => `<li${cardAttributes(card, 'detail')}>${art(card)}<div>
+    ${cardDetail(card, true, card.cost != null ? tag(t('energyAmount', card.cost)) : '')}</div></li>`).join('')}</ul>` : empty(t('noCards'));
 }
 
 function drawerCopy(id) {

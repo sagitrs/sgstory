@@ -75,6 +75,7 @@ export function greedyCombat(combat, profile) {
 
 const statusValue = { strength: 3.6, dexterity: 2.8, metallicize: 2.15, thorns: 2.1, ritual: 5.6 };
 const rarity = { common: 0, uncommon: 1, rare: 2 };
+const handHpLoss = card => (card.endTurnInHand ?? []).reduce((hp, effect) => hp + (effect.type === 'lose-hp' ? effect.amount : 0), 0);
 
 function deckTraits(deck) {
   const traits = { strength: 0, multi: 0, poison: 0, dexterity: 0, block: 0, cheap: 0, expend: 0 };
@@ -92,7 +93,7 @@ function deckTraits(deck) {
 }
 
 function cardValue(card, traits, profile) {
-  if (card.cost === null) return -12;
+  if (card.cost === null) return -(12 + 4 * handHpLoss(card));
   let value = -4.6 * card.cost + (card.flags.innate ? profile.innate ?? 1.4 : 0) + (card.flags.retain ? 1.25 : 0) +
     (card.cost === 0 ? profile.free ?? 0 : 0);
   for (const effect of card.effects) {
@@ -208,7 +209,11 @@ export function macroAction(state, ctx, profile = {}) {
         if (!upgrades.length) return -Infinity;
         score += upgrades.reduce((sum, upgrade) => sum + upgrade.gain, 0) / upgrades.length * Math.min(3, fights);
       } else if (type === 'relic') score += relics.reduce((sum, def) => sum + relicValue(def), 0) / relics.length;
-      else if (type === 'card') { score += draft(cardId) * 2; size++; }
+      else if (type === 'card') {
+        const def = defs.get(cardId);
+        score += def.type === 'curse' ? -(4 + handHpLoss(def) * healthValue) * fights : draft(cardId) * 2;
+        size++;
+      }
       else if (type === 'remove') {
         if (size-- <= 1) return -Infinity;
         score += (reserve - 1) * 0.8;
@@ -229,6 +234,11 @@ export function macroAction(state, ctx, profile = {}) {
         { type: 'SMITH', cardInstanceId: smith.instance.id } : { type: 'REST' };
     }
     case 'shop': {
+      if (!scene.removed && deck.length > 1 && player.gold >= getRemovalPrice(state)) {
+        const curse = best(deck.filter((_, i) => resolved[i].type === 'curse'),
+          card => handHpLoss(defs.get(card.cardId)));
+        if (curse) return { type: 'REMOVE_CARD', cardInstanceId: curse.id };
+      }
       const options = [{ action: { type: 'LEAVE_SHOP' }, score: 0 }];
       for (const offer of scene.cards) {
         if (!offer.purchased && offer.price <= player.gold && scene.mode === 'browse') {

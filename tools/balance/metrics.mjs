@@ -1,4 +1,4 @@
-import { createDefaultWorldRegistry, getHeroClass } from '../../src/worlds/index.js';
+import { createDefaultWorldRegistry, CURSE_CARDS, getHeroClass, STATUS_CARDS } from '../../src/worlds/index.js';
 
 const registry = createDefaultWorldRegistry();
 const ratio = (a, b) => b ? a / b : null;
@@ -19,7 +19,7 @@ function matrixRow(runs, heroId, botId) {
     softlocks: runs.filter(run => run.outcome === 'softlock').length };
 }
 
-function auditCard(def, runs, baseline) {
+function auditCard(def, runs, baseline, draftPool) {
   const cardId = def.id;
   const offered = sum(runs, run => run.cards.offered[cardId] ?? 0);
   const picked = sum(runs, run => run.cards.picked[cardId] ?? 0);
@@ -34,20 +34,21 @@ function auditCard(def, runs, baseline) {
   // Small observed deltas are triage signals, not causal estimates. Margin
   // epsilon handles exact percentage-point thresholds in binary floats.
   const eps = 1e-12;
-  if ((finalDecks >= 12 && pickRate >= 0.12 && winRateDelta >= 0.12 - eps) ||
-    (finalDecks >= 8 && winRateDelta >= 0.25 - eps)) flags.push('OP candidate');
-  if ((finalDecks >= 12 && winRateDelta <= -0.12 + eps) || (offered >= 20 && pickRate <= 0.03) ||
-    (finalDecks >= 10 && played / finalDecks <= 0.15)) flags.push('Weak/Trap candidate');
-  return { cardId, name: def.name, offered, picked, pickedFromOffers, pickRate, played, playsPerRun: ratio(played, runs.length),
+  if (draftPool && ((finalDecks >= 12 && pickRate >= 0.12 && winRateDelta >= 0.12 - eps) ||
+    (finalDecks >= 8 && winRateDelta >= 0.25 - eps))) flags.push('OP candidate');
+  if (draftPool && ((finalDecks >= 12 && winRateDelta <= -0.12 + eps) || (offered >= 20 && pickRate <= 0.03) ||
+    (finalDecks >= 10 && played / finalDecks <= 0.15))) flags.push('Weak/Trap candidate');
+  return { cardId, name: def.name, type: def.type, rarity: def.rarity, offered, picked, pickedFromOffers, pickRate, played, playsPerRun: ratio(played, runs.length),
     finalDecks, winDecks, winRateInDeck, winRateDelta, flags };
 }
 
 function cardGroups(runs, heroId) {
   const baselineWinRate = ratio(wins(runs).length, runs.length);
   const group = (pool, cards, floor = null) => ({ heroId, pool, floor, attempts: runs.length, baselineWinRate,
-    cards: cards.map(def => auditCard(def, runs, baselineWinRate)) });
+    cards: cards.map(def => auditCard(def, runs, baselineWinRate, pool !== 'non-draft')) });
   return [group('class', getHeroClass(heroId).classCards), ...worldFloors.map(floor =>
-    group('world', registry.find(pack => pack.floor === floor).pools.cards, floor))];
+    group('world', registry.find(pack => pack.floor === floor).pools.cards, floor)),
+    group('non-draft', [...registry.flatMap(pack => pack.pools?.extraCards ?? []), ...STATUS_CARDS, ...CURSE_CARDS])];
 }
 
 function encounterRows(runs) {
@@ -129,9 +130,10 @@ export function formatMarkdown(report) {
       percent(row.winRate), ...worldFloors.map(floor => row.reach[floor]), row.reach.victory, number(row.avgWinnerHp), percent(row.avgLowestHpRatio),
       number(row.avgBattlesWon), number(row.avgTurns), number(row.avgMsPerRun), row.crashes, row.softlocks])),
     '## 2. Card Strength Audit',
-    'Class and World Specialty pools are audited separately for each hero across completed runs. Pick % uses only reward/shop picks; Picked also includes event gains. Win-rate delta is against the hero’s completed-run baseline. Flags are heuristics, not causal evidence: later-floor cards are only available to runs that get there.'];
+    'Class and World Specialty pools are audited separately for each hero across completed runs. Pick % uses only reward/shop picks; Picked also includes event and Altar gains. Non-draft cards are listed separately without draft balance flags; Status cards never appear in final decks. Win-rate delta is against the hero’s completed-run baseline. Flags are heuristics, not causal evidence: later-floor cards are only available to runs that get there.'];
   for (const group of cardAudit) {
-    sections.push(`### ${group.heroId} · ${group.pool === 'class' ? 'Class pool' : `F${group.floor} World Specialty pool`} (baseline ${percent(group.baselineWinRate)}, n=${group.attempts})`,
+    const pool = { class: 'Class pool', world: `F${group.floor} World Specialty pool`, 'non-draft': 'Special, Status and Curse cards' };
+    sections.push(`### ${group.heroId} · ${pool[group.pool]} (baseline ${percent(group.baselineWinRate)}, n=${group.attempts})`,
       table(['Card (ID)', 'Offered', 'Picked', 'Pick %', 'Plays/run', 'Final Decks', 'Win % in Deck', 'Win-Rate Delta', 'Flags'], group.cards.map(card =>
         [`${card.name} (${card.cardId})`, card.offered, card.picked, percent(card.pickRate), number(card.playsPerRun, 2), card.finalDecks,
           percent(card.winRateInDeck), delta(card.winRateDelta), card.flags.join(', ')])));

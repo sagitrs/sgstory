@@ -36,6 +36,8 @@ export const floor23Spire = deepFreeze({
   },
   pools: {
     cards,
+    extraCards: [{ ...card('star-oath', 'Star Oath', 'special', 'power', 1, 'self',
+      [status('strength', 1), status('dexterity', 1), status('metallicize', 2)], { cost: 0 }, { innate: true }), pool: 'world', floor: 23 }],
     blessings: [
       {
         id: 'first-light', name: 'First Light', scope: 'floor',
@@ -44,7 +46,8 @@ export const floor23Spire = deepFreeze({
       },
       {
         id: 'patient-orbit', name: 'Patient Orbit', scope: 'floor',
-        description: 'Start each fight on this floor with 2 Metallicize.',
+        description: 'Gain Star Oath. Start each fight on this floor with 2 Metallicize.',
+        effects: [{ type: 'card', cardId: 'star-oath' }],
         hooks: { onCombatStart: [status('metallicize', 2)] },
       },
       {
@@ -118,10 +121,10 @@ export const floor23Spire = deepFreeze({
         choices: [
           { id: 'erase-a-line', name: 'Erase a Line', description: 'Lose 8 HP; remove a random card.',
             effects: [{ type: 'lose-hp', amount: 8 }, { type: 'remove' }] },
-          { id: 'gild-a-line', name: 'Gild a Line', description: 'Pay 35 Gold; upgrade a random eligible card.',
-            effects: [{ type: 'gold', amount: -35 }, { type: 'upgrade' }] },
           { id: 'read-it-aloud', name: 'Read It Aloud', description: 'Gain 16 Gold.',
             effects: [{ type: 'gold', amount: 16 }] },
+          { id: 'sign-the-ledger', name: 'Sign the Ledger', description: 'Gain 90 Gold and Greed Debt, an unplayable Curse that costs 1 HP at the end of turn in hand.',
+            effects: [{ type: 'gold', amount: 90 }, { type: 'card', cardId: 'greed-debt' }] },
         ],
       },
     ],

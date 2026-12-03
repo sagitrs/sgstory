@@ -146,6 +146,7 @@ function trayPages(vm) {
   const pinned = ['remove', 'smith'].includes(vm.mode) ?
     vm.cards.filter(card => ['cancel', 'leave-shop'].includes(card.id)) : [];
   const cards = vm.cards.filter(card => !pinned.includes(card));
+  if (vm.mode === 'remove') cards.sort((a, b) => Number(b.type === 'curse') - Number(a.type === 'curse'));
   const capacity = 9 - pinned.length;
   return Array.from({ length: Math.max(1, Math.ceil(cards.length / capacity)) }, (_, page) =>
     [...cards.slice(page * capacity, (page + 1) * capacity), ...pinned]);
@@ -159,7 +160,8 @@ export function tray(vm, page) {
   const pages = groups.length;
   page = Math.min(page, pages - 1);
   const cards = groups[page];
-  const cols = isCombat ? Math.max(1, Math.min(5, cards.length)) : cards.length <= 4 ? Math.max(1, cards.length) : 3;
+  const draft = vm.phase === 'reward' && cards.some(card => card.displayRarity);
+  const cols = draft ? 3 : isCombat ? Math.max(1, Math.min(5, cards.length)) : cards.length <= 4 ? Math.max(1, cards.length) : 3;
   const rows = shopRack ? 3 : Math.max(1, Math.ceil(cards.length / cols));
   return `<div class="tray-controls"><h2>${esc(isCombat ? label(vm.locale, 'pile', 'hand') : t('actionCards'))} <small>${vm.cards.length}</small></h2>
     ${pages > 1 ? `<nav class="pager" aria-label="${esc(t('cardPages'))}">
@@ -168,8 +170,11 @@ export function tray(vm, page) {
       ${page + 1 === pages ? 'disabled' : ''}>›</button></nav>` : ''}
     ${isCombat ? control('end-turn', esc(t('endTurn'))) : ''}</div>
     <div class="detail" id="card-detail" data-testid="card-detail" aria-live="polite"></div>
-    <div class="hand ${rows > 1 ? 'compact' : ''}${shopRack ? ' shop-rack' : ''}${vm.phase === 'reward' ? ' reward-draft' : ''}" style="--columns:${cols};--rows:${rows}" data-testid="hand"
+    <div class="hand ${rows > 1 ? 'compact' : ''}${shopRack ? ' shop-rack' : ''}${draft ? ' reward-draft' : ''}" style="--columns:${cols};--rows:${rows}" data-testid="hand"
       ${isCombat ? `data-hand-density="${vm.handDensity}"` : ''}>
-    ${cards.map((card, index) => cardTile(card, index, cards.length, vm.handDensity === 'normal' || (shopRack && Boolean(card.origin)), vm.locale, shopRack || vm.phase === 'reward')).join('') ||
+    ${cards.map((card, index) => cardTile(card, index, cards.length, {
+      showMicro: vm.handDensity === 'normal' || (shopRack && Boolean(card.origin)), locale: vm.locale,
+      lod: (draft && card.displayRarity) || card.grantedCards ? 'draft' : 'compact',
+    })).join('') ||
       `<p class="empty">${esc(t('emptyHand'))}</p>`}</div>`;
 }

@@ -86,6 +86,25 @@ test('Turn Search applies poison before the enemy intent and stops its cached pl
   }
 });
 
+test('Turn Search handles end-of-turn HP loss, a playable status, and a Special setup', () => {
+  const combat = puzzle(['cinder-burn', 'greed-debt', 'slag-gunk', 'kiln-brand', 'strike'],
+    { hp: 3, enemyHp: 9, attack: 0 });
+  assert.equal(endTurn(combat).phase, 'defeat');
+  const context = ctx();
+  const setup = move(combat, context);
+  assert.equal(setup.cardInstanceId, 'kiln-brand');
+  const ready = play(combat, setup);
+  assert.equal(play(ready, move(ready, context)).phase, 'victory');
+  // Give the playable status a trigger too: beam candidates with and without
+  // it must not share the same end-of-turn prediction.
+  const clog = puzzle(['cinder-burn', 'greed-debt', 'slag-gunk'], { hp: 4, attack: 0 });
+  clog.cards.find(card => card.id === 'slag-gunk').endTurnInHand = [{ type: 'lose-hp', amount: 2 }];
+  assert.equal(endTurn(clog).phase, 'defeat');
+  const purge = move(clog, ctx());
+  assert.equal(purge.cardInstanceId, 'slag-gunk');
+  assert.equal(endTurn(play(clog, purge)).player.hp, 1);
+});
+
 test('the arena is deterministic for three seeds in every supported hero/bot pair', () => {
   const config = parseArgsForArena(['--seeds', '3']);
   const episodes = runArena(config);
@@ -105,7 +124,12 @@ test('the arena is deterministic for three seeds in every supported hero/bot pai
   const report = aggregateEpisodes(episodes);
   assert.deepEqual(JSON.parse(formatJson(report)), report);
   assert.equal(report.winRateMatrix.length, 8);
-  assert.equal(report.cardAudit.length, 8);
+  assert.equal(report.cardAudit.length, 10);
+  for (const group of report.cardAudit.filter(group => group.pool === 'non-draft')) {
+    assert.equal(group.cards.length, 8);
+    assert.ok(group.cards.every(card => card.pickRate === null && card.flags.length === 0));
+    assert.ok(group.cards.filter(card => card.type === 'status').every(card => card.finalDecks === 0));
+  }
   assert.ok(report.encounterLethality.some(row => row.nodeType === 'boss'));
   assert.equal(report.adoptionSummary.length, 3);
   const md = formatMarkdown(report);
@@ -145,6 +169,12 @@ test('offers are counted once per scene; purchases, rewards and event grants are
         return take.command;
       }
       return { type: isShop ? 'LEAVE_SHOP' : 'SKIP_REWARD' };
+    }
+    if (state.phase === 'blessing') {
+      const pack = state.registry.find(pack => pack.floor === state.floor);
+      const blessing = pack.pools.blessings.find(def => def.effects?.some(effect => effect.type === 'card'));
+      bump(picked, blessing.effects.find(effect => effect.type === 'card').cardId);
+      return { type: 'CHOOSE_BLESSING', blessingId: blessing.id };
     }
     if (state.phase === 'event') {
       const contentId = state.graph.nodes.find(node => node.id === state.currentNodeId).contentId;

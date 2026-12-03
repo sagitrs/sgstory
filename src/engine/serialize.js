@@ -3,7 +3,7 @@ import { createRun, dispatch, getActiveModifiers, getRemovalPrice, getRunCardDef
   SCHEMA_VERSION, SHOP_CARD_PRICES } from './run.js';
 import { validateRngState, validateSeed } from './rng.js';
 import { generateTopology, validateTopology } from './topology.js';
-import { array, check, id, integer, member, PHASES, sameData as same, shape, unique, validateStatuses } from './types.js';
+import { array, check, id, integer, isAltarCard, member, PHASES, sameData as same, shape, unique, validateStatuses } from './types.js';
 
 const bool = (value, p) => check(typeof value === 'boolean', p, 'expected boolean');
 const ids = entries => entries.map(entry => entry.id);
@@ -21,6 +21,8 @@ function instanceList(list, defs, prefix, nextId, p, min = 0) {
     const match = typeof card.id === 'string' && card.id.match(/^(card|temp)-([1-9][0-9]*)$/);
     check(match && match[1] === prefix && Number(match[2]) < nextId, p, 'invalid card instance ID');
     check(def, p, 'unknown card definition');
+    if (prefix === 'card') check(def.type !== 'status', p, 'status cards are combat-only');
+    else check(def.type !== 'curse' && !isAltarCard(def), p, 'curse and altar cards cannot be temporary');
     bool(card.upgraded, p);
     check(!card.upgraded || def.upgrade, p, 'card has no upgrade definition');
   }

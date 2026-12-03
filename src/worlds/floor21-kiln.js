@@ -35,6 +35,9 @@ export const floor21Kiln = deepFreeze({
   },
   pools: {
     cards,
+    extraCards: [{ ...card('kiln-brand', 'Kiln Brand', 'special', 'skill', 0, 'all-enemies',
+      [energy(1), status('vulnerable', 2, 'all-enemies')],
+      { effects: [energy(2), status('vulnerable', 2, 'all-enemies')] }, { innate: true, exhaust: true }), pool: 'world', floor: 21 }],
     blessings: [
       {
         id: 'warm-anvil', name: 'Warm Anvil', scope: 'floor',
@@ -43,7 +46,8 @@ export const floor21Kiln = deepFreeze({
       },
       {
         id: 'stoked-hearth', name: 'Stoked Hearth', scope: 'floor',
-        description: 'Gain 2 Block at the end of each turn on this floor.',
+        description: 'Gain Kiln Brand. Gain 2 Block at the end of each turn on this floor.',
+        effects: [{ type: 'card', cardId: 'kiln-brand' }],
         hooks: { onTurnEnd: [block(2)] },
       },
       {
@@ -84,7 +88,8 @@ export const floor21Kiln = deepFreeze({
       elite: [
         encounter('furnace-warden-fight', 'Furnace Warden',
           enemy('furnace-warden', 'Furnace Warden', 54, hit('Grate Bash', 10),
-            intent('mixed', 'Bank Coals', block(8), status('strength', 2)), hit('Rake Twice', 6, 2))),
+            intent('mixed', 'Bank Coals', block(8), status('strength', 2),
+              { type: 'add-card', cardId: 'cinder-burn', pile: 'discardPile' }), hit('Rake Twice', 6, 2))),
       ],
       boss: [
         encounter('piston-colossus-fight', 'The Piston Colossus',
@@ -103,6 +108,8 @@ export const floor21Kiln = deepFreeze({
             effects: [{ type: 'lose-hp', amount: 6 }, { type: 'upgrade' }] },
           { id: 'sell-scrap', name: 'Sell the Scrap', description: 'Gain 18 Gold.',
             effects: [{ type: 'gold', amount: 18 }] },
+          { id: 'take-the-shackle', name: 'Take the Shackle', description: 'Gain a Kiln relic and the Iron Shackle Curse.',
+            effects: [{ type: 'relic' }, { type: 'card', cardId: 'iron-shackle' }] },
         ],
       },
       {

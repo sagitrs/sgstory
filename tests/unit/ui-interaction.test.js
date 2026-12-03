@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { DRAG_THRESHOLD, dropStates, idleGesture, QUICK_COMMIT_THRESHOLD, stepGesture } from '../../src/ui/interaction.js';
 import { buildViewModel } from '../../src/ui/viewmodel.js';
 import { createRun, dispatch } from '../../src/engine/run.js';
+import { tray } from '../../src/ui/components/screens.js';
+import { chooseBlessing, fixtures, nodeAt, quickPack, select, skip, winQuickFight } from '../helpers.js';
 
 const cards = [
   { id: 'strike', playable: true, legalTargets: ['enemy-1', 'enemy-2'], targetMode: 'single-enemy' },
@@ -222,6 +224,24 @@ test('unplayable card can be inspected but cannot drag or repeat-play', () => {
   assert.equal(ctrl.send('tap-card', { cardId: 'costly' }), null);
 });
 
+test('a curse is visible on the first removal page and targets the Pedestal, despite its combat cost', () => {
+  const registry = fixtures(quickPack(21, pack => { pack.topology.slots.event = ['borrowed-mold']; }));
+  const map = chooseBlessing(select(createRun({ registry }), 'portal-f21'), 'stoked-hearth');
+  const afterFight = skip(winQuickFight(select(map, nodeAt(map, 1, 'combat'))));
+  const event = select(afterFight, nodeAt(afterFight, 2, 'event'));
+  const cursed = dispatch(event, { type: 'CHOOSE_EVENT', choiceId: 'take-the-shackle' });
+  const curse = cursed.deck.at(-1);
+  const shop = select(cursed, nodeAt(cursed, 3, 'shop'));
+  const removing = dispatch(shop, { type: 'REMOVE_CARD' });
+  const vm = buildViewModel(removing);
+  assert.match(tray(vm, 0), new RegExp(`data-card-id="${curse.id}".*data-card-type="curse"`));
+  const ctrl = controller({ cards: vm.cards });
+  ctrl.send('tap-card', { cardId: curse.id });
+  const action = ctrl.send('tap-target', { targetId: 'pedestal' });
+  assert.deepEqual(action, command(curse.id, 'pedestal'));
+  assert.ok(!dispatch(removing, action).deck.some(card => card.id === curse.id));
+});
+
 test('either embark card supports tap-target, drag and a 56px quick flick', () => {
   const base = createRun();
   const vm = buildViewModel(base);
@@ -266,4 +286,20 @@ test('reachable map tap and Advance drop send distinct commands to the same engi
   const drop = drag.send('up', coords(100, 100, nodeId));
   assert.deepEqual(drop, command('advance', nodeId));
   assert.deepEqual(dispatch(map, direct), dispatch(map, drop));
+});
+
+
+test('dragging a null-cost card signals rejection once, inspects it, and never arms a drop', () => {
+  const context = { cards: [{ id: 'burn', cost: null, type: 'status', playable: false, legalTargets: [] }] };
+  const start = stepGesture(idleGesture(), { type: 'down', cardId: 'burn', ...coords(100, 200) }, context).gesture;
+  assert.equal(stepGesture(start, { type: 'move', ...coords(100, 200 - DRAG_THRESHOLD) }, context).rejectedId, undefined);
+  const reject = stepGesture(start, { type: 'move', ...coords(100, 150, 'player') }, context);
+  assert.equal(reject.rejectedId, 'burn');
+  assert.equal(reject.gesture.mode, 'rejected');
+  assert.equal(reject.gesture.selectedId, 'burn');
+  assert.deepEqual(dropStates(reject.gesture, context), {});
+  assert.equal(stepGesture(reject.gesture, { type: 'move', ...coords(100, 120) }, context).rejectedId, undefined);
+  const release = stepGesture(reject.gesture, { type: 'up', ...coords(100, 120) }, context);
+  assert.deepEqual(release, { gesture: { ...idleGesture(), selectedId: 'burn' }, action: null });
+  assert.equal(stepGesture(start, { type: 'up', ...coords(100, 120) }, context).rejectedId, 'burn');
 });

@@ -1,11 +1,21 @@
-import { array, deepFreeze, unique, validateWorldPack } from '../engine/types.js';
+import { array, check, deepFreeze, unique, validateCardDef, validateWorldPack } from '../engine/types.js';
 import { floor20Base } from './floor20-base.js';
 import { floor21Kiln } from './floor21-kiln.js';
 import { floor22Marsh } from './floor22-marsh.js';
 import { floor23Spire } from './floor23-spire.js';
 import { listHeroClasses, uniqueHeroCards } from './heroes.js';
 
-export { validateWorldPack };
+import { STATUS_CARDS, CURSE_CARDS } from './affliction-cards.js';
+
+for (const [type, cards] of [['status', STATUS_CARDS], ['curse', CURSE_CARDS]]) {
+  for (const card of cards) {
+    validateCardDef(card);
+    check(card.type === type && !card.pool, card.id, `invalid shared ${type} card`);
+  }
+  deepFreeze(cards);
+}
+
+export { validateWorldPack, STATUS_CARDS, CURSE_CARDS };
 export { DEFAULT_HERO_ID, createHeroRegistry, getClassCards, getHeroClass, listHeroClasses, listUnlockedHeroClasses } from './heroes.js';
 
 // The registry is an immutable, JSON-compatible value, not a process-global singleton.
@@ -17,7 +27,7 @@ export function createWorldRegistry(packs = []) {
   unique(copy.map(pack => pack.id), 'registry World Pack IDs');
   const pools = key => copy.flatMap(pack => pack.pools?.[key] ?? []);
   const heroCards = uniqueHeroCards(listHeroClasses());
-  unique([...heroCards, ...pools('cards'), ...pools('extraCards')].map(card => card.id), 'registry card IDs');
+  unique([...heroCards, ...pools('cards'), ...pools('extraCards'), ...STATUS_CARDS, ...CURSE_CARDS].map(card => card.id), 'registry card IDs');
   for (const key of ['relics', 'blessings']) unique(pools(key).map(def => def.id), `registry ${key} IDs`);
   return deepFreeze(copy.sort((a, b) => a.floor - b.floor));
 }

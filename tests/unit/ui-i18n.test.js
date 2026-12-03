@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CARD_FLAGS, INTENT_TYPES, NODE_TYPES, PHASES, STATUS_IDS } from '../../src/engine/types.js';
+import { CARD_FLAGS, CARD_TYPES, INTENT_TYPES, NODE_TYPES, PHASES, RARITIES, STATUS_IDS } from '../../src/engine/types.js';
 import { intentName, label, loadLocale, LOCALE_KEY, saveLocale, translateReason, translator, worldCopy } from '../../src/ui/i18n.js';
-import { createDefaultWorldRegistry, listHeroClasses } from '../../src/worlds/index.js';
+import { createDefaultWorldRegistry, CURSE_CARDS, listHeroClasses, STATUS_CARDS } from '../../src/worlds/index.js';
 
 const locales = ['en', 'zh'];
 function bilingual(read, key) {
@@ -43,8 +43,7 @@ test('all canonical world copy has real translations in both languages', () => {
     if (!pack.pools) continue;
     bilingual(locale => label(locale, 'worldOrigin', pack.floor), pack.id);
     const { cards, extraCards = [], blessings, relics, enemies, events } = pack.pools;
-    cards.forEach(card => cardIds.add(card.id));
-    [...cards, ...extraCards].forEach(card => entry(card));
+    for (const card of [...cards, ...extraCards]) { cardIds.add(card.id); entry(card); }
     totals.blessings += blessings.length;
     totals.relics += relics.length;
     totals.events += events.length;
@@ -61,12 +60,14 @@ test('all canonical world copy has real translations in both languages', () => {
       event.choices.forEach(choice => entry(choice, 'description'));
     }
   }
-  assert.equal(cardIds.size, 65);
+  for (const card of [...STATUS_CARDS, ...CURSE_CARDS]) { cardIds.add(card.id); entry(card); }
+  assert.equal(cardIds.size, 73);
   assert.deepEqual(totals, { blessings: 9, relics: 9, events: 6 });
 });
 
 test('every engine enum member displayed by the UI has bilingual labels', () => {
   const groups = {
+    rarity: Object.values(RARITIES), cardType: Object.values(CARD_TYPES),
     status: Object.values(STATUS_IDS), shortStatus: Object.values(STATUS_IDS),
     keyword: [...Object.values(CARD_FLAGS), 'power'], node: Object.values(NODE_TYPES),
     intent: Object.values(INTENT_TYPES), phase: Object.values(PHASES),
@@ -75,6 +76,8 @@ test('every engine enum member displayed by the UI has bilingual labels', () => 
   for (const [group, ids] of Object.entries(groups)) {
     for (const id of ids) bilingual(locale => label(locale, group, id), `${group}.${id}`);
   }
+  bilingual(locale => translator(locale)('unplayable'), 'unplayable');
+  assert.equal(translator('zh')('unplayable'), '不可打出');
   assert.equal(translator('zh')('release'), '松手打出');
   assert.equal(translator('en')('release'), 'Release to play');
 });

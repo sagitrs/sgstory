@@ -189,7 +189,7 @@ test('event choice cards apply their exact risk and reward once', () => {
   const map = afterNormal(onMap(atBlessing(pack)), true);
   const event = select(map, nodeAt(map, 2, 'event'));
   assert.equal(event.phase, 'event');
-  assert.deepEqual(getActionCards(event).map(card => card.id), ['hold-clamp', 'sell-scrap']);
+  assert.deepEqual(getActionCards(event).map(card => card.id), ['hold-clamp', 'sell-scrap', 'take-the-shackle']);
   const molded = play(event, 'hold-clamp', 'event');
   assert.equal(molded.player.hp, event.player.hp - 6);
   assert.equal(molded.deck.filter(card => card.upgraded).length, 1);
@@ -379,4 +379,88 @@ test('invalid commands reject bad types, unaffordable offers, targets and unreac
   assert.throws(() => dispatch(shop, { type: 'BUY_CARD', cardId: shop.scene.cards[0].id }), /not enough gold/);
   assert.throws(() => dispatch(shop, { type: 'REMOVE_CARD' }), /not enough gold/);
   assert.equal(shop.scene.mode, 'browse');
+});
+
+
+test('each signature Special is gained at its Altar, upgradeable and outside every random offer pool', () => {
+  const packs = [floor21Kiln, floor22Marsh, floor23Spire].map(pack => quickDungeon(pack));
+  const signatures = [['stoked-hearth', 'kiln-brand'], ['moss-mantle', 'mirror-prism'], ['patient-orbit', 'star-oath']];
+  let altar = atBlessing(...packs);
+  for (const [blessingId, cardId] of signatures) {
+    const defs = getRunCardDefinitions(altar.registry, altar.heroId);
+    const draftOnly = ids => assert.ok(ids.every(id => {
+      const def = defs.find(card => card.id === id);
+      return ['common', 'uncommon', 'rare'].includes(def.rarity) && !['status', 'curse'].includes(def.type);
+    }));
+    assert.equal(altar.scene.optionIds.length, 3);
+    assert.equal(altar.deck.some(card => card.cardId === cardId), false);
+    let map = chooseBlessing(altar, blessingId);
+    const signature = map.deck.at(-1);
+    assert.equal(signature.cardId, cardId);
+    for (const row of [1, 2]) {
+      const reward = winQuickFight(select(map, nodeAt(map, row, 'combat')));
+      draftOnly(reward.scene.cardIds);
+      map = skip(reward);
+    }
+    const shop = select(map, nodeAt(map, 3, 'shop'));
+    draftOnly(shop.scene.cards.map(card => card.id));
+    const elite = winQuickFight(select(map, nodeAt(map, 3, 'elite')));
+    draftOnly(elite.scene.cardIds);
+    map = play(shop, 'leave-shop', 'merchant');
+    map = skip(winQuickFight(select(map, nodeAt(map, 4, 'combat'))));
+    const rest = select(map, nodeAt(map, 5, 'rest'));
+    const smith = dispatch(rest, { type: 'SMITH' });
+    assert.ok(getActionCards(smith).some(card => card.id === signature.id));
+    const ready = dispatch(smith, { type: 'SMITH', cardInstanceId: signature.id });
+    assert.deepEqual(ready.deck.at(-1), { ...signature, upgraded: true });
+    const boss = winQuickFight(select(ready, nodeAt(ready, 6, 'boss')));
+    draftOnly(boss.scene.cardIds);
+    altar = skip(boss);
+  }
+  assert.equal(altar.phase, 'victory');
+});
+
+test('optional curses persist across fights, are not Smith candidates and can be purged at the Pedestal', () => {
+  const kiln = quickPack(21, pack => {
+    pack.topology.slots.event = ['borrowed-mold'];
+    pack.pools.enemies.normal.forEach(({ enemies }) => {
+      enemies[0].intents = [{ type: 'mixed', name: 'Clog', effects: [{ type: 'add-card', cardId: 'dazed', pile: 'hand' }] }];
+    });
+  });
+  const spire = quickDungeon(floor23Spire);
+  spire.topology.slots = { event: ['memory-ledger'] };
+  let map = onMap(atBlessing(kiln, quickDungeon(floor22Marsh), spire));
+  const event = select(afterNormal(map), nodeAt(afterNormal(map), 2, 'event'));
+  const safe = play(event, 'sell-scrap', 'event');
+  assert.deepEqual(safe.deck, event.deck);
+  map = play(event, 'take-the-shackle', 'event');
+  const curse = map.deck.at(-1);
+  assert.equal(curse.cardId, 'iron-shackle');
+  assert.equal(map.relics.length, event.relics.length + 1);
+  const shop = select(map, nodeAt(map, 3, 'shop'));
+  const removed = play(play(shop, 'remove', 'pedestal'), curse.id, 'pedestal');
+  assert.ok(removed.deck.every(card => card.id !== curse.id));
+  const depart = play(shop, 'leave-shop', 'merchant');
+  const battle = select(depart, nodeAt(depart, 4, 'combat'));
+  assert.ok(['hand', 'drawPile'].some(key => battle.combat[key].some(card => card.id === curse.id)));
+  const withStatus = dispatch(battle, { type: 'END_TURN' });
+  assert.ok(withStatus.combat.hand.some(card => card.id === 'temp-1'));
+  const reward = winQuickFight(withStatus);
+  assert.ok(reward.deck.every(card => card.cardId !== 'dazed'));
+  assert.equal(reward.combat, null);
+  map = skip(reward);
+  const rest = select(map, nodeAt(map, 5, 'rest'));
+  const smith = dispatch(rest, { type: 'SMITH' });
+  assert.ok(!getActionCards(smith).some(card => card.id === curse.id));
+  assert.throws(() => dispatch(smith, { type: 'SMITH', cardInstanceId: curse.id }), /not eligible/);
+  map = dispatch(rest, { type: 'REST' });
+  const marsh = skip(winQuickFight(select(map, nodeAt(map, 6, 'boss'))));
+  const next = skip(winQuickFight(quickRouteToBoss(marsh, 'dew-crown')));
+  assert.deepEqual(next.deck.at(-1), curse);
+  map = onMap(next, 'zenith-vow');
+  const after = afterNormal(map);
+  const ledger = select(after, nodeAt(after, 2, 'event'));
+  const signed = play(ledger, 'sign-the-ledger', 'event');
+  assert.equal(signed.player.gold, ledger.player.gold + 90);
+  assert.equal(signed.deck.at(-1).cardId, 'greed-debt');
 });

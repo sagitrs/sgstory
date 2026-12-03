@@ -68,6 +68,7 @@ function combatAction(state) {
 // Base ratings value standalone World tech and efficient Class cards. Reweight
 // around the current deck rather than treating any lane as a forced build.
 const ratings = {
+  'kiln-brand': 7, 'mirror-prism': 9, 'star-oath': 10, 'iron-shackle': -12, 'greed-debt': -15,
   strike: 0, defend: 1, 'breaching-blow': 5,
   grit: 7, 'twin-cut': 8, cleave: 7, 'war-drum': 8, 'blade-flurry': 8,
   opening: 6, 'marked-cut': 8, riposte: 8, 'heavy-hand': 8, 'sundering-arc': 7, focus: 4, 'second-wind': 8,
@@ -124,7 +125,11 @@ function chooseAction(state) {
   const missing = player.maxHp - player.hp;
   const pack = state.registry.find(pack => pack.floor === floor);
   const price = getRemovalPrice(state);
-  const upgrades = byScore(deck.filter(card => !card.upgraded), card => ratings[card.cardId]);
+  const upgrades = ['rest', 'event'].includes(state.phase) ? (() => {
+    const defs = getRunCardDefinitions(state.registry, state.heroId);
+    return byScore(deck.filter(card => !card.upgraded && defs.find(def => def.id === card.cardId)?.upgrade),
+      card => ratings[card.cardId]);
+  })() : [];
   const draft = ['reward', 'shop', 'event'].includes(state.phase) ? draftRating(state) : null;
   switch (state.phase) {
     case 'blessing': {

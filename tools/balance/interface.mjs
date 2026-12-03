@@ -1,5 +1,6 @@
 import { performance } from 'node:perf_hooks';
 import { createRun, dispatch, getRunCardDefinitions } from '../../src/engine/run.js';
+import { isAltarCard } from '../../src/engine/types.js';
 import { getReachableNodeIds } from '../../src/engine/topology.js';
 import { createDefaultWorldRegistry, getWorldPack } from '../../src/worlds/index.js';
 
@@ -92,7 +93,7 @@ export function runEpisode({ seed, heroId, bot, maxActions = 1200 }) {
   for (const { cardId } of state?.deck ?? []) {
     const def = definitions?.get(cardId);
     if (def?.pool === 'starter' || def?.pool === 'class') deckOrigins[def.pool]++;
-    if (def?.pool === 'world') increment(deckOrigins.world, def.floor);
+    if (def?.pool === 'world' && !isAltarCard(def)) increment(deckOrigins.world, def.floor);
   }
   cards.inFinalDeck = [...new Set(state?.deck.map(card => card.cardId))].sort();
   if (outcome === 'victory') cards.wonWithCard = [...cards.inFinalDeck];

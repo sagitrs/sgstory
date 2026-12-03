@@ -11,8 +11,9 @@ export const cardBlock = (base, actor) => Math.max(0, Math.floor(
   (base + statusAmount(actor, 'dexterity')) * (statusAmount(actor, 'frail') > 0 ? 0.75 : 1),
 ));
 
-export function resolveCardDefinition(def, upgraded = false) {
+export function resolveCardDefinition(def, requestUpgrade = false) {
   const { upgrade, ...base } = def;
+  const upgraded = Boolean(requestUpgrade && upgrade);
   return {
     ...base,
     ...(upgraded ? upgrade : undefined),

@@ -88,9 +88,11 @@ test('Modifier cards show definition hooks, separate pickup effects, and use the
   assert.equal(valve.costLabel, 'Auto');
   assert.equal(valve.displayRarity, 'none');
   assert.equal(valve.upgraded, false);
+  assert.equal(valve.artPath, './assets/art/relics/safety-valve.webp');
   assert.deepEqual(valve.hooks, [{ id: 'onTurnStart', label: 'Turn start', effects: ['Gain 2 Block'] },
     { id: 'onTurnEnd', label: 'Turn end', effects: ['Heal 2 HP'] }]);
   const relicTile = inspectorMarkup({ ...relics, stacks: [valve] }, 'en');
+  assert.ok(relicTile.includes(`<img src="${valve.artPath}"`));
   assert.match(relicTile, /data-card-type="relic" data-origin="world" data-origin-floor="21" data-rarity="none"/);
   assert.match(relicTile, /auto-badge">Auto<.*card-name">Safety Valve<.*Turn start/s);
   assert.doesNotMatch(relicTile, /rarity-gem|class="cost"|upgrade-mark|Misleading/);

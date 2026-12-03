@@ -28,6 +28,7 @@ export const floor21Kiln = deepFreeze({
   theme: {
     palette: { background: '#271916', surface: '#49312b', accent: '#ff9b52', text: '#fff0db' },
     icon: 'anvil',
+    art: './assets/art/worlds/f21-kiln.webp',
   },
   topology: {
     type: 'diamond-dag', rows: DIAMOND_ROWS,
@@ -35,9 +36,12 @@ export const floor21Kiln = deepFreeze({
   },
   pools: {
     cards,
-    extraCards: [{ ...card('kiln-brand', 'Kiln Brand', 'special', 'skill', 0, 'all-enemies',
-      [energy(1), status('vulnerable', 2, 'all-enemies')],
-      { effects: [energy(2), status('vulnerable', 2, 'all-enemies')] }, { innate: true, exhaust: true }), pool: 'world', floor: 21 }],
+    extraCards: [{
+      ...card('kiln-brand', 'Kiln Brand', 'special', 'skill', 0, 'all-enemies',
+        [energy(1), status('vulnerable', 2, 'all-enemies')],
+        { effects: [energy(2), status('vulnerable', 2, 'all-enemies')] }, { innate: true, exhaust: true }),
+      pool: 'world', floor: 21, art: './assets/art/cards/kiln-brand.webp',
+    }],
     blessings: [
       {
         id: 'warm-anvil', name: 'Warm Anvil', scope: 'floor',
@@ -60,16 +64,19 @@ export const floor21Kiln = deepFreeze({
     relics: [
       {
         id: 'lodged-rivet', name: 'Lodged Rivet',
+        art: './assets/art/relics/lodged-rivet.webp',
         description: 'Start each fight with 1 Dexterity.',
         hooks: { onCombatStart: [status('dexterity', 1)] },
       },
       {
         id: 'safety-valve', name: 'Safety Valve',
+        art: './assets/art/relics/safety-valve.webp',
         description: 'Gain 2 Block at the start of your turn.',
         hooks: { onTurnStart: [block(2)] },
       },
       {
         id: 'emberspoon', name: 'Emberspoon',
+        art: './assets/art/relics/emberspoon.webp',
         description: 'Heal 1 HP at the end of your turn.',
         hooks: { onTurnEnd: [{ type: 'heal', amount: 1 }] },
       },
@@ -77,7 +84,8 @@ export const floor21Kiln = deepFreeze({
     enemies: {
       normal: [
         encounter('slag-runner-patrol', 'Slag Runner Patrol',
-          enemy('slag-runner', 'Slag Runner', 30, hit('Scrape', 7), guard('Tuck In', 5), hit('Hot Kick', 11))),
+          { ...enemy('slag-runner', 'Slag Runner', 30, hit('Scrape', 7), guard('Tuck In', 5), hit('Hot Kick', 11)),
+            art: './assets/art/enemies/slag-runner.webp' }),
         encounter('twin-clinkers', 'Twin Clinkers',
           enemy('clinker-red', 'Red Clinker', 17, hit('Chatter', 5), guard('Brace', 4)),
           enemy('clinker-ochre', 'Ochre Clinker', 16, guard('Brace', 4), hit('Clink', 6))),
@@ -87,16 +95,17 @@ export const floor21Kiln = deepFreeze({
       ],
       elite: [
         encounter('furnace-warden-fight', 'Furnace Warden',
-          enemy('furnace-warden', 'Furnace Warden', 54, hit('Grate Bash', 10),
+          { ...enemy('furnace-warden', 'Furnace Warden', 54, hit('Grate Bash', 10),
             intent('mixed', 'Bank Coals', block(8), status('strength', 2),
-              { type: 'add-card', cardId: 'cinder-burn', pile: 'discardPile' }), hit('Rake Twice', 6, 2))),
+              { type: 'add-card', cardId: 'cinder-burn', pile: 'discardPile' }), hit('Rake Twice', 6, 2)),
+            art: './assets/art/enemies/furnace-warden.webp' }),
       ],
       boss: [
         encounter('piston-colossus-fight', 'The Piston Colossus',
-          enemy('piston-colossus', 'The Piston Colossus', 78,
+          { ...enemy('piston-colossus', 'The Piston Colossus', 78,
             guard('Guard', 11),
             intent('buff', 'Charge', status('strength', 2)),
-            hit('Heavy Slam', 18))),
+            hit('Heavy Slam', 18)), art: './assets/art/enemies/piston-colossus.webp' }),
       ],
     },
     events: [

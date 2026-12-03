@@ -4,12 +4,16 @@ const affliction = (id, name, type, options = {}) => ({
 });
 
 export const STATUS_CARDS = [
-  affliction('cinder-burn', 'Burn', 'status', { endTurnInHand: [{ type: 'lose-hp', amount: 2 }] }),
+  affliction('cinder-burn', 'Burn', 'status', {
+    endTurnInHand: [{ type: 'lose-hp', amount: 2 }], art: './assets/art/cards/cinder-burn.webp',
+  }),
   affliction('dazed', 'Dazed', 'status', { description: 'Exhausts at end of turn if still in hand.', flags: { ethereal: true } }),
   affliction('slag-gunk', 'Slag Gunk', 'status', { description: 'Play to clear it for this fight.', cost: 1, flags: { exhaust: true } }),
 ];
 
 export const CURSE_CARDS = [
-  affliction('iron-shackle', 'Iron Shackle', 'curse', { description: 'Stays in your deck until removed.' }),
+  affliction('iron-shackle', 'Iron Shackle', 'curse', {
+    description: 'Stays in your deck until removed.', art: './assets/art/cards/iron-shackle.webp',
+  }),
   affliction('greed-debt', 'Greed Debt', 'curse', { endTurnInHand: [{ type: 'lose-hp', amount: 1 }] }),
 ];

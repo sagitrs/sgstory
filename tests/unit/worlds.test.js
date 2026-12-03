@@ -46,8 +46,9 @@ test('both unlocked hero classes have exact starter stats and upgradeable starte
     ['warrior', 'Warrior', 80, 4, ['breaching-blow']],
     ['rogue', 'Rogue', 70, 5, ['neutralize', 'smoke-step']],
   ]) {
-    const { starterCards, starterDeck, classCards, ...stats } = getHeroClass(id);
+    const { starterCards, starterDeck, classCards, art, ...stats } = getHeroClass(id);
     assert.deepEqual(stats, { id, name, maxHp, defaultUnlocked: true, gold: 99, maxEnergy: 3, drawPerTurn: 5, maxHandSize: 10 });
+    assert.equal(art, `./assets/art/heroes/${id}.webp`);
     assert.equal(getClassCards(id), classCards);
     assert.deepEqual(starterCards.slice(0, 2), SHARED_STARTER_CARDS);
     assert.deepEqual(starterCards.map(card => card.id), ['strike', 'defend', ...signature]);

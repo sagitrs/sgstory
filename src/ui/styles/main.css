@@ -107,13 +107,15 @@ h1:focus { outline: none; }
 .art { position: relative; isolation: isolate; display: grid; place-items: center; min-width: 0; overflow: hidden; }
 .art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .art .emblem { display: grid; place-items: center; color: var(--accent); font-size: 2rem; }
+.art[data-has-art="true"] .emblem { display: none; }
 .backdrop, .battle-art { position: absolute; inset: 0; pointer-events: none; }
 .backdrop {
   background: radial-gradient(ellipse at 50% 39%, var(--surface), transparent 72%),
     repeating-linear-gradient(113deg, transparent 0 26px, #00000012 26px 28px), var(--bg);
 }
 .backdrop .emblem { font-size: 18rem; opacity: .045; }
-.backdrop img, .battle-art img { opacity: .25; }
+.backdrop img { opacity: .35; }
+.battle-art img { opacity: .25; }
 .battle-art .emblem { display: none; }
 .scene-targets { flex: none; display: flex; gap: 8px; width: 100%; }
 .scene-target {
@@ -194,6 +196,7 @@ h1:focus { outline: none; }
 .actor-name { font-size: 12px; line-height: 13px; overflow-wrap: anywhere; }
 .portrait { position: relative; display: grid; height: 100%; min-height: 0; }
 .portrait .art { border-radius: 5px; background: radial-gradient(ellipse, var(--surface), var(--panel)); container-type: size; }
+.portrait .art img { object-position: center 18%; }
 .portrait .emblem { font-size: clamp(16px, 68cqh, 52px); }
 .actor[data-forecast] .portrait .art { visibility: hidden; }
 .intent {

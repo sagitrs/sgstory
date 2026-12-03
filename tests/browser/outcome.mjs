@@ -221,6 +221,8 @@ async function verify(width, height, locale) {
   const beforeReplace = await geometry();
   await tap('[data-control="end-turn"]');
   assert.deepEqual(await announcements(), [first, first]);
+  // These are separate intentional turns, not the double-tap checked by G4.
+  await new Promise(resolve => setTimeout(resolve, 320));
   await tap('[data-control="end-turn"]');
   const replacement = await text('.outcome-slot');
   assert.notEqual(replacement, first);

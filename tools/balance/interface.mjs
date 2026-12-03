@@ -1,5 +1,6 @@
 import { performance } from 'node:perf_hooks';
-import { createRun, dispatch, getRunCardDefinitions } from '../../src/engine/run.js';
+import { isDeepStrictEqual } from 'node:util';
+import { createRun, createRunReceipt, dispatch, getRunCardDefinitions } from '../../src/engine/run.js';
 import { isAltarCard } from '../../src/engine/types.js';
 import { getReachableNodeIds } from '../../src/engine/topology.js';
 import { createDefaultWorldRegistry, getWorldPack } from '../../src/worlds/index.js';
@@ -82,7 +83,8 @@ export function runEpisode({ seed, heroId, bot, maxActions = 1200 }) {
     if (state.phase === 'victory' || state.phase === 'defeat') {
       outcome = state.phase;
       // Keep the terminal dungeon snapshot: a fresh base run resets HP/deck/floor.
-      returnedToBase = dispatch(state, { type: 'RETURN_TO_BASE' }).floor === 20;
+      const base = dispatch(state, { type: 'RETURN_TO_BASE' });
+      returnedToBase = isDeepStrictEqual(base, { ...createRun({ seed, heroId, registry }), lastReceipt: createRunReceipt(state) });
       actionsTaken++;
     }
   } catch (cause) {

@@ -79,6 +79,8 @@ export function bindInteraction(root, { getContext, onChange, onAction, onReject
   let capturedCard = null;
   let suppressClick = false;
   let buttonPress = null;
+  let lastEndTurnTap = null;
+  const turnRepeatMs = 300;
   const tapSelector = 'button:is([data-target-id], [data-control]):enabled';
   const run = input => {
     const next = stepGesture(gesture, input, getContext());
@@ -107,6 +109,7 @@ export function bindInteraction(root, { getContext, onChange, onAction, onReject
       return;
     }
     buttonPress = null;
+    lastEndTurnTap = null;
     card.setPointerCapture(event.pointerId);
     capturedCard = card;
     run({ type: 'down', cardId: card.dataset.cardId, ...point(event) });
@@ -118,6 +121,9 @@ export function bindInteraction(root, { getContext, onChange, onAction, onReject
   };
   const track = (event, type) => {
     if (gesture.mode === 'idle' || event.pointerId !== gesture.pointerId) return;
+    // A capture can be revoked between input samples. Never commit the final
+    // sample just because lostpointercapture has not reached this listener.
+    if (type !== 'cancel' && !capturedCard?.hasPointerCapture(event.pointerId)) type = 'cancel';
     const pos = point(event);
     const rect = capturedCard?.getBoundingClientRect();
     // Allow a small slip at the edge of the card without selecting on a swipe.
@@ -142,6 +148,14 @@ export function bindInteraction(root, { getContext, onChange, onAction, onReject
     suppressClick = true;
     if (Math.hypot(event.clientX - press.x, event.clientY - press.y) <= DRAG_THRESHOLD &&
       root.ownerDocument.elementFromPoint(event.clientX, event.clientY)?.closest(tapSelector) === press.button) {
+      // End Turn is rendered at the same position for the next turn. A rapid
+      // second activation at that spot belongs to the initial double-tap.
+      if (press.button.dataset.control === 'end-turn') {
+        const tap = { ...point(event), time: event.timeStamp };
+        if (lastEndTurnTap && tap.time - lastEndTurnTap.time < turnRepeatMs &&
+            Math.hypot(tap.x - lastEndTurnTap.x, tap.y - lastEndTurnTap.y) <= DRAG_THRESHOLD) return;
+        lastEndTurnTap = tap;
+      } else lastEndTurnTap = null;
       press.button.click();
     }
   });
@@ -149,7 +163,7 @@ export function bindInteraction(root, { getContext, onChange, onAction, onReject
     if (buttonPress?.pointerId === event.pointerId) buttonPress = null;
     track(event, 'cancel');
   });
-  root.addEventListener('lostpointercapture', event => {
+  doc.addEventListener('lostpointercapture', event => {
     if (capturedCard === event.target) track(event, 'cancel');
   });
   doc.addEventListener('mousedown', event => {
@@ -189,7 +203,12 @@ export function bindInteraction(root, { getContext, onChange, onAction, onReject
     // A control may have replaced itself during this same bubbling click.
     if (!event.composedPath().includes(root) && (gesture.selectedId || gesture.mode !== 'idle')) clear();
   });
+  const cancelPointer = () => { if (capturedCard || buttonPress) clear(); };
+  doc.addEventListener('visibilitychange', () => { if (doc.hidden) cancelPointer(); });
+  doc.addEventListener('freeze', cancelPointer);
+  doc.defaultView.addEventListener('blur', cancelPointer);
   doc.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && event.repeat && root.contains(event.target)) event.preventDefault();
     if (event.key === 'Escape' && !event.defaultPrevented && !root.querySelector('dialog[open]') && (gesture.selectedId || gesture.mode !== 'idle')) {
       event.preventDefault();
       clear();

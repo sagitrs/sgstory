@@ -157,6 +157,12 @@ test('F22 snapshots preserve summons, status pressure and the multi-floor path',
   assert.deepEqual([...new Set(poisoned.path.map(step => step.floor))], [20, 21, 22]);
 
   const tampered = structuredClone(summon);
+  tampered.combat.summons[0].art = './old-minion.webp';
+  tampered.combat.enemies[1].definition.art = './other-minion.webp';
+  assert.deepEqual(deserializeState(serializeState(tampered)), summon, 'summon art refreshed without altering the actor');
+  tampered.combat.summons[0].maxHp++;
+  assert.throws(() => deserializeState(serializeState(tampered)), /summon definitions differ from encounter/);
+  tampered.combat.summons[0].maxHp--;
   tampered.combat.enemies[1].definition.name = 'Other Minion';
   assert.throws(() => deserializeState(serializeState(tampered)), /enemy definition differs from encounter/);
 });

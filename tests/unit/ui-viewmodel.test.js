@@ -835,9 +835,9 @@ test('save storage resumes a battle plus run history and tolerates invalid or un
     snapshot: JSON.stringify({ ...state, heroId: 'wayfarer' }),
     history: [null, { floor: '<svg>' }, { ...history[0], heroId: 'wayfarer' }, ...history],
   }));
-  assert.deepEqual(loadRun(storage), { state: createRun(), history });
+  assert.deepEqual(loadRun(storage), { state: createRun(), history, recovery: true });
   storage.setItem(SAVE_KEY, '<not JSON>');
-  assert.deepEqual(loadRun(storage), { state: createRun(), history: [] });
+  assert.deepEqual(loadRun(storage), { state: createRun(), history: [], recovery: true });
   assert.equal(loadRun().state.phase, 'base');
   assert.equal(saveRun({ setItem() { throw new Error('Quota'); } }, state, history), false);
 });

@@ -263,7 +263,7 @@ function paint(next) {
   const { x, y } = next.point;
   const thumb = { left: x - 26, right: x + 26, top: y - 26, bottom: y + 26 };
   const labels = [...visible.querySelectorAll(
-    '.actor :is(.intent, .actor-name, .vitals, .hp-bar, .hp-ghost, .preview, .chip), .armed-prompt',
+    '.actor :is(.intent, .actor-name, .vitals, .hp-bar, .hp-ghost, .preview, .chip), .energy, .piles, .armed-prompt',
   )].filter(node => !node.hidden);
   const rects = labels.map(node => node.getBoundingClientRect());
   const ink = labels.map((node, index) => {

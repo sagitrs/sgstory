@@ -167,11 +167,14 @@ function actionViews(state, pack, definitions, event, locale) {
     const instance = named(state.deck, cardInstanceId);
     const card = cardId ? cardView(resolveCardDefinition(named(definitions, cardId)), id, definitions, locale) : instance ?
       cardFromInstance(instance, definitions, locale, type === 'SMITH' || instance.upgraded) : null;
-    const name = card?.name ?? (source ? nameOf(locale, source) : label(locale, 'action', id) ?? t('unknownName'));
-    const fallbackIcon = state.phase === 'base' ? 'portal' : state.phase === 'map' ? 'advance' :
+    const treasureContinue = type === 'SKIP_REWARD' && state.scene.source === 'treasure';
+    const name = treasureContinue ? t('continueTreasure') :
+      card?.name ?? (source ? nameOf(locale, source) : label(locale, 'action', id) ?? t('unknownName'));
+    const fallbackIcon = state.phase === 'base' ? 'portal' : state.phase === 'map' || treasureContinue ? 'advance' :
       relicId ? 'relic' : type === 'REMOVE_CARD' ? 'pedestal' : state.phase;
     let rules = card?.rules ?? worldCopy(locale, source, 'description');
-    if (!rules && actionRules[type]) rules = t(actionRules[type]);
+    if (treasureContinue) rules = t('continueTreasureRules');
+    else if (!rules && actionRules[type]) rules = t(actionRules[type]);
     if (id === 'portal') rules = t('enterPortal');
     if (type === 'REST') rules = t('restHeal', Math.floor(state.player.maxHp * 0.30));
     if (type === 'SMITH') rules = card ? t('upgradeCard', card.name, card.rules) : t('chooseUpgrade');
@@ -256,7 +259,8 @@ export function buildViewModel(state, locale = 'en') {
       break;
     }
     case 'reward':
-      model.targets = [target('reward', t('reward'), 'reward')];
+      model.targets = [scene.source === 'treasure' ? target('reward', t('treasureSpoils'), 'treasure') :
+        target('reward', t('reward'), 'reward')];
       model.reward = { source: scene.source, gold: scene.gold,
         relic: scene.relicId ? modifierView(named(relics, scene.relicId)) : null };
       break;

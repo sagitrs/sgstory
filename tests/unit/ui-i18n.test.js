@@ -71,6 +71,21 @@ test('every engine enum member displayed by the UI has bilingual labels', () => 
   assert.equal(translator('en')('release'), 'Release to play');
 });
 
+test('treasure reveal copy distinguishes claiming loot from skipping a card draft', () => {
+  for (const [key, en, zh] of [
+    ['treasureOpened', 'Treasure Opened', '宝箱已开启'],
+    ['treasureOpenedSubtitle', 'You found these spoils inside the chest.', '你从宝箱中获得了以下战利品。'],
+    ['treasureSpoils', 'Treasure Spoils', '宝箱战利品'],
+    ['floorRelicsCollected', 'All floor relics already collected.', '本层遗物已全部收集。'],
+    ['continueTreasure', 'Continue', '收下并继续'],
+    ['continueTreasureRules', 'Return to the map.', '收下战利品并返回地图。'],
+  ]) {
+    bilingual(locale => translator(locale)(key), key);
+    assert.equal(translator('en')(key), en);
+    assert.equal(translator('zh')(key), zh);
+  }
+});
+
 test('locale persistence uses only the locale key and overrides navigator defaults', () => {
   const values = new Map();
   const storage = { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) };

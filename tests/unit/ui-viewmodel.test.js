@@ -9,9 +9,9 @@ import { previewCardPlay, resolveCardDefinition } from '../../src/engine/effects
 import { createRun, createRunReceipt, dispatch, getRemovalPrice } from '../../src/engine/run.js';
 import { deepFreeze, PHASES } from '../../src/engine/types.js';
 import { buildViewModel, cardView, enemyIntentView, formatPreview, getLivePreview } from '../../src/ui/viewmodel.js';
-import { art, icon } from '../../src/ui/components/primitives.js';
+import { art, esc, icon } from '../../src/ui/components/primitives.js';
 import { hud, stage, tray } from '../../src/ui/components/screens.js';
-import { label } from '../../src/ui/i18n.js';
+import { label, translator, worldCopy } from '../../src/ui/i18n.js';
 import { createDefaultWorldRegistry } from '../../src/worlds/index.js';
 import { loadRun, saveRun, SAVE_KEY } from '../../src/ui/storage.js';
 import { floor20Base } from '../../src/worlds/floor20-base.js';
@@ -132,6 +132,57 @@ test('event, treasure, shop selection and rest/smith expose engine-backed cards,
   assert.equal(buildViewModel(smith).mode, 'smith');
   assert.equal(buildViewModel(smith).cards.find(card => card.id === 'card-1').rules, 'Upgrade to Strike+: Deal 9 dmg');
   assert.deepEqual(buildViewModel(play(smith, 'cancel', 'campfire')).cards, restView.cards);
+});
+
+test('opened treasure shows localized loot and a single Continue card, including the no-relic fallback', () => {
+  const opened = play(select(beforeMidpoint(), 'f21-r3-n2'), 'open', 'chest');
+  const fallback = { ...opened, scene: { ...opened.scene, relicId: null } };
+  for (const locale of ['en', 'zh']) {
+    const t = translator(locale);
+    const vm = buildViewModel(opened, locale);
+    assert.equal(vm.phase, 'reward');
+    assert.equal(vm.reward.source, 'treasure');
+    assert.equal(vm.reward.gold, opened.scene.gold);
+    assert.deepEqual(vm.targets.map(({ id, name }) => [id, name]), [['reward', t('treasureSpoils')]]);
+    assert.deepEqual(vm.cards.map(({ id, name, rules, legalTargets, playable }) => [id, name, rules, legalTargets, playable]),
+      [['skip-reward', t('continueTreasure'), t('continueTreasureRules'), ['reward'], true]]);
+    const html = stage(vm);
+    assert.ok(html.includes(`<h1>${t('treasureOpened')}</h1>`));
+    assert.ok(html.includes(t('treasureOpenedSubtitle')));
+    assert.ok(html.includes(`<strong>${t('treasureSpoils')}</strong>`));
+    assert.ok(html.includes(t('gold', `+${opened.scene.gold}`)));
+    assert.ok(!html.includes(t('floorRelicsCollected')));
+    const cards = tray(vm, 0);
+    assert.ok(cards.includes(`<span class="card-name">${t('continueTreasure')}</span>`));
+    assert.ok(cards.includes(`<span class="card-rule">${t('continueTreasureRules')}</span>`));
+    const noRelic = buildViewModel(fallback, locale);
+    assert.equal(noRelic.reward.relic, null);
+    assert.deepEqual(noRelic.cards, vm.cards);
+    assert.ok(stage(noRelic).includes(t('floorRelicsCollected')));
+    assert.doesNotMatch(stage(noRelic), /class="relic-prize"/);
+  }
+});
+
+test('treasure, elite and boss rewards render relic art, localized name and full effect together', () => {
+  const mid = beforeMidpoint();
+  const treasure = play(select(mid, 'f21-r3-n2'), 'open', 'chest');
+  const elite = winQuickFight(select(mid, 'f21-r3-n0'));
+  const boss = winQuickFight(quickRouteToBoss(altar(open()), 'warm-anvil'));
+  for (const state of [treasure, elite, boss]) {
+    const relic = floor21Kiln.pools.relics.find(({ id }) => id === state.scene.relicId);
+    for (const locale of ['en', 'zh']) {
+      const vm = buildViewModel(state, locale);
+      const name = worldCopy(locale, relic, 'name');
+      const description = worldCopy(locale, relic, 'description');
+      assert.equal(vm.reward.relic.name, name);
+      assert.equal(vm.reward.relic.description, description);
+      const panel = stage(vm).split('<div class="relic-prize">')[1]?.split('</div></div>')[0];
+      assert.match(panel, /class="art /);
+      assert.ok(panel.includes(`<h2>${esc(name)}</h2>`));
+      assert.ok(panel.includes(`<p>${esc(description)}</p>`));
+      if (state !== treasure) assert.equal(vm.cards.at(-1).name, label(locale, 'action', 'skip-reward'));
+    }
+  }
 });
 
 test('victory and defeat show engine receipts and return to base without mutating the run', () => {
@@ -278,13 +329,17 @@ test('all phases produce bilingual HUD, scene, tray and accessibility copy witho
   const treasure = select(mid, 'f21-r3-n2');
   const rest = advance(eventLeave(advance(play(shop, 'leave-shop', 'merchant'), 4)), 5);
   const boss = select(play(rest, 'rest', 'campfire'), 'f21-r6-n0');
-  const victory = skip(winQuickFight(boss));
+  const bossReward = winQuickFight(boss);
+  const victory = skip(bossReward);
+  const eliteReward = winQuickFight(select(mid, 'f21-r3-n0'));
+  const opened = play(treasure, 'open', 'chest');
+  const emptyChest = { ...opened, scene: { ...opened.scene, relicId: null } };
   const lethal = structuredClone(normal);
   // Use a lethal enemy attack so defeat is reached through a regular command.
   lethal.combat.enemies[0].definition = enemy({ intents: [attacking(100)] });
   const defeat = dispatch(lethal, { type: 'END_TURN' });
   const fixturesByPhase = [base, blessing, map, normal, reward, event, shop, play(shop, 'remove', 'pedestal'),
-    treasure, rest, play(rest, 'smith', 'campfire'), boss, victory, defeat];
+    treasure, opened, emptyChest, eliteReward, rest, play(rest, 'smith', 'campfire'), boss, bossReward, victory, defeat];
   assert.deepEqual(new Set(fixturesByPhase.map(state => state.phase)), new Set(Object.values(PHASES)));
   for (const state of fixturesByPhase) {
     const frozen = deepFreeze(state);

@@ -136,15 +136,26 @@ test('campfire Rest heals floor(30% of max HP) and Smith upgrades exactly one el
   assert.throws(() => dispatch(smithed, { type: 'REST' }), /not legal/);
 });
 
-test('treasure opens onto the chest and yields one relic plus 25–40 Gold', () => {
-  const chest = enterMidpoint(onMap(), 'treasure');
-  const opened = play(chest, 'open', 'chest');
-  assert.deepEqual(opened, dispatch(chest, { type: 'OPEN_TREASURE' }));
-  assert.equal(opened.relics.length, 1);
-  assert.equal(opened.phase, 'map');
-  assert.ok(opened.player.gold - chest.player.gold >= 25 && opened.player.gold - chest.player.gold <= 40);
+test('opening treasure grants loot once and waits for Continue before returning to the map', () => {
+  const chest = deepFreeze(enterMidpoint(onMap(), 'treasure'));
   assert.throws(() => play(chest, 'open', 'merchant'), /illegal target/);
+  const opened = deepFreeze(play(chest, 'open', 'chest'));
+  assert.deepEqual(opened, dispatch(chest, { type: 'OPEN_TREASURE' }));
+  assert.equal(opened.phase, 'reward');
+  const { gold, relicId } = opened.scene;
+  assert.deepEqual(opened.scene, { type: 'reward', source: 'treasure', gold, relicId, cardIds: [] });
+  assert.ok(Number.isInteger(gold) && gold >= 25 && gold <= 40);
+  assert.equal(opened.player.gold, chest.player.gold + gold);
+  assert.ok(floor21Kiln.pools.relics.some(relic => relic.id === relicId));
+  assert.deepEqual(opened.relics, [...chest.relics, relicId]);
   assert.throws(() => dispatch(opened, { type: 'OPEN_TREASURE' }), /not legal/);
+  assert.throws(() => dispatch(opened, { type: 'TAKE_REWARD', cardId: 'strike' }), /not an offered reward/);
+  assert.deepEqual(getActionCards(opened), [{ id: 'skip-reward', name: 'Continue', legalTargets: ['reward'],
+    command: { type: 'SKIP_REWARD' } }]);
+  const map = skip(opened);
+  assert.deepEqual(map, play(opened, 'skip-reward', 'reward'));
+  assert.deepEqual(map, { ...opened, phase: 'map', scene: null });
+  assert.ok(nodeAt(map, 4, 'combat'));
 });
 
 test('shop inventory, rarity bands, purchases and one escalating removal per shop', () => {

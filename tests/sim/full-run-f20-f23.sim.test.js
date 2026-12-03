@@ -103,6 +103,7 @@ function chooseAction(state) {
     }
     case 'combat': return combatAction(state);
     case 'reward': {
+      if (scene.cardIds.length === 0) return simple('SKIP_REWARD');
       const [cardId] = byScore(scene.cardIds, draft);
       return draft(cardId) >= (deck.length < 13 ? 6 : 8) && !(floor === 23 && scene.source === 'boss') ?
         { type: 'TAKE_REWARD', cardId } : simple('SKIP_REWARD');

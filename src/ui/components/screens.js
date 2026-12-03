@@ -103,9 +103,16 @@ export function stage(vm, feedback = {}) {
       <div class="scene-targets">${first()}</div><p class="scene-note">${esc(t('offerBlessing'))}</p>`;
     case 'map': return `${heading(t('chooseRoute'), vm.title)}${mapGraph(vm.map, true, vm.locale)}`;
     case 'combat': return battle(vm, feedback);
-    case 'reward': return `${heading(t('spoils'), t('claimReward'), t(vm.reward.source === 'boss' ? 'rewardBoss' : 'rewardNormal'))}
-      <div class="scene-targets">${first()}</div><div class="spoils">${tag(t('gold', `+${vm.reward.gold}`), 'gold')}
-      ${vm.reward.relic ? `<span class="relic-prize">${art(vm.reward.relic)} ${esc(vm.reward.relic.name)}</span>` : ''}</div>`;
+    case 'reward': {
+      const { source, gold, relic } = vm.reward;
+      const treasure = source === 'treasure';
+      return `${treasure ? heading(t('treasure'), t('treasureOpened'), t('treasureOpenedSubtitle')) :
+        heading(t('spoils'), t('claimReward'), t(source === 'boss' ? 'rewardBoss' : 'rewardNormal'))}
+        <div class="spoils">${tag(t('gold', `+${gold}`), 'gold')}
+        ${relic ? `<div class="relic-prize">${art(relic)}<div><h2>${esc(relic.name)}</h2>
+          <p>${esc(relic.description)}</p></div></div>` : treasure ? `<p class="scene-note">${esc(t('floorRelicsCollected'))}</p>` : ''}
+        </div><div class="scene-targets">${first()}</div>`;
+    }
     case 'event': return `${heading(t('encounter'), vm.targets[0].name, vm.vignette)}<div class="scene-targets">${first()}</div>`;
     case 'rest': return `${heading(t('respite'), t('warmth'), t(vm.mode === 'smith' ? 'smithAtCampfire' : 'restOrSmith'))}
       <div class="scene-targets">${first()}</div>`;

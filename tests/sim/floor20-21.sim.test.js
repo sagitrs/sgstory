@@ -65,6 +65,7 @@ function chooseAction(state, route) {
     }
     case 'combat': return combatAction(state);
     case 'reward': {
+      if (scene.cardIds.length === 0) return drop('skip-reward', 'reward');
       const top = [...scene.cardIds].sort((a, b) => quality(b) - quality(a))[0];
       return state.deck.length < 13 || scene.source === 'boss' ? { type: 'TAKE_REWARD', cardId: top } : { type: 'SKIP_REWARD' };
     }

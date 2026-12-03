@@ -56,19 +56,44 @@ function freshRun(seed, registry, heroId, lastReceipt = null) {
   };
 }
 
-function addCard(state, cardId) {
+function recordCard(record, operation, identity, { id, cardId, upgraded }, afterUpgraded) {
+  record?.({ operation, identity, cardInstanceId: id, cardId, upgraded, ...(afterUpgraded !== undefined && { afterUpgraded }) });
+}
+
+function upgradeCard(card, record, identity) {
+  const before = card.upgraded;
+  card.upgraded = true;
+  if (record) recordCard(record, 'upgrade', identity, { ...card, upgraded: before }, card.upgraded);
+}
+
+function removeCard(state, index, record, identity) {
+  const [card] = state.deck.splice(index, 1);
+  recordCard(record, 'remove', identity, card);
+}
+
+function addCard(state, cardId, record) {
   const def = cardDef(state, cardId);
   check(def && def.type !== 'status', state.phase, 'only permanent cards can enter the deck');
-  state.deck.push({ id: `card-${state.nextCardId++}`, cardId, upgraded: false });
+  const card = { id: `card-${state.nextCardId++}`, cardId, upgraded: false };
+  state.deck.push(card);
+  recordCard(record, 'card', 'chosen', card);
 }
 
-function heal(state, amount) {
+function heal(state, amount, record, operation = 'heal') {
+  const before = state.player.hp;
   state.player.hp = Math.min(state.player.maxHp, state.player.hp + amount);
+  record?.({ operation, before, after: state.player.hp });
 }
 
-function spend(state, amount) {
+function changeGold(state, amount, record) {
+  const before = state.player.gold;
+  state.player.gold += amount;
+  record?.({ operation: 'gold', before, after: state.player.gold });
+}
+
+function spend(state, amount, record) {
   check(state.player.gold >= amount, state.phase, `not enough gold (requires ${amount})`);
-  state.player.gold -= amount;
+  changeGold(state, -amount, record);
 }
 
 function finishNode(state) {
@@ -76,33 +101,40 @@ function finishNode(state) {
   state.phase = 'map';
 }
 
-function takeRelic(state, rng) {
+function gainRelic(state, id, record, identity) {
+  state.relics.push(id);
+  record?.({ operation: 'relic', identity, modifierId: id, scope: 'run', modifierFloor: state.floor,
+    count: state.relics.filter(relic => relic === id).length });
+}
+
+function takeRelic(state, rng, record) {
   const pool = currentPack(state).pools.relics;
   const unowned = pool.filter(relic => !state.relics.includes(relic.id));
   // Prefer unowned relics, but always honor a guaranteed drop on small floors.
   const { id } = rng.pick(unowned.length ? unowned : pool);
-  state.relics.push(id);
+  gainRelic(state, id, record, 'random');
   return id;
 }
 
-function enterFloor(state, floor, rng) {
+function enterFloor(state, floor, rng, receipt) {
   const pack = getWorldPack(state.registry, floor);
   check(pack?.topology.type === 'diamond-dag', 'enterFloor', `Floor ${floor} has no registered dungeon pack`);
   state.floor = floor;
   state.graph = generateTopology(pack, rng);
   state.currentNodeId = null;
   state.visitedNodeIds = [];
-  enterNode(state, state.graph.nodes.find(node => node.row === 0), rng);
+  enterNode(state, state.graph.nodes.find(node => node.row === 0), rng, receipt);
 }
 
-function enterNode(state, node, rng) {
+function enterNode(state, node, rng, receipt) {
   state.currentNodeId = node.id;
   state.visitedNodeIds.push(node.id);
   state.path.push({ floor: state.floor, nodeId: node.id, type: node.type, ...(node.contentId && { contentId: node.contentId }) });
   const pack = currentPack(state);
+  if (receipt) receipt.source = sceneSource(state, node);
   switch (node.type) {
     case 'portal':
-      enterFloor(state, node.toFloor, rng);
+      enterFloor(state, node.toFloor, rng, receipt);
       break;
     case 'blessing':
       state.phase = 'blessing';
@@ -117,8 +149,8 @@ function enterNode(state, node, rng) {
       state.combat = startCombat({
         player: { hp, maxHp, maxEnergy, drawPerTurn, maxHandSize }, deck: state.deck,
         cards: getRunCardDefinitions(state.registry, state.heroId), encounter, modifiers, rng: rng.serialize(),
-      });
-      return resolveCombat(state);
+      }, receipt?.record);
+      return resolveCombat(state, receipt?.record);
     }
     case 'shop':
       state.phase = 'shop';
@@ -182,7 +214,7 @@ function cardReward(state, rng, source) {
   return [classId, worldId, thirdId];
 }
 
-function resolveCombat(state) {
+function resolveCombat(state, record) {
   const combat = state.combat;
   state.player.hp = combat.player.hp;
   const rng = restoreRng(combat.rng);
@@ -195,55 +227,66 @@ function resolveCombat(state) {
   const source = currentNode(state).type;
   const gold = source === 'boss' ? rng.nextInt(60, 80) :
     source === 'elite' ? rng.nextInt(28, 36) : rng.nextInt(12, 20);
-  state.player.gold += gold;
+  changeGold(state, gold, record);
   state.battlesWon++;
   if (source === 'boss') state.clearedFloors.push(state.floor);
-  const relicId = source !== 'combat' ? takeRelic(state, rng) : null;
+  const relicId = source !== 'combat' ? takeRelic(state, rng, record) : null;
   state.phase = 'reward';
   state.scene = { type: 'reward', source, gold, relicId, cardIds: cardReward(state, rng, source) };
   return rng;
 }
 
-function finishReward(state, rng) {
+function finishReward(state, rng, record) {
   if (state.scene.source !== 'boss') return finishNode(state);
   state.scene = null;
   const next = getWorldPack(state.registry, state.floor + 1);
   if (state.floor >= LAST_FLOOR || !next) {
     state.phase = 'victory';
   } else {
-    heal(state, Math.floor((state.player.maxHp - state.player.hp) / 2));
+    heal(state, Math.floor((state.player.maxHp - state.player.hp) / 2), record, 'floor-recovery');
+    const floor = state.floor;
     enterFloor(state, next.floor, rng);
+    if (record) {
+      for (const { id, floor: chosenFloor } of state.blessings) {
+        if (chosenFloor !== floor) continue;
+        const def = getWorldPack(state.registry, floor).pools.blessings.find(blessing => blessing.id === id);
+        if (def.scope === 'floor') record({ operation: 'blessing-expired', modifierId: id, modifierFloor: floor, scope: 'floor' });
+      }
+    }
   }
 }
 
-function applySceneEffects(state, rng, effects) {
+function applySceneEffects(state, rng, effects, record) {
   for (const effect of effects) {
     switch (effect.type) {
       case 'gold':
-        if (effect.amount < 0) spend(state, -effect.amount);
-        else state.player.gold += effect.amount;
+        if (effect.amount < 0) spend(state, -effect.amount, record);
+        else changeGold(state, effect.amount, record);
         break;
-      case 'heal': heal(state, effect.amount); break;
-      case 'lose-hp':
+      case 'heal': heal(state, effect.amount, record); break;
+      case 'lose-hp': {
+        const before = state.player.hp;
         state.player.hp = Math.max(0, state.player.hp - effect.amount);
+        record?.({ operation: 'lose-hp', before, after: state.player.hp });
         if (state.player.hp === 0) {
           state.phase = 'defeat';
           state.scene = null;
           return;
         }
         break;
-      case 'relic': takeRelic(state, rng); break;
+      }
+      case 'relic': takeRelic(state, rng, record); break;
       case 'upgrade': {
         const choices = smithable(state);
         check(choices.length, state.phase, 'no upgradeable cards');
-        rng.pick(choices).upgraded = true;
+        upgradeCard(rng.pick(choices), record, 'random');
         break;
       }
       case 'remove':
         check(state.deck.length > 1, state.phase, 'cannot remove the last card');
-        state.deck.splice(rng.nextInt(0, state.deck.length - 1), 1);
+        removeCard(state, rng.nextInt(0, state.deck.length - 1), record, 'random');
         break;
-      case 'card': addCard(state, effect.cardId); break;
+      case 'card': addCard(state, effect.cardId, record); break;
       default: throw new TypeError(`Unsupported scene effect: ${effect.type}`);
     }
   }
@@ -334,7 +377,23 @@ function requirePhase(state, action, ...phases) {
   check(phases.includes(state.phase), action.type, `not legal in phase ${state.phase}`);
 }
 
+const sceneSource = (state, node = currentNode(state)) => ({
+  floor: state.floor, nodeId: node?.id ?? null, ...(node?.contentId && { contentId: node.contentId }),
+});
+
 export function dispatch(state, action) {
+  return transition(state, action);
+}
+
+export function dispatchWithOutcome(state, action) {
+  const facts = [];
+  const receipt = { record: fact => facts.push(fact) };
+  const next = transition(state, action, receipt);
+  return { state: next, outcome: { action: receipt.action, source: receipt.source,
+    destination: { floor: next.floor, nodeId: next.currentNodeId, phase: next.phase }, facts } };
+}
+
+function transition(state, action, receipt) {
   validateAction(action);
   if (action.type === 'PLAY_CARD' && state.phase !== 'combat') {
     const card = getActionCards(state).find(card => card.id === action.cardInstanceId);
@@ -342,6 +401,13 @@ export function dispatch(state, action) {
     check(card.legalTargets.includes(action.targetId), 'PLAY_CARD', `illegal target: ${action.targetId}`);
     action = ['EMBARK', 'SELECT_NODE'].includes(card.command.type) ?
       { ...card.command, nodeId: action.targetId } : card.command;
+  }
+  const record = receipt?.record;
+  if (receipt) {
+    // Seeds belong to the run snapshot, not to the resolution receipt.
+    const { seed, ...semanticAction } = action;
+    receipt.action = semanticAction;
+    receipt.source = sceneSource(state);
   }
   if (action.type === 'RETURN_TO_BASE') {
     requirePhase(state, action, 'victory', 'defeat');
@@ -361,40 +427,42 @@ export function dispatch(state, action) {
       if (action.type === 'SELECT_NODE') requirePhase(next, action, 'map');
       const ids = getReachableNodeIds(next.graph, next.currentNodeId, next.visitedNodeIds);
       check(ids.includes(action.nodeId), action.type, `node is not reachable: ${action.nodeId}`);
-      rng = enterNode(next, next.graph.nodes.find(node => node.id === action.nodeId), rng);
+      rng = enterNode(next, next.graph.nodes.find(node => node.id === action.nodeId), rng, receipt);
       break;
     }
     case 'PLAY_CARD': case 'END_TURN':
       requirePhase(next, action, 'combat');
-      next.combat = action.type === 'PLAY_CARD' ? playCard(state.combat, action.cardInstanceId, action.targetId) : endTurn(state.combat);
-      rng = resolveCombat(next);
+      next.combat = action.type === 'PLAY_CARD' ? playCard(state.combat, action.cardInstanceId, action.targetId, record) :
+        endTurn(state.combat, record);
+      rng = resolveCombat(next, record);
       break;
     case 'CHOOSE_BLESSING': {
       requirePhase(next, action, 'blessing');
       check(next.scene.optionIds.includes(action.blessingId), action.type, 'not an offered blessing');
       const blessing = currentPack(next).pools.blessings.find(def => def.id === action.blessingId);
       next.blessings.push({ id: blessing.id, floor: next.floor });
-      applySceneEffects(next, rng, blessing.effects ?? []);
+      record?.({ operation: 'blessing', modifierId: blessing.id, modifierFloor: next.floor, scope: blessing.scope });
+      applySceneEffects(next, rng, blessing.effects ?? [], record);
       break;
     }
     case 'TAKE_REWARD': case 'SKIP_REWARD':
       requirePhase(next, action, 'reward');
       if (action.type === 'TAKE_REWARD') {
         check(next.scene.cardIds.includes(action.cardId), action.type, 'not an offered reward');
-        addCard(next, action.cardId);
+        addCard(next, action.cardId, record);
       }
-      finishReward(next, rng);
+      finishReward(next, rng, record);
       break;
     case 'CHOOSE_EVENT': {
       requirePhase(next, action, 'event');
       const choice = eventDefinition(next).choices.find(choice => choice.id === action.choiceId);
       check(choice, action.type, 'unknown event choice');
-      applySceneEffects(next, rng, choice.effects);
+      applySceneEffects(next, rng, choice.effects, record);
       break;
     }
     case 'REST':
       requirePhase(next, action, 'rest');
-      heal(next, Math.floor(next.player.maxHp * 0.30));
+      heal(next, Math.floor(next.player.maxHp * 0.30), record);
       finishNode(next);
       break;
     case 'SMITH': {
@@ -405,7 +473,7 @@ export function dispatch(state, action) {
       else {
         const card = choices.find(card => card.id === action.cardInstanceId);
         check(card, action.type, 'card is not eligible for an upgrade');
-        card.upgraded = true;
+        upgradeCard(card, record, 'chosen');
         finishNode(next);
       }
       break;
@@ -413,8 +481,8 @@ export function dispatch(state, action) {
     case 'OPEN_TREASURE': {
       requirePhase(next, action, 'treasure');
       const gold = rng.nextInt(25, 40);
-      next.player.gold += gold;
-      const relicId = takeRelic(next, rng);
+      changeGold(next, gold, record);
+      const relicId = takeRelic(next, rng, record);
       next.phase = 'reward';
       next.scene = { type: 'reward', source: 'treasure', gold, relicId, cardIds: [] };
       break;
@@ -426,9 +494,9 @@ export function dispatch(state, action) {
       const id = isCard ? action.cardId : action.relicId;
       const offer = (isCard ? next.scene.cards : next.scene.relics).find(offer => offer.id === id);
       check(offer && !offer.purchased, action.type, 'offer is not available');
-      spend(next, offer.price);
-      if (isCard) addCard(next, id);
-      else next.relics.push(id);
+      spend(next, offer.price, record);
+      if (isCard) addCard(next, id, record);
+      else gainRelic(next, id, record, 'chosen');
       offer.purchased = true;
       break;
     }
@@ -442,8 +510,8 @@ export function dispatch(state, action) {
       } else {
         const index = next.deck.findIndex(card => card.id === action.cardInstanceId);
         check(index >= 0, action.type, 'card is not in the deck');
-        spend(next, getRemovalPrice(next));
-        next.deck.splice(index, 1);
+        spend(next, getRemovalPrice(next), record);
+        removeCard(next, index, record, 'chosen');
         next.removals++;
         next.scene.removed = true;
         next.scene.mode = 'browse';

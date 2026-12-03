@@ -74,16 +74,18 @@ export const rarityGem = card => Object.hasOwn(gemPaths, card.displayRarity) ?
 export const printedName = card => card.upgraded ?
   `${esc(card.name.slice(0, -1))}<span class="upgrade-mark">+</span>` : esc(card.name);
 
-export function cardTile(card, { locale = 'en', lod = 'compact', microOnly = false, slot = '' } = {}) {
+export function cardTile(card, { locale = 'en', lod = 'compact', microOnly = false, slot = '', staticRow = false } = {}) {
   const t = translator(locale);
   const grant = card.grantedCards?.[0];
   const gem = rarityGem(card);
   const price = card.price == null ? '' : `<span class="price">${esc(t('goldShort', card.price))}</span>`;
-  return `<button type="button" class="card" data-card-id="${esc(card.id)}"${cardAttributes(card, lod)}
-    data-testid="card-${esc(card.id)}"${slot ? ` data-shelf-slot="${esc(slot)}"` : ''}
-    aria-label="${esc([card.name, card.cost != null ? t('energyAmount', card.cost) : '', card.price != null ? t('gold', card.price) : '',
-      card.rarityType, card.origin?.full, card.rules, ...card.keywords, card.unplayable ?? card.disabledReason].filter(Boolean).join(locale === 'zh' ? '；' : '. '))}"
-    aria-pressed="false"${card.playable ? '' : ' aria-disabled="true"'}>
+  const open = staticRow ? `<article class="card"${cardAttributes(card, lod)}>` :
+    `<button type="button" class="card" data-card-id="${esc(card.id)}"${cardAttributes(card, lod)}
+      data-testid="card-${esc(card.id)}"${slot ? ` data-shelf-slot="${esc(slot)}"` : ''}
+      aria-label="${esc([card.name, card.cost != null ? t('energyAmount', card.cost) : '', card.price != null ? t('gold', card.price) : '',
+        card.rarityType, card.origin?.full, card.rules, ...card.keywords, card.unplayable ?? card.disabledReason].filter(Boolean).join(locale === 'zh' ? '；' : '. '))}"
+      aria-pressed="false"${card.playable ? '' : ' aria-disabled="true"'}>`;
+  return `${open}
     <span class="card-face">${lod === 'action' ? price :
       `<span class="card-visual"><span class="card-head">${card.cost === undefined ? '' : `<span class="cost"${card.cost === null ? ' data-unplayable' : ''}>${card.cost ?? '×'}</span>`}${gem}${lod === 'relic' ? '' : price}</span>${art(card)}</span>`}
     <span class="card-copy"><span class="card-name">${printedName(card)}</span>${lod === 'relic' ? price : ''}
@@ -92,7 +94,7 @@ export function cardTile(card, { locale = 'en', lod = 'compact', microOnly = fal
     ${lod === 'compact' && card.micro ? `<span class="card-micro">${esc(card.micro)}</span>` : ''}
     ${card.embark ? `<span class="embark-hp">${esc(card.embark.hp)}</span>
     <span class="card-rule">${esc(card.embark.archetype)}</span>` : lod !== 'action' && lod !== 'relic' && !microOnly ?
-    `<span class="card-rule">${esc(card.rules)}</span>` : ''}</span></span></button>`;
+    `<span class="card-rule">${esc(card.rules)}</span>` : ''}</span></span>${staticRow ? '</article>' : '</button>'}`;
 }
 
 export function cardDetail(card, compactOrigin = false, extra = '') {

@@ -1,4 +1,7 @@
-import { createRun, dispatch } from '../engine/run.js';
+import { createRun, dispatchWithOutcome } from '../engine/run.js';
+import { arrivesAt, commitFeedback, emptyFeedback, pendingReveal } from './feedback.js';
+import { outcomePresenter } from './outcome-view.js';
+import { recentResults, revealBody } from './components/outcome.js';
 import { bindInteraction, dropStates, idleGesture } from './interaction.js';
 import { mountTargetingArrow } from './overlay-arrow.js';
 import { buildViewModel, describeConnectionPreview } from './viewmodel.js';
@@ -12,7 +15,10 @@ import { historyList, hud, localeToggle, mapGraph, seedForm, stage, tray } from 
 const root = document.querySelector('#game');
 let storage;
 try { storage = window.localStorage; } catch { /* Play remains available without storage. */ }
-let { state, history } = loadRun(storage);
+let { state, history, feedback: results = emptyFeedback() } = loadRun(storage);
+let slotGroup;
+let slotTimer;
+let outcomeSlot;
 let locale = loadLocale(storage, navigator);
 let t = translator(locale);
 let vm = buildViewModel(state, locale);
@@ -41,14 +47,23 @@ dialog.className = 'drawer';
 dialog.setAttribute('aria-labelledby', 'drawer-title');
 const notice = document.createElement('p');
 notice.className = 'notice';
-notice.setAttribute('role', 'status');
+notice.setAttribute('role', 'alert');
+const status = document.createElement('p');
+status.className = 'outcome-status';
+status.setAttribute('role', 'status');
+status.setAttribute('aria-live', 'polite');
+status.setAttribute('aria-atomic', 'true');
+const outcomeDialog = document.createElement('dialog');
+outcomeDialog.className = 'outcome-sheet';
+outcomeDialog.setAttribute('aria-labelledby', 'outcome-title');
+outcomeDialog.setAttribute('aria-describedby', 'outcome-announcement');
 const inspectorDialog = document.createElement('dialog');
 inspectorDialog.className = 'inspector';
 inspectorDialog.setAttribute('aria-labelledby', 'inspector-title');
 const restoreOpener = id => [...visible.querySelectorAll('[data-control]')]
   .find(control => control.dataset.control === id)?.focus({ preventScroll: true });
 const inspector = mountInspector(inspectorDialog, () => vm, restoreOpener);
-root.replaceChildren(visible, notice, dialog, inspectorDialog);
+root.replaceChildren(visible, notice, status, dialog, inspectorDialog, outcomeDialog);
 const arrow = mountTargetingArrow(root);
 
 function imageStatus(image, loaded) {
@@ -65,6 +80,42 @@ function updateDocumentLocale() {
   document.querySelector('meta[name="description"]').content = t('documentDescription');
 }
 
+function currentResult() {
+  const group = results.recent.at(-1);
+  if (!group || !arrivesAt(group, state)) return {};
+  const view = outcomePresenter(state, locale);
+  switch (vm.phase) {
+    case 'defeat': return { defeat: view.defeat(group) };
+    case 'reward': return { combat: view.compactCombat(group) };
+    case 'blessing': return group.facts.some(fact => fact.operation === 'floor-recovery') ?
+      { arrival: group.facts.map(fact => view.factText(fact, group)) } : {};
+    default: return {};
+  }
+}
+
+function paintOutcomeSlot() {
+  const summary = slotGroup && outcomePresenter(state, locale).slotSummary(slotGroup);
+  outcomeSlot.textContent = summary?.text ?? '';
+  outcomeSlot.dataset.tone = summary?.tone ?? 'normal';
+  outcomeSlot.hidden = !summary?.text || !!dispatchError || storageFailed;
+}
+
+function showSummary(group, { inStage = false } = {}) {
+  const summary = group && outcomePresenter(state, locale).summary(group);
+  clearTimeout(slotTimer);
+  slotGroup = summary?.text && !inStage ? group : null;
+  paintOutcomeSlot();
+  if (!summary?.text) return;
+  // Mutate this one persistent region once per commit, even for identical
+  // messages on successive turns. Repainting the visual slot never writes here.
+  status.lang = document.documentElement.lang;
+  status.replaceChildren(document.createTextNode(summary.text));
+  if (slotGroup) slotTimer = setTimeout(() => {
+    slotGroup = null;
+    paintOutcomeSlot();
+  }, 5000);
+}
+
 function render() {
   visible.dataset.band = vm.band;
   visible.dataset.phase = vm.phase;
@@ -73,7 +124,7 @@ function render() {
     accent: vm.theme.accent, text: vm.theme.text })) root.style.setProperty(`--${css}`, color);
   document.querySelector('meta[name="theme-color"]').content = vm.theme.background;
   visible.innerHTML = `${hud(vm)}<main class="stage" data-testid="stage">
-    ${art(vm.theme, 'backdrop')}<div class="stage-content">${stage(vm, feedback)}</div></main>
+    ${art(vm.theme, 'backdrop')}<div class="stage-content">${stage(vm, feedback, currentResult())}</div></main>
     <section class="tray" aria-label="${esc(t('cardTray'))}" data-testid="tray">${tray(vm, page, pagedHand)}</section>`;
   trayView = visible.querySelector('.tray');
   const needsPages = needsHandPages();
@@ -82,6 +133,11 @@ function render() {
     page = 0;
     trayView.innerHTML = tray(vm, page, pagedHand);
   }
+  outcomeSlot = document.createElement('div');
+  outcomeSlot.className = 'outcome-slot';
+  outcomeSlot.setAttribute('aria-hidden', 'true');
+  trayView.append(outcomeSlot);
+  paintOutcomeSlot();
   targetViews = [...visible.querySelectorAll('[data-target-id]')].map(button => ({
     button, id: button.dataset.targetId, badge: button.querySelector('[data-preview]'), ghost: button.querySelector('[data-hp-ghost]'),
   }));
@@ -198,14 +254,21 @@ function paint(next) {
 
 function renderNotice() {
   notice.textContent = dispatchError ? translateReason(locale, dispatchError) : storageFailed ? t('saveUnavailable') : '';
+  if (outcomeSlot) paintOutcomeSlot();
 }
 
 function persist() {
-  storageFailed = !saveRun(storage, state, history);
+  storageFailed = !saveRun(storage, state, history, results);
   renderNotice();
 }
 
-function update(next) {
+function focusHeading() {
+  const heading = visible.querySelector('h1');
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+}
+
+function update(next, outcome) {
   const focused = document.activeElement?.dataset;
   const oldActors = [...(vm.enemies ?? []), ...(vm.player ? [vm.player] : [])];
   const previous = vm.phase;
@@ -213,6 +276,11 @@ function update(next) {
   interaction.clear();
   state = next;
   dispatchError = null;
+  results = outcome ? commitFeedback(results, outcome) : emptyFeedback();
+  if (['base', 'reward', 'defeat', 'victory'].includes(next.phase) || pendingReveal(results)) {
+    clearTimeout(slotTimer);
+    slotGroup = null;
+  }
   vm = buildViewModel(next, locale);
   if (previous !== vm.phase || mode !== vm.mode) page = 0;
   feedback = {};
@@ -223,30 +291,76 @@ function update(next) {
       else if (old && actor.block !== old.block) feedback[actor.id] = 'block';
     }
   }
-  render();
+  // Commit the destination snapshot and the unread reveal together before
+  // replacing any destination controls. A write failure does not undo play.
   persist();
+  render();
+  if (pendingReveal(results)) {
+    openOutcome();
+    return;
+  }
+  if (outcome?.facts.length) showSummary(results.recent.at(-1), { inStage: ['defeat', 'reward'].includes(vm.phase) });
   if (focused) {
     const same = [...visible.querySelectorAll('[data-card-id], [data-target-id], [data-control]')].find(node =>
       (focused.cardId && node.dataset.cardId === focused.cardId) ||
       (focused.targetId && node.dataset.targetId === focused.targetId) ||
       (focused.control && node.dataset.control === focused.control));
-    const heading = visible.querySelector('h1');
-    heading.tabIndex = -1;
-    (same ?? heading).focus({ preventScroll: true });
+    if (same) same.focus({ preventScroll: true });
+    else focusHeading();
   }
 }
 
 function execute(action) {
-  let next;
-  try { next = dispatch(state, action); }
+  if (pendingReveal(results)) return;
+  let next, outcome;
+  try { ({ state: next, outcome } = dispatchWithOutcome(state, action)); }
   catch (error) {
     dispatchError = error.message;
     renderNotice();
     return;
   }
   if (vm.receipt && next.phase === 'base') history = [next.lastReceipt, ...history].slice(0, 50);
-  update(next);
+  update(next, outcome);
 }
+
+function openOutcome() {
+  const group = pendingReveal(results);
+  if (!group) return;
+  const view = outcomePresenter(state, locale);
+  const scroll = outcomeDialog.querySelector('.outcome-body')?.scrollTop ?? 0;
+  outcomeDialog.innerHTML = `<div class="outcome-shell">
+    <header><div><h2 id="outcome-title">${esc(t('outcome'))}</h2>
+    <p id="outcome-source">${esc(view.eventName(group))} · <strong>${esc(view.choiceName(group))}</strong></p>
+    <p id="outcome-announcement" hidden>${esc(view.choiceName(group))} · ${esc(view.summary(group).text)}</p></div>
+    ${localeToggle(locale, true)}</header>
+    <div class="outcome-body" tabindex="0">${revealBody(group, view, locale)}</div>
+    <footer>${storageFailed ? `<p class="outcome-save-warning">${esc(t('saveUnavailable'))}</p>` : ''}
+    <button type="button" data-control="outcome-continue" autofocus>${esc(t('outcomeContinue'))}</button></footer>
+    </div>`;
+  if (!outcomeDialog.open) {
+    interaction.clear();
+    outcomeDialog.showModal();
+    outcomeDialog.querySelector('[data-control="outcome-continue"]').focus({ preventScroll: true });
+  } else outcomeDialog.querySelector('[data-control="locale"]').focus({ preventScroll: true });
+  outcomeDialog.querySelector('.outcome-body').scrollTop = scroll;
+}
+
+function acknowledgeOutcome() {
+  if (!outcomeDialog.open || !pendingReveal(results)) return;
+  results = { ...results, pendingId: null };
+  persist();
+  outcomeDialog.close();
+  focusHeading();
+}
+outcomeDialog.addEventListener('cancel', event => {
+  event.preventDefault();
+  acknowledgeOutcome();
+});
+outcomeDialog.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' && !(event.key === 'Enter' && event.target.dataset.control === 'outcome-continue')) return;
+  event.preventDefault();
+  if (!event.repeat) acknowledgeOutcome();
+});
 
 const interaction = bindInteraction(root, {
   getContext: context, onChange: paint, onAction: execute,
@@ -286,6 +400,7 @@ function openDrawer(id, subject) {
   let title, content;
   switch (id) {
     case 'map': [title, content] = [t('mapTitle', vm.floor), mapGraph(vm.map, false, locale)]; break;
+    case 'recent-results': [title, content] = [t('recentResults'), recentResults(results.recent, outcomePresenter(state, locale))]; break;
     case 'history': [title, content] = [t('runHistory'), historyList(history, locale)]; break;
     case 'run-setup':
       if (!dialog.open) root.style.setProperty('--setup-height', `${root.getBoundingClientRect().height}px`);
@@ -337,7 +452,8 @@ function switchLocale() {
   render();
   visible.querySelector('.stage-content').scrollTop = stageScroll;
   renderNotice();
-  if (inspectorDialog.open) inspector.refreshLocale();
+  if (outcomeDialog.open) openOutcome();
+  else if (inspectorDialog.open) inspector.refreshLocale();
   else if (dialog.open) {
     openDrawer(drawerId, drawerSubject);
     dialog.scrollTop = drawerScroll;
@@ -360,7 +476,8 @@ root.addEventListener('click', event => {
       break;
     }
     case 'locale': switchLocale(); break;
-    case 'map': case 'history': case 'run-setup': case 'reward-relic': openDrawer(id); break;
+    case 'outcome-continue': acknowledgeOutcome(); break;
+    case 'map': case 'history': case 'run-setup': case 'reward-relic': case 'recent-results': openDrawer(id); break;
     case 'details': openDrawer(id, gesture.selectedId); break;
     default: inspector.open(id);
   }
@@ -376,5 +493,6 @@ root.addEventListener('submit', event => {
   update(createRun({ seed }));
 });
 updateDocumentLocale();
-render();
 persist();
+render();
+if (pendingReveal(results)) openOutcome();

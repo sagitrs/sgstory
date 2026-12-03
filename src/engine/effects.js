@@ -47,10 +47,14 @@ function changeStatus(actor, status, amount) {
   else actor.statuses[status] = value;
 }
 
-export function tickPoison(combat, actor) {
+export function tickPoison(combat, actor, record) {
   const poison = statusAmount(actor, 'poison');
   if (poison > 0) {
+    const before = actor.hp;
     applyDamage(actor, poison, { ignoreBlock: true });
+    if (record && actor === combat.player && actor.hp === 0) {
+      record({ operation: 'lose-hp', before, after: 0, cause: 'poison' });
+    }
     changeStatus(actor, 'poison', -1);
   }
   checkCombatOutcome(combat);
@@ -113,11 +117,13 @@ function effectTargets(combat, actor, selected, target) {
   return actor === combat.player ? combat.enemies : [combat.player];
 }
 
-function addCard(combat, effect, trace) {
+function addCard(combat, effect, trace, record, source) {
   for (let i = 0; i < (effect.amount ?? 1); i++) {
     const instance = { id: `temp-${combat.nextTempId++}`, cardId: effect.cardId, upgraded: false };
     const pile = effect.pile === 'hand' && !putInHand(combat, instance) ? 'discardPile' : effect.pile;
     if (effect.pile !== 'hand') combat[pile].push(instance);
+    if (record && source && source.kind !== 'card') record({ operation: 'inject', source, pile,
+      cardId: instance.cardId, cardInstanceId: instance.id, upgraded: instance.upgraded });
     if (trace) {
       const added = (trace.cardsAdded ??= []).find(entry => entry.cardId === effect.cardId && entry.pile === pile);
       if (added) added.amount++;
@@ -126,17 +132,34 @@ function addCard(combat, effect, trace) {
   }
 }
 
-function resolveAttack(combat, actor, targets, effect, trace) {
+const isAutomatic = source => source && ['relic', 'blessing', 'hand'].includes(source.kind);
+
+function recordDamage(combat, actor, before, record, source, cause) {
+  if (!record || before === actor.hp) return;
+  if (actor === combat.player) {
+    // Ordinary attacks are not a battle log; retain them only as a fatal cause.
+    if (actor.hp === 0 || isAutomatic(source)) record({ operation: 'lose-hp', source, before, after: actor.hp, ...(cause && { cause }) });
+  } else if (isAutomatic(source)) {
+    record({ operation: 'enemy-hp', source, targetId: actor.id, before, after: actor.hp });
+  }
+}
+
+function resolveAttack(combat, actor, targets, effect, trace, record, source) {
   for (let i = 0; i < (effect.hits ?? 1); i++) {
     for (const target of targets) {
       if (target.hp <= 0) continue;
       const damage = attackDamage(effect.amount, actor, target);
+      const before = target.hp;
       const { blocked, hpLoss } = applyDamage(target, damage);
+      recordDamage(combat, target, before, record, source);
       // A blocked hit still triggers Thorns. Resolve both sides of a hit before
       // checking terminal state (player death takes priority on a double KO).
       const thorns = statusAmount(target, 'thorns');
       if (thorns > 0) {
+        const before = actor.hp;
         const recoil = applyDamage(actor, thorns);
+        recordDamage(combat, actor, before, record,
+          record && target.definition ? { kind: 'enemy', id: target.definition.id, enemyInstanceId: target.id } : source, 'thorns');
         if (trace && actor === combat.player) {
           const total = trace.recoil ??= { blocked: 0, hpLoss: 0 };
           total.blocked += recoil.blocked;
@@ -159,19 +182,23 @@ function resolveAttack(combat, actor, targets, effect, trace) {
 }
 
 export function applyEffects(combat, rng, effects, {
-  actor = combat.player, selected = [], fromCard = false, trace,
+  actor = combat.player, selected = [], fromCard = false, trace, record, source,
 } = {}) {
+  const automatic = record && isAutomatic(source);
   for (const effect of effects) {
     if (combat.phase !== COMBAT_PHASES.PLAYER || actor.hp === 0) return;
     const { type, amount } = effect;
     switch (type) {
       case 'attack':
-        resolveAttack(combat, actor, effectTargets(combat, actor, selected, effect.target ?? 'target'), effect, trace);
+        resolveAttack(combat, actor, effectTargets(combat, actor, selected, effect.target ?? 'target'), effect, trace, record, source);
         break;
       case 'status':
         for (const target of effectTargets(combat, actor, selected, effect.target ?? 'self')) {
           if (target.hp <= 0) continue;
+          const before = statusAmount(target, effect.status);
           changeStatus(target, effect.status, amount);
+          if (automatic) record({ operation: type, source, status: effect.status, targetId: target.id,
+            before, after: statusAmount(target, effect.status) });
           const applied = target === combat.player ? trace?.playerStatusesApplied :
             trace?.targets.find(result => result.id === target.id)?.statusesApplied;
           if (applied) applied[effect.status] = (applied[effect.status] ?? 0) + amount;
@@ -179,39 +206,52 @@ export function applyEffects(combat, rng, effects, {
         break;
       case 'block': {
         const gain = fromCard ? cardBlock(amount, actor) : amount;
+        const before = actor.block;
         actor.block += gain;
+        if (automatic) record({ operation: type, source, before, after: actor.block });
         if (trace) trace.blockGain += gain;
         break;
       }
-      case 'lose-hp':
+      case 'lose-hp': {
+        const before = actor.hp;
         applyDamage(actor, amount, { ignoreBlock: true });
+        recordDamage(combat, actor, before, record, source);
         break;
+      }
       case 'heal': {
         const heal = Math.min(amount, actor.maxHp - actor.hp);
+        const before = actor.hp;
         actor.hp += heal;
+        if (automatic) record({ operation: type, source, before, after: actor.hp });
         if (trace) trace.heal += heal;
         break;
       }
-      case 'energy':
+      case 'energy': {
+        const before = actor.energy;
         actor.energy += amount;
+        if (automatic) record({ operation: type, source, before, after: actor.energy });
         if (trace) trace.energyGain += amount;
         break;
+      }
       case 'draw': {
         const drawn = drawCards(combat, rng, amount);
+        if (automatic) record({ operation: type, source, count: drawn });
         if (trace) trace.draw += drawn;
         break;
       }
       case 'retain-block':
         actor.retainBlock = true;
+        if (automatic) record({ operation: type, source });
         if (trace) trace.retainsBlock = true;
         break;
       case 'add-card':
-        addCard(combat, effect, trace);
+        addCard(combat, effect, trace, record, source);
         break;
       case 'summon':
         if (combat.enemies.filter(enemy => enemy.hp > 0).length < 3) {
           const definition = combat.summons.find(enemy => enemy.id === effect.enemyId);
           combat.enemies.push(createEnemy(combat, definition, rng));
+          if (automatic) record({ operation: type, source, enemyId: definition.id });
         }
         break;
       default:
@@ -249,11 +289,12 @@ function cardTargets(combat, card, targetId) {
 }
 
 // Both preview and real play execute this transition; the trace is optional.
-export function resolveCardPlay(combat, card, index, targetId, trace) {
+export function resolveCardPlay(combat, card, index, targetId, trace, record) {
   const rng = restoreRng(combat.rng);
   const [instance] = combat.hand.splice(index, 1);
   combat.player.energy -= card.cost;
-  applyEffects(combat, rng, card.effects, { selected: cardTargets(combat, card, targetId), fromCard: true, trace });
+  applyEffects(combat, rng, card.effects, { selected: cardTargets(combat, card, targetId), fromCard: true, trace, record,
+    source: record && { kind: 'card', id: instance.cardId, cardInstanceId: instance.id } });
   if (card.type === 'power') combat.powers.push(instance);
   else if (card.flags.exhaust) combat.exhaustPile.push(instance);
   else combat.discardPile.push(instance);

@@ -166,15 +166,17 @@ function sceneSnapshot(state, pack, node) {
     scene.optionIds.forEach(id => member(id, ids(pack.pools.blessings), p));
   } else if (phase === 'reward') {
     shape(scene, ['type', 'source', 'gold', 'relicId', 'cardIds'], [], p);
-    const range = { combat: [12, 20], elite: [28, 36], boss: [60, 80] };
+    const range = { combat: [12, 20], elite: [28, 36], boss: [60, 80], treasure: [25, 40] };
     member(scene.source, Object.keys(range), `${p}.source`);
     check(scene.source === node.type, p, 'reward source differs from node');
     integer(scene.gold, `${p}.gold`, ...range[scene.source]);
     if (scene.source === 'combat') check(scene.relicId === null, p, 'normal combat does not grant a relic');
-    else member(scene.relicId, ids(pack.pools.relics).filter(id => state.relics.includes(id)), `${p}.relicId`);
-    const count = scene.source === 'boss' ? 1 : 3;
-    array(scene.cardIds, p, count, count);
-    unique(scene.cardIds, p);
+    else if (scene.source !== 'treasure' || scene.relicId !== null) {
+      member(scene.relicId, ids(pack.pools.relics).filter(id => state.relics.includes(id)), `${p}.relicId`);
+    }
+    const count = scene.source === 'treasure' ? 0 : scene.source === 'boss' ? 1 : 3;
+    array(scene.cardIds, `${p}.cardIds`, count, count);
+    unique(scene.cardIds, `${p}.cardIds`);
     const pool = pack.pools.cards.filter(card => scene.source !== 'boss' || card.rarity === 'rare');
     scene.cardIds.forEach(id => member(id, ids(pool), `${p}.cardIds`));
   } else if (phase === 'rest') {
@@ -254,7 +256,8 @@ export function validateState(state) {
   if (['blessing', 'event', 'shop', 'rest', 'treasure'].includes(state.phase)) {
     check(node?.type === state.phase, 'snapshot.phase', 'phase does not match node');
   }
-  if (state.phase === 'reward') check(node && fought(node), 'snapshot.phase', 'reward requires an encounter node');
+  if (state.phase === 'reward') check(node && (fought(node) || node.type === 'treasure'),
+    'snapshot.phase', 'reward requires an encounter or treasure node');
   if (state.phase === 'victory') check(node?.type === 'boss' && (state.floor === 23 || !getWorldPack(registry, state.floor + 1)),
     'snapshot.phase', 'victory requires final registered boss');
   if (state.phase === 'map') check(node && node.type !== 'boss', 'snapshot.phase', 'map requires a non-boss node');

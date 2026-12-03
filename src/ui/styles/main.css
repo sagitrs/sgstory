@@ -52,7 +52,7 @@ h1, h2, p, dl, dd { margin: 0; }
   border-bottom: 1px solid var(--line);
   z-index: 2;
 }
-.hud-stats, .hud nav, .tray-controls, .pager, .spoils { display: flex; align-items: center; gap: 6px; }
+.hud-stats, .hud nav, .tray-controls, .pager { display: flex; align-items: center; gap: 6px; }
 .hud-stats, .hud nav { gap: 4px; }
 .hud-stats { font-weight: 750; font-variant-numeric: tabular-nums; font-size: .85rem; }
 .floor-chip { color: var(--accent); border: 1px solid var(--line); padding: 4px 6px; border-radius: 4px; }
@@ -130,9 +130,16 @@ button[data-control="locale"] { border-radius: 99px; color: var(--target); min-w
 .seed-form > div { display: flex; margin-top: 3px; gap: 6px; }
 .seed-form input { flex: 1; width: 0; padding: 5px 8px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
 .chip { display: inline-block; border-radius: 4px; border: 1px solid var(--line); background: var(--panel); padding: 1px 4px; font-size: .72rem; font-weight: 750; }
-.relic-prize { display: inline-flex; align-items: center; gap: 4px; font-size: .85rem; }
-.relic-prize .art { width: 26px; height: 26px; }
-.relic-prize .emblem { font-size: 1rem; }
+.spoils { display: grid; justify-items: center; gap: 8px; width: min(100%, 330px); flex: none; }
+.spoils .gold { padding: 3px 10px; border-radius: 99px; font-size: .95rem; }
+.relic-prize {
+  display: grid; grid-template-columns: 48px minmax(0, 1fr); align-items: center; gap: 10px;
+  width: 100%; padding: 9px; border: 1px solid var(--line); border-radius: 10px;
+  background: linear-gradient(145deg, var(--surface), var(--panel)); text-align: start; overflow-wrap: anywhere;
+}
+.relic-prize .art { width: 48px; height: 48px; border-radius: 6px; background: var(--panel); }
+.relic-prize h2 { font-size: .96rem; }
+.relic-prize p { margin-top: 2px; color: var(--muted); font-size: .85rem; }
 .receipt { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; text-align: center; width: 100%; }
 .receipt-seed { overflow-wrap: anywhere; }
 .receipt > div { background: var(--panel); padding: 4px; border-radius: 5px; }

@@ -249,6 +249,7 @@ export function getActionCards(state) {
         return make(id, name, ['altar'], { type: 'CHOOSE_BLESSING', blessingId: id }, { description });
       });
     case 'reward':
+      if (state.scene.cardIds.length === 0) return [one('skip-reward', 'Continue', 'reward', 'SKIP_REWARD')];
       return [
         ...state.scene.cardIds.map(id => one(`reward-${id}`, cardDef(state, id).name, 'reward', 'TAKE_REWARD', { cardId: id })),
         one('skip-reward', 'Skip', 'reward', 'SKIP_REWARD'),
@@ -383,12 +384,15 @@ export function dispatch(state, action) {
       }
       break;
     }
-    case 'OPEN_TREASURE':
+    case 'OPEN_TREASURE': {
       requirePhase(next, action, 'treasure');
-      next.player.gold += rng.nextInt(25, 40);
-      takeRelic(next, rng);
-      finishNode(next);
+      const gold = rng.nextInt(25, 40);
+      next.player.gold += gold;
+      const relicId = takeRelic(next, rng);
+      next.phase = 'reward';
+      next.scene = { type: 'reward', source: 'treasure', gold, relicId, cardIds: [] };
       break;
+    }
     case 'BUY_CARD': case 'BUY_RELIC': {
       requirePhase(next, action, 'shop');
       check(next.scene.mode === 'browse', action.type, 'finish or cancel removal first');

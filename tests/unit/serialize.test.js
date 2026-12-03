@@ -31,8 +31,9 @@ test('snapshot round-trips base, altar, map, fight, rewards, every scene, victor
   const removing = roundTrip(dispatch(shop, { type: 'REMOVE_CARD' }));
   roundTrip(dispatch(removing, { type: 'REMOVE_CARD', cardInstanceId: 'card-1' }));
   const chest = roundTrip(select(midpoint, nodeAt(midpoint, 3, 'treasure')));
-  const opened = dispatch(chest, { type: 'OPEN_TREASURE' });
-  const preRest = skip(winQuickFight(select(opened, nodeAt(opened, 4, 'combat'))));
+  const opened = roundTrip(dispatch(chest, { type: 'OPEN_TREASURE' }));
+  const afterTreasure = roundTrip(skip(opened));
+  const preRest = skip(winQuickFight(select(afterTreasure, nodeAt(afterTreasure, 4, 'combat'))));
   const rest = roundTrip(select(preRest, nodeAt(preRest, 5, 'rest')));
   const smith = roundTrip(dispatch(rest, { type: 'SMITH' }));
   const readyBoss = dispatch(smith, { type: 'SMITH', cardInstanceId: 'card-1' });
@@ -41,6 +42,31 @@ test('snapshot round-trips base, altar, map, fight, rewards, every scene, victor
   const victory = roundTrip(skip(bossReward));
   const returned = roundTrip(dispatch(victory, { type: 'RETURN_TO_BASE', seed: 12 }));
   assert.equal(returned.lastReceipt.outcome, 'victory');
+});
+
+test('opened treasure snapshots require a treasure node, a valid gold roll and no draft', () => {
+  const registry = fixtures(quickPack(21), floor22Marsh);
+  const altar = select(createRun({ seed: 'treasure-snapshot', registry }), 'portal-f21');
+  const map = chooseBlessing(altar, 'warm-anvil');
+  const normal = winQuickFight(select(map, 'f21-r1-n1'));
+  const mid = skip(winQuickFight(select(skip(normal), 'f21-r2-n2')));
+  const chest = select(mid, nodeAt(mid, 3, 'treasure'));
+  const opened = dispatch(chest, { type: 'OPEN_TREASURE' });
+  assert.ok(opened.scene.relicId);
+  const relicIds = registry[1].pools.relics.map(({ id }) => id);
+  const exhausted = roundTrip({ ...opened, relics: relicIds, scene: { ...opened.scene, relicId: null } });
+  assert.equal(skip(exhausted).phase, 'map');
+
+  const reject = (state, change, reason) => assert.throws(() => deserializeState(serializeState({
+    ...state, scene: { ...state.scene, ...change },
+  })), reason);
+  for (const gold of [24, 41, 25.5, '25']) reject(opened, { gold }, /scene\.gold/);
+  for (const cardIds of [[normal.scene.cardIds[0]], null]) reject(opened, { cardIds }, /scene\.cardIds: expected exactly 0 entries/);
+  reject(opened, { source: 'combat' }, /reward source differs from node/);
+  reject(normal, opened.scene, /reward source differs from node/);
+  reject(opened, { relicId: relicIds.find(id => !opened.relics.includes(id)) }, /scene\.relicId/);
+  const otherFloorRelic = registry[2].pools.relics[0].id;
+  reject({ ...opened, relics: [...opened.relics, otherFloorRelic] }, { relicId: otherFloorRelic }, /scene\.relicId/);
 });
 
 test('F22 snapshots preserve summons, status pressure and the multi-floor path', () => {

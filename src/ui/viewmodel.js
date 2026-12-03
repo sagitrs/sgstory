@@ -1,5 +1,5 @@
 import { attackDamage, getCardDefinition, getEnemyIntent, inspectCardPlay, previewCardPlay, resolveCardDefinition } from '../engine/effects.js';
-import { createRunReceipt, dispatch, getActionCards, getActiveModifiers, getRemovalPrice, getRunCardDefinitions } from '../engine/run.js';
+import { createRunReceipt, dispatch, getActionCards, getRemovalPrice, getRunCardDefinitions } from '../engine/run.js';
 import { isAffliction } from '../engine/types.js';
 import { getReachableNodeIds } from '../engine/topology.js';
 import { DEFAULT_HERO_ID, getHeroClass, getWorldPack } from '../worlds/index.js';
@@ -87,10 +87,13 @@ function originOf({ pool, heroId, floor }, locale, activeHeroId) {
   return null;
 }
 
+const cardKeywords = ({ type, flags }) => [type === 'power' && 'power',
+  ...['exhaust', 'innate', 'retain', 'ethereal'].filter(key => flags?.[key])].filter(Boolean);
+
 export function cardView(resolved, id = resolved.id, definitions, locale = 'en', heroId = DEFAULT_HERO_ID) {
   const { type, cost, rarity, targetMode, flags = {} } = resolved;
-  const keywords = ['exhaust', 'innate', 'retain', 'ethereal', 'upgraded'].filter(key => flags[key]);
-  if (type === 'power') keywords.unshift('power');
+  const keywords = cardKeywords(resolved);
+  if (flags.upgraded) keywords.push('upgraded');
   const affliction = isAffliction(resolved);
   const displayRarity = affliction ? 'none' : rarity;
   const rarityLabel = affliction ? null : label(locale, 'rarity', rarity);
@@ -503,6 +506,129 @@ function combatViews(state, locale) {
 const statusesOf = (actor, locale) => Object.entries(actor.statuses ?? {}).filter(([, amount]) => amount !== 0)
   .map(([id, amount]) => ({ id, amount, label: label(locale, 'status', id), short: label(locale, 'shortStatus', id) }));
 
+const pileIds = ['drawPile', 'discardPile', 'exhaustPile'];
+const cardTypes = ['attack', 'skill', 'power', 'status', 'curse'];
+const rarities = ['starter', 'common', 'uncommon', 'rare', 'special'];
+const originIds = ['class', '21', '22', '23'];
+const modifierCategories = { relics: 'relic', blessings: 'blessing' };
+const compareKey = (a, b) => a.stackKey < b.stackKey ? -1 : a.stackKey > b.stackKey ? 1 : 0;
+const copyCount = stacks => stacks.reduce((total, { count }) => total + count, 0);
+
+function aggregate(views) {
+  const stacks = new Map();
+  for (const view of views) {
+    const stack = stacks.get(view.stackKey);
+    if (stack) stack.count++;
+    else stacks.set(view.stackKey, { ...view, count: 1 });
+  }
+  // No stable-sort fallback to insertion order, even before a query is applied.
+  return [...stacks.values()].sort(compareKey);
+}
+
+function inspectorCards(instances, definitions, locale, heroId) {
+  const effectKeys = effects => effects?.map(({ type, amount, target, hits, status, cardId, pile }) =>
+    [type, amount, target, hits, status, cardId, pile]);
+  return instances.map(({ cardId, upgraded }) => {
+    const def = resolveCardDefinition(named(definitions, cardId), upgraded);
+    const { id: definitionId, ...card } = cardView(def, cardId, definitions, locale, heroId);
+    const keywords = cardKeywords(def);
+    if (card.unplayable) keywords.push('unplayable');
+    // Use only printed variant inputs, never instance IDs or pile positions.
+    // The key is independent of language so an open detail survives translation.
+    const stackKey = JSON.stringify(['card', definitionId, card.upgraded, card.cost, def.targetMode,
+      keywords, effectKeys(def.effects), effectKeys(def.endTurnInHand)]);
+    return { ...card, category: 'card', definitionId, stackKey, keywordDetails: keywords.map(id => ({ id,
+      name: id === 'unplayable' ? card.unplayable : label(locale, 'keyword', id), text: label(locale, 'keywordHelp', id) })) };
+  });
+}
+
+function inspectorModifier(def, floor, category, definitions, locale) {
+  const t = translator(locale);
+  const effectText = effect => {
+    switch (effect.type) {
+      case 'gold': return t('pickupGold', effect.amount);
+      case 'card': return t('pickupCard', nameOf(locale, named(definitions, effect.cardId)));
+      case 'relic': return t('eventRelic');
+      case 'upgrade': return t('eventUpgrade');
+      case 'remove': return t('eventRemove');
+      default: return formatCardRules({ effects: [effect] }, definitions, locale);
+    }
+  };
+  const section = (id, effects) => ({ id, label: label(locale, 'timing', id), effects: effects.map(effectText) });
+  const pickup = category === 'blessing' && def.effects?.length ? section('pickup', def.effects) : null;
+  const hooks = Object.entries(def.hooks ?? {}).filter(([id, effects]) => effects.length && label(locale, 'timing', id))
+    .map(([id, effects]) => section(id, effects));
+  const auto = category === 'relic' || hooks.length > 0;
+  return { category, type: category, definitionId: def.id, stackKey: JSON.stringify([category, def.id, floor]),
+    name: nameOf(locale, def), typeLabel: t(category), displayRarity: 'none', upgraded: false,
+    origin: originOf({ pool: 'world', floor }, locale), costLabel: auto ? t('auto') : null,
+    scope: def.scope ?? null, scopeLabel: label(locale, 'scope', def.scope) ?? null,
+    pickup, hooks, ...artSlot(category === 'relic' ? 'pendant' : 'altar-card') };
+}
+
+function buildInspectorZones(state, definitions, locale) {
+  const relicDefs = new Map(state.registry.flatMap(pack => (pack.pools?.relics ?? []).map(def => [def.id, { def, floor: pack.floor }])));
+  const relics = state.relics.map(id => {
+    const { def, floor } = relicDefs.get(id);
+    return inspectorModifier(def, floor, 'relic', definitions, locale);
+  });
+  const blessings = state.blessings.flatMap(({ id, floor }) => {
+    const def = named(getWorldPack(state.registry, floor).pools.blessings, id);
+    return def.scope === 'run' || floor === state.floor ? [inspectorModifier(def, floor, 'blessing', definitions, locale)] : [];
+  });
+  const zone = (id, views) => ({ id, name: label(locale, 'inspectorZone', id), count: views.length, stacks: aggregate(views) });
+  return [zone('run', [...inspectorCards(state.deck, definitions, locale, state.heroId), ...relics, ...blessings]),
+    ...(state.phase === 'combat' ? pileIds.map(id => zone(id, inspectorCards(state.combat[id], state.combat.cards, locale, state.heroId))) : [])];
+}
+
+export function inspectorEntry(zones, control) {
+  if (control === 'deck' || control === 'relics') return { zone: 'run', primary: control };
+  if (pileIds.includes(control) && named(zones, control)) return { zone: control, primary: 'all' };
+  return null;
+}
+
+export function queryInspector(zones, query = {}, locale = 'en') {
+  const t = translator(locale);
+  const zone = named(zones, query.zone) ?? zones[0];
+  const run = zone.id === 'run';
+  const groups = run ? ['deck', 'relics', 'blessings', ...cardTypes] : ['all', ...cardTypes];
+  const primary = groups.includes(query.primary) ? query.primary : groups[0];
+  const deckCards = !Object.hasOwn(modifierCategories, primary);
+  const group = id => zone.stacks.filter(stack => id === 'all' || (id === 'deck' ? stack.category === 'card' :
+    (modifierCategories[id] ?? id) === stack.type));
+  const chips = groups.map(id => ({ id, name: cardTypes.includes(id) ? label(locale, 'cardType', id) : t(id === 'all' ? 'allCards' : id),
+    count: copyCount(group(id)) }));
+  const origin = originIds.includes(query.origin) ? query.origin : 'any';
+  const rarity = deckCards && rarities.includes(query.rarity) ? query.rarity : 'any';
+  const upgraded = deckCards && query.upgraded === true;
+  const sortIds = deckCards ? ['name', 'copies', 'energy'] : ['name', 'copies'];
+  const sort = sortIds.includes(query.sort) ? query.sort : 'name';
+  const options = {
+    origin: [{ id: 'any', name: t('any') }, { id: 'class', name: t('originClass') },
+      ...originIds.slice(1).map(id => ({ id, name: label(locale, 'worldOrigin', id) }))],
+    rarity: deckCards ? [{ id: 'any', name: t('any') }, ...rarities.map(id => ({ id, name: label(locale, 'rarity', id) }))] : [],
+    sort: sortIds.map(id => ({ id, name: label(locale, 'inspectorSort', id) })),
+  };
+  const filters = [origin !== 'any' && named(options.origin, origin).name,
+    rarity !== 'any' && named(options.rarity, rarity).name, upgraded && t('upgradedOnly')].filter(Boolean);
+  const selected = group(primary);
+  const stacks = selected.filter(stack => (origin === 'any' || origin === stack.origin?.kind || origin === String(stack.origin?.floor)) &&
+    (rarity === 'any' || stack.displayRarity === rarity) && (!upgraded || stack.upgraded));
+  const collator = new Intl.Collator(locale === 'zh' ? 'zh-CN' : 'en');
+  const cost = card => card.cost ?? Infinity;
+  stacks.sort((a, b) => (sort === 'copies' ? b.count - a.count : sort === 'energy' ? cost(a) - cost(b) : 0) ||
+    collator.compare(a.name, b.name) || compareKey(a, b));
+  const emptyKey = !zone.count && !run ? { drawPile: 'emptyDrawPile', discardPile: 'emptyDiscardPile', exhaustPile: 'emptyExhaustPile' }[zone.id] :
+    ({ deck: 'emptyDeck', relics: 'noRelics', blessings: 'noBlessings' }[primary] ?? 'noCardsOfType');
+  return { query: { zone: zone.id, primary, origin, rarity, upgraded, sort }, zones: zones.map(({ id, name }) => ({ id, name })),
+    deckCards, chips, options, filters, stacks, count: copyCount(stacks), total: copyCount(selected), orderHidden: zone.id === 'drawPile',
+    empty: !selected.length ? { text: t(emptyKey), filtered: false } : !stacks.length ? { text: t('noMatches'), filtered: true } : null };
+}
+
+export function buildInspectorModel(state, query, locale = 'en') {
+  return queryInspector(buildInspectorZones(state, getRunCardDefinitions(state.registry, state.heroId), locale), query, locale);
+}
+
 export function buildViewModel(state, locale = 'en') {
   const t = translator(locale);
   const { phase, floor, player, combat, scene } = state;
@@ -518,6 +644,7 @@ export function buildViewModel(state, locale = 'en') {
     id, name, ...artSlot(icon, entry, pack.targets?.[entry?.id], pack.targets?.[id]),
   });
   const map = mapView(state, pack, locale);
+  const inspectorZones = buildInspectorZones(state, definitions, locale);
   const model = {
     phase, floor, locale, seed: state.seed, title: nameOf(locale, pack),
     subtitle: worldCopy(locale, pack, 'subtitle') ?? t('unknownDescription'),
@@ -525,7 +652,7 @@ export function buildViewModel(state, locale = 'en') {
     hp: player.hp, maxHp: player.maxHp, gold: player.gold,
     deck: state.deck.map(instance => cardFromInstance(instance, definitions, locale, state.heroId)),
     relics: state.relics.map(id => modifierView(named(relics, id))),
-    modifiers: getActiveModifiers(state).map(modifierView), cards, map,
+    inspectorZones, cards, map,
   };
   switch (phase) {
     case 'base':
@@ -547,8 +674,7 @@ export function buildViewModel(state, locale = 'en') {
         intent: enemyIntentView(enemy, player, summons, combat.cards, locale),
       }));
       model.targets = [...model.enemies, model.player];
-      model.piles = ['drawPile', 'discardPile', 'exhaustPile'].map(id => ({ id, name: label(locale, 'pile', id),
-        cards: combat[id].map(instance => cardFromInstance(instance, combat.cards, locale, state.heroId)) }));
+      model.piles = inspectorZones.slice(1).map(pile => ({ ...pile, name: label(locale, 'pile', pile.id) }));
       break;
     }
     case 'reward':

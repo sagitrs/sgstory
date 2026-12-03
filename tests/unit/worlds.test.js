@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import {
-  createDefaultWorldRegistry, createWorldRegistry, getClassCards, getHeroClass, getWorldPack, listHeroClasses, listWorldPacks,
-  registerWorldPack, validateWorldPack,
+  createDefaultWorldRegistry, createHeroRegistry, createWorldRegistry, DEFAULT_HERO_ID, getClassCards, getHeroClass,
+  getWorldPack, listHeroClasses, listUnlockedHeroClasses, listWorldPacks, registerWorldPack, validateWorldPack,
 } from '../../src/worlds/index.js';
-import { STARTER_CARDS, STARTER_DECK } from '../../src/worlds/starter.js';
+import { SHARED_STARTER_CARDS } from '../../src/worlds/starter.js';
 import { floor20Base } from '../../src/worlds/floor20-base.js';
 import { floor21Kiln } from '../../src/worlds/floor21-kiln.js';
 import { floor22Marsh } from '../../src/worlds/floor22-marsh.js';
@@ -28,64 +28,96 @@ test('canonical constants are frozen and timed debuffs exclude combat stats', ()
   assert.equal(ACTION_TYPES.PLAY_CARD, 'PLAY_CARD');
 });
 
-test('Wayfarer has exact starter stats, instances, effects and upgrade stats', () => {
-  const hero = getHeroClass('wayfarer');
-  const { starterCards, starterDeck, classCards, ...stats } = hero;
-  assert.deepEqual(stats, {
-    id: 'wayfarer', name: 'The Wayfarer', maxHp: 75, gold: 99, maxEnergy: 3, drawPerTurn: 5, maxHandSize: 10,
-  });
-  assert.equal(starterCards, STARTER_CARDS);
-  assert.equal(starterDeck, STARTER_DECK);
-  assert.equal(getClassCards(hero.id), classCards);
-  assert.deepEqual(listHeroClasses(), [hero]);
-  assert.ok(Object.isFrozen(listHeroClasses()) && Object.isFrozen(classCards[0].effects[0]));
+test('both unlocked hero classes have exact starter stats and upgradeable starters', () => {
+  assert.equal(DEFAULT_HERO_ID, 'warrior');
+  assert.deepEqual(listHeroClasses().map(hero => hero.id), ['warrior', 'rogue']);
+  assert.deepEqual(listUnlockedHeroClasses(), listHeroClasses());
+  assert.ok(Object.isFrozen(listHeroClasses()));
   assert.equal(getHeroClass('unknown'), undefined);
   assert.equal(getClassCards('unknown'), undefined);
-  assert.deepEqual(STARTER_DECK.map(card => card.cardId),
-    [...Array(5).fill('strike'), ...Array(4).fill('defend'), 'breaching-blow']);
-  assert.equal(new Set(STARTER_DECK.map(card => card.id)).size, 10);
-  assert.ok(STARTER_DECK.every(card => !card.upgraded));
-  STARTER_CARDS.forEach(card => validateCardDef(card));
-  for (const [card, [cost, base, plus]] of STARTER_CARDS.map((card, i) =>
-    [card, [[1, [6], [9]], [1, [5], [8]], [2, [8, 2], [10, 3]]][i]])) {
-    assert.equal(card.pool, 'starter');
-    assert.equal(card.heroId, hero.id);
-    assert.equal(card.cost, cost);
-    assert.deepEqual(card.effects.map(effect => effect.amount), base);
-    const upgraded = resolveCardDefinition(card, true);
-    assert.equal(upgraded.name, `${card.name}+`);
-    assert.equal(upgraded.flags.upgraded, true);
-    assert.deepEqual(upgraded.effects.map(effect => effect.amount), plus);
+  const starters = {
+    strike: [1, 'attack', 'single-enemy', [['attack', 6]], [9]],
+    defend: [1, 'skill', 'self', [['block', 5]], [8]],
+    'breaching-blow': [2, 'attack', 'single-enemy', [['attack', 8], ['vulnerable', 2]], [10, 3]],
+    neutralize: [0, 'attack', 'single-enemy', [['attack', 3], ['weak', 1]], [4, 2]],
+    'smoke-step': [1, 'skill', 'single-enemy', [['block', 7], ['weak', 1]], [10, 2]],
+  };
+  for (const [id, name, maxHp, defends, signature] of [
+    ['warrior', 'Warrior', 80, 4, ['breaching-blow']],
+    ['rogue', 'Rogue', 70, 5, ['neutralize', 'smoke-step']],
+  ]) {
+    const { starterCards, starterDeck, classCards, ...stats } = getHeroClass(id);
+    assert.deepEqual(stats, { id, name, maxHp, defaultUnlocked: true, gold: 99, maxEnergy: 3, drawPerTurn: 5, maxHandSize: 10 });
+    assert.equal(getClassCards(id), classCards);
+    assert.deepEqual(starterCards.slice(0, 2), SHARED_STARTER_CARDS);
+    assert.deepEqual(starterCards.map(card => card.id), ['strike', 'defend', ...signature]);
+    assert.deepEqual(starterDeck, [...Array(5).fill('strike'), ...Array(defends).fill('defend'), ...signature]
+      .map((cardId, i) => ({ id: `card-${i + 1}`, cardId, upgraded: false })));
+    for (const card of starterCards) {
+      const [cost, type, target, effects, plus] = starters[card.id];
+      assert.equal(card.pool, 'starter');
+      assert.equal(card.heroId, signature.includes(card.id) ? id : undefined);
+      assert.deepEqual([card.cost, card.type, card.targetMode], [cost, type, target]);
+      assert.deepEqual(card.effects.map(effect => [effect.status ?? effect.type, effect.amount]), effects);
+      assert.ok(card.effects.filter(effect => effect.type === 'status').every(effect => effect.target === 'target'));
+      assert.deepEqual(resolveCardDefinition(card, true).effects.map(effect => effect.amount), plus);
+    }
   }
 });
 
-test('Wayfarer class cards support all three lanes and meaningful upgrades', () => {
-  const hero = getHeroClass('wayfarer');
-  const cards = getClassCards(hero.id);
-  const effects = cards.flatMap(card => card.effects);
-  assert.equal(validateHeroClass(hero), hero);
-  assert.equal(cards.length, 18);
-  assert.deepEqual(['common', 'uncommon', 'rare'].map(rarity => cards.filter(card => card.rarity === rarity).length), [9, 6, 3]);
-  for (const card of cards) {
-    assert.equal(card.pool, 'class');
-    assert.equal(card.heroId, hero.id);
-    const { effects, cost } = resolveCardDefinition(card, true);
-    assert.notDeepEqual({ effects, cost }, { effects: card.effects, cost: card.cost }, card.id);
+test('both class pools support three archetype lanes and meaningful upgrades', () => {
+  for (const hero of listHeroClasses()) {
+    const cards = getClassCards(hero.id);
+    const effects = cards.flatMap(card => card.effects);
+    assert.equal(validateHeroClass(hero), hero);
+    assert.equal(cards.length, 18);
+    assert.deepEqual(['common', 'uncommon', 'rare'].map(rarity => cards.filter(card => card.rarity === rarity).length), [9, 6, 3]);
+    assert.ok(Object.isFrozen(cards[0].effects[0]));
+    for (const card of cards) {
+      assert.equal(card.pool, 'class');
+      assert.equal(card.heroId, hero.id);
+      const { effects, cost } = resolveCardDefinition(card, true);
+      assert.notDeepEqual({ effects, cost }, { effects: card.effects, cost: card.cost }, card.id);
+    }
+    assert.ok(effects.some(effect => effect.hits === 4));
+    const statuses = hero.id === 'warrior' ? ['strength', 'ritual', 'vulnerable', 'metallicize', 'thorns'] :
+      ['poison', 'weak', 'dexterity', 'thorns'];
+    for (const status of statuses) assert.ok(effects.some(effect => effect.status === status), status);
+    if (hero.id === 'rogue') {
+      assert.ok(cards.some(card => card.flags.retain));
+      assert.ok(cards.some(card => card.flags.innate && card.flags.exhaust));
+      assert.ok(cards.some(card => card.cost === 0 && card.effects.some(effect => effect.type === 'draw')));
+    }
+    const corrupt = structuredClone(hero);
+    corrupt.classCards.filter(card => card.rarity === 'rare').slice(1).forEach(card => { card.rarity = 'uncommon'; });
+    assert.throws(() => validateHeroClass(corrupt), /at least 2 rare/);
   }
-  assert.ok(effects.some(effect => effect.hits === 4));
-  for (const status of ['strength', 'ritual', 'vulnerable', 'metallicize', 'thorns']) {
-    assert.ok(effects.some(effect => effect.status === status), status);
-  }
-  const corrupt = structuredClone(hero);
-  corrupt.classCards.filter(card => card.rarity === 'rare').slice(1).forEach(card => { card.rarity = 'uncommon'; });
-  assert.throws(() => validateHeroClass(corrupt), /at least 2 rare/);
+});
+
+test('hero registry permits identical shared starters but rejects all other collisions', () => {
+  const [warrior, rogue] = structuredClone(listHeroClasses());
+  const registry = createHeroRegistry([warrior, rogue]);
+  assert.deepEqual(registry, listHeroClasses());
+  assert.ok(Object.isFrozen(registry[1].starterCards[0]));
+  assert.throws(() => createHeroRegistry([warrior, warrior]), /registry hero IDs/);
+  const altered = structuredClone(rogue);
+  altered.starterCards[0].effects[0].amount++;
+  assert.throws(() => createHeroRegistry([warrior, altered]), /duplicate ID strike/);
+  const wrongOwner = structuredClone(rogue);
+  wrongOwner.starterCards[2].heroId = 'warrior';
+  assert.throws(() => createHeroRegistry([warrior, wrongOwner]), /invalid starter origin/);
+  rogue.classCards[0].id = warrior.classCards[0].id;
+  assert.throws(() => createHeroRegistry([warrior, rogue]), /duplicate ID grit/);
 });
 
 test('default registry has all four playable packs and globally unique content', () => {
   const registry = createDefaultWorldRegistry();
   assert.deepEqual(registry, [floor20Base, floor21Kiln, floor22Marsh, floor23Spire]);
   assert.equal(validateWorldPack(registry[0]).name, 'Ashen Crossroads');
-  const entries = [...registry, ...STARTER_CARDS, ...getClassCards('wayfarer'), ...floor20Base.topology.nodes];
+  const heroCards = listHeroClasses().flatMap(hero => [
+    ...hero.starterCards.filter(card => card.heroId !== undefined), ...hero.classCards,
+  ]);
+  const entries = [...registry, ...SHARED_STARTER_CARDS, ...heroCards, ...floor20Base.topology.nodes];
   for (const pack of registry.slice(1)) {
     validateWorldPack(pack);
     const { cards, blessings, relics, enemies: { normal, elite, boss }, events } = pack.pools;
@@ -108,7 +140,7 @@ test('default registry has all four playable packs and globally unique content',
     entries.push(...cards, ...blessings, ...relics, ...encounters,
       ...encounters.flatMap(fight => [...fight.enemies, ...(fight.summons ?? [])]), ...events, ...events.flatMap(event => event.choices));
   }
-  assert.equal(entries.filter(entry => entry.upgrade).length, 45);
+  assert.equal(entries.filter(entry => entry.upgrade).length, 65);
   assert.ok(entries.every(entry => /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(entry.id)));
   assert.equal(new Set(entries.map(entry => entry.id)).size, entries.length);
   assert.equal(new Set(registry.map(pack => pack.theme.icon)).size, 4);
@@ -207,8 +239,10 @@ test('registry registration is immutable, isolated, sorted and validates uniquen
   const collision = quickPack(22);
   collision.pools.cards[0].id = 'strike';
   assert.throws(() => registerWorldPack(full, collision), /registry card IDs/);
-  collision.pools.cards[0].id = 'twin-cut';
-  assert.throws(() => registerWorldPack(full, collision), /registry card IDs/);
+  for (const id of ['twin-cut', 'venom-blade', 'neutralize']) {
+    collision.pools.cards[0].id = id;
+    assert.throws(() => registerWorldPack(full, collision), /registry card IDs/);
+  }
   collision.pools.cards[0].id = 'steam-vent';
   assert.throws(() => registerWorldPack(full, collision), /registry card IDs/);
   collision.pools.cards[0].id = 'other-vent';
@@ -224,7 +258,7 @@ test('definition validators reject malformed cards, status keys, intents, hooks 
   const pools = floor21Kiln.pools;
   assert.throws(() => validateCardDef({ ...pools.cards[0], cost: -1 }), /cost/);
   assert.throws(() => validateCardDef({ ...pools.cards[0], flags: { mystery: true } }), /unknown field/);
-  assert.throws(() => validateCardDef({ ...STARTER_CARDS[0], targetMode: 'none' }), /target mode/);
+  assert.throws(() => validateCardDef({ ...SHARED_STARTER_CARDS[0], targetMode: 'none' }), /target mode/);
   assert.throws(() => validateRelicDef({ ...pools.relics[0], hooks: { onAttack: [] } }), /unknown field/);
   assert.throws(() => validateBlessingDef({ ...pools.blessings[0], scope: 'forever' }), /scope/);
   const enemy = pools.enemies.boss[0].enemies[0];

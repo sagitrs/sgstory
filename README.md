@@ -30,14 +30,16 @@ run and completed run receipts locally. Enter the portal at Ashen Crossroads
 Defeat the Celestial Arbiter to return to Floor 20 and save a Victory receipt
 in Run History.
 
-Build around the Wayfarer's Class cards as you climb, and look for utility
-cards unique to each World. Each three-card battle draft offers one of
+Choose the 80-HP Warrior (Strength, Vulnerable, Guard) or the 70-HP Rogue
+(Poison, multi-hit, Weak) at the Floor 20 portal. Tap a class card to compare
+its starter deck. As you climb, build around Class cards and utility unique to
+each World. Each three-card battle draft offers one of
 each origin plus a seeded coin flip for the third; boss drafts are all Rare.
 Shops stock three Class cards and three cards from the current World.
 Origin badges identify which pool a card came from.
 
-Earlier development snapshots with the old card pools do not resume.
-Completed run history is retained.
+Earlier development snapshots from before the two classes do not resume.
+Completed Warrior and Rogue runs appear with their class in Run History.
 
 ## Tests
 
@@ -47,7 +49,7 @@ Requires Node.js 22 or newer. There are zero runtime and development dependencie
 npm test
 ```
 
-The suite includes a deterministic 50-seed balance simulation of the full climb.
+The suite simulates the full climb with 50 deterministic seeds per class.
 Equivalent direct invocation:
 
 ```sh

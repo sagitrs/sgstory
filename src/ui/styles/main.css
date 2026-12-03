@@ -143,6 +143,7 @@ button[data-control="locale"] { border-radius: 99px; color: var(--target); min-w
 .receipt { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; text-align: center; width: 100%; }
 .receipt-seed { overflow-wrap: anywhere; }
 .receipt > div { background: var(--panel); padding: 4px; border-radius: 5px; }
+.receipt-class { grid-column: 1 / -1; display: flex; align-items: baseline; justify-content: center; gap: .5em; }
 .receipt dt { font-size: .71rem; color: var(--muted); }
 .receipt dd { font-size: .94rem; font-weight: 800; }
 .map-graph { flex: 1; position: relative; width: 100%; min-height: 280px; }
@@ -239,6 +240,7 @@ button[data-control="locale"] { border-radius: 99px; color: var(--target); min-w
   padding: 5px 8px; color: var(--muted); background: var(--panel); border: 1px solid var(--line);
   border-radius: 8px; font-size: .8rem; overflow-wrap: anywhere;
 }
+[data-phase="base"] .detail { flex-basis: 96px; overflow-wrap: normal; }
 .detail strong, .inspect-list strong { color: var(--text); }
 .detail strong::after { content: ' —'; }
 .detail .warning { color: #ffb4a8; }
@@ -298,6 +300,7 @@ button[data-control="locale"] { border-radius: 99px; color: var(--target); min-w
   max-width: 100%; overflow-wrap: normal; word-break: normal; hyphens: none;
   font-weight: 800; font-size: .77rem; line-height: 1.12; text-wrap: balance;
 }
+.embark-hp { color: var(--accent); font-size: .78rem; font-weight: 800; }
 .card-rule { overflow-wrap: normal; font-size: .72rem; color: var(--muted); }
 .compact .card-rule, [data-phase="combat"] .card-rule { display: none; }
 .compact .card-name { font-size: .71rem; }
@@ -312,8 +315,11 @@ button[data-control="locale"] { border-radius: 99px; color: var(--target); min-w
   font-size: .58rem; font-weight: 800; line-height: 1.15; letter-spacing: -.02em;
   overflow-wrap: normal; text-wrap: balance;
 }
+/* Keep long live card names intact in the narrow, five-column fan. */
+[data-hand-density] .card-name[data-long-name] { font-size: .62rem; letter-spacing: -.02em; }
 @media (max-width: 350px) {
   [data-hand-density] .card-name { font-size: .64rem; letter-spacing: -.015em; }
+  [data-hand-density] .card-name[data-long-name] { font-size: .58rem; }
   .card-micro { font-size: .54rem; }
 }
 .card[aria-disabled="true"] { filter: saturate(.35); }

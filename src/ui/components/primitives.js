@@ -63,9 +63,11 @@ export function cardTile(card, index, count, showMicro = false, locale = 'en', s
     aria-pressed="false"${card.playable ? '' : ' aria-disabled="true"'}>
     <span class="card-head">${card.cost === undefined ? '' : `<span class="cost">${card.cost ?? '–'}</span>`}
     ${showOrigin ? originPill(card) : ''}${card.price == null ? '' : `<span class="price">${esc(t('goldShort', card.price))}</span>`}</span>
-    ${art(card)}<span class="card-name">${esc(card.name)}</span>
+    ${art(card)}<span class="card-name"${locale === 'en' && /[a-z]{9,}/i.test(card.name) ? ' data-long-name' : ''}>${esc(card.name)}</span>
     ${showMicro && card.micro ? `<span class="card-micro" aria-hidden="true">${esc(card.micro)}</span>` : ''}
-    <span class="card-rule">${esc(card.rules)}</span></button>`;
+    ${card.embark ? `<span class="embark-hp">${esc(card.embark.hp)}</span>
+    <span class="card-rule">${esc(card.embark.archetype)}</span>` :
+    `<span class="card-rule">${esc(card.rules)}</span>`}</button>`;
 }
 
 export function cardDetail(card, compactOrigin = false) {

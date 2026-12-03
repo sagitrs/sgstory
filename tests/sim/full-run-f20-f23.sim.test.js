@@ -10,6 +10,7 @@ const done = state => ['victory', 'defeat'].includes(state.phase);
 
 function combatAction(state) {
   const { combat } = state;
+  const rogue = state.heroId === 'rogue';
   const { player } = combat;
   const foes = combat.enemies.filter(enemy => enemy.hp > 0);
   const endBlock = statusAmount(player, 'metallicize') + getActiveModifiers(state).reduce((sum, modifier) =>
@@ -40,23 +41,24 @@ function combatAction(state) {
         const existingPoison = statusAmount(foe, 'poison');
         const before = Math.max(0, foe.hp - result.hpLoss);
         const after = Math.max(0, before - existingPoison - (stats.poison ?? 0));
-        const poisoned = Math.min(Math.max(0, before - existingPoison), (stats.poison ?? 0) * 2.1);
+        const poisoned = Math.min(Math.max(0, before - existingPoison), (stats.poison ?? 0) * (rogue ? Math.min(3, turnsLeft) : 2.1));
         damage += result.hpLoss + poisoned + result.blocked * 0.35 + (after ? (stats.vulnerable ?? 0) * 2.2 : 0);
         if (after === 0 && existingPoison < foe.hp) {
           kills++;
           prevented += incoming(foe);
         } else if (after) {
           prevented += incoming(foe) - incoming(foe, stats.weak ?? 0);
+          if (rogue) damage += Math.max(0, (stats.weak ?? 0) - 1) * 1.35;
         }
       }
       const stats = preview.playerStatusesApplied;
       const surplus = player.retainBlock ? Math.max(0, preview.blockGain - threatened) * 0.5 : 0;
-      const setup = turnsLeft * ((stats.strength ?? 0) * 2.1 + (stats.ritual ?? 0) * (turnsLeft - 1) + (stats.dexterity ?? 0) * 0.9 +
+      const setup = turnsLeft * ((stats.strength ?? 0) * 2.1 + (stats.ritual ?? 0) * (turnsLeft - 1) + (stats.dexterity ?? 0) * (rogue ? 1.45 : 0.9) +
         (stats.thorns ?? 0) * 0.85 + (stats.metallicize ?? 0) * 0.9 +
         (card.effects.some(effect => effect.type === 'retain-block') ? 2 : 0));
       const score = (kills === foes.length ? 500 : kills * 5) + damage + setup + surplus +
         Math.min(threatened, preview.blockGain + prevented + (stats.metallicize ?? 0)) * defense +
-        preview.energyGain * 7 + preview.draw * 1.8 + preview.heal - (stats.frail ?? 0) * 2 - card.cost * 2.2;
+        preview.energyGain * 7 + preview.draw * (rogue && player.energy > card.cost ? 2.3 : 1.8) + preview.heal - (stats.frail ?? 0) * 2 - card.cost * 2.2;
       if (score > best.score) best = { score, action: drop(instance.id, targetId) };
     }
   }
@@ -70,6 +72,10 @@ const ratings = {
   grit: 7, 'twin-cut': 8, cleave: 7, 'war-drum': 8, 'blade-flurry': 8,
   opening: 6, 'marked-cut': 8, riposte: 8, 'heavy-hand': 8, 'sundering-arc': 7, focus: 4, 'second-wind': 8,
   brace: 6, 'hold-fast': 7, 'shield-bash': 9, 'iron-skin': 8, 'barbed-mail': 8, 'shield-wall': 7,
+  neutralize: 6, 'smoke-step': 6,
+  'venom-blade': 8, 'deadly-flask': 7, 'bouncing-venom': 6, 'viper-strike': 8, 'noxious-cloud': 7, 'plague-catalyst': 8,
+  'quick-shiv': 7, 'fan-of-knives': 8, 'blade-dance': 8, 'dagger-flurry': 8, acrobatics: 5, backstab: 8,
+  footwork: 8, 'blur-step': 6, 'leg-sweep': 7, caltrops: 7, 'shadow-cloak': 8, 'evasive-roll': 8,
   'steam-vent': 6, 'brass-buckler': 6, 'kiln-tap': 8, 'slag-bomb': 7,
   'forge-tonic': 7, 'brass-brace': 7, 'flash-boiler': 9, 'bellows-stance': 9,
   'glass-darts': 8, 'opal-shell': 8, 'dew-draught': 7, 'mirror-veil': 7,
@@ -88,6 +94,10 @@ function tags(card) {
     burst: card.effects.some(effect => effect.type === 'attack' && effect.amount * (effect.hits ?? 1) >= 15),
     guard: card.effects.some(effect => effect.type === 'block') || effect('metallicize', 'dexterity', 'weak'),
     attrition: effect('thorns', 'poison', 'ritual'),
+    poison: effect('poison'),
+    weak: effect('weak'),
+    dexterity: effect('dexterity'),
+    tempo: card.effects.some(effect => effect.type === 'draw') || card.cost === 0,
   };
 }
 
@@ -97,8 +107,11 @@ function draftRating(state) {
   const count = tag => deck.filter(card => card[tag]).length;
   return id => {
     assert.ok(Object.hasOwn(ratings, id), `missing draft rating for ${id}`);
-    const { scaling, multiHit, vulnerable, burst, guard, attrition } = tags(defs.get(id));
-    const synergy = (scaling ? count('multiHit') : 0) + (multiHit ? count('scaling') : 0) +
+    const { scaling, multiHit, vulnerable, burst, guard, attrition, poison, weak, dexterity, tempo } = tags(defs.get(id));
+    const classSynergy = state.heroId === 'rogue' ?
+      (poison ? count('poison') / 2 + count('guard') / 2 : 0) + (guard ? count('dexterity') : 0) +
+      (weak ? count('attrition') / 2 : 0) + (tempo ? count('tempo') / 2 : 0) : 0;
+    const synergy = classSynergy + (scaling ? count('multiHit') : 0) + (multiHit ? count('scaling') : 0) +
       (vulnerable ? count('burst') : 0) + (burst ? count('vulnerable') : 0) +
       (attrition ? count('guard') / 2 : 0) + (guard ? count('attrition') : 0);
     return ratings[id] + Math.min(2, synergy * 0.6) - state.deck.filter(card => card.cardId === id).length * 2.5;
@@ -114,7 +127,6 @@ function chooseAction(state) {
   const upgrades = byScore(deck.filter(card => !card.upgraded), card => ratings[card.cardId]);
   const draft = ['reward', 'shop', 'event'].includes(state.phase) ? draftRating(state) : null;
   switch (state.phase) {
-    case 'base': return drop('portal', 'portal-f21');
     case 'blessing': {
       const blessingId = { 21: 'warm-anvil', 22: missing >= 12 ? 'clearwater-oath' : 'moss-mantle', 23: 'zenith-vow' }[floor];
       return { type: 'CHOOSE_BLESSING', blessingId };
@@ -165,10 +177,11 @@ function chooseAction(state) {
   }
 }
 
-function simulate(seed) {
-  let state = createRun({ seed });
+function simulate(seed, heroId) {
+  const embark = drop(`embark-${heroId}`, 'portal-f21');
+  let state = dispatch(createRun({ seed }), embark);
   let lowHp = 1;
-  const actions = [];
+  const actions = [embark];
   while (!done(state)) {
     if (actions.length >= 1000 || state.combat?.turn > 70) {
       return { softlock: `F${state.floor} ${state.phase} ${state.currentNodeId} on action ${actions.length}` };
@@ -181,14 +194,14 @@ function simulate(seed) {
   return { seed, state, actions, lowHp, receipt: createRunReceipt(state) };
 }
 
-test('50 seeded runs finish and the unmodified tower has a nontrivial victory rate', t => {
+for (const [heroId, name] of [['warrior', 'Warrior'], ['rogue', 'Rogue']]) test(`${name}: 50 seeded runs finish with a nontrivial victory rate`, t => {
   const runs = [];
   const crashes = [];
   const softlocks = [];
   const attempts = 50;
   for (let seed = 0; seed < attempts; seed++) {
     try {
-      const result = simulate(seed);
+      const result = simulate(seed, heroId);
       if (result.softlock) softlocks.push(`${seed}: ${result.softlock}`);
       else runs.push(result);
     } catch (error) {
@@ -202,7 +215,7 @@ test('50 seeded runs finish and the unmodified tower has a nontrivial victory ra
   const mean = values => values.reduce((sum, value) => sum + value, 0) / values.length;
   const avgHp = mean(winners.map(run => run.receipt.hp));
   const avgBattles = mean(runs.map(run => run.receipt.battlesWon));
-  t.diagnostic(`${winners.length}/${attempts} wins (${winners.length * 100 / attempts}%); ` +
+  t.diagnostic(`${name}: ${winners.length}/${attempts} wins (${winners.length * 100 / attempts}%); ` +
     `reach F21/F22/F23/Victory: ${[reached(21), reached(22), reached(23), winners.length].join('/')}; ` +
     `avg winner HP ${avgHp.toFixed(2)}, avg battles won ${avgBattles.toFixed(2)}; ` +
     `avg lowest winner HP ${(100 * mean(winners.map(run => run.lowHp))).toFixed(2)}%; ` +
@@ -213,12 +226,15 @@ test('50 seeded runs finish and the unmodified tower has a nontrivial victory ra
   assert.ok(mean(winners.map(({ receipt }) => receipt.hp / receipt.maxHp)) < 0.85, 'wins should cost meaningful HP');
   assert.ok(winners.some(run => run.lowHp < 0.60), 'at least one winner should dip below 60% HP');
 
-  for (const { seed, state, receipt } of winners) {
-    assert.deepEqual(receipt.clearedFloors, [21, 22, 23]);
-    assert.equal(receipt.path.at(-1).contentId, 'celestial-arbiter-fight');
+  for (const { seed, state, receipt } of runs) {
+    assert.equal(receipt.heroId, heroId);
+    if (receipt.outcome === 'victory') {
+      assert.deepEqual(receipt.clearedFloors, [21, 22, 23]);
+      assert.equal(receipt.path.at(-1).contentId, 'celestial-arbiter-fight');
+    }
     assert.deepEqual(getActionCards(state).map(({ name, legalTargets }) => [name, legalTargets]), [['Return to Floor 20', ['base']]]);
     const base = dispatch(state, drop('return-to-base', 'base'));
-    assert.deepEqual(base, { ...createRun({ seed }), lastReceipt: receipt });
+    assert.deepEqual(base, { ...createRun({ seed, heroId }), lastReceipt: receipt });
     assert.deepEqual(deserializeState(serializeState(base)), base);
   }
 

@@ -1,5 +1,6 @@
 import { art, cardTile, esc, icon, previewSlot, tag, targetButton } from './primitives.js';
-import { label, otherLocale, translator } from '../i18n.js';
+import { getHeroClass } from '../../worlds/index.js';
+import { label, otherLocale, translator, worldCopy } from '../i18n.js';
 
 const control = (id, content) => `<button type="button" data-control="${id}" data-testid="${id}">${content}</button>`;
 
@@ -83,12 +84,22 @@ const heading = (eyebrow, title, subtitle = '') => `<div class="scene-heading"><
 
 export function receiptSummary(receipt, locale = 'en') {
   const t = translator(locale);
-  return `<dl class="receipt"><div><dt>${esc(t('floor'))}</dt><dd>${receipt.floor}</dd></div>
+  const hero = worldCopy(locale, getHeroClass(receipt.heroId)) ?? t('unknownName');
+  return `<dl class="receipt"><div class="receipt-class"><dt>${esc(t('originClass'))}</dt><dd>${esc(hero)}</dd></div>
+    <div><dt>${esc(t('floor'))}</dt><dd>${receipt.floor}</dd></div>
     <div><dt>${esc(t('battlesWon'))}</dt><dd>${receipt.battlesWon}</dd></div>
     <div><dt>${esc(t('finalHp'))}</dt><dd>${receipt.hp}/${receipt.maxHp}</dd></div>
     <div><dt>${esc(t('goldLabel'))}</dt><dd>${receipt.gold}</dd></div>
     <div><dt>${esc(t('cards'))}</dt><dd>${receipt.deck.length}</dd></div>
     <div><dt>${esc(t('relics'))}</dt><dd>${receipt.relics.length}</dd></div></dl>`;
+}
+
+export function historyList(history, locale) {
+  const t = translator(locale);
+  if (!history.length) return `<p class="empty">${esc(t('noHistory'))}</p>`;
+  return `<ol class="history">${history.map(receipt => `<li>
+      <strong>${esc(label(locale, 'phase', receipt.outcome))}</strong> <span>${esc(t('seedLabel', receipt.seed))}</span>
+      ${receiptSummary(receipt, locale)}</li>`).join('')}</ol>`;
 }
 
 export function stage(vm, feedback = {}) {

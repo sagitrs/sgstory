@@ -10,21 +10,21 @@ import { createRun, createRunReceipt, dispatch, getActionCards, getRemovalPrice,
 import { deepFreeze, PHASES } from '../../src/engine/types.js';
 import { buildViewModel, cardView, describeConnectionPreview, enemyIntentView, formatPreview, getLivePreview } from '../../src/ui/viewmodel.js';
 import { art, esc, icon } from '../../src/ui/components/primitives.js';
-import { hud, stage, tray } from '../../src/ui/components/screens.js';
+import { historyList, hud, stage, tray } from '../../src/ui/components/screens.js';
 import { label, translator, worldCopy } from '../../src/ui/i18n.js';
-import { createDefaultWorldRegistry } from '../../src/worlds/index.js';
+import { createDefaultWorldRegistry, getHeroClass, listHeroClasses } from '../../src/worlds/index.js';
 import { loadRun, saveRun, SAVE_KEY } from '../../src/ui/storage.js';
 import { floor20Base } from '../../src/worlds/floor20-base.js';
 import { floor21Kiln } from '../../src/worlds/floor21-kiln.js';
 import { floor22Marsh } from '../../src/worlds/floor22-marsh.js';
 import { floor23Spire } from '../../src/worlds/floor23-spire.js';
-import { STARTER_CARDS } from '../../src/worlds/starter.js';
 import { createStaticServer } from '../../tools/serve.mjs';
 import { attack, attacking, block, chooseBlessing, enemy, fight, fixtures, nodeAt, offensive, play, quickDungeon, quickPack, quickRouteToBoss,
   select, skill, skip, winQuickFight } from '../helpers.js';
 
+const { starterCards: STARTER_CARDS } = getHeroClass('warrior');
 const open = (pack = quickPack(21)) => createRun({ seed: 'ui-test', registry: fixtures(pack) });
-const altar = state => play(state, 'portal', 'portal-f21');
+const altar = (state, heroId = state.heroId) => play(state, `embark-${heroId}`, 'portal-f21');
 const toMap = state => chooseBlessing(altar(state), 'warm-anvil');
 const firstFight = state => select(state, nodeAt(state, 1, 'combat'));
 const finishWithSkip = state => skip(winQuickFight(state));
@@ -38,6 +38,29 @@ function eventLeave(state) {
 }
 const beforeMidpoint = () => eventLeave(select(finishWithSkip(firstFight(toMap(open()))), 'f21-r2-n1'));
 
+test('base class cards compare complete starter decks and shared origins follow the active hero', () => {
+  const base = open();
+  for (const [locale, classes, decks] of [
+    ['en', ['Warrior', 'Rogue'], ['5×Strike · 4×Defend · 1×Breaching Blow', '5×Strike · 5×Defend · 1×Neutralize · 1×Smoke Step']],
+    ['zh', ['战士', '盗贼'], ['5×打击 · 4×防御 · 1×破甲重击', '5×打击 · 5×防御 · 1×削弱突刺 · 1×烟步']],
+  ]) {
+    const model = buildViewModel(base, locale);
+    for (const [i, { id, maxHp }] of listHeroClasses().entries()) {
+      const card = model.cards[i];
+      assert.equal(card.name, `${classes[i]} · ${locale === 'zh' ? '出发' : 'Embark'}`);
+      assert.equal(card.embark.hp, `${maxHp} ${locale === 'zh' ? '生命' : 'HP'}`);
+      assert.equal(card.embark.archetype, label(locale, 'archetype', id));
+      assert.ok(card.rules.endsWith(decks[i]));
+      const combat = buildViewModel(firstFight(chooseBlessing(altar(base, id), 'warm-anvil')), locale);
+      assert.equal(combat.player.name, classes[i]);
+      const origin = `${translator(locale)('originClass')} · ${classes[i]}`;
+      for (const item of [...combat.cards, ...combat.deck, ...combat.piles.flatMap(pile => pile.cards)]) {
+        assert.equal(item.origin.full, origin);
+      }
+    }
+  }
+});
+
 test('base, blessing and map models share exact targets, current floor palette, and diamond trail', () => {
   const state = deepFreeze(open());
   const base = buildViewModel(state);
@@ -45,8 +68,10 @@ test('base, blessing and map models share exact targets, current floor palette, 
   assert.equal(base.title, 'Ashen Crossroads');
   assert.equal(base.theme.background, floor20Base.theme.palette.background);
   assert.equal(base.targets[0].name, 'Portal to Floor 21');
-  assert.deepEqual(base.cards.map(({ id, legalTargets }) => [id, legalTargets]), [['portal', ['portal-f21']]]);
-  assert.equal(getLivePreview(state, base.cards[0], 'portal-f21').targets['portal-f21'], 'Climb to the Cinder Kiln on Floor 21.');
+  assert.deepEqual(base.cards.map(({ id, legalTargets }) => [id, legalTargets]),
+    [['embark-warrior', ['portal-f21']], ['embark-rogue', ['portal-f21']]]);
+  assert.equal(getLivePreview(state, base.cards[0], 'portal-f21').summary, 'Embark as Warrior → F21 · Cinder Kiln (80 HP)');
+  assert.equal(getLivePreview(state, base.cards[1], 'portal-f21').summary, 'Embark as Rogue → F21 · Cinder Kiln (70 HP)');
   const blessing = buildViewModel(altar(state));
   assert.equal(blessing.phase, 'blessing');
   assert.equal(blessing.title, 'Cinder Kiln');
@@ -131,7 +156,7 @@ test('event, treasure, shop selection and rest/smith expose engine-backed cards,
   const restView = buildViewModel(rest);
   assert.equal(restView.phase, 'rest');
   assert.equal(restView.targets[0].id, 'campfire');
-  assert.equal(restView.cards[0].rules, 'Heal 22 HP (30% of max HP).');
+  assert.equal(restView.cards[0].rules, 'Heal 24 HP (30% of max HP).');
   const smith = play(rest, 'smith', 'campfire');
   assert.equal(buildViewModel(smith).mode, 'smith');
   assert.equal(buildViewModel(smith).cards.find(card => card.id === 'card-1').rules, 'Upgrade to Strike+: Deal 9 dmg');
@@ -233,9 +258,10 @@ test('structured rules and badges reflect selected base and upgraded cards from 
   }
 });
 
-test('all 45 card views localize base and upgraded effects, compact tags and keywords', () => {
-  const defs = getRunCardDefinitions(createDefaultWorldRegistry());
-  assert.equal(defs.length, 45);
+test('all 130 printings localize effects, compact tags and keywords', () => {
+  const registry = createDefaultWorldRegistry();
+  const defs = [...new Map(listHeroClasses().flatMap(hero => getRunCardDefinitions(registry, hero.id)).map(def => [def.id, def])).values()];
+  assert.equal(defs.length, 65);
   for (const def of defs) {
     for (const upgraded of [false, true]) {
       const resolved = resolveCardDefinition(def, upgraded);
@@ -247,8 +273,9 @@ test('all 45 card views localize base and upgraded effects, compact tags and key
       assert.deepEqual([en.origin.short, zh.origin.short], origin, def.id);
       assert.equal(zh.origin.kind, def.pool === 'world' ? 'world' : 'class', def.id);
       assert.equal(zh.origin.floor, def.floor, def.id);
-      assert.equal(zh.origin.full, def.floor ? `异界 · ${origin[1]}` : '职业 · 旅人');
-      assert.equal(en.origin.full, def.floor ? `World · ${origin[0]}` : 'Class · Wayfarer');
+      const rogue = def.heroId === 'rogue';
+      assert.equal(zh.origin.full, def.floor ? `异界 · ${origin[1]}` : rogue ? '职业 · 盗贼' : '职业 · 战士');
+      assert.equal(en.origin.full, def.floor ? `World · ${origin[0]}` : rogue ? 'Class · Rogue' : 'Class · Warrior');
       for (const text of [zh.name, zh.rules, zh.micro, zh.origin.full, ...zh.keywords]) {
         assert.match(text, /[\u4e00-\u9fff]/u, def.id);
         assert.doesNotMatch(text, /[a-z]/iu, def.id);
@@ -485,7 +512,10 @@ test('area and utility connections describe the resolved card play in both local
 
 test('portal, blessings and every map node have concrete bilingual connection copy', () => {
   const base = createRun({ seed: 2080 });
-  connection(base, 'portal', 'portal-f21', 'normal', 'Enter F21 · Cinder Kiln', '前往 21层 · 烬炉工坊');
+  connection(base, 'embark-warrior', 'portal-f21', 'normal', 'Embark as Warrior → F21 · Cinder Kiln (80 HP)',
+    '以「战士」前往 21层 · 烬炉工坊 (80 生命)');
+  connection(base, 'embark-rogue', 'portal-f21', 'normal', 'Embark as Rogue → F21 · Cinder Kiln (70 HP)',
+    '以「盗贼」前往 21层 · 烬炉工坊 (70 生命)');
   const blessing = altar(base);
   connection(blessing, 'kiln-tithe', 'altar', 'positive', 'Gold 99→134 · +1 Draw/fight', '金币 99→134 · 每战+1抽');
   connection(blessing, 'warm-anvil', 'altar', 'positive', 'Start fights +1 Strength · This floor', '每战初始 +1 力量 · 仅本层');
@@ -500,8 +530,8 @@ test('portal, blessings and every map node have concrete bilingual connection co
         if (locale === 'zh') assert.doesNotMatch(result.lineText, /[a-z]/i);
       }
     }
-    if (pack.floor === 22) connection(state, 'clearwater-oath', 'altar', 'positive', 'HP 72→75 (+3) · Start fights +5 BLK',
-      '生命 72→75 (+3) · 每战初始 +5 甲');
+    if (pack.floor === 22) connection(state, 'clearwater-oath', 'altar', 'positive', 'HP 72→80 (+8) · Start fights +5 BLK',
+      '生命 72→80 (+8) · 每战初始 +5 甲');
   }
   const map = toMap(base);
   const names = { combat: ['Battle', '战斗'], elite: ['Elite', '精英战'], event: ['Event', '事件'],
@@ -560,8 +590,8 @@ test('shop, rest, treasure, rewards and receipts have exact bilingual connection
   connection(remove, 'cancel', 'pedestal', 'normal', 'Cancel', '取消选择');
   connection(shop, 'leave-shop', 'merchant', 'normal', 'Leave shop · To map', '离开商店 · 返回地图');
   const rest = advance(eventLeave(advance(play(shop, 'leave-shop', 'merchant'), 4)), 5);
-  for (const [hp, en, zh] of [[48, 'HP 48→70 (+22)', '生命 48→70 (+22)'], [70, 'HP 70→75 (+5)', '生命 70→75 (+5)'],
-    [75, 'Full HP (75)', '生命已满（75）']]) {
+  for (const [hp, en, zh] of [[48, 'HP 48→72 (+24)', '生命 48→72 (+24)'], [70, 'HP 70→80 (+10)', '生命 70→80 (+10)'],
+    [80, 'Full HP (80)', '生命已满（80）']]) {
     connection({ ...rest, player: { ...rest.player, hp } }, 'rest', 'campfire', 'positive', en, zh);
   }
   connection(rest, 'smith', 'campfire', 'positive', 'Pick 1 card to upgrade', '选择升级1张牌');
@@ -579,22 +609,32 @@ test('shop, rest, treasure, rewards and receipts have exact bilingual connection
   }
 });
 
-test('all 45 smith previews show exact changed effects; cost, hit count and flag changes are not omitted', () => {
-  const base = createRun();
-  const cards = getRunCardDefinitions(base.registry, base.heroId);
-  const state = deepFreeze({ ...base, floor: 23, phase: 'rest', scene: { type: 'rest', mode: 'smith' },
-    deck: cards.map(({ id }) => ({ id: `instance-${id}`, cardId: id, upgraded: false })) });
-  assert.equal(getActionCards(state).length - 1, 45);
-  for (const def of cards) {
-    for (const locale of ['en', 'zh']) {
-      const result = describeConnectionPreview(state, `instance-${def.id}`, 'campfire', locale);
-      const name = worldCopy(locale, def);
-      assert.equal(result.tone, 'positive');
-      assert.ok(result.lineText.includes(`${name} → ${name}+ (`), def.id);
-      assert.match(result.lineText.split(' (')[1], /\d+[^→]*→\d+|^\+.+\)$/, def.id);
-      if (locale === 'zh') assert.doesNotMatch(result.lineText, /[a-z]/i, def.id);
+test('all 65 card definitions give bilingual smith diffs; cost, hits and flags are not omitted', () => {
+  const smithState = heroId => {
+    const base = createRun({ heroId });
+    const cards = getRunCardDefinitions(base.registry, heroId);
+    return deepFreeze({ ...base, floor: 23, phase: 'rest', scene: { type: 'rest', mode: 'smith' },
+      deck: cards.map(({ id }) => ({ id: `instance-${id}`, cardId: id, upgraded: false })) });
+  };
+  const seen = new Set();
+  for (const { id } of listHeroClasses()) {
+    const state = smithState(id);
+    const cards = getRunCardDefinitions(state.registry, id);
+    assert.equal(getActionCards(state).length - 1, cards.length);
+    for (const def of cards) {
+      seen.add(def.id);
+      for (const locale of ['en', 'zh']) {
+        const result = describeConnectionPreview(state, `instance-${def.id}`, 'campfire', locale);
+        const name = worldCopy(locale, def);
+        assert.equal(result.tone, 'positive');
+        assert.ok(result.lineText.includes(`${name} → ${name}+ (`), def.id);
+        assert.match(result.lineText.split(' (')[1], /\d+[^→]*→\d+|^\+.+\)$/, def.id);
+        if (locale === 'zh') assert.doesNotMatch(result.lineText, /[a-z]/i, def.id);
+      }
     }
   }
+  assert.equal(seen.size, 65);
+  const state = smithState('warrior');
   connection(state, 'instance-war-drum', 'campfire', 'positive', 'Upgrade: War Drum → War Drum+ (Cost 2→1)',
     '升级: 战鼓 → 战鼓+ (耗能 2→1)');
   connection(state, 'instance-zenith-array', 'campfire', 'positive', 'Upgrade: Zenith Array → Zenith Array+ (7×3→7×4 DMG)',
@@ -688,11 +728,21 @@ test('optional art passes through cards, packs, foes, targets and events; absent
 test('save storage resumes a battle plus run history and tolerates invalid or unavailable storage', () => {
   const cache = new Map();
   const storage = { getItem: key => cache.get(key), setItem: (key, value) => cache.set(key, value) };
-  const state = firstFight(toMap(open()));
-  const history = [{ seed: 'previous', outcome: 'defeat', floor: 21, battlesWon: 1, hp: 0, maxHp: 75, gold: 99, deck: [], relics: [] }];
+  const state = firstFight(chooseBlessing(altar(open(), 'rogue'), 'warm-anvil'));
+  const history = listHeroClasses().map(({ id: heroId, maxHp }) => ({
+    heroId, seed: 'previous', outcome: 'defeat', floor: 21, battlesWon: 1, hp: 0, maxHp, gold: 99, deck: [], relics: [],
+  }));
+  assert.equal(state.heroId, 'rogue');
+  for (const [locale, warrior, rogue] of [['en', 'Warrior', 'Rogue'], ['zh', '战士', '盗贼']]) {
+    const content = historyList(history, locale);
+    assert.ok(content.includes(`<dd>${warrior}</dd>`) && content.includes(`<dd>${rogue}</dd>`));
+  }
   assert.ok(saveRun(storage, state, history));
   assert.deepEqual(loadRun(storage), { state, history });
-  storage.setItem(SAVE_KEY, JSON.stringify({ snapshot: '{}', history: [null, { floor: '<svg>' }, ...history] }));
+  storage.setItem(SAVE_KEY, JSON.stringify({
+    snapshot: JSON.stringify({ ...state, heroId: 'wayfarer' }),
+    history: [null, { floor: '<svg>' }, { ...history[0], heroId: 'wayfarer' }, ...history],
+  }));
   assert.deepEqual(loadRun(storage), { state: createRun(), history });
   storage.setItem(SAVE_KEY, '<not JSON>');
   assert.deepEqual(loadRun(storage), { state: createRun(), history: [] });

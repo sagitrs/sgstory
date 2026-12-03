@@ -1,9 +1,10 @@
+import { getHeroClass } from '../worlds/index.js';
 import { createRun } from '../engine/run.js';
 import { deserializeState, serializeState } from '../engine/serialize.js';
 
 export const SAVE_KEY = 'sgstory.run.v1';
 const HISTORY_LIMIT = 50;
-const validHistoryEntry = entry => entry && ['victory', 'defeat'].includes(entry.outcome) &&
+const validHistoryEntry = entry => entry && getHeroClass(entry.heroId) && ['victory', 'defeat'].includes(entry.outcome) &&
   (typeof entry.seed === 'string' || Number.isSafeInteger(entry.seed)) &&
   ['floor', 'battlesWon', 'hp', 'maxHp', 'gold'].every(key => Number.isSafeInteger(entry[key])) &&
   ['deck', 'relics'].every(key => Array.isArray(entry[key]));

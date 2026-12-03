@@ -29,6 +29,7 @@ export const floor23Spire = deepFreeze({
   theme: {
     palette: { background: '#19152f', surface: '#322852', accent: '#f4d683', text: '#f9efff' },
     icon: 'star-orbit',
+    art: './assets/art/worlds/f23-spire.webp',
   },
   topology: {
     type: 'diamond-dag',
@@ -36,8 +37,11 @@ export const floor23Spire = deepFreeze({
   },
   pools: {
     cards,
-    extraCards: [{ ...card('star-oath', 'Star Oath', 'special', 'power', 1, 'self',
-      [status('strength', 1), status('dexterity', 1), status('metallicize', 2)], { cost: 0 }, { innate: true }), pool: 'world', floor: 23 }],
+    extraCards: [{
+      ...card('star-oath', 'Star Oath', 'special', 'power', 1, 'self',
+        [status('strength', 1), status('dexterity', 1), status('metallicize', 2)], { cost: 0 }, { innate: true }),
+      pool: 'world', floor: 23, art: './assets/art/cards/star-oath.webp',
+    }],
     blessings: [
       {
         id: 'first-light', name: 'First Light', scope: 'floor',
@@ -59,16 +63,19 @@ export const floor23Spire = deepFreeze({
     relics: [
       {
         id: 'morning-lens', name: 'Morning Lens',
+        art: './assets/art/relics/morning-lens.webp',
         description: 'Start each fight with 2 extra Energy.',
         hooks: { onCombatStart: [energy(2)] },
       },
       {
         id: 'brass-ephemeris', name: 'Brass Ephemeris',
+        art: './assets/art/relics/brass-ephemeris.webp',
         description: 'Start each fight with 1 Strength.',
         hooks: { onCombatStart: [status('strength', 1)] },
       },
       {
         id: 'falling-pin', name: 'Falling Pin',
+        art: './assets/art/relics/falling-pin.webp',
         description: 'Start each fight with 2 Thorns.',
         hooks: { onCombatStart: [status('thorns', 2)] },
       },
@@ -76,30 +83,36 @@ export const floor23Spire = deepFreeze({
     enemies: {
       normal: [
         encounter('orrery-watch', 'Orrery Watch',
-          enemy('orrery-hound', 'Orrery Hound', 59, hit('Gear Teeth', 5, 3),
-            intent('mixed', 'Wind Up', block(8), status('strength', 2)), hit('Pendulum', 17))),
+          { ...enemy('orrery-hound', 'Orrery Hound', 59, hit('Gear Teeth', 5, 3),
+            intent('mixed', 'Wind Up', block(8), status('strength', 2)), hit('Pendulum', 17)),
+            art: './assets/art/enemies/orrery-hound.webp' }),
         encounter('twin-parallax', 'Twin Parallax',
-          enemy('near-parallax', 'Near Parallax', 30, hit('Starshot', 10), guard('Occult', 9)),
-          enemy('far-parallax', 'Far Parallax', 27,
+          { ...enemy('near-parallax', 'Near Parallax', 30, hit('Starshot', 10), guard('Occult', 9)),
+            art: './assets/art/enemies/near-parallax.webp' },
+          { ...enemy('far-parallax', 'Far Parallax', 27,
             intent('mixed', 'Set the Sights', status('strength', 2), status('vulnerable', 2, 'target')),
-            hit('Twofold Ray', 6, 2))),
+            hit('Twofold Ray', 6, 2)),
+            art: './assets/art/enemies/far-parallax.webp' }),
         encounter('zenith-stair', 'Zenith Stair',
           { ...enemy('zenith-sphinx', 'Zenith Sphinx', 62, hit('Arc Beam', 18),
-            intent('mixed', 'Refract', block(10), attack(7)), hit('Falling Stars', 5, 3)), randomStart: true }),
+            intent('mixed', 'Refract', block(10), attack(7)), hit('Falling Stars', 5, 3)),
+            randomStart: true, art: './assets/art/enemies/zenith-sphinx.webp' }),
       ],
       elite: [
         encounter('void-sentinel-fight', 'Void Sentinel',
-          enemy('void-sentinel', 'Void Sentinel', 87,
+          { ...enemy('void-sentinel', 'Void Sentinel', 87,
             intent('mixed', 'Gravitic Shell', block(12), status('strength', 2)),
-            hit('Null Pulse', 8, 3), hit('Event Horizon', 22))),
+            hit('Null Pulse', 8, 3), hit('Event Horizon', 22)),
+            art: './assets/art/enemies/void-sentinel.webp' }),
       ],
       boss: [
         encounter('celestial-arbiter-fight', 'The Celestial Arbiter',
-          enemy('celestial-arbiter', 'The Celestial Arbiter', 152,
+          { ...enemy('celestial-arbiter', 'The Celestial Arbiter', 152,
             intent('mixed', 'Seal of Office', block(17), status('ritual', 2)),
             hit('Astral Verdict', 9, 3),
             hit('Falling Gavel', 20),
-            guard('Seal the Court', 17))),
+            guard('Seal the Court', 17)),
+            art: './assets/art/enemies/celestial-arbiter.webp' }),
       ],
     },
     events: [

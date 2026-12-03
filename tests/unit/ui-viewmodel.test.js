@@ -465,7 +465,7 @@ test('Marsh and Spire themes, merchants and Victory history follow the current f
   for (const [pack, blessingId] of [[floor22Marsh, 'dew-crown'], [floor23Spire, 'zenith-vow']]) {
     const blessing = buildViewModel(next);
     assert.equal(blessing.title, pack.name);
-    assert.deepEqual(blessing.theme, { ...pack.theme.palette, fallbackIcon: pack.theme.icon, artPath: null, hasArt: false });
+    assert.deepEqual(blessing.theme, { ...pack.theme.palette, fallbackIcon: pack.theme.icon, artPath: pack.theme.art, hasArt: true });
     assert.notEqual(icon(blessing.theme.fallbackIcon), icon('skill'));
     const map = chooseBlessing(next, blessingId);
     const mid = finishWithSkip(advance(finishWithSkip(firstFight(map)), 2));

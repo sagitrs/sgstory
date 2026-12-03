@@ -55,7 +55,7 @@ test('refreshes art from the live catalogs without changing historical combat ru
   assert.equal(resumed.art, './assets/art/cards/neutralize.webp');
   assert.equal(resumed.upgrade.art, undefined);
   assert.equal(state.combat.cards.find(def => def.id === 'kiln-brand').art, './assets/art/cards/kiln-brand.webp');
-  assert.equal(state.combat.enemies[0].definition.art, undefined, 'no live art exists for the Valve Keeper');
+  assert.equal(state.combat.enemies[0].definition.art, './assets/art/enemies/valve-keeper.webp');
   assert.equal(state.combat.modifiers[0].art, undefined);
   assert.equal(state.registry[0].topology.nodes[0].art, undefined);
   assert.equal(state.registry[1].targets, undefined);

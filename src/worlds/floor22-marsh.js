@@ -24,7 +24,7 @@ const cards = [
     [draw(2)], { effects: [draw(3)] }, { innate: true, exhaust: true }),
 ].map(def => ({ ...def, pool: 'world', floor: 22 }));
 
-const shard = enemy('shard-minion', 'Shard Minion', 8, hit('Glass Fang', 5));
+const shard = { ...enemy('shard-minion', 'Shard Minion', 8, hit('Glass Fang', 5)), art: './assets/art/enemies/shard-minion.webp' };
 
 export const floor22Marsh = deepFreeze({
   id: 'floor22-marsh',
@@ -34,12 +34,16 @@ export const floor22Marsh = deepFreeze({
   theme: {
     palette: { background: '#102a2a', surface: '#254849', accent: '#8befce', text: '#e7fff9' },
     icon: 'glass-reeds',
+    art: './assets/art/worlds/f22-marsh.webp',
   },
   topology: { type: 'diamond-dag', rows: DIAMOND_ROWS },
   pools: {
     cards,
-    extraCards: [{ ...card('mirror-prism', 'Mirror Prism', 'special', 'skill', 0, 'self',
-      [block(8), draw(2)], { effects: [block(12), draw(2)] }, { retain: true, exhaust: true }), pool: 'world', floor: 22 }],
+    extraCards: [{
+      ...card('mirror-prism', 'Mirror Prism', 'special', 'skill', 0, 'self',
+        [block(8), draw(2)], { effects: [block(12), draw(2)] }, { retain: true, exhaust: true }),
+      pool: 'world', floor: 22, art: './assets/art/cards/mirror-prism.webp',
+    }],
     blessings: [
       {
         id: 'dew-crown', name: 'Dew Crown', scope: 'floor',
@@ -61,16 +65,19 @@ export const floor22Marsh = deepFreeze({
     relics: [
       {
         id: 'mirror-bead', name: 'Mirror Bead',
+        art: './assets/art/relics/mirror-bead.webp',
         description: 'Draw 1 extra card at the start of each fight.',
         hooks: { onCombatStart: [draw(1)] },
       },
       {
         id: 'reed-strainer', name: 'Reed Strainer',
+        art: './assets/art/relics/reed-strainer.webp',
         description: 'Apply 2 Poison to all enemies at the start of each fight.',
         hooks: { onCombatStart: [poison(2, 'all-enemies')] },
       },
       {
         id: 'opal-spindle', name: 'Opal Spindle',
+        art: './assets/art/relics/opal-spindle.webp',
         description: 'Gain 3 Block at the end of your turn.',
         hooks: { onTurnEnd: [block(3)] },
       },
@@ -78,31 +85,37 @@ export const floor22Marsh = deepFreeze({
     enemies: {
       normal: [
         encounter('mire-leech-nest', 'Mire Leech Nest',
-          enemy('mire-leech', 'Mire Leech', 46,
-            intent('mixed', 'Latch', attack(9), poison(2)), hit('Rasp', 14), guard('Sink', 8))),
+          { ...enemy('mire-leech', 'Mire Leech', 46,
+            intent('mixed', 'Latch', attack(9), poison(2)), hit('Rasp', 14), guard('Sink', 8)),
+            art: './assets/art/enemies/mire-leech.webp' }),
         encounter('glasswing-pair', 'Glasswing Pair',
-          enemy('amber-glasswing', 'Amber Glasswing', 23, hit('Wing Cut', 5, 2), guard('Fold Wings', 6)),
-          enemy('jade-glasswing', 'Jade Glasswing', 23,
-            intent('debuff', 'Dust Veil', weak(2)), hit('Skim', 9))),
+          { ...enemy('amber-glasswing', 'Amber Glasswing', 23, hit('Wing Cut', 5, 2), guard('Fold Wings', 6)),
+            art: './assets/art/enemies/amber-glasswing.webp' },
+          { ...enemy('jade-glasswing', 'Jade Glasswing', 23,
+            intent('debuff', 'Dust Veil', weak(2)), hit('Skim', 9)),
+            art: './assets/art/enemies/jade-glasswing.webp' }),
         encounter('prism-toad-patrol', 'Prism Toad Patrol',
           { ...enemy('prism-toad', 'Prism Toad', 49,
-            intent('mixed', 'Croak', block(9), frail(2)), hit('Lunge', 16), hit('Tongue Lash', 10)), randomStart: true }),
+            intent('mixed', 'Croak', block(9), frail(2)), hit('Lunge', 16), hit('Tongue Lash', 10)),
+            randomStart: true, art: './assets/art/enemies/prism-toad.webp' }),
       ],
       elite: [
         encounter('alchemist-construct-fight', 'Alchemist Construct',
-          enemy('alchemist-construct', 'Alchemist Construct', 74,
+          { ...enemy('alchemist-construct', 'Alchemist Construct', 74,
             intent('mixed', 'Corrosive Spray', attack(12), poison(3)),
-            intent('mixed', 'Seal the Vat', block(11), frail(2)), hit('Twin Pistils', 10, 2))),
+            intent('mixed', 'Seal the Vat', block(11), frail(2)), hit('Twin Pistils', 10, 2)),
+            art: './assets/art/enemies/alchemist-construct.webp' }),
       ],
       boss: [
         {
           ...encounter('sovereign-of-shards-fight', 'Sovereign of Shards',
-            enemy('sovereign-of-shards', 'Sovereign of Shards', 107,
+            { ...enemy('sovereign-of-shards', 'Sovereign of Shards', 107,
               intent('summon', 'Raise a Reflection', { type: 'summon', enemyId: shard.id },
                 { type: 'add-card', cardId: 'dazed', pile: 'discardPile' }),
               intent('mixed', 'Splinter Rain', attack(13), weak(2), frail(2)),
               intent('mixed', 'Silver Venom', attack(10), poison(4)),
-              hit('Crownfall', 18))),
+              hit('Crownfall', 18)),
+              art: './assets/art/enemies/sovereign-of-shards.webp' }),
           summons: [shard],
         },
       ],

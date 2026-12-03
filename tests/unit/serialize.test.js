@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createRun, dispatch } from '../../src/engine/run.js';
+import { createRun, dispatch, getRunCardDefinitions, SHOP_CARD_PRICES } from '../../src/engine/run.js';
 import { deserializeState, replayRun, serializeState } from '../../src/engine/serialize.js';
 import { floor22Marsh } from '../../src/worlds/floor22-marsh.js';
 import { floor23Spire } from '../../src/worlds/floor23-spire.js';
@@ -44,6 +44,51 @@ test('snapshot round-trips base, altar, map, fight, rewards, every scene, victor
   assert.equal(returned.lastReceipt.outcome, 'victory');
 });
 
+test('snapshots require a registered hero, ordered mixed drafts, and evenly split shop offers', () => {
+  const base = createRun({ registry: fixtures(quickPack(21), floor22Marsh) });
+  const reject = (state, reason) => assert.throws(() => deserializeState(serializeState(state)), reason);
+  assert.equal(roundTrip(base).heroId, 'wayfarer');
+  assert.throws(() => createRun({ heroId: 'missing' }), /heroId/);
+  assert.throws(() => getRunCardDefinitions(base.registry, 'missing'), /heroId/);
+  reject({ ...base, heroId: 'missing' }, /heroId.*unregistered/);
+  reject({ ...base, heroId: undefined }, /heroId.*missing/);
+
+  const defs = getRunCardDefinitions(base.registry, base.heroId);
+  const classDefs = defs.filter(card => card.pool === 'class');
+  const worldDefs = defs.filter(card => card.floor === 21);
+  const wrongFloor = floor22Marsh.pools.cards[0];
+  const altar = select(base, 'portal-f21');
+  const map = chooseBlessing(altar, 'warm-anvil');
+  const normal = roundTrip(winQuickFight(select(map, nodeAt(map, 1, 'combat'))));
+  const [classId, worldId, wildcardId] = normal.scene.cardIds;
+  const draft = (state, cardIds) => ({ ...state, scene: { ...state.scene, cardIds } });
+  reject(draft(normal, [worldId, classId, wildcardId]), /cardIds\[0\]/);
+  reject(draft(normal, [classId, wrongFloor.id, wildcardId]), /cardIds\[1\]/);
+  reject(draft(normal, [classId, worldId, 'strike']), /cardIds\[2\]/);
+  reject(draft(normal, [classId, worldId, worldId]), /duplicate/);
+  const drafted = roundTrip(dispatch(normal, { type: 'TAKE_REWARD', cardId: classId }));
+  assert.equal(drafted.deck.at(-1).cardId, classId);
+  const next = skip(winQuickFight(select(drafted, nodeAt(drafted, 2, 'combat'))));
+  const shop = roundTrip(select(next, nodeAt(next, 3, 'shop')));
+  const shopCards = shop.scene.cards;
+  const rack = cards => ({ ...shop, scene: { ...shop.scene, cards } });
+  const offerOf = def => ({ id: def.id, price: SHOP_CARD_PRICES[def.rarity][0], purchased: false });
+  reject(rack(shopCards.slice(0, 5)), /expected exactly 6/);
+  reject(rack([...shopCards.slice(0, 5), shopCards[0]]), /duplicate/);
+  reject(rack([...shopCards.slice(0, 5), offerOf(wrongFloor)]), /unknown item/);
+  reject(rack([...shopCards.slice(0, 5), offerOf(classDefs.find(def => !shopCards.some(offer => offer.id === def.id)))]),
+    /three Class and three current World/);
+  const worldOffer = shopCards.find(offer => worldDefs.some(def => def.id === offer.id));
+  const bought = roundTrip(dispatch({ ...shop, player: { ...shop.player, gold: 200 } },
+    { type: 'BUY_CARD', cardId: worldOffer.id }));
+  assert.equal(bought.deck.at(-1).cardId, worldOffer.id);
+  assert.equal(bought.scene.cards.find(offer => offer.id === worldOffer.id).purchased, true);
+
+  const boss = roundTrip(winQuickFight(quickRouteToBoss(altar, 'warm-anvil')));
+  reject(draft(boss, boss.scene.cardIds.slice(0, 1)), /expected exactly 3/);
+  reject(draft(boss, [...boss.scene.cardIds.slice(0, 2), classDefs.find(card => card.rarity === 'common').id]), /cardIds\[2\]/);
+});
+
 test('opened treasure snapshots require a treasure node, a valid gold roll and no draft', () => {
   const registry = fixtures(quickPack(21), floor22Marsh);
   const altar = select(createRun({ seed: 'treasure-snapshot', registry }), 'portal-f21');
@@ -84,7 +129,7 @@ test('F22 snapshots preserve summons, status pressure and the multi-floor path',
   assert.equal(summon.player.hp, boss.player.hp, 'a newly summoned enemy does not attack yet');
 
   const debuffed = dispatch(roundTrip(summon), { type: 'END_TURN' });
-  assert.deepEqual(debuffed.combat.player.statuses, { weak: 2, frail: 2 });
+  assert.deepEqual(debuffed.combat.player.statuses, { ...boss.combat.player.statuses, weak: 2, frail: 2 });
   const poisoned = roundTrip(dispatch(debuffed, { type: 'END_TURN' }));
   assert.equal(poisoned.combat.player.statuses.poison, 3);
   assert.equal(poisoned.path.length, 15);

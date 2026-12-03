@@ -1,34 +1,25 @@
 import { DIAMOND_ROWS, deepFreeze } from '../engine/types.js';
 import { attack, block, card, draw, encounter, enemy, energy, guard, hit, intent, status } from './builders.js';
 
-const keepBlock = { type: 'retain-block' };
-
 const cards = [
-  card('star-needle', 'Star Needle', 'common', 'attack', 1, 'single-enemy',
-    [attack(4, 2)], { effects: [attack(6, 2)] }),
-  card('orbit-guard', 'Orbit Guard', 'common', 'skill', 1, 'self',
-    [block(8)], { effects: [block(11)] }, { retain: true }),
   card('dawn-reserve', 'Dawn Reserve', 'common', 'skill', 0, 'self',
     [energy(1)], { effects: [energy(2)] }, { retain: true, exhaust: true }),
-  card('comet-sweep', 'Comet Sweep', 'common', 'attack', 1, 'all-enemies',
-    [attack(6)], { effects: [attack(9)] }),
-  card('light-step', 'Light Step', 'common', 'skill', 0, 'self',
-    [draw(1)], { effects: [draw(2)] }, { exhaust: true }),
-  card('meteor-thread', 'Meteor Thread', 'uncommon', 'attack', 2, 'single-enemy',
-    [attack(5, 3)], { effects: [attack(7, 3)] }, { retain: true }),
-  card('polished-axis', 'Polished Axis', 'uncommon', 'power', 1, 'self',
-    [status('dexterity', 2)], { effects: [status('dexterity', 3)] }),
-  card('sun-furnace', 'Sun Furnace', 'uncommon', 'power', 1, 'self',
-    [status('strength', 2)], { effects: [status('strength', 3)] }),
-  card('spare-orbit', 'Spare Orbit', 'uncommon', 'skill', 0, 'self',
-    [energy(1), draw(1)], { effects: [energy(1), draw(2)] }),
-  card('fixed-star', 'Fixed Star', 'rare', 'power', 2, 'self',
-    [keepBlock, block(5)], { cost: 1, effects: [keepBlock, block(7)] }),
-  card('halo-of-spines', 'Halo of Spines', 'rare', 'power', 1, 'self',
-    [status('thorns', 4)], { effects: [status('thorns', 6)] }),
-  card('zenith-array', 'Zenith Array', 'rare', 'attack', 2, 'all-enemies',
-    [attack(5, 3)], { effects: [attack(6, 4)] }, { exhaust: true }),
-];
+  card('orbit-guard', 'Orbit Guard', 'common', 'skill', 0, 'self',
+    [block(4), draw(1)], { effects: [block(6), draw(1)] }, { retain: true, exhaust: true }),
+  card('meteor-ray', 'Meteor Ray', 'common', 'attack', 2, 'single-enemy',
+    [attack(17)], { effects: [attack(23)] }, { retain: true }),
+  card('comet-pulse', 'Comet Pulse', 'uncommon', 'attack', 1, 'all-enemies',
+    [attack(5), status('weak', 1, 'all-enemies'), status('vulnerable', 1, 'all-enemies')],
+    { effects: [attack(8), status('weak', 1, 'all-enemies'), status('vulnerable', 1, 'all-enemies')] }, { exhaust: true }),
+  card('fixed-star', 'Fixed Star', 'uncommon', 'power', 0, 'self',
+    [status('metallicize', 2)], { effects: [status('metallicize', 3)] }),
+  card('zenith-array', 'Zenith Array', 'uncommon', 'attack', 2, 'single-enemy',
+    [attack(7, 3)], { effects: [attack(7, 4)] }, { exhaust: true }),
+  card('first-spark', 'First Spark', 'rare', 'skill', 0, 'self',
+    [energy(1), draw(1)], { effects: [energy(1), draw(2)] }, { innate: true, exhaust: true }),
+  card('sun-furnace', 'Sun Furnace', 'rare', 'power', 2, 'self',
+    [status('strength', 2), status('dexterity', 2)], { cost: 1 }),
+].map(def => ({ ...def, pool: 'world', floor: 23 }));
 
 export const floor23Spire = deepFreeze({
   id: 'floor23-spire',

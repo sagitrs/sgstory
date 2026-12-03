@@ -1,34 +1,24 @@
 import { DIAMOND_ROWS, deepFreeze } from '../engine/types.js';
-import { attack, block, card, draw, encounter, enemy, guard, hit, intent, status } from './builders.js';
+import { attack, block, card, draw, encounter, enemy, energy, guard, hit, intent, status } from './builders.js';
 
 const cards = [
-  card('kiln-tap', 'Kiln Tap', 'common', 'attack', 1, 'single-enemy',
-    [attack(8)], { effects: [attack(11)] }),
+  card('steam-vent', 'Steam Vent', 'common', 'skill', 0, 'all-enemies',
+    [status('weak', 1, 'all-enemies')], { effects: [status('weak', 2, 'all-enemies')] }, { exhaust: true }),
   card('brass-buckler', 'Brass Buckler', 'common', 'skill', 1, 'self',
-    [block(7)], { effects: [block(10)] }),
-  card('slag-sweep', 'Slag Sweep', 'common', 'attack', 1, 'all-enemies',
-    [attack(5)], { effects: [attack(8)] }),
-  card('seam-splitter', 'Seam Splitter', 'common', 'attack', 1, 'single-enemy',
-    [attack(5), status('vulnerable', 1, 'target')], { effects: [attack(7), status('vulnerable', 2, 'target')] }),
-  card('sparks-in-hand', 'Sparks in Hand', 'common', 'skill', 0, 'self',
-    [block(3)], { effects: [block(5)] }, { retain: true, exhaust: true }),
-  card('bellows-stance', 'Bellows Stance', 'uncommon', 'power', 1, 'self',
-    [status('strength', 2)], { effects: [status('strength', 3)] }),
-  card('cooling-jacket', 'Cooling Jacket', 'uncommon', 'power', 1, 'self',
-    [status('metallicize', 3)], { effects: [status('metallicize', 4)] }),
-  card('cog-shower', 'Cog Shower', 'uncommon', 'attack', 1, 'all-enemies',
-    [attack(3, 2)], { effects: [attack(4, 2)] }),
-  card('foundry-apron', 'Foundry Apron', 'uncommon', 'skill', 1, 'self',
-    [block(9), draw(1)], { effects: [block(12), draw(1)] }, { innate: true }),
-  card('white-heat', 'White Heat', 'rare', 'attack', 2, 'single-enemy',
-    [attack(19), status('vulnerable', 2, 'target')], { effects: [attack(25), status('vulnerable', 2, 'target')] },
-    { ethereal: true }),
-  card('backlash-plate', 'Backlash Plate', 'rare', 'power', 1, 'self',
-    [status('thorns', 3)], { effects: [status('thorns', 5)] }),
-  card('pour-the-crucible', 'Pour the Crucible', 'rare', 'attack', 2, 'all-enemies',
-    [attack(12), status('vulnerable', 2, 'all-enemies')], { effects: [attack(16), status('vulnerable', 2, 'all-enemies')] },
-    { exhaust: true }),
-];
+    [block(7)], { effects: [block(10)] }, { retain: true }),
+  card('kiln-tap', 'Kiln Tap', 'common', 'attack', 0, 'single-enemy',
+    [attack(2), draw(1)], { effects: [attack(4), draw(1)] }),
+  card('slag-bomb', 'Slag Bomb', 'uncommon', 'attack', 1, 'all-enemies',
+    [attack(9)], { effects: [attack(13)] }, { exhaust: true }),
+  card('forge-tonic', 'Forge Tonic', 'uncommon', 'skill', 1, 'self',
+    [block(6), { type: 'heal', amount: 3 }], { effects: [block(9), { type: 'heal', amount: 4 }] }, { exhaust: true }),
+  card('brass-brace', 'Brass Brace', 'uncommon', 'skill', 1, 'self',
+    [block(5), status('strength', 1)], { effects: [block(7), status('strength', 1)] }, { exhaust: true }),
+  card('flash-boiler', 'Flash Boiler', 'rare', 'skill', 0, 'self',
+    [energy(1), draw(2)], { effects: [energy(2), draw(2)] }, { exhaust: true }),
+  card('bellows-stance', 'Bellows Stance', 'rare', 'power', 1, 'self',
+    [status('strength', 1), status('dexterity', 1)], { effects: [status('strength', 2), status('dexterity', 1)] }),
+].map(def => ({ ...def, pool: 'world', floor: 21 }));
 
 export const floor21Kiln = deepFreeze({
   id: 'floor21-kiln',

@@ -2,8 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CARD_FLAGS, INTENT_TYPES, NODE_TYPES, PHASES, STATUS_IDS } from '../../src/engine/types.js';
 import { intentName, label, loadLocale, LOCALE_KEY, saveLocale, translateReason, translator, worldCopy } from '../../src/ui/i18n.js';
-import { createDefaultWorldRegistry } from '../../src/worlds/index.js';
-import { STARTER_CARDS, WAYFARER } from '../../src/worlds/starter.js';
+import { createDefaultWorldRegistry, listHeroClasses } from '../../src/worlds/index.js';
 
 const locales = ['en', 'zh'];
 function bilingual(read, key) {
@@ -28,13 +27,19 @@ function entry(def, ...fields) {
 test('all canonical world copy has real translations in both languages', () => {
   const registry = createDefaultWorldRegistry();
   assert.equal(registry.length, 4);
-  const totals = { cards: STARTER_CARDS.length, blessings: 0, relics: 0, events: 0 };
-  entry(WAYFARER);
-  STARTER_CARDS.forEach(card => entry(card));
+  const totals = { cards: 0, blessings: 0, relics: 0, events: 0 };
+  for (const hero of listHeroClasses()) {
+    entry(hero);
+    bilingual(locale => label(locale, 'heroOrigin', hero.id), hero.id);
+    const cards = [...hero.starterCards, ...hero.classCards];
+    totals.cards += cards.length;
+    cards.forEach(card => entry(card));
+  }
   for (const pack of registry) {
     entry(pack, 'subtitle');
     for (const node of pack.topology.nodes ?? []) entry(node);
     if (!pack.pools) continue;
+    bilingual(locale => label(locale, 'worldOrigin', pack.floor), pack.id);
     const { cards, extraCards = [], blessings, relics, enemies, events } = pack.pools;
     totals.cards += cards.length;
     [...cards, ...extraCards].forEach(card => entry(card));
@@ -54,7 +59,7 @@ test('all canonical world copy has real translations in both languages', () => {
       event.choices.forEach(choice => entry(choice, 'description'));
     }
   }
-  assert.deepEqual(totals, { cards: 39, blessings: 9, relics: 9, events: 6 });
+  assert.deepEqual(totals, { cards: 45, blessings: 9, relics: 9, events: 6 });
 });
 
 test('every engine enum member displayed by the UI has bilingual labels', () => {

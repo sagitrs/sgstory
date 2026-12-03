@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { previewCardPlay, resolveCardDefinition } from '../../src/engine/effects.js';
-import { createRun, createRunReceipt, dispatch, getActionCards, getRemovalPrice } from '../../src/engine/run.js';
+import { createRun, createRunReceipt, dispatch, getActionCards, getRemovalPrice, getRunCardDefinitions } from '../../src/engine/run.js';
 import { deepFreeze, PHASES } from '../../src/engine/types.js';
 import { buildViewModel, cardView, describeConnectionPreview, enemyIntentView, formatPreview, getLivePreview } from '../../src/ui/viewmodel.js';
 import { art, esc, icon } from '../../src/ui/components/primitives.js';
@@ -109,7 +109,11 @@ test('event, treasure, shop selection and rest/smith expose engine-backed cards,
   const priced = buildViewModel(shop);
   assert.equal(priced.phase, 'shop');
   assert.deepEqual(priced.targets.map(target => target.id), ['merchant', 'pedestal']);
-  assert.equal(priced.cards.length, 9);
+  assert.equal(priced.cards.length, 10);
+  assert.equal(priced.cards.filter(card => card.origin?.kind === 'class').length, 3);
+  assert.equal(priced.cards.filter(card => card.origin?.floor === 21).length, 3);
+  assert.equal((tray(priced, 0).match(/data-card-id=/g) ?? []).length, 10);
+  assert.doesNotMatch(tray(priced, 0), /class="pager"/);
   assert.deepEqual(priced.cards.filter(card => card.price !== undefined).map(card => card.price),
     [...shop.scene.cards, ...shop.scene.relics, { price: getRemovalPrice(shop) }].map(({ price }) => price));
   assert.equal(priced.removalPrice, 75);
@@ -190,8 +194,8 @@ test('victory and defeat show engine receipts and return to base without mutatin
   const boss = advance(play(rest, 'rest', 'campfire'), 6);
   const reward = winQuickFight(boss);
   const bossReward = buildViewModel(reward);
-  assert.equal(bossReward.cards.length, 2);
-  assert.equal(bossReward.cards[0].rarity, 'rare');
+  assert.equal(bossReward.cards.length, 4);
+  assert.ok(bossReward.cards.slice(0, 3).every(card => card.rarity === 'rare'));
   assert.ok(bossReward.reward.relic);
   const victory = skip(reward);
   const danger = open(quickPack(21, pack => {
@@ -212,78 +216,40 @@ test('victory and defeat show engine receipts and return to base without mutatin
   }
 });
 
-test('structured starter and Kiln rule text and badges stay exact for base and upgraded versions', () => {
-  const expected = [
-    ['Deal 6 dmg', 'Deal 9 dmg'], ['Gain 5 Block', 'Gain 8 Block'],
-    ['Deal 8 dmg · Apply 2 Vulnerable', 'Deal 10 dmg · Apply 3 Vulnerable'],
-    ['Deal 8 dmg', 'Deal 11 dmg'], ['Gain 7 Block', 'Gain 10 Block'],
-    ['Deal 5 dmg to ALL', 'Deal 8 dmg to ALL'], ['Deal 5 dmg · Apply 1 Vulnerable', 'Deal 7 dmg · Apply 2 Vulnerable'],
-    ['Gain 3 Block', 'Gain 5 Block'], ['Gain 2 Strength', 'Gain 3 Strength'], ['Gain 3 Metallicize', 'Gain 4 Metallicize'],
-    ['Deal 3×2 dmg to ALL', 'Deal 4×2 dmg to ALL'], ['Gain 9 Block · Draw 1 card', 'Gain 12 Block · Draw 1 card'],
-    ['Deal 19 dmg · Apply 2 Vulnerable', 'Deal 25 dmg · Apply 2 Vulnerable'], ['Gain 3 Thorns', 'Gain 5 Thorns'],
-    ['Deal 12 dmg to ALL · Apply 2 Vulnerable to ALL', 'Deal 16 dmg to ALL · Apply 2 Vulnerable to ALL'],
-  ];
-  const defs = [...STARTER_CARDS, ...floor21Kiln.pools.cards];
-  assert.deepEqual(defs.map(def => [false, true].map(upgraded => cardView(resolveCardDefinition(def, upgraded)).rules)), expected);
-  const micro = [
-    ['6 DMG', '9 DMG'], ['5 BLK', '8 BLK'], ['8 DMG · 2V', '10 DMG · 3V'],
-    ['8 DMG', '11 DMG'], ['7 BLK', '10 BLK'], ['5 ALL', '8 ALL'], ['5 DMG · 1V', '7 DMG · 2V'],
-    ['3 BLK', '5 BLK'], ['+2 STR', '+3 STR'], ['+3 MET', '+4 MET'], ['3×2 ALL', '4×2 ALL'],
-    ['9 BLK · D1', '12 BLK · D1'], ['19 DMG · 2V', '25 DMG · 2V'], ['+3 THN', '+5 THN'], ['12 ALL · 2V', '16 ALL · 2V'],
-  ];
-  assert.deepEqual(defs.map(def => [false, true].map(upgraded => cardView(resolveCardDefinition(def, upgraded)).micro)), micro);
-  const keywords = Object.fromEntries(defs.map(def => [def.id, cardView(resolveCardDefinition(def, true)).keywords]));
-  assert.deepEqual(keywords['sparks-in-hand'], ['Exhaust', 'Retain', 'Upgraded']);
-  assert.deepEqual(keywords['bellows-stance'], ['Power', 'Upgraded']);
-  assert.deepEqual(keywords['foundry-apron'], ['Innate', 'Upgraded']);
-  assert.deepEqual(keywords['white-heat'], ['Ethereal', 'Upgraded']);
-});
-
-test('all Marsh and Spire cards get exact base and upgraded rules and micro summaries', () => {
-  // Each row: base rules, upgraded rules, base badge, upgraded badge.
-  const expected = {
-    'reed-prick': ['Deal 5 dmg · Apply 3 Poison', 'Deal 7 dmg · Apply 4 Poison', '5 DMG · 3P', '7 DMG · 4P'],
-    'mire-mist': ['Apply 5 Poison', 'Apply 7 Poison', '5 PSN', '7 PSN'],
-    'opal-shell': ['Gain 6 Block · Draw 1 card', 'Gain 9 Block · Draw 1 card', '6 BLK · D1', '9 BLK · D1'],
-    'silt-snag': ['Deal 6 dmg · Apply 1 Weak', 'Deal 8 dmg · Apply 2 Weak', '6 DMG · 1W', '8 DMG · 2W'],
+test('structured rules and badges reflect selected base and upgraded cards from each pool', () => {
+  const definitions = getRunCardDefinitions(createDefaultWorldRegistry());
+  const examples = {
+    'breaching-blow': ['Deal 8 dmg · Apply 2 Vulnerable', 'Deal 10 dmg · Apply 3 Vulnerable', '8 DMG · 2V', '10 DMG · 3V'],
+    'twin-cut': ['Deal 4×2 dmg', 'Deal 6×2 dmg', '4×2 DMG', '6×2 DMG'],
+    'steam-vent': ['Apply 1 Weak to ALL', 'Apply 2 Weak to ALL', '1 WEAK ALL', '2 WEAK ALL'],
     'quick-strain': ['Draw 2 cards', 'Draw 3 cards', 'Draw 2', 'Draw 3'],
-    'vial-burst': ['Apply 4 Poison to ALL', 'Apply 6 Poison to ALL', '4 PSN ALL', '6 PSN ALL'],
-    'mirror-veil': ['Gain 10 Block', 'Gain 14 Block', '10 BLK', '14 BLK'],
-    'brittle-edge': ['Deal 13 dmg · Gain 2 Frail', 'Deal 17 dmg · Gain 2 Frail', '13 DMG', '17 DMG'],
-    'bog-flare': ['Deal 5 dmg to ALL', 'Deal 8 dmg to ALL', '5 ALL', '8 ALL'],
-    'emerald-bloom': ['Apply 8 Poison to ALL · Apply 2 Weak to ALL', 'Apply 10 Poison to ALL · Apply 2 Weak to ALL',
-      '8 PSN ALL', '10 PSN ALL'],
-    'prism-lattice': ['Gain 2 Dexterity', 'Gain 3 Dexterity', '+2 DEX', '+3 DEX'],
-    'clear-reflux': ['Gain 11 Block · Draw 2 cards', 'Gain 14 Block · Draw 3 cards', '11 BLK · D2', '14 BLK · D3'],
-    'star-needle': ['Deal 4×2 dmg', 'Deal 6×2 dmg', '4×2 DMG', '6×2 DMG'],
-    'orbit-guard': ['Gain 8 Block', 'Gain 11 Block', '8 BLK', '11 BLK'],
-    'dawn-reserve': ['Gain 1 Energy', 'Gain 2 Energy', '+1 EN', '+2 EN'],
-    'comet-sweep': ['Deal 6 dmg to ALL', 'Deal 9 dmg to ALL', '6 ALL', '9 ALL'],
-    'light-step': ['Draw 1 card', 'Draw 2 cards', 'Draw 1', 'Draw 2'],
-    'meteor-thread': ['Deal 5×3 dmg', 'Deal 7×3 dmg', '5×3 DMG', '7×3 DMG'],
-    'polished-axis': ['Gain 2 Dexterity', 'Gain 3 Dexterity', '+2 DEX', '+3 DEX'],
-    'sun-furnace': ['Gain 2 Strength', 'Gain 3 Strength', '+2 STR', '+3 STR'],
-    'spare-orbit': ['Gain 1 Energy · Draw 1 card', 'Gain 1 Energy · Draw 2 cards', '+1 EN', '+1 EN'],
-    'fixed-star': ['Keep Block between turns · Gain 5 Block', 'Keep Block between turns · Gain 7 Block', 'Keep BLK', 'Keep BLK'],
-    'halo-of-spines': ['Gain 4 Thorns', 'Gain 6 Thorns', '+4 THN', '+6 THN'],
-    'zenith-array': ['Deal 5×3 dmg to ALL', 'Deal 6×4 dmg to ALL', '5×3 ALL', '6×4 ALL'],
+    'orbit-guard': ['Gain 4 Block · Draw 1 card', 'Gain 6 Block · Draw 1 card', '4 BLK · D1', '6 BLK · D1'],
   };
-  const actual = Object.fromEntries([floor22Marsh, floor23Spire].flatMap(pack => pack.pools.cards).map(def => {
+  for (const [id, expected] of Object.entries(examples)) {
+    const def = definitions.find(card => card.id === id);
     const base = cardView(resolveCardDefinition(def));
-    const upgraded = cardView(resolveCardDefinition(def, true));
-    return [def.id, [base.rules, upgraded.rules, base.micro, upgraded.micro]];
-  }));
-  assert.deepEqual(actual, expected);
+    const plus = cardView(resolveCardDefinition(def, true));
+    assert.deepEqual([base.rules, plus.rules, base.micro, plus.micro], expected, id);
+  }
 });
 
-test('all 39 card views localize base and upgraded effects, compact tags and keywords', () => {
-  const defs = [...STARTER_CARDS, ...createDefaultWorldRegistry().flatMap(pack => pack.pools?.cards ?? [])];
-  assert.equal(defs.length, 39);
+test('all 45 card views localize base and upgraded effects, compact tags and keywords', () => {
+  const defs = getRunCardDefinitions(createDefaultWorldRegistry());
+  assert.equal(defs.length, 45);
   for (const def of defs) {
     for (const upgraded of [false, true]) {
       const resolved = resolveCardDefinition(def, upgraded);
       const zh = cardView(resolved, undefined, defs, 'zh');
-      for (const text of [zh.name, zh.rules, zh.micro, ...zh.keywords]) {
+      const en = cardView(resolved, undefined, defs, 'en');
+      const origin = def.pool === 'world' ? {
+        21: ['Kiln', '烬炉'], 22: ['Marsh', '镜沼'], 23: ['Spire', '星塔'],
+      }[def.floor] : ['Class', '职业'];
+      assert.deepEqual([en.origin.short, zh.origin.short], origin, def.id);
+      assert.equal(zh.origin.kind, def.pool === 'world' ? 'world' : 'class', def.id);
+      assert.equal(zh.origin.floor, def.floor, def.id);
+      assert.equal(zh.origin.full, def.floor ? `异界 · ${origin[1]}` : '职业 · 旅人');
+      assert.equal(en.origin.full, def.floor ? `World · ${origin[0]}` : 'Class · Wayfarer');
+      for (const text of [zh.name, zh.rules, zh.micro, zh.origin.full, ...zh.keywords]) {
         assert.match(text, /[\u4e00-\u9fff]/u, def.id);
         assert.doesNotMatch(text, /[a-z]/iu, def.id);
       }
@@ -304,17 +270,15 @@ test('all 39 card views localize base and upgraded effects, compact tags and key
       }
       const primary = resolved.effects[0];
       if (primary.amount !== undefined) assert.equal(Number(zh.micro.match(/\d+/)?.[0]), primary.amount, def.id);
-      assert.equal(cardView(resolved, undefined, defs, 'en').name, resolved.name);
+      assert.equal(en.name, resolved.name);
+      for (const text of [en.rules, en.micro, ...en.keywords]) assert.match(text, /[a-z]/i, def.id);
     }
   }
   const zh = (id, upgraded = false) => cardView(resolveCardDefinition(defs.find(def => def.id === id), upgraded), undefined, defs, 'zh');
-  for (const [id, upgraded, micro] of [['strike', false, '6 伤'], ['defend', false, '5 甲'],
-    ['breaching-blow', false, '8 伤·2易'], ['pour-the-crucible', false, '12 群·2易'], ['reed-prick', false, '5 伤·3毒'],
-    ['bellows-stance', false, '+2 力'], ['dawn-reserve', false, '+1 能'], ['light-step', true, '抽 2'], ['fixed-star', true, '保留甲']]) {
-    assert.equal(zh(id, upgraded).micro, micro);
-  }
-  assert.equal(zh('brittle-edge', true).rules, '造成 17 点伤害 · 获得 2 层脆弱');
-  assert.deepEqual(zh('sparks-in-hand', true).keywords, ['消耗', '保留', '升级']);
+  assert.equal(zh('breaching-blow').micro, '8 伤·2易');
+  assert.equal(zh('glass-darts').micro, '2×2 伤');
+  assert.equal(zh('quick-strain', true).micro, '抽 3');
+  assert.deepEqual(zh('orbit-guard', true).keywords, ['消耗', '保留', '升级']);
 });
 
 test('all phases produce bilingual HUD, scene, tray and accessibility copy without mutating the run', () => {
@@ -410,7 +374,8 @@ test('Marsh and Spire themes, merchants and Victory history follow the current f
 
 test('live preview labels match engine trace after status math, Block, multi-hit and lethality', () => {
   const get = id => floor21Kiln.pools.cards.find(card => card.id === id);
-  const combat = fight([STARTER_CARDS[0], STARTER_CARDS[1], get('cog-shower'), get('bellows-stance')], {
+  const sweep = offensive('double-sweep', [{ ...attack(3), hits: 2 }], { targetMode: 'all-enemies' });
+  const combat = fight([STARTER_CARDS[0], STARTER_CARDS[1], sweep, get('bellows-stance')], {
     enemies: [enemy({ maxHp: 20 }), enemy({ maxHp: 5 })],
   });
   combat.player.statuses.strength = 2;
@@ -425,7 +390,7 @@ test('live preview labels match engine trace after status math, Block, multi-hit
   assert.deepEqual(badge(1, 'enemy-2'), { 'enemy-2': '9 DMG · LETHAL' });
   assert.deepEqual(badge(2, 'player'), { player: '+5 BLK' });
   assert.deepEqual(badge(3, 'enemy-1'), { 'enemy-1': '5×2 DMG', 'enemy-2': '5 DMG · LETHAL' });
-  assert.deepEqual(badge(4, 'player'), { player: '+2 STR' });
+  assert.deepEqual(badge(4, 'player'), { player: '+1 STR · +1 DEX' });
   assert.deepEqual(formatPreview(previewCardPlay(combat, 'card-3', null), 'zh').targets,
     { 'enemy-1': '5×2 伤', 'enemy-2': '5 伤·斩杀' });
   assert.deepEqual(formatPreview(previewCardPlay(combat, 'card-2', 'player'), 'zh').targets, { player: '+5 甲' });
@@ -436,7 +401,7 @@ test('live preview labels match engine trace after status math, Block, multi-hit
   const breach = fight([STARTER_CARDS[2]]);
   assert.equal(formatPreview(previewCardPlay(breach, 'card-1', 'enemy-1'), 'zh').targets['enemy-1'], '8 伤·+2 易伤');
   assert.deepEqual(combat, snapshot);
-  const onlySweep = fight([get('cog-shower')]);
+  const onlySweep = fight([sweep]);
   assert.equal(formatPreview(previewCardPlay(onlySweep, 'card-1', 'enemy-1')).targets['enemy-1'], '3×2 DMG');
   const lethal = fight([skill('hit', [{ type: 'attack', amount: 12 }], { targetMode: 'single-enemy' })], { enemies: [enemy({ maxHp: 12 })] });
   assert.equal(formatPreview(previewCardPlay(lethal, 'card-1', 'enemy-1')).targets['enemy-1'], '12 DMG · LETHAL');
@@ -485,7 +450,8 @@ test('combat connections expose exact damage, Block, lethality and structured ta
 });
 
 test('area and utility connections describe the resolved card play in both locales', () => {
-  const sweep = floor21Kiln.pools.cards.find(card => card.id === 'pour-the-crucible');
+  const sweep = offensive('vulnerable-sweep', [attack(12), { type: 'status', status: 'vulnerable', amount: 2, target: 'all-enemies' }],
+    { cost: 2, flags: { exhaust: true }, targetMode: 'all-enemies' });
   const strike = STARTER_CARDS[2];
   const area = combatState(fight([sweep, strike], { enemies: [enemy({ maxHp: 8 }), enemy({ maxHp: 17 })] }));
   const [en, zh] = connection(area, 'card-1', 'enemy-2', 'lethal', 'ALL 12 DMG · Kills 1/2 · +2 Vuln · Exhaust',
@@ -500,16 +466,16 @@ test('area and utility connections describe the resolved card play in both local
 
   const find = (pack, id) => pack.pools.cards.find(card => card.id === id);
   const utility = combatState(fight([STARTER_CARDS[1], find(floor21Kiln, 'bellows-stance'), find(floor23Spire, 'dawn-reserve'),
-    find(floor21Kiln, 'foundry-apron'), skill('rash', [{ type: 'lose-hp', amount: 3 }]), skill('mend', [{ type: 'heal', amount: 6 }])],
-  { player: { hp: 60, drawPerTurn: 6 }, deckIds: ['defend', 'bellows-stance', 'dawn-reserve', 'foundry-apron', 'rash', 'mend', 'defend'] }));
+    find(floor23Spire, 'orbit-guard'), skill('rash', [{ type: 'lose-hp', amount: 3 }]), skill('mend', [{ type: 'heal', amount: 6 }])],
+  { player: { hp: 60, drawPerTurn: 6 }, deckIds: ['defend', 'bellows-stance', 'dawn-reserve', 'orbit-guard', 'rash', 'mend', 'defend'] }));
   // Supply a deterministic hand with one leftover card to draw.
   utility.combat.hand = [...utility.combat.hand, ...utility.combat.drawPile].filter(card => card.id !== 'card-7');
   utility.combat.drawPile = [{ id: 'card-7', cardId: 'defend', upgraded: false }];
   const [guard] = connection(utility, 'card-1', 'player', 'positive', 'BLK 0→5 (+5)', '护甲 0→5 (+5)');
   assert.equal(guard.player.blockDelta, 5);
-  connection(utility, 'card-2', 'player', 'positive', '+2 Strength · Power', '+2 力量 · 能力');
+  connection(utility, 'card-2', 'player', 'positive', '+1 Strength · +1 Dexterity · Power', '+1 力量 · +1 敏捷 · 能力');
   connection(utility, 'card-3', 'player', 'positive', 'Energy 3→4 · Exhaust', '能量 3→4 · 消耗');
-  connection(utility, 'card-4', 'player', 'positive', 'BLK 0→9 (+9) · Draw 1', '护甲 0→9 (+9) · 抽1牌');
+  connection(utility, 'card-4', 'player', 'positive', 'BLK 0→4 (+4) · Draw 1 · Exhaust', '护甲 0→4 (+4) · 抽1牌 · 消耗');
   connection(utility, 'card-5', 'player', 'danger', 'HP 60→57 (-3)', '生命 60→57 (-3)');
   connection(utility, 'card-6', 'player', 'positive', 'HP 60→66 (+6)', '生命 60→66 (+6)');
   const rider = offensive('guarded-hit', [attack(8), block(5)]);
@@ -613,26 +579,26 @@ test('shop, rest, treasure, rewards and receipts have exact bilingual connection
   }
 });
 
-test('all 39 smith previews show exact changed effects; cost, hit count and flag changes are not omitted', () => {
+test('all 45 smith previews show exact changed effects; cost, hit count and flag changes are not omitted', () => {
   const base = createRun();
-  const cards = [...STARTER_CARDS, ...base.registry.flatMap(pack => pack.pools?.cards ?? [])];
+  const cards = getRunCardDefinitions(base.registry, base.heroId);
   const state = deepFreeze({ ...base, floor: 23, phase: 'rest', scene: { type: 'rest', mode: 'smith' },
     deck: cards.map(({ id }) => ({ id: `instance-${id}`, cardId: id, upgraded: false })) });
-  assert.equal(getActionCards(state).length - 1, 39);
+  assert.equal(getActionCards(state).length - 1, 45);
   for (const def of cards) {
     for (const locale of ['en', 'zh']) {
       const result = describeConnectionPreview(state, `instance-${def.id}`, 'campfire', locale);
       const name = worldCopy(locale, def);
       assert.equal(result.tone, 'positive');
       assert.ok(result.lineText.includes(`${name} → ${name}+ (`), def.id);
-      assert.match(result.lineText.split(' (')[1], /\d+[^→]*→\d+/, def.id);
+      assert.match(result.lineText.split(' (')[1], /\d+[^→]*→\d+|^\+.+\)$/, def.id);
       if (locale === 'zh') assert.doesNotMatch(result.lineText, /[a-z]/i, def.id);
     }
   }
-  connection(state, 'instance-fixed-star', 'campfire', 'positive', 'Upgrade: Fixed Star → Fixed Star+ (Cost 2→1 · 5→7 BLK)',
-    '升级: 恒星 → 恒星+ (耗能 2→1 · 5→7 甲)');
-  connection(state, 'instance-zenith-array', 'campfire', 'positive', 'Upgrade: Zenith Array → Zenith Array+ (5×3→6×4 DMG)',
-    '升级: 天顶阵列 → 天顶阵列+ (5×3伤→6×4伤)');
+  connection(state, 'instance-war-drum', 'campfire', 'positive', 'Upgrade: War Drum → War Drum+ (Cost 2→1)',
+    '升级: 战鼓 → 战鼓+ (耗能 2→1)');
+  connection(state, 'instance-zenith-array', 'campfire', 'positive', 'Upgrade: Zenith Array → Zenith Array+ (7×3→7×4 DMG)',
+    '升级: 天顶阵列 → 天顶阵列+ (7×3伤→7×4伤)');
   const pack = quickPack(21, pack => {
     const card = pack.pools.cards[1];
     card.flags = { exhaust: true };

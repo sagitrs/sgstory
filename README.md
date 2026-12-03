@@ -30,6 +30,15 @@ run and completed run receipts locally. Enter the portal at Ashen Crossroads
 Defeat the Celestial Arbiter to return to Floor 20 and save a Victory receipt
 in Run History.
 
+Build around the Wayfarer's Class cards as you climb, and look for utility
+cards unique to each World. Each three-card battle draft offers one of
+each origin plus a seeded coin flip for the third; boss drafts are all Rare.
+Shops stock three Class cards and three cards from the current World.
+Origin badges identify which pool a card came from.
+
+Earlier development snapshots with the old card pools do not resume.
+Completed run history is retained.
+
 ## Tests
 
 Requires Node.js 22 or newer. There are zero runtime and development dependencies.

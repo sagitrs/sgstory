@@ -6,32 +6,23 @@ const weak = amount => status('weak', amount, 'target');
 const frail = amount => status('frail', amount, 'target');
 
 const cards = [
-  card('reed-prick', 'Reed Prick', 'common', 'attack', 1, 'single-enemy',
-    [attack(5), poison(3)], { effects: [attack(7), poison(4)] }),
-  card('mire-mist', 'Mire Mist', 'common', 'skill', 1, 'single-enemy',
-    [poison(5)], { effects: [poison(7)] }),
-  card('opal-shell', 'Opal Shell', 'common', 'skill', 1, 'self',
-    [block(6), draw(1)], { effects: [block(9), draw(1)] }),
-  card('silt-snag', 'Silt Snag', 'common', 'attack', 1, 'single-enemy',
-    [attack(6), weak(1)], { effects: [attack(8), weak(2)] }),
-  card('quick-strain', 'Quick Strain', 'common', 'skill', 0, 'self',
-    [draw(2)], { effects: [draw(3)] }, { exhaust: true }),
-  card('vial-burst', 'Vial Burst', 'uncommon', 'skill', 1, 'all-enemies',
-    [poison(4, 'all-enemies')], { effects: [poison(6, 'all-enemies')] }, { exhaust: true }),
-  card('mirror-veil', 'Mirror Veil', 'uncommon', 'skill', 1, 'self',
-    [block(10)], { effects: [block(14)] }, { retain: true, exhaust: true }),
-  card('brittle-edge', 'Brittle Edge', 'uncommon', 'attack', 1, 'single-enemy',
-    [attack(13), status('frail', 2)], { effects: [attack(17), status('frail', 2)] }),
-  card('bog-flare', 'Bog Flare', 'uncommon', 'attack', 0, 'all-enemies',
-    [attack(5)], { effects: [attack(8)] }, { ethereal: true, exhaust: true }),
-  card('emerald-bloom', 'Emerald Bloom', 'rare', 'skill', 2, 'all-enemies',
-    [poison(8, 'all-enemies'), status('weak', 2, 'all-enemies')],
-    { effects: [poison(10, 'all-enemies'), status('weak', 2, 'all-enemies')] }, { exhaust: true }),
-  card('prism-lattice', 'Prism Lattice', 'rare', 'power', 1, 'self',
+  card('glass-darts', 'Glass Darts', 'common', 'attack', 0, 'single-enemy',
+    [attack(2, 2)], { effects: [attack(3, 2)] }),
+  card('opal-shell', 'Opal Shell', 'common', 'skill', 1, 'all-enemies',
+    [block(5), status('weak', 1, 'all-enemies')], { effects: [block(8), status('weak', 1, 'all-enemies')] }),
+  card('dew-draught', 'Dew Draught', 'common', 'skill', 0, 'self',
+    [{ type: 'heal', amount: 2 }, draw(1)], { effects: [{ type: 'heal', amount: 4 }, draw(1)] }, { exhaust: true }),
+  card('mirror-veil', 'Mirror Veil', 'uncommon', 'skill', 1, 'single-enemy',
+    [block(9), weak(1)], { effects: [block(13), weak(1)] }, { retain: true, exhaust: true }),
+  card('clear-reflux', 'Clear Reflux', 'uncommon', 'skill', 1, 'single-enemy',
+    [block(5), poison(2), draw(1)], { effects: [block(7), poison(3), draw(1)] }),
+  card('prism-lattice', 'Prism Lattice', 'uncommon', 'power', 1, 'self',
     [status('dexterity', 2)], { effects: [status('dexterity', 3)] }),
-  card('clear-reflux', 'Clear Reflux', 'rare', 'skill', 1, 'self',
-    [block(11), draw(2)], { effects: [block(14), draw(3)] }, { retain: true }),
-];
+  card('venom-flask', 'Venom Flask', 'rare', 'skill', 1, 'single-enemy',
+    [poison(6), weak(2)], { effects: [poison(8), weak(2)] }, { exhaust: true }),
+  card('quick-strain', 'Quick Strain', 'rare', 'skill', 0, 'self',
+    [draw(2)], { effects: [draw(3)] }, { innate: true, exhaust: true }),
+].map(def => ({ ...def, pool: 'world', floor: 22 }));
 
 const shard = enemy('shard-minion', 'Shard Minion', 8, hit('Glass Fang', 5));
 

@@ -9,10 +9,10 @@ import { fixtures } from '../helpers.js';
 const registry = fixtures(floor21Kiln);
 
 const preferredCards = [
-  'bellows-stance', 'backlash-plate', 'seam-splitter', 'kiln-tap', 'cooling-jacket', 'foundry-apron',
-  'white-heat', 'brass-buckler', 'sparks-in-hand', 'slag-sweep', 'pour-the-crucible', 'cog-shower',
+  'bellows-stance', 'barbed-mail', 'marked-cut', 'kiln-tap', 'iron-skin', 'shield-bash',
+  'heavy-hand', 'flash-boiler', 'twin-cut', 'brass-buckler', 'cleave', 'slag-bomb',
 ];
-const quality = id => preferredCards.length - preferredCards.indexOf(id);
+const quality = id => preferredCards.includes(id) ? preferredCards.length - preferredCards.indexOf(id) : 0;
 const drop = (cardInstanceId, targetId) => ({ type: 'PLAY_CARD', cardInstanceId, targetId });
 
 function combatAction(state) {

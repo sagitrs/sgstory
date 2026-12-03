@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { attackDamage, getEnemyIntent, getCardDefinition, previewCardPlay, statusAmount } from '../../src/engine/effects.js';
-import { createRun, createRunReceipt, dispatch, getActionCards, getActiveModifiers, getRemovalPrice } from '../../src/engine/run.js';
+import { createRun, createRunReceipt, dispatch, getActionCards, getActiveModifiers, getRemovalPrice, getRunCardDefinitions } from '../../src/engine/run.js';
 import { deserializeState, replayRun, serializeState } from '../../src/engine/serialize.js';
 
 const drop = (cardInstanceId, targetId) => ({ type: 'PLAY_CARD', cardInstanceId, targetId });
@@ -51,7 +51,7 @@ function combatAction(state) {
       }
       const stats = preview.playerStatusesApplied;
       const surplus = player.retainBlock ? Math.max(0, preview.blockGain - threatened) * 0.5 : 0;
-      const setup = turnsLeft * ((stats.strength ?? 0) * 2.1 + (stats.dexterity ?? 0) * 0.9 +
+      const setup = turnsLeft * ((stats.strength ?? 0) * 2.1 + (stats.ritual ?? 0) * (turnsLeft - 1) + (stats.dexterity ?? 0) * 0.9 +
         (stats.thorns ?? 0) * 0.85 + (stats.metallicize ?? 0) * 0.9 +
         (card.effects.some(effect => effect.type === 'retain-block') ? 2 : 0));
       const score = (kills === foes.length ? 500 : kills * 5) + damage + setup + surplus +
@@ -63,23 +63,48 @@ function combatAction(state) {
   return best.action;
 }
 
-// Draft toward a lean deck with both upfront damage and scaling; don't assume
-// every card offered is better than drawing one of the cards already acquired.
+// Base ratings value standalone World tech and efficient Class cards. Reweight
+// around the current deck rather than treating any lane as a forced build.
 const ratings = {
-  'strike': 0, 'defend': 1, 'breaching-blow': 5,
-  'bellows-stance': 10, 'backlash-plate': 9, 'cooling-jacket': 8, 'foundry-apron': 8, 'white-heat': 8,
-  'cog-shower': 7, 'seam-splitter': 7, 'kiln-tap': 7, 'pour-the-crucible': 7, 'slag-sweep': 6,
-  'brass-buckler': 5, 'sparks-in-hand': 5,
-  'emerald-bloom': 10, 'clear-reflux': 9, 'reed-prick': 8, 'mire-mist': 8, 'prism-lattice': 8,
-  'silt-snag': 7, 'quick-strain': 7, 'bog-flare': 7, 'opal-shell': 7, 'vial-burst': 6,
-  'brittle-edge': 6, 'mirror-veil': 6,
-  'spare-orbit': 10, 'sun-furnace': 9, 'halo-of-spines': 9, 'fixed-star': 8, 'zenith-array': 8,
-  'polished-axis': 8, 'star-needle': 8, 'meteor-thread': 8, 'dawn-reserve': 7, 'orbit-guard': 7,
-  'comet-sweep': 7, 'light-step': 6,
+  strike: 0, defend: 1, 'breaching-blow': 5,
+  grit: 7, 'twin-cut': 8, cleave: 7, 'war-drum': 8, 'blade-flurry': 8,
+  opening: 6, 'marked-cut': 8, riposte: 8, 'heavy-hand': 8, 'sundering-arc': 7, focus: 4, 'second-wind': 8,
+  brace: 6, 'hold-fast': 7, 'shield-bash': 9, 'iron-skin': 8, 'barbed-mail': 8, 'shield-wall': 7,
+  'steam-vent': 6, 'brass-buckler': 6, 'kiln-tap': 8, 'slag-bomb': 7,
+  'forge-tonic': 7, 'brass-brace': 7, 'flash-boiler': 9, 'bellows-stance': 9,
+  'glass-darts': 8, 'opal-shell': 8, 'dew-draught': 7, 'mirror-veil': 7,
+  'clear-reflux': 7, 'prism-lattice': 8, 'venom-flask': 9, 'quick-strain': 7,
+  'dawn-reserve': 7, 'orbit-guard': 7, 'meteor-ray': 7, 'comet-pulse': 8,
+  'fixed-star': 8, 'zenith-array': 8, 'first-spark': 8, 'sun-furnace': 9,
 };
-const rating = (deck, id) => ratings[id] - deck.filter(card => card.cardId === id).length * 2;
-const quality = card => ratings[card.cardId] + (card.upgraded ? 3 : 0);
 const byScore = (list, score) => [...list].sort((a, b) => score(b) - score(a));
+
+function tags(card) {
+  const effect = (...statuses) => card.effects.some(effect => statuses.includes(effect.status));
+  return {
+    scaling: effect('strength', 'ritual'),
+    multiHit: card.effects.some(effect => (effect.hits ?? 0) > 1),
+    vulnerable: effect('vulnerable'),
+    burst: card.effects.some(effect => effect.type === 'attack' && effect.amount * (effect.hits ?? 1) >= 15),
+    guard: card.effects.some(effect => effect.type === 'block') || effect('metallicize', 'dexterity', 'weak'),
+    attrition: effect('thorns', 'poison', 'ritual'),
+  };
+}
+
+function draftRating(state) {
+  const defs = new Map(getRunCardDefinitions(state.registry, state.heroId).map(def => [def.id, def]));
+  const deck = state.deck.filter(card => defs.get(card.cardId).pool !== 'starter').map(card => tags(defs.get(card.cardId)));
+  const count = tag => deck.filter(card => card[tag]).length;
+  return id => {
+    assert.ok(Object.hasOwn(ratings, id), `missing draft rating for ${id}`);
+    const { scaling, multiHit, vulnerable, burst, guard, attrition } = tags(defs.get(id));
+    const synergy = (scaling ? count('multiHit') : 0) + (multiHit ? count('scaling') : 0) +
+      (vulnerable ? count('burst') : 0) + (burst ? count('vulnerable') : 0) +
+      (attrition ? count('guard') / 2 : 0) + (guard ? count('attrition') : 0);
+    return ratings[id] + Math.min(2, synergy * 0.6) - state.deck.filter(card => card.cardId === id).length * 2.5;
+  };
+}
+const quality = card => ratings[card.cardId] + (card.upgraded ? 3 : 0);
 
 function chooseAction(state) {
   const { floor, player, scene, deck } = state;
@@ -87,7 +112,7 @@ function chooseAction(state) {
   const pack = state.registry.find(pack => pack.floor === floor);
   const price = getRemovalPrice(state);
   const upgrades = byScore(deck.filter(card => !card.upgraded), card => ratings[card.cardId]);
-  const draft = id => rating(deck, id);
+  const draft = ['reward', 'shop', 'event'].includes(state.phase) ? draftRating(state) : null;
   switch (state.phase) {
     case 'base': return drop('portal', 'portal-f21');
     case 'blessing': {
@@ -180,6 +205,7 @@ test('50 seeded runs finish and the unmodified tower has a nontrivial victory ra
   t.diagnostic(`${winners.length}/${attempts} wins (${winners.length * 100 / attempts}%); ` +
     `reach F21/F22/F23/Victory: ${[reached(21), reached(22), reached(23), winners.length].join('/')}; ` +
     `avg winner HP ${avgHp.toFixed(2)}, avg battles won ${avgBattles.toFixed(2)}; ` +
+    `avg lowest winner HP ${(100 * mean(winners.map(run => run.lowHp))).toFixed(2)}%; ` +
     `crashes ${crashes.length}, softlocks ${softlocks.length}`);
   assert.deepEqual(crashes, []);
   assert.deepEqual(softlocks, []);
@@ -196,10 +222,12 @@ test('50 seeded runs finish and the unmodified tower has a nontrivial victory ra
     assert.deepEqual(deserializeState(serializeState(base)), base);
   }
 
+  for (const { seed, state, actions } of runs) {
+    assert.equal(serializeState(replayRun(seed, actions)), serializeState(state), `midpoint replay of seed ${seed}`);
+  }
   for (const sample of [winners[0], winners.at(-1), losers[0], losers.at(-1)].filter(Boolean)) {
     const { seed, state, actions, receipt } = sample;
     const snapshot = serializeState(state);
-    assert.equal(serializeState(replayRun(seed, actions)), snapshot, `midpoint replay of seed ${seed}`);
     assert.equal(serializeState(replayRun(seed, actions, { expectedSnapshot: snapshot })), snapshot);
     const base = dispatch(state, drop('return-to-base', 'base'));
     assert.equal(serializeState(replayRun(seed, [...actions, drop('return-to-base', 'base')])), serializeState(base));

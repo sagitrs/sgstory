@@ -138,8 +138,13 @@ function cost(value, type, p) {
 
 export function validateCardDef(def, p = 'card') {
   shape(def, ['id', 'name', 'type', 'rarity', 'cost', 'targetMode', 'effects'],
-    ['description', 'flags', 'upgrade', 'art'], p);
+    ['description', 'flags', 'upgrade', 'art', 'pool', 'heroId', 'floor'], p);
   named(def, p);
+  if (Object.hasOwn(def, 'pool')) member(def.pool, ['starter', 'class', 'world'], `${p}.pool`);
+  if (def.pool === 'starter' || def.pool === 'class') id(def.heroId, `${p}.heroId`);
+  else check(!Object.hasOwn(def, 'heroId'), p, 'heroId requires a starter or class pool');
+  if (def.pool === 'world') integer(def.floor, `${p}.floor`, 1);
+  else check(!Object.hasOwn(def, 'floor'), p, 'floor requires a world pool');
   member(def.type, Object.values(CARD_TYPES), `${p}.type`);
   member(def.rarity, Object.values(RARITIES), `${p}.rarity`);
   member(def.targetMode, Object.values(TARGET_MODES), `${p}.targetMode`);
@@ -164,6 +169,47 @@ export function validateCardDef(def, p = 'card') {
     if (Object.hasOwn(u, 'description')) string(u.description, `${p}.upgrade.description`);
   }
   return def;
+}
+
+function validateDraftPool(cards, pool, originKey, origin, p) {
+  for (const card of cards) {
+    check(card.pool === pool && card[originKey] === origin, p, `invalid origin for ${card.id}`);
+    member(card.rarity, ['common', 'uncommon', 'rare'], `${p}.${card.id}.rarity`);
+    check(card.upgrade && card.cost !== null, p, `pool card ${card.id} must be playable and upgradeable`);
+  }
+  for (const [rarity, min] of [['common', 1], ['uncommon', 1], ['rare', 2]]) {
+    check(cards.filter(card => card.rarity === rarity).length >= min, p, `requires at least ${min} ${rarity} card(s)`);
+  }
+}
+
+export function validateHeroClass(hero, p = 'heroClass') {
+  shape(hero, ['id', 'name', 'maxHp', 'gold', 'maxEnergy', 'drawPerTurn', 'maxHandSize',
+    'starterCards', 'starterDeck', 'classCards'], ['art'], p);
+  named(hero, p);
+  for (const key of ['maxHp', 'maxEnergy', 'drawPerTurn', 'maxHandSize']) integer(hero[key], `${p}.${key}`, 1);
+  integer(hero.gold, `${p}.gold`);
+  array(hero.starterCards, `${p}.starterCards`, 1);
+  array(hero.classCards, `${p}.classCards`, 4);
+  const cards = [...hero.starterCards, ...hero.classCards];
+  const ids = cards.map((card, i) => validateCardDef(card, `${p}.cards[${i}]`).id);
+  unique(ids, `${p}.cards`);
+  validateDraftPool(hero.classCards, 'class', 'heroId', hero.id, `${p}.classCards`);
+  for (const card of hero.starterCards) {
+    check(card.pool === 'starter' && card.heroId === hero.id && card.rarity === 'starter', p,
+      `invalid starter origin or rarity for ${card.id}`);
+  }
+  for (const card of cards) {
+    for (const effect of [...card.effects, ...(card.upgrade?.effects ?? [])]) {
+      if (effect.type === 'add-card') check(ids.includes(effect.cardId), p, `unknown card ${effect.cardId}`);
+    }
+  }
+  array(hero.starterDeck, `${p}.starterDeck`, 1);
+  hero.starterDeck.forEach((instance, i) => {
+    shape(instance, ['id', 'cardId', 'upgraded'], [], `${p}.starterDeck[${i}]`);
+    check(instance.id === `card-${i + 1}` && instance.upgraded === false, p, 'invalid starter card instance');
+    member(instance.cardId, hero.starterCards.map(card => card.id), `${p}.starterDeck[${i}].cardId`);
+  });
+  return hero;
 }
 
 function hooks(value, p) {
@@ -332,7 +378,7 @@ export function validateWorldPack(pack, p = 'worldPack') {
   shape(enemies, ['normal', 'elite', 'boss'], [], `${p}.pools.enemies`);
   for (const [key, list, min, max, validate] of [
     ['blessings', blessings, 3, Infinity, validateBlessingDef],
-    ['cards', cards, 12, Infinity, validateCardDef],
+    ['cards', cards, 8, 8, validateCardDef],
     ['relics', relics, 3, Infinity, validateRelicDef],
     ['enemies.normal', enemies.normal, 3, Infinity, validateEncounterDef],
     ['enemies.elite', enemies.elite, 1, Infinity, validateEncounterDef],
@@ -346,13 +392,8 @@ export function validateWorldPack(pack, p = 'worldPack') {
     unique(list.map(entry => entry.id), path);
   }
   unique([...cards, ...extraCards].map(card => card.id), `${p}.pools.cards/extraCards`);
-  cards.forEach(card => {
-    member(card.rarity, ['common', 'uncommon', 'rare'], `${p}.pools.cards.${card.id}.rarity`);
-    check(card.upgrade && card.cost !== null, p, `pool card ${card.id} must be playable and upgradeable`);
-  });
-  for (const rarity of ['common', 'uncommon', 'rare']) {
-    check(cards.some(card => card.rarity === rarity), p, `missing ${rarity} cards`);
-  }
+  validateDraftPool(cards, 'world', 'floor', pack.floor, `${p}.pools.cards`);
+  check(extraCards.every(card => !card.pool), `${p}.pools.extraCards`, 'extra cards must be outside the draft pools');
 
   const slots = { combat: enemies.normal, elite: enemies.elite, boss: enemies.boss, event: events };
   if (Object.hasOwn(t, 'slots')) {

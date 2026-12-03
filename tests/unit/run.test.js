@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  createRun, createRunReceipt, dispatch, getActionCards, getActiveModifiers, getRemovalPrice, SHOP_CARD_PRICES,
+  createRun, createRunReceipt, dispatch, getActionCards, getActiveModifiers, getRemovalPrice, getRunCardDefinitions, SHOP_CARD_PRICES,
 } from '../../src/engine/run.js';
 import { deepFreeze } from '../../src/engine/types.js';
 import { floor21Kiln } from '../../src/worlds/floor21-kiln.js';
@@ -66,6 +66,57 @@ test('portal/select commands agree, blessing options are unique, and starting a 
   assert.equal(battle.combat.hand.length, 5);
   assert.equal(battle.rng.state, battle.combat.rng.state);
   assert.equal(start.phase, 'base');
+});
+
+test('seeded drafts reserve both origins and shops stock exactly three from each current pool', () => {
+  const packs = [floor21Kiln, floor22Marsh, floor23Spire].map(pack => quickDungeon(pack));
+  const registry = fixtures(...packs);
+  const defs = new Map(getRunCardDefinitions(registry).map(def => [def.id, def]));
+  const totals = new Map();
+  function checkDraft(reward, source) {
+    assert.equal(reward.scene.source, source);
+    const cards = reward.scene.cardIds.map(id => defs.get(id));
+    assert.equal(new Set(cards).size, 3);
+    assert.deepEqual(cards.slice(0, 2).map(card => card.pool), ['class', 'world']);
+    for (const card of cards) {
+      if (card.pool === 'class') assert.equal(card.heroId, reward.heroId);
+      else assert.equal(card.floor, reward.floor);
+      if (source === 'boss') assert.equal(card.rarity, 'rare');
+    }
+    const key = `${reward.floor}:${source}`;
+    totals.set(key, (totals.get(key) ?? 0) + cards.filter(card => card.pool === 'class').length);
+  }
+  const seeds = 120;
+  for (let seed = 0; seed < seeds; seed++) {
+    let altar = select(createRun({ seed, registry }), 'portal-f21');
+    for (const pack of packs) {
+      let state = chooseBlessing(altar, pack.pools.blessings[0].id);
+      const normal = winQuickFight(select(state, nodeAt(state, 1, 'combat')));
+      checkDraft(normal, 'combat');
+      state = skip(normal);
+      state = skip(winQuickFight(select(state, nodeAt(state, 2, 'combat'))));
+      const shop = select(state, nodeAt(state, 3, 'shop'));
+      const rack = shop.scene.cards.map(offer => defs.get(offer.id));
+      assert.equal(new Set(rack).size, 6);
+      assert.equal(rack.filter(card => card.pool === 'class' && card.heroId === shop.heroId).length, 3);
+      assert.equal(rack.filter(card => card.pool === 'world' && card.floor === shop.floor).length, 3);
+
+      // Sample the other branch without changing the continuation RNG.
+      checkDraft(winQuickFight(select(state, nodeAt(state, 3, 'elite'))), 'elite');
+      state = dispatch(shop, { type: 'LEAVE_SHOP' });
+      state = skip(winQuickFight(select(state, nodeAt(state, 4, 'combat'))));
+      state = dispatch(select(state, nodeAt(state, 5, 'rest')), { type: 'REST' });
+      const boss = winQuickFight(select(state, nodeAt(state, 6, 'boss')));
+      checkDraft(boss, 'boss');
+      altar = skip(boss);
+    }
+    assert.equal(altar.phase, 'victory');
+  }
+  assert.equal(totals.size, 9);
+  for (const [key, classCount] of totals) {
+    const share = classCount / (3 * seeds);
+    assert.ok(share >= 0.4 && share <= 0.6, `${key}: Class share ${share}`);
+  }
 });
 
 test('normal combat victory awards seeded 12–20 Gold and 3 distinct cards, take or skip', () => {
@@ -163,8 +214,8 @@ test('shop inventory, rarity bands, purchases and one escalating removal per sho
     pack.pools.blessings[2].effects = [{ type: 'gold', amount: 350 }];
   });
   const shop = deepFreeze(enterMidpoint(onMap(atBlessing(pack, quickPack(22)), 'kiln-tithe'), 'shop'));
-  const defs = shop.registry[1].pools.cards;
-  assert.equal(new Set(shop.scene.cards.map(({ id }) => id)).size, 5);
+  const defs = getRunCardDefinitions(shop.registry, shop.heroId);
+  assert.equal(new Set(shop.scene.cards.map(({ id }) => id)).size, 6);
   assert.equal(new Set(shop.scene.relics.map(({ id }) => id)).size, 2);
   for (const { id, price } of shop.scene.cards) {
     const [low, high] = SHOP_CARD_PRICES[defs.find(def => def.id === id).rarity];
@@ -201,7 +252,7 @@ test('shop inventory, rarity bands, purchases and one escalating removal per sho
   assert.equal(shop.scene.removed, false);
 });
 
-test('bosses grant a Rare reward, a relic, and heal between registered floors until F23', () => {
+test('bosses grant a three-Rare draft, a relic, and heal between registered floors until F23', () => {
   const packs = [floor21Kiln, floor22Marsh, floor23Spire].map(original => {
     const pack = quickDungeon(original);
     // Leave an odd HP deficit even after the pre-boss rest to prove rounding.
@@ -222,9 +273,9 @@ test('bosses grant a Rare reward, a relic, and heal between registered floors un
     assert.ok(boss.scene.gold >= 60 && boss.scene.gold <= 80);
     assert.equal(boss.player.gold - battle.player.gold, boss.scene.gold);
     assert.equal(boss.relics.length, battle.relics.length + 1);
-    assert.equal(boss.scene.cardIds.length, 1);
-    assert.equal(boss.registry.find(pack => pack.floor === floor).pools.cards.find(card =>
-      card.id === boss.scene.cardIds[0]).rarity, 'rare');
+    const defs = getRunCardDefinitions(boss.registry, boss.heroId);
+    assert.equal(new Set(boss.scene.cardIds).size, 3);
+    assert.ok(boss.scene.cardIds.every(id => defs.find(card => card.id === id)?.rarity === 'rare'));
     state = dispatch(boss, { type: 'TAKE_REWARD', cardId: boss.scene.cardIds[0] });
     assert.equal(state.player.hp, boss.player.hp + (floor < 23 ? Math.floor((75 - boss.player.hp) / 2) : 0));
   }

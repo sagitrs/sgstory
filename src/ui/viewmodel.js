@@ -1,8 +1,7 @@
 import { attackDamage, getCardDefinition, getEnemyIntent, inspectCardPlay, previewCardPlay, resolveCardDefinition } from '../engine/effects.js';
 import { createRunReceipt, dispatch, getActionCards, getActiveModifiers, getRemovalPrice, getRunCardDefinitions } from '../engine/run.js';
 import { getReachableNodeIds } from '../engine/topology.js';
-import { getWorldPack } from '../worlds/index.js';
-import { WAYFARER } from '../worlds/starter.js';
+import { DEFAULT_HERO_ID, getHeroClass, getWorldPack } from '../worlds/index.js';
 import { intentName, label, translateReason, translator, worldCopy } from './i18n.js';
 
 const named = (items, id) => items?.find(item => item.id === id);
@@ -64,12 +63,26 @@ export function formatCardMicro(def, locale = 'en') {
   }
 }
 
+function originOf({ pool, heroId, floor }, locale) {
+  const t = translator(locale);
+  if (pool === 'world') {
+    const short = label(locale, 'worldOrigin', floor) ?? t('floorChip', floor);
+    return { kind: 'world', floor, short, full: t('cardOrigin', t('originWorld'), short) };
+  }
+  if (pool === 'starter' || pool === 'class') {
+    const short = t('originClass');
+    const name = label(locale, 'heroOrigin', heroId) ?? nameOf(locale, getHeroClass(heroId));
+    return { kind: 'class', short, full: t('cardOrigin', short, name) };
+  }
+  return null;
+}
+
 export function cardView(resolved, id = resolved.id, definitions, locale = 'en') {
   const { type, cost, rarity, targetMode, flags = {} } = resolved;
   const keywords = ['exhaust', 'innate', 'retain', 'ethereal', 'upgraded'].filter(key => flags[key]);
   if (type === 'power') keywords.unshift('power');
   return { id, name: nameOf(locale, resolved), type, cost, rarity, targetMode,
-    keywords: keywords.map(key => label(locale, 'keyword', key)),
+    origin: originOf(resolved, locale), keywords: keywords.map(key => label(locale, 'keyword', key)),
     rules: formatCardRules(resolved, definitions, locale), micro: formatCardMicro(resolved, locale), ...artSlot(type, resolved) };
 }
 
@@ -264,7 +277,7 @@ function describeSceneConnection(state, action, targetId, locale, t) {
   const { type, cardInstanceId, relicId, blessingId, choiceId } = command;
   const pack = getWorldPack(state.registry, state.floor);
   const enter = floor => t('previewPortal', floor, nameOf(locale, getWorldPack(state.registry, floor)));
-  const definitions = () => getRunCardDefinitions(state.registry);
+  const definitions = () => getRunCardDefinitions(state.registry, state.heroId);
   const cardName = instance => nameOf(locale, resolveCardDefinition(named(definitions(), instance.cardId), instance.upgraded));
   const instance = named(state.deck, cardInstanceId);
   if (price > state.player.gold) return preview([translateReason(locale, 'Not enough gold')], 'cost');
@@ -450,7 +463,7 @@ export function buildViewModel(state, locale = 'en') {
   const t = translator(locale);
   const { phase, floor, player, combat, scene } = state;
   const pack = getWorldPack(state.registry, floor);
-  const definitions = getRunCardDefinitions(state.registry);
+  const definitions = getRunCardDefinitions(state.registry, state.heroId);
   const node = named(state.graph.nodes, state.currentNodeId);
   const event = phase === 'event' ? named(pack.pools.events, node.contentId) : null;
   const cards = combat ? combatViews(state, locale) : actionViews(state, pack, definitions, event, locale);
@@ -481,7 +494,8 @@ export function buildViewModel(state, locale = 'en') {
       const { player, enemies, turn, summons } = combat;
       const encounter = named(pack.pools.enemies[node.type === 'combat' ? 'normal' : node.type], node.contentId);
       model.battle = { name: nameOf(locale, encounter), type: node.type, turn, ...artSlot('combat', encounter) };
-      model.player = { ...target('player', nameOf(locale, WAYFARER), 'player', WAYFARER), hp: player.hp, maxHp: player.maxHp,
+      const hero = getHeroClass(state.heroId ?? DEFAULT_HERO_ID);
+      model.player = { ...target('player', nameOf(locale, hero), 'player', hero), hp: player.hp, maxHp: player.maxHp,
         block: player.block, energy: player.energy, maxEnergy: player.maxEnergy, statuses: statusesOf(player, locale) };
       model.enemies = enemies.filter(enemy => enemy.hp > 0).map(enemy => ({
         ...target(enemy.id, nameOf(locale, enemy.definition), 'enemy', enemy.definition),

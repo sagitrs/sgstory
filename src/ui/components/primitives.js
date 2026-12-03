@@ -1,0 +1,66 @@
+export const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+})[char]);
+
+const shapes = {
+  portal: 'M6 21V10a6 6 0 0 1 12 0v11M3 21h18M12 8l3 5-3 5-3-5z',
+  blessing: 'M12 2l2 6 6 2-6 2-2 6-2-6-6-2 6-2zM4 22h16',
+  combat: 'M4 3l2 1 13 13 2 4-4-2L4 6 4 3zM20 3l-2 1L5 17l-2 4 4-2L20 6V3z',
+  attack: 'M20 3l-1 7L9 19l-4-4L14 5zM4 14l6 6m-4-2-3 3',
+  block: 'M12 2l8 4v6c0 4-4 8-8 10-4-2-8-6-8-10V6zM8 12l3 3 5-6',
+  power: 'M13 2L5 14h6l-1 8 9-13h-6z',
+  skill: 'M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z',
+  elite: 'M3 7l5 4 4-7 4 7 5-4-2 12H5z',
+  boss: 'M4 8c0-8 6-5 8-2 2-3 8-6 8 2v8l-4 4H8l-4-4zM8 12h1m6 0h1m-6 5h4',
+  event: 'M8 8a4 4 0 1 1 7 3c-2 2-3 2-3 5m0 4h.01',
+  shop: 'M3 10l3-6h12l3 6v2H3zm2 2v8h14v-8m-10 8v-5h6v5',
+  pedestal: 'M4 20h16M8 20l2-8m6 8-2-8M6 12h12M10 3l4 6m3-6-4 6',
+  treasure: 'M3 10a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v10H3zM3 12h18m-9-2v5',
+  rest: 'M12 21c-5 0-8-3-6-8 1 2 3 2 3 2 0-5 4-6 3-12 6 5 8 10 6 14-1 2-3 4-6 4z',
+  advance: 'M6 18l12-12M9 6h9v9',
+  relic: 'M7 5l5-3 5 3 4 6-9 10-9-10zm-4 6h18M7 5l5 16 5-16',
+  reward: 'M6 4h12v6a6 6 0 0 1-12 0zm0 2H3v4a3 3 0 0 0 3 3m12-7h3v4a3 3 0 0 1-3 3m-6 3v5m-5 0h10',
+  enemy: 'M3 9l4-6 5 4 5-4 4 6-2 8-7 5-7-5zM7 11l3 2m7-2-3 2',
+  player: 'M5 21v-4a7 7 0 0 1 14 0v4zm3-12a4 4 0 1 1 8 0v2H8z',
+  buff: 'M12 20V4m-6 6 6-6 6 6', debuff: 'M12 4v16m-6-6 6 6 6-6',
+  summon: 'M3 16l9-12 9 12-9 4zm4-4h10m-5-8v16',
+  mixed: 'M13 2l-9 12h7l-1 8 10-13h-7z', wait: 'M6 3h12m-12 18h12M7 3c0 5 2 6 5 9-3 3-5 4-5 9m10-18c0 5-2 6-5 9 3 3 5 4 5 9',
+  anvil: 'M3 8h18l-4 5h-4v5h4v3H7v-3h3v-5H7z',
+};
+
+export function icon(name) {
+  const path = Object.hasOwn(shapes, name) ? shapes[name] : shapes.skill;
+  return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
+}
+
+export function art(view, className = '') {
+  return `<span class="art ${className}" aria-hidden="true" data-has-art="${view.hasArt}">
+    <span class="emblem">${icon(view.fallbackIcon)}</span>
+    ${view.hasArt ? `<img src="${esc(view.artPath)}" alt="" draggable="false">` : ''}</span>`;
+}
+
+export const tag = (text, kind = '') => `<span class="chip ${kind}">${esc(text)}</span>`;
+export const previewSlot = '<span class="preview" data-preview hidden></span>';
+
+export function cardTile(card, index, count) {
+  const angle = (index % 5 - (Math.min(count - Math.floor(index / 5) * 5, 5) - 1) / 2);
+  return `<button type="button" class="card" data-card-id="${esc(card.id)}" data-card-type="${esc(card.type)}"
+    data-testid="card-${esc(card.id)}" style="--fan:${angle};--arc:${Math.abs(angle)}"
+    aria-label="${esc([card.name, card.cost != null ? `${card.cost} Energy` : '', card.price != null ? `${card.price} Gold` : '',
+      card.rules, ...card.keywords, card.disabledReason].filter(Boolean).join('. '))}"
+    aria-pressed="false"${card.playable ? '' : ' aria-disabled="true"'}>
+    ${art(card)}<span class="card-head">${card.cost === undefined ? '' : `<span class="cost">${card.cost ?? '–'}</span>`}
+    ${card.price == null ? '' : `<span class="price">${card.price} G</span>`}</span><span class="card-name">${esc(card.name)}</span>
+    <span class="card-rule">${esc(card.rules)}</span></button>`;
+}
+
+export function cardDetail(card) {
+  if (!card) return '';
+  return `<strong>${esc(card.name)}</strong> <span>${esc(card.rules)}</span>
+    ${card.keywords.map(word => tag(word)).join(' ')} ${card.disabledReason ? tag(card.disabledReason, 'warning') : ''}`;
+}
+
+export function targetButton(target, extra = '') {
+  return `<button type="button" class="scene-target" data-testid="target-${esc(target.id)}" data-target-id="${esc(target.id)}">
+    ${art(target)} <strong>${esc(target.name)}</strong>${extra}${previewSlot}</button>`;
+}

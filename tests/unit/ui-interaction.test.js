@@ -1,0 +1,157 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { dropStates, idleGesture, stepGesture } from '../../src/ui/interaction.js';
+import { buildViewModel } from '../../src/ui/viewmodel.js';
+import { createRun, dispatch } from '../../src/engine/run.js';
+
+const cards = [
+  { id: 'strike', playable: true, legalTargets: ['enemy-1', 'enemy-2'], targetMode: 'single-enemy' },
+  { id: 'defend', playable: true, legalTargets: ['player'], targetMode: 'self', repeatable: true },
+  { id: 'sweep', playable: true, legalTargets: ['enemy-1', 'enemy-2'], targetMode: 'all-enemies', repeatable: true },
+  { id: 'focus', playable: true, legalTargets: ['player'], targetMode: 'none', repeatable: true },
+  { id: 'open', playable: true, legalTargets: ['chest'], repeatable: true },
+  { id: 'costly', playable: false, legalTargets: [], repeatable: true },
+];
+const command = (id, targetId) => ({ type: 'PLAY_CARD', cardInstanceId: id, targetId });
+function controller(context = { cards }) {
+  let gesture = idleGesture();
+  return {
+    send(type, input = {}) {
+      const next = stepGesture(gesture, { type, ...input }, context);
+      gesture = next.gesture;
+      return next.action;
+    },
+    get gesture() { return gesture; },
+    get highlights() { return dropStates(gesture, context); },
+  };
+}
+const coords = (x, y, hit, pointerId = 1) => ({ x, y, pointerId, hit });
+const down = (ctrl, cardId = 'strike') => ctrl.send('down', { ...coords(100, 200), cardId });
+
+test('pointer-down and 24px upward stay pressed; pointer-up selects without a command', () => {
+  const ctrl = controller();
+  assert.equal(down(ctrl), null);
+  assert.equal(ctrl.gesture.mode, 'pressed');
+  assert.deepEqual(ctrl.highlights, {});
+  ctrl.send('move', coords(100, 176));
+  assert.equal(ctrl.gesture.mode, 'pressed');
+  assert.equal(ctrl.send('up', coords(100, 176)), null);
+  assert.deepEqual(ctrl.gesture, { mode: 'idle', selectedId: 'strike' });
+  assert.deepEqual(ctrl.highlights, { 'enemy-1': 'valid', 'enemy-2': 'valid' });
+});
+
+test('upward movement beyond 24px arms drag; legal hover activates; release dispatches once', () => {
+  const ctrl = controller();
+  down(ctrl);
+  assert.equal(ctrl.send('move', coords(95, 175, 'player')), null);
+  assert.equal(ctrl.gesture.mode, 'dragging');
+  assert.deepEqual(ctrl.highlights, { 'enemy-1': 'valid', 'enemy-2': 'valid' });
+  assert.equal(ctrl.send('move', coords(92, 132, 'enemy-1')), null);
+  assert.deepEqual(ctrl.highlights, { 'enemy-1': 'active', 'enemy-2': 'valid' });
+  ctrl.send('move', coords(94, 127));
+  assert.equal(ctrl.highlights['enemy-1'], 'valid');
+  assert.deepEqual(ctrl.send('up', coords(85, 120, 'enemy-2')), command('strike', 'enemy-2'));
+  assert.deepEqual(ctrl.gesture, idleGesture());
+  assert.equal(ctrl.send('up', coords(85, 120, 'enemy-2')), null);
+});
+
+test('outside or illegal release cancels even after active hover; pointercancel clears selection too', () => {
+  for (const hit of [null, 'player']) {
+    const ctrl = controller();
+    ctrl.send('tap-card', { cardId: 'strike' });
+    down(ctrl);
+    ctrl.send('move', coords(100, 100, 'enemy-1'));
+    assert.equal(ctrl.send('up', coords(100, 90, hit)), null);
+    assert.deepEqual(ctrl.gesture, idleGesture());
+    assert.deepEqual(ctrl.highlights, {});
+  }
+  for (const didDrag of [false, true]) {
+    const ctrl = controller();
+    ctrl.send('tap-card', { cardId: 'strike' });
+    down(ctrl);
+    if (didDrag) ctrl.send('move', coords(100, 130, 'enemy-1'));
+    assert.equal(ctrl.send('cancel', { pointerId: 1 }), null);
+    assert.deepEqual(ctrl.gesture, idleGesture());
+    assert.equal(ctrl.send('up', coords(100, 100, 'enemy-1')), null);
+  }
+});
+
+test('sideways/downward swipes and other pointers cannot commit', () => {
+  for (const swipe of [coords(130, 200), coords(100, 240)]) {
+    const ctrl = controller();
+    down(ctrl);
+    ctrl.send('move', swipe);
+    assert.equal(ctrl.gesture.mode, 'pressed');
+    assert.equal(ctrl.send('up', coords(100, 200)), null);
+    assert.deepEqual(ctrl.gesture, idleGesture());
+  }
+  const ctrl = controller();
+  down(ctrl);
+  for (const type of ['move', 'up', 'cancel']) {
+    assert.equal(ctrl.send(type, coords(100, 145, 'enemy-1', 2)), null);
+    assert.equal(ctrl.gesture.mode, 'pressed');
+  }
+  assert.deepEqual(ctrl.send('up', coords(100, 145, 'enemy-1')), command('strike', 'enemy-1'));
+});
+
+test('tap-tap uses the same targeted command; same single-enemy card still needs a target', () => {
+  const ctrl = controller();
+  for (let i = 0; i < 2; i++) {
+    assert.equal(ctrl.send('tap-card', { cardId: 'strike' }), null);
+    assert.equal(ctrl.gesture.selectedId, 'strike');
+  }
+  assert.deepEqual(ctrl.send('tap-target', { targetId: 'enemy-1' }), command('strike', 'enemy-1'));
+  assert.deepEqual(ctrl.gesture, idleGesture());
+  ctrl.send('tap-card', { cardId: 'strike' });
+  ctrl.send('clear');
+  assert.deepEqual(ctrl.gesture, idleGesture());
+  ctrl.send('tap-card', { cardId: 'strike' });
+  assert.equal(ctrl.send('tap-target', { targetId: 'player' }), null);
+  assert.deepEqual(ctrl.gesture, idleGesture());
+});
+
+test('second tap shortcuts self, all-enemies, untargeted and single-target actions', () => {
+  for (const [id, target] of [['defend', 'player'], ['sweep', null], ['focus', null], ['open', 'chest']]) {
+    const ctrl = controller();
+    down(ctrl, id);
+    assert.equal(ctrl.send('up', coords(100, 200)), null);
+    down(ctrl, id);
+    assert.deepEqual(ctrl.send('up', coords(100, 200)), command(id, target));
+    assert.deepEqual(ctrl.gesture, idleGesture());
+  }
+  const ctrl = controller();
+  down(ctrl, 'focus');
+  assert.deepEqual(ctrl.send('up', coords(100, 100, 'player')), command('focus', null));
+});
+
+test('unplayable card can be inspected but cannot drag or repeat-play', () => {
+  const ctrl = controller();
+  down(ctrl, 'costly');
+  ctrl.send('move', coords(100, 100, 'player'));
+  assert.equal(ctrl.gesture.mode, 'pressed');
+  assert.equal(ctrl.send('up', coords(100, 100, 'player')), null);
+  ctrl.send('tap-card', { cardId: 'costly' });
+  assert.equal(ctrl.gesture.selectedId, 'costly');
+  assert.deepEqual(ctrl.highlights, {});
+  assert.equal(ctrl.send('tap-card', { cardId: 'costly' }), null);
+});
+
+test('reachable map tap and Advance drop send distinct commands to the same engine transition', () => {
+  const blessing = dispatch(createRun(), command('portal', 'portal-f21'));
+  const map = dispatch(blessing, command('warm-anvil', 'altar'));
+  const vm = buildViewModel(map);
+  const context = { cards: vm.cards, directNodes: vm.targets.map(target => target.id) };
+  const tap = controller(context);
+  const drag = controller(context);
+  const [nodeId] = context.directNodes;
+  assert.equal(tap.send('tap-target', { targetId: map.currentNodeId }), null);
+  tap.send('tap-card', { cardId: 'advance' });
+  assert.equal(tap.send('tap-card', { cardId: 'advance' }), null);
+  const direct = tap.send('tap-target', { targetId: nodeId });
+  assert.deepEqual(direct, { type: 'SELECT_NODE', nodeId });
+  down(drag, 'advance');
+  drag.send('move', coords(100, 100, nodeId));
+  const drop = drag.send('up', coords(100, 100, nodeId));
+  assert.deepEqual(drop, command('advance', nodeId));
+  assert.deepEqual(dispatch(map, direct), dispatch(map, drop));
+});

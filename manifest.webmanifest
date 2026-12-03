@@ -1,0 +1,14 @@
+{
+  "id": "./",
+  "name": "sgstory — Cinder Kiln",
+  "short_name": "sgstory",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#1d2028",
+  "theme_color": "#1d2028",
+  "icons": [
+    { "src": "./assets/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

@@ -1,0 +1,276 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  createRun, createRunReceipt, dispatch, getActionCards, getActiveModifiers, getRemovalPrice, SHOP_CARD_PRICES,
+} from '../../src/engine/run.js';
+import { deepFreeze } from '../../src/engine/types.js';
+import { STARTER_DECK } from '../../src/worlds/starter.js';
+import { attacking, chooseBlessing, fixtures, nodeAt, play, quickPack, select, skip, winQuickFight } from '../helpers.js';
+
+function atBlessing(pack = quickPack(21), ...more) {
+  return select(createRun({ seed: 'controller', registry: fixtures(pack, ...more) }), 'portal-f21');
+}
+
+function onMap(state = atBlessing(), id = 'warm-anvil') {
+  return chooseBlessing(state, id);
+}
+
+function afterNormal(state, take = false) {
+  const reward = winQuickFight(select(state, nodeAt(state, 1, 'combat')));
+  return take ? play(reward, `reward-${reward.scene.cardIds[0]}`, 'reward') : skip(reward);
+}
+
+function throughEvent(state) {
+  state = play(state, 'advance', nodeAt(state, 2, 'event'));
+  const option = getActionCards(state).find(card => ['sell-scrap', 'walk-on'].includes(card.id));
+  return play(state, option.id, 'event');
+}
+
+function enterMidpoint(state, nodeType) {
+  return select(throughEvent(afterNormal(state)), nodeAtForMidpoint(nodeType, state.floor));
+}
+
+const nodeAtForMidpoint = (type, floor) => `f${floor}-r3-n${['elite', 'shop', 'treasure'].indexOf(type)}`;
+
+function beforeBoss(state) {
+  const node = state.graph.nodes.find(node => node.row === 4 && getActionCards(state)[0].legalTargets.includes(node.id));
+  state = select(state, node.id);
+  if (state.phase === 'combat') state = skip(winQuickFight(state));
+  else {
+    const option = getActionCards(state).find(card => ['sell-scrap', 'walk-on'].includes(card.id));
+    state = play(state, option.id, 'event');
+  }
+  return select(state, nodeAt(state, 5, 'rest'));
+}
+
+test('portal/select commands agree, blessing options are unique, and starting a fight preserves run deck', () => {
+  const start = deepFreeze(createRun({ seed: 125, registry: fixtures(quickPack(21)) }));
+  assert.deepEqual(getActionCards(start)[0].legalTargets, ['portal-f21']);
+  const altar = select(start, 'portal-f21');
+  assert.deepEqual(altar, play(start, 'portal', 'portal-f21'));
+  assert.equal(altar.floor, 21);
+  assert.equal(altar.phase, 'blessing');
+  assert.equal(new Set(altar.scene.optionIds).size, 3);
+  const map = play(altar, 'warm-anvil', 'altar');
+  assert.deepEqual(map, onMap(altar));
+  assert.equal(map.phase, 'map');
+  const node = nodeAt(map, 1, 'combat');
+  const battle = play(map, 'advance', node);
+  assert.deepEqual(battle, select(map, node));
+  assert.deepEqual(battle.deck, STARTER_DECK);
+  assert.equal(battle.combat.player.statuses.strength, 1);
+  assert.equal(battle.combat.hand.length, 5);
+  assert.equal(battle.rng.state, battle.combat.rng.state);
+  assert.equal(start.phase, 'base');
+});
+
+test('normal combat victory awards seeded 12–20 Gold and 3 distinct cards, take or skip', () => {
+  const map = onMap();
+  const battle = select(map, nodeAt(map, 1, 'combat'));
+  const reward = winQuickFight(battle);
+  assert.equal(reward.scene.source, 'combat');
+  assert.equal(reward.combat, null);
+  assert.equal(new Set(reward.scene.cardIds).size, 3);
+  assert.ok(reward.scene.gold >= 12 && reward.scene.gold <= 20);
+  assert.equal(reward.player.gold, battle.player.gold + reward.scene.gold);
+  assert.equal(reward.relics.length, 0);
+  assert.equal(reward.battlesWon, 1);
+  assert.deepEqual(reward, winQuickFight(battle));
+  const cardId = reward.scene.cardIds[1];
+  const taken = dispatch(reward, { type: 'TAKE_REWARD', cardId });
+  assert.deepEqual(taken, play(reward, `reward-${cardId}`, 'reward'));
+  assert.deepEqual(taken.deck.at(-1), { id: 'card-11', cardId, upgraded: false });
+  assert.equal(taken.phase, 'map');
+  assert.deepEqual(skip(reward).deck, battle.deck);
+  assert.throws(() => dispatch(reward, { type: 'TAKE_REWARD', cardId: 'strike' }), /not an offered reward/);
+});
+
+test('elite victory grants 28–36 Gold, one floor relic and 3 card choices', () => {
+  const battle = enterMidpoint(onMap(), 'elite');
+  const reward = winQuickFight(battle);
+  assert.equal(reward.scene.source, 'elite');
+  assert.equal(new Set(reward.scene.cardIds).size, 3);
+  assert.ok(reward.scene.gold >= 28 && reward.scene.gold <= 36);
+  assert.equal(reward.player.gold - battle.player.gold, reward.scene.gold);
+  assert.deepEqual(reward.relics, [reward.scene.relicId]);
+  assert.ok(reward.registry[1].pools.relics.some(relic => relic.id === reward.scene.relicId));
+});
+
+test('event choice cards apply their exact risk and reward once', () => {
+  const pack = quickPack(21, pack => { pack.topology.slots.event = ['borrowed-mold']; });
+  const map = afterNormal(onMap(atBlessing(pack)), true);
+  const event = select(map, nodeAt(map, 2, 'event'));
+  assert.equal(event.phase, 'event');
+  assert.deepEqual(getActionCards(event).map(card => card.id), ['hold-clamp', 'sell-scrap']);
+  const molded = play(event, 'hold-clamp', 'event');
+  assert.equal(molded.player.hp, event.player.hp - 6);
+  assert.equal(molded.deck.filter(card => card.upgraded).length, 1);
+  assert.deepEqual(molded, dispatch(event, { type: 'CHOOSE_EVENT', choiceId: 'hold-clamp' }));
+  const sold = play(event, 'sell-scrap', 'event');
+  assert.equal(sold.player.gold, event.player.gold + 18);
+  assert.throws(() => play(molded, 'hold-clamp', 'event'), /no such action card/);
+  assert.throws(() => dispatch(event, { type: 'CHOOSE_EVENT', choiceId: 'made-up' }), /unknown event choice/);
+});
+
+test('campfire Rest heals floor(30% of max HP) and Smith upgrades exactly one eligible card', () => {
+  const pack = quickPack(21, pack => {
+    pack.pools.blessings[0].effects = [{ type: 'lose-hp', amount: 33 }];
+  });
+  const shop = enterMidpoint(onMap(atBlessing(pack)), 'shop');
+  const rest = beforeBoss(dispatch(shop, { type: 'LEAVE_SHOP' }));
+  const healed = play(rest, 'rest', 'campfire');
+  assert.deepEqual(healed, dispatch(rest, { type: 'REST' }));
+  assert.equal(healed.player.hp, rest.player.hp + 22);
+  const selecting = play(rest, 'smith', 'campfire');
+  assert.equal(selecting.scene.mode, 'smith');
+  assert.deepEqual(dispatch(selecting, { type: 'CANCEL_SELECTION' }), rest);
+  const smithed = play(selecting, 'card-1', 'campfire');
+  assert.deepEqual(smithed, dispatch(rest, { type: 'SMITH', cardInstanceId: 'card-1' }));
+  assert.deepEqual(smithed.deck.map(card => card.upgraded), [true, ...Array(9).fill(false)]);
+  assert.equal(smithed.player.hp, rest.player.hp);
+  assert.throws(() => dispatch(rest, { type: 'SMITH', cardInstanceId: 'nonexistent' }), /not eligible/);
+  assert.throws(() => dispatch(smithed, { type: 'REST' }), /not legal/);
+});
+
+test('treasure opens onto the chest and yields one relic plus 25–40 Gold', () => {
+  const chest = enterMidpoint(onMap(), 'treasure');
+  const opened = play(chest, 'open', 'chest');
+  assert.deepEqual(opened, dispatch(chest, { type: 'OPEN_TREASURE' }));
+  assert.equal(opened.relics.length, 1);
+  assert.equal(opened.phase, 'map');
+  assert.ok(opened.player.gold - chest.player.gold >= 25 && opened.player.gold - chest.player.gold <= 40);
+  assert.throws(() => play(chest, 'open', 'merchant'), /illegal target/);
+  assert.throws(() => dispatch(opened, { type: 'OPEN_TREASURE' }), /not legal/);
+});
+
+test('shop inventory, rarity bands, purchases and one escalating removal per shop', () => {
+  const pack = quickPack(21, pack => {
+    pack.pools.blessings[2].effects = [{ type: 'gold', amount: 350 }];
+  });
+  const shop = deepFreeze(enterMidpoint(onMap(atBlessing(pack, quickPack(22)), 'kiln-tithe'), 'shop'));
+  const defs = shop.registry[1].pools.cards;
+  assert.equal(new Set(shop.scene.cards.map(({ id }) => id)).size, 5);
+  assert.equal(new Set(shop.scene.relics.map(({ id }) => id)).size, 2);
+  for (const { id, price } of shop.scene.cards) {
+    const [low, high] = SHOP_CARD_PRICES[defs.find(def => def.id === id).rarity];
+    assert.ok(price >= low && price <= high);
+  }
+  assert.ok(shop.scene.relics.every(({ price }) => price >= 120 && price <= 160));
+
+  const offer = shop.scene.cards[0];
+  const bought = play(shop, `buy-${offer.id}`, 'merchant');
+  assert.equal(bought.player.gold, shop.player.gold - offer.price);
+  assert.equal(bought.deck.at(-1).cardId, offer.id);
+  assert.throws(() => dispatch(bought, { type: 'BUY_CARD', cardId: offer.id }), /not available/);
+  const relic = bought.scene.relics[0];
+  const equipped = play(bought, `relic-${relic.id}`, 'merchant');
+  assert.equal(equipped.player.gold, bought.player.gold - relic.price);
+  assert.deepEqual(equipped.relics, [relic.id]);
+  assert.equal(getRemovalPrice(equipped), 75);
+
+  const selecting = play(equipped, 'remove', 'pedestal');
+  assert.equal(selecting.scene.mode, 'remove');
+  const removed = play(selecting, 'card-1', 'pedestal');
+  assert.equal(removed.player.gold, equipped.player.gold - 75);
+  assert.equal(removed.deck.find(card => card.id === 'card-1'), undefined);
+  assert.equal(getRemovalPrice(removed), 100);
+  assert.throws(() => dispatch(removed, { type: 'REMOVE_CARD', cardInstanceId: 'card-2' }), /service has been used/);
+
+  const rest = beforeBoss(play(removed, 'leave-shop', 'merchant'));
+  const map = play(rest, 'rest', 'campfire');
+  const boss = winQuickFight(select(map, nodeAt(map, 6, 'boss')));
+  const nextShop = enterMidpoint(onMap(skip(boss), 'f22-warm-anvil'), 'shop');
+  const nextRemoval = dispatch(nextShop, { type: 'REMOVE_CARD', cardInstanceId: 'card-2' });
+  assert.equal(nextRemoval.player.gold, nextShop.player.gold - 100);
+  assert.equal(getRemovalPrice(nextRemoval), 125);
+  assert.equal(shop.scene.removed, false);
+});
+
+test('bosses grant a Rare reward, a relic, and heal between registered floors until F23', () => {
+  const packs = [21, 22, 23, 24].map(floor => quickPack(floor, pack => {
+    pack.pools.blessings[0].effects = [{ type: 'lose-hp', amount: 31 }];
+  }));
+  let state = atBlessing(...packs);
+  for (const floor of [21, 22, 23]) {
+    assert.equal(state.floor, floor);
+    assert.equal(state.phase, 'blessing');
+    if (floor > 21) assert.ok(!getActiveModifiers(state).some(modifier => modifier.id.endsWith('warm-anvil')));
+    const map = onMap(state, floor === 21 ? 'warm-anvil' : `f${floor}-warm-anvil`);
+    const shop = enterMidpoint(map, 'shop');
+    const rest = beforeBoss(dispatch(shop, { type: 'LEAVE_SHOP' }));
+    const ready = dispatch(rest, { type: 'SMITH', cardInstanceId: rest.deck.find(card => !card.upgraded).id });
+    const battle = select(ready, nodeAt(ready, 6, 'boss'));
+    const boss = winQuickFight(battle);
+    assert.ok(boss.scene.gold >= 60 && boss.scene.gold <= 80);
+    assert.equal(boss.player.gold - battle.player.gold, boss.scene.gold);
+    assert.equal(boss.relics.length, battle.relics.length + 1);
+    assert.equal(boss.scene.cardIds.length, 1);
+    assert.equal(boss.registry.find(pack => pack.floor === floor).pools.cards.find(card =>
+      card.id === boss.scene.cardIds[0]).rarity, 'rare');
+    state = dispatch(boss, { type: 'TAKE_REWARD', cardId: boss.scene.cardIds[0] });
+    assert.equal(state.player.hp, boss.player.hp + (floor < 23 ? Math.floor((75 - boss.player.hp) / 2) : 0));
+  }
+
+  assert.equal(state.phase, 'victory');
+  assert.deepEqual(getActionCards(state).map(card => card.id), ['return-to-base']);
+  const receipt = createRunReceipt(state);
+  assert.deepEqual(receipt.clearedFloors, [21, 22, 23]);
+  assert.equal(receipt.path.length, 22);
+  assert.equal(receipt.outcome, 'victory');
+  const base = play(state, 'return-to-base', 'base');
+  assert.equal(base.phase, 'base');
+  assert.equal(base.player.hp, 75);
+  assert.equal(base.player.gold, 99);
+  assert.deepEqual(base.deck, STARTER_DECK);
+  assert.deepEqual(base.relics, []);
+  assert.deepEqual(createRunReceipt(base), receipt);
+  assert.equal(dispatch(state, { type: 'RETURN_TO_BASE', seed: 'next adventure' }).seed, 'next adventure');
+});
+
+test('run-scoped blessing persists after leaving its floor; defeat stops the run and can return to base', () => {
+  const pack = quickPack(21);
+  const lethal = quickPack(22, pack => {
+    for (const encounter of pack.pools.enemies.normal) encounter.enemies[0].intents = [attacking(100)];
+  });
+  const map = onMap(atBlessing(pack, lethal), 'kiln-tithe');
+  const rest = beforeBoss(dispatch(enterMidpoint(map, 'shop'), { type: 'LEAVE_SHOP' }));
+  const ready = dispatch(rest, { type: 'REST' });
+  const nextMap = onMap(skip(winQuickFight(select(ready, nodeAt(ready, 6, 'boss')))), 'f22-warm-anvil');
+  assert.ok(getActiveModifiers(nextMap).some(def => def.id === 'kiln-tithe'));
+  const battle = select(nextMap, nodeAt(nextMap, 1, 'combat'));
+  assert.equal(battle.combat.hand.length, 6);
+  const defeated = dispatch(battle, { type: 'END_TURN' });
+  assert.equal(defeated.phase, 'defeat');
+  assert.equal(defeated.player.hp, 0);
+  const receipt = createRunReceipt(defeated);
+  assert.deepEqual(receipt.clearedFloors, [21]);
+  assert.equal(receipt.outcome, 'defeat');
+  assert.deepEqual(dispatch(defeated, { type: 'RETURN_TO_BASE' }).lastReceipt, receipt);
+});
+
+test('invalid commands reject bad types, unaffordable offers, targets and unreachable nodes without mutation', () => {
+  const base = createRun();
+  for (const [action, err] of [
+    [null, /action.type/],
+    [{ type: 'UNKNOWN' }, /action.type/],
+    [{ type: 'SELECT_NODE' }, /required field/],
+    [{ type: 'SELECT_NODE', nodeId: 'f21-r0-n0' }, /not reachable/],
+    [{ type: 'END_TURN' }, /not legal/],
+    [{ type: 'RETURN_TO_BASE' }, /not legal/],
+    [{ type: 'PLAY_CARD', cardInstanceId: 'portal', targetId: 'altar' }, /illegal target/],
+    [{ type: 'PLAY_CARD', cardInstanceId: 'ghost', targetId: 'portal-f21' }, /no such action card/],
+  ]) assert.throws(() => dispatch(base, action), err);
+  assert.throws(() => createRun({ registry: [] }), /Floor 20/);
+  assert.throws(() => select(createRun({ registry: fixtures() }), 'portal-f21'), /no registered dungeon pack/);
+  assert.throws(() => createRunReceipt(base), /has not ended/);
+  const map = onMap();
+  assert.throws(() => select(map, 'f21-r0-n0'), /not reachable/);
+  assert.throws(() => select(map, 'f21-r6-n0'), /not reachable/);
+  const poorPack = quickPack(21, pack => {
+    pack.pools.blessings[0].effects = [{ type: 'gold', amount: -99 }];
+  });
+  const shop = deepFreeze(enterMidpoint(onMap(atBlessing(poorPack)), 'shop'));
+  assert.throws(() => dispatch(shop, { type: 'BUY_CARD', cardId: shop.scene.cards[0].id }), /not enough gold/);
+  assert.throws(() => dispatch(shop, { type: 'REMOVE_CARD' }), /not enough gold/);
+  assert.equal(shop.scene.mode, 'browse');
+});

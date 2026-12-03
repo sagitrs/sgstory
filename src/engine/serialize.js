@@ -1,0 +1,291 @@
+import { createWorldRegistry, getWorldPack } from '../worlds/index.js';
+import { WAYFARER } from '../worlds/starter.js';
+import { createRun, dispatch, getActiveModifiers, getRemovalPrice, getRunCardDefinitions,
+  SCHEMA_VERSION, SHOP_CARD_PRICES } from './run.js';
+import { validateRngState, validateSeed } from './rng.js';
+import { generateTopology, validateTopology } from './topology.js';
+import { array, check, id, integer, member, PHASES, shape, unique, validateStatuses } from './types.js';
+
+const same = (a, b) => a === b || (a && b && typeof a === 'object' && typeof b === 'object' &&
+  Array.isArray(a) === Array.isArray(b) && Object.keys(a).length === Object.keys(b).length &&
+  Object.keys(a).every(key => Object.hasOwn(b, key) && same(a[key], b[key])));
+const bool = (value, p) => check(typeof value === 'boolean', p, 'expected boolean');
+const ids = entries => entries.map(entry => entry.id);
+const slots = pack => ({ combat: pack.pools.enemies.normal, elite: pack.pools.enemies.elite,
+  boss: pack.pools.enemies.boss, event: pack.pools.events });
+const fought = node => ['boss', 'combat', 'elite'].includes(node.type);
+
+function instanceList(list, defs, prefix, nextId, p, min = 0) {
+  array(list, p, min);
+  for (const card of list) {
+    shape(card, ['id', 'cardId', 'upgraded'], [], p);
+    const def = defs.find(def => def.id === card.cardId);
+    const match = typeof card.id === 'string' && card.id.match(/^(card|temp)-([1-9][0-9]*)$/);
+    check(match && match[1] === prefix && Number(match[2]) < nextId, p, 'invalid card instance ID');
+    check(def, p, 'unknown card definition');
+    bool(card.upgraded, p);
+    check(!card.upgraded || def.upgrade, p, 'card has no upgrade definition');
+  }
+  unique(ids(list), p);
+}
+
+function health(actor, p) {
+  integer(actor.maxHp, `${p}.maxHp`, 1);
+  integer(actor.hp, `${p}.hp`, 0, actor.maxHp);
+}
+
+function progress(run, registry, p) {
+  array(run.path, `${p}.path`, run.floor === 20 ? 0 : 2);
+  array(run.clearedFloors, `${p}.clearedFloors`);
+  integer(run.battlesWon, `${p}.battlesWon`);
+  integer(run.removals, `${p}.removals`);
+  integer(run.gold, `${p}.gold`);
+  health(run, p);
+  check(run.maxHp === WAYFARER.maxHp, p, 'unexpected hero max HP');
+  const allRelics = registry.flatMap(pack => pack.pools?.relics ?? []);
+  array(run.relics, `${p}.relics`);
+  run.relics.forEach(id => member(id, ids(allRelics), `${p}.relics`));
+
+  let previous;
+  let layout;
+  let pack;
+  for (const record of run.path) {
+    shape(record, ['floor', 'nodeId', 'type'], ['contentId'], `${p}.path`);
+    const { floor, nodeId, type, contentId } = record;
+    if (floor !== previous?.floor) {
+      check(previous ? floor === previous.floor + 1 && ['portal', 'boss'].includes(previous.type) : floor === 20,
+        `${p}.path`, 'invalid floor transition');
+      pack = getWorldPack(registry, floor);
+      check(pack, `${p}.path`, 'unregistered floor');
+      layout = generateTopology(pack);
+      check(layout.rows[0].includes(nodeId), `${p}.path`, 'must enter at first row');
+    } else {
+      check(layout.edges.some(edge => edge.from === previous.nodeId && edge.to === nodeId), `${p}.path`, 'invalid path edge');
+    }
+    const node = layout.nodes.find(node => node.id === nodeId);
+    check(node?.type === type, `${p}.path`, 'unknown node or mismatched node type');
+    if (fought(node) || type === 'event') {
+      member(contentId, pack.topology.slots?.[type] ?? ids(slots(pack)[type]), `${p}.path.contentId`);
+    } else check(!Object.hasOwn(record, 'contentId'), `${p}.path`, 'unexpected content ID');
+    previous = record;
+  }
+  check((previous?.floor ?? 20) === run.floor && (run.floor !== 20 || run.path.length === 0), p, 'path floor mismatch');
+  const bosses = run.path.filter(node => node.type === 'boss').map(node => node.floor);
+  const wins = run.path.filter(fought).length;
+  const incompleteFight = ['combat', 'defeat'].includes(run.phase ?? run.outcome) && previous && fought(previous);
+  if (incompleteFight && previous.type === 'boss') bosses.pop();
+  check(run.battlesWon === wins - Number(!!incompleteFight) && same(run.clearedFloors, bosses), p, 'battle progress mismatch');
+
+  const blessingFloors = run.path.filter(node => node.type === 'blessing').map(node => node.floor);
+  if ((run.phase === 'blessing') || (previous?.type === 'blessing' && run.outcome === 'defeat' &&
+      run.blessings.length < blessingFloors.length)) blessingFloors.pop();
+  array(run.blessings, `${p}.blessings`, blessingFloors.length, blessingFloors.length);
+  run.blessings.forEach((choice, i) => {
+    shape(choice, ['id', 'floor'], [], `${p}.blessings`);
+    check(choice.floor === blessingFloors[i], p, 'blessing floor mismatch');
+    member(choice.id, ids(getWorldPack(registry, choice.floor).pools.blessings), `${p}.blessings.id`);
+  });
+}
+
+function receipt(value, registry, defs) {
+  const p = 'lastReceipt';
+  shape(value, ['schemaVersion', 'seed', 'outcome', 'floor', 'hp', 'maxHp', 'gold', 'deck', 'relics',
+    'blessings', 'path', 'clearedFloors', 'battlesWon', 'removals'], [], p);
+  check(value.schemaVersion === SCHEMA_VERSION, p, 'incompatible schema version');
+  validateSeed(value.seed);
+  member(value.outcome, ['victory', 'defeat'], `${p}.outcome`);
+  check(value.floor > 20 && (value.hp === 0) === (value.outcome === 'defeat'), p, 'inconsistent outcome');
+  progress(value, registry, p);
+  if (value.outcome === 'victory') check(value.path.at(-1)?.type === 'boss', p, 'victory requires a boss');
+  instanceList(value.deck, defs, 'card', Infinity, `${p}.deck`, 1);
+}
+
+function combatSnapshot(state, defs, node, pack) {
+  const p = 'combat';
+  const value = state.combat;
+  shape(value, ['phase', 'turn', 'rng', 'player', 'enemies', 'nextEnemyId', 'nextTempId',
+    'hand', 'drawPile', 'discardPile', 'exhaustPile', 'powers', 'cards', 'modifiers', 'summons'], [], p);
+  member(value.phase, ['player'], `${p}.phase`);
+  integer(value.turn, `${p}.turn`, 1);
+  validateRngState(value.rng);
+  check(same(value.rng, state.rng), p, 'RNG differs from run');
+  check(same(value.cards, defs) && same(value.modifiers, getActiveModifiers(state)), p, 'combat definitions differ from registry');
+  shape(value.player, ['id', 'hp', 'maxHp', 'maxEnergy', 'drawPerTurn', 'maxHandSize', 'statuses',
+    'block', 'energy', 'retainBlock'], [], `${p}.player`);
+  for (const key of ['hp', 'maxHp', 'maxEnergy', 'drawPerTurn', 'maxHandSize']) {
+    check(value.player[key] === state.player[key], `${p}.player.${key}`, 'differs from run');
+  }
+  check(value.player.id === 'player', p, 'invalid player ID');
+  bool(value.player.retainBlock, `${p}.player.retainBlock`);
+  integer(value.player.block, `${p}.player.block`);
+  integer(value.player.energy, `${p}.player.energy`);
+  validateStatuses(value.player.statuses, `${p}.player.statuses`);
+  const encounter = slots(pack)[node.type].find(item => item.id === node.contentId);
+  check(same(value.summons, encounter.summons ?? []), p, 'summon definitions differ from encounter');
+  array(value.enemies, `${p}.enemies`, encounter.enemies.length);
+  integer(value.nextEnemyId, `${p}.nextEnemyId`, value.enemies.length + 1, value.enemies.length + 1);
+  for (const [i, enemy] of value.enemies.entries()) {
+    const ep = `${p}.enemies[${i}]`;
+    shape(enemy, ['id', 'definition', 'hp', 'maxHp', 'block', 'statuses', 'intentIndex'], [], ep);
+    check(enemy.id === `enemy-${i + 1}`, ep, 'invalid enemy ID');
+    const allowed = i < encounter.enemies.length ? [encounter.enemies[i]] : value.summons;
+    check(allowed.some(def => same(def, enemy.definition)), ep, 'enemy definition differs from encounter');
+    check(enemy.maxHp === enemy.definition.maxHp, ep, 'max HP differs from definition');
+    health(enemy, ep);
+    integer(enemy.block, `${ep}.block`);
+    validateStatuses(enemy.statuses, `${ep}.statuses`);
+    integer(enemy.intentIndex, `${ep}.intentIndex`, 0, enemy.definition.intents.length - 1);
+  }
+  const alive = value.enemies.filter(enemy => enemy.hp > 0).length;
+  check(alive >= 1 && alive <= 3, p, 'invalid number of living enemies');
+  integer(value.nextTempId, `${p}.nextTempId`, 1);
+  for (const key of ['hand', 'drawPile', 'discardPile', 'exhaustPile', 'powers']) array(value[key], `${p}.${key}`);
+  check(value.hand.length <= value.player.maxHandSize, p, 'hand exceeds limit');
+  const cards = [...value.hand, ...value.drawPile, ...value.discardPile, ...value.exhaustPile, ...value.powers];
+  const temps = cards.filter(card => typeof card?.id === 'string' && card.id.startsWith('temp-'));
+  instanceList(temps, defs, 'temp', value.nextTempId, `${p}.temporaryCards`, value.nextTempId - 1);
+  check(temps.every(card => !card.upgraded), p, 'temporary cards cannot be upgraded');
+  const permanent = cards.filter(card => !temps.includes(card));
+  check(permanent.length === state.deck.length && state.deck.every(card => permanent.some(item => same(item, card))),
+    p, 'card piles do not partition the run deck');
+  check(value.powers.every(card => defs.find(def => def.id === card.cardId)?.type === 'power'), p, 'non-power in powers');
+}
+
+function sceneSnapshot(state, pack, node) {
+  const { scene, phase } = state;
+  const p = 'scene';
+  if (['base', 'map', 'combat', 'victory', 'defeat'].includes(phase)) {
+    check(scene === null, p, 'unexpected scene');
+    return;
+  }
+  check(scene?.type === phase, p, 'scene/phase mismatch');
+  if (phase === 'blessing') {
+    shape(scene, ['type', 'optionIds'], [], p);
+    array(scene.optionIds, p, 3, 3);
+    unique(scene.optionIds, p);
+    scene.optionIds.forEach(id => member(id, ids(pack.pools.blessings), p));
+  } else if (phase === 'reward') {
+    shape(scene, ['type', 'source', 'gold', 'relicId', 'cardIds'], [], p);
+    const range = { combat: [12, 20], elite: [28, 36], boss: [60, 80] };
+    member(scene.source, Object.keys(range), `${p}.source`);
+    check(scene.source === node.type, p, 'reward source differs from node');
+    integer(scene.gold, `${p}.gold`, ...range[scene.source]);
+    if (scene.source === 'combat') check(scene.relicId === null, p, 'normal combat does not grant a relic');
+    else member(scene.relicId, ids(pack.pools.relics).filter(id => state.relics.includes(id)), `${p}.relicId`);
+    const count = scene.source === 'boss' ? 1 : 3;
+    array(scene.cardIds, p, count, count);
+    unique(scene.cardIds, p);
+    const pool = pack.pools.cards.filter(card => scene.source !== 'boss' || card.rarity === 'rare');
+    scene.cardIds.forEach(id => member(id, ids(pool), `${p}.cardIds`));
+  } else if (phase === 'rest') {
+    shape(scene, ['type', 'mode'], [], p);
+    member(scene.mode, ['browse', 'smith'], `${p}.mode`);
+    if (scene.mode === 'smith') {
+      const defs = getRunCardDefinitions(state.registry);
+      check(state.deck.some(card => !card.upgraded && defs.find(def => def.id === card.cardId).upgrade), p, 'nothing to smith');
+    }
+  } else if (phase === 'shop') {
+    shape(scene, ['type', 'mode', 'removed', 'cards', 'relics'], [], p);
+    member(scene.mode, ['browse', 'remove'], `${p}.mode`);
+    bool(scene.removed, `${p}.removed`);
+    check(!scene.removed || state.removals > 0, p, 'removal history missing');
+    if (scene.mode === 'remove') check(!scene.removed && state.deck.length > 1 && state.player.gold >= getRemovalPrice(state),
+      p, 'removal not available');
+    for (const key of ['cards', 'relics']) {
+      const count = key === 'cards' ? 5 : 2;
+      array(scene[key], `${p}.${key}`, count, count);
+      for (const offer of scene[key]) {
+        shape(offer, ['id', 'price', 'purchased'], [], `${p}.offer`);
+        const def = pack.pools[key].find(def => offer.id === def.id);
+        check(def, p, 'offer references unknown item');
+        integer(offer.price, `${p}.offer.price`, ...(key === 'cards' ? SHOP_CARD_PRICES[def.rarity] : [120, 160]));
+        bool(offer.purchased, `${p}.offer.purchased`);
+      }
+      unique(ids(scene[key]), `${p}.${key}`);
+    }
+  } else shape(scene, ['type'], [], p);
+}
+
+export function validateState(state) {
+  shape(state, ['schemaVersion', 'seed', 'registry', 'rng', 'phase', 'floor', 'graph', 'currentNodeId', 'visitedNodeIds',
+    'path', 'player', 'deck', 'nextCardId', 'relics', 'blessings', 'removals', 'clearedFloors', 'battlesWon',
+    'combat', 'scene', 'lastReceipt'], [], 'snapshot');
+  check(state.schemaVersion === SCHEMA_VERSION, 'snapshot.schemaVersion', 'incompatible schema version');
+  validateSeed(state.seed);
+  validateRngState(state.rng);
+  const registry = createWorldRegistry(state.registry);
+  check(same(registry, state.registry) && getWorldPack(registry, 20), 'snapshot.registry', 'missing base or unordered registry');
+  const pack = getWorldPack(registry, state.floor);
+  check(pack, 'snapshot.floor', 'unregistered floor');
+  member(state.phase, Object.values(PHASES), 'snapshot.phase');
+  check((state.phase === 'base') === (state.floor === 20), 'snapshot.phase', 'base/floor mismatch');
+  shape(state.player, ['hp', 'maxHp', 'gold', 'maxEnergy', 'drawPerTurn', 'maxHandSize'], [], 'player');
+  for (const key of ['maxEnergy', 'drawPerTurn', 'maxHandSize']) {
+    check(state.player[key] === WAYFARER[key], `player.${key}`, 'unexpected hero stat');
+  }
+  check((state.phase === 'defeat') === (state.player.hp === 0), 'snapshot', 'HP does not match phase');
+  progress({ ...state, ...state.player }, registry, 'snapshot');
+  const defs = getRunCardDefinitions(registry);
+  integer(state.nextCardId, 'nextCardId', 11);
+  instanceList(state.deck, defs, 'card', state.nextCardId, 'deck', 1);
+  if (state.lastReceipt !== null) receipt(state.lastReceipt, registry, defs);
+
+  validateTopology(state.graph);
+  const layout = generateTopology(pack);
+  const coordinates = nodes => nodes.map(({ contentId, ...node }) => node);
+  check(state.graph.floor === state.floor && state.graph.topologyType === layout.topologyType &&
+    same(state.graph.rows, layout.rows) && same(state.graph.edges, layout.edges) &&
+    same(coordinates(state.graph.nodes), coordinates(layout.nodes)), 'graph', 'layout differs from pack');
+  for (const node of state.graph.nodes) {
+    if (fought(node) || node.type === 'event') {
+      member(node.contentId, pack.topology.slots?.[node.type] ?? ids(slots(pack)[node.type]), 'graph.contentId');
+    } else check(!Object.hasOwn(node, 'contentId'), 'graph', 'unexpected content ID');
+  }
+  const path = state.path.filter(entry => entry.floor === state.floor);
+  check(same(state.visitedNodeIds, path.map(entry => entry.nodeId)) && state.currentNodeId === (path.at(-1)?.nodeId ?? null),
+    'snapshot', 'visited nodes do not match path');
+  for (const entry of path) check(state.graph.nodes.find(node => node.id === entry.nodeId)?.contentId === entry.contentId,
+    'path', 'content differs from graph');
+  const node = state.graph.nodes.find(node => node.id === state.currentNodeId);
+  if (state.phase === 'combat') {
+    check(node && fought(node), 'snapshot.phase', 'combat requires an encounter node');
+    combatSnapshot(state, defs, node, pack);
+  } else check(state.combat === null, 'snapshot.combat', 'unexpected combat');
+  if (['blessing', 'event', 'shop', 'rest', 'treasure'].includes(state.phase)) {
+    check(node?.type === state.phase, 'snapshot.phase', 'phase does not match node');
+  }
+  if (state.phase === 'reward') check(node && fought(node), 'snapshot.phase', 'reward requires an encounter node');
+  if (state.phase === 'victory') check(node?.type === 'boss' && (state.floor === 23 || !getWorldPack(registry, state.floor + 1)),
+    'snapshot.phase', 'victory requires final registered boss');
+  if (state.phase === 'map') check(node && node.type !== 'boss', 'snapshot.phase', 'map requires a non-boss node');
+  sceneSnapshot(state, pack, node);
+  return state;
+}
+
+export function serializeState(state) {
+  check(state?.schemaVersion === SCHEMA_VERSION, 'serializeState', 'incompatible schema version');
+  return JSON.stringify(state);
+}
+
+export function deserializeState(json) {
+  try {
+    check(typeof json === 'string', 'snapshot', 'expected JSON text');
+    const state = validateState(JSON.parse(json));
+    state.registry = createWorldRegistry(state.registry);
+    return state;
+  } catch (cause) {
+    throw new TypeError(`Invalid snapshot: ${cause.message}`, { cause });
+  }
+}
+
+// With no external oracle, verify a second run resumed from a mid-replay snapshot.
+export function replayRun(seed, actions, { registry, expectedSnapshot } = {}) {
+  array(actions, 'replay actions');
+  const initial = createRun({ seed, registry });
+  const actual = actions.reduce(dispatch, initial);
+  const midpoint = Math.floor(actions.length / 2);
+  const expected = expectedSnapshot === undefined ? actions.slice(midpoint).reduce(dispatch,
+    deserializeState(serializeState(actions.slice(0, midpoint).reduce(dispatch, initial)))) : deserializeState(expectedSnapshot);
+  check(serializeState(actual) === serializeState(expected), 'replayRun', 'exact snapshot equivalence failed');
+  return actual;
+}

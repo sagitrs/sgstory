@@ -74,6 +74,7 @@ const copy = {
   originClass: ['Class', '职业'], originWorld: ['World', '异界'],
   cardOrigin: [(origin, name) => `${origin} · ${name}`, (origin, name) => `${origin} · ${name}`],
   cardTray: ['Card tray', '卡牌栏'], actionCards: ['Action cards', '行动牌'], endTurn: ['End Turn', '结束回合'],
+  impactBlocked: ['Blocked', '格挡'],
   cardPages: ['Card pages', '卡牌分页'], previousPage: ['Previous card page', '上一页卡牌'], nextPage: ['Next card page', '下一页卡牌'],
   emptyHand: ['Your hand is empty.', '手中没有卡牌。'],
   details: ['Details', '详情'], cardDetails: ['Card Detail', '卡牌详情'],

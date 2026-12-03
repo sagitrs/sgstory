@@ -126,7 +126,7 @@ async function verifyRecovery(locale) {
 // resources other than the enumerated document, modules, CSS and bundled art.
 const runtimePaths = [
   '/', '/manifest.webmanifest', '/assets/icon.svg', '/src/ui/styles/main.css',
-  ...['combat effects rng run serialize topology types', 'app drawer feedback i18n interaction outcome-view overlay-arrow session storage viewmodel',
+  ...['combat effects rng run serialize topology types', 'app combat-impact combat-impact-view drawer feedback i18n interaction outcome-view overlay-arrow session storage viewmodel',
     'components/details components/inspector components/outcome components/primitives components/screens components/settings',
     'affliction-cards builders floor20-base floor21-kiln floor22-marsh floor23-spire hero-rogue hero-warrior heroes index starter']
     .flatMap((names, i) => names.split(' ').map(name => `/src/${['engine', 'ui', 'ui', 'worlds'][i]}/${name}.js`)),

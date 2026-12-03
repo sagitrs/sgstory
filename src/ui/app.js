@@ -1,4 +1,6 @@
 import { dispatchWithOutcome } from '../engine/run.js';
+import { deriveCombatImpact } from './combat-impact.js';
+import { mountCombatImpact } from './combat-impact-view.js';
 import { mountDrawer } from './drawer.js';
 import { resetRunSession } from './session.js';
 import { arrivesAt, commitFeedback, emptyFeedback, pendingReveal } from './feedback.js';
@@ -31,7 +33,6 @@ let storageFailed = slot.unavailable;
 let savePending = false;
 let dispatchError = null;
 let page = 0;
-let feedback = {};
 let gesture = idleGesture();
 let paintKey;
 let targetViews;
@@ -74,6 +75,7 @@ const restoreOpener = id => [...visible.querySelectorAll('[data-control]')]
   .find(control => control.dataset.control === id)?.focus({ preventScroll: true });
 const inspector = mountInspector(inspectorDialog, () => vm, restoreOpener);
 root.replaceChildren(visible, notice, status, dialog, inspectorDialog, outcomeDialog, saveConflict);
+const impacts = mountCombatImpact(root);
 const arrow = mountTargetingArrow(root);
 
 function imageStatus(image, loaded) {
@@ -136,6 +138,7 @@ function showSummary(group, { persistent = false } = {}) {
 }
 
 function render() {
+  impacts.clear();
   visible.dataset.band = vm.band;
   visible.dataset.phase = vm.phase;
   root.dataset.phase = vm.phase;
@@ -144,7 +147,7 @@ function render() {
   document.querySelector('meta[name="theme-color"]').content = vm.theme.background;
   if (vm.band === 'combat') page = Math.min(page, Math.max(0, Math.ceil(vm.cards.length / HAND_PAGE_SIZE) - 1));
   visible.innerHTML = `${hud(vm)}<main class="stage" data-testid="stage">
-    ${art(vm.theme, 'backdrop')}<div class="stage-content">${stage(vm, feedback, currentResult())}</div></main>
+    ${art(vm.theme, 'backdrop')}<div class="stage-content">${stage(vm, currentResult())}</div></main>
     <section class="tray" aria-label="${esc(t('cardTray'))}" data-testid="tray">${tray(vm, page, pagedHand)}</section>`;
   trayView = visible.querySelector('.tray');
   const needsPages = needsHandPages();
@@ -282,6 +285,7 @@ function renderNotice() {
 }
 
 function showSaveConflict() {
+  impacts.clear();
   interaction.clear();
   saveConflict.innerHTML = `<header><h2 id="save-conflict-title">${esc(t('saveConflictTitle'))}</h2></header>
     <p id="save-conflict-body">${esc(t('saveConflictBody'))}</p>
@@ -330,10 +334,11 @@ async function update(next, outcome) {
   replacementStarted ||= recovery && state.phase === 'base' && next.phase === 'blessing';
   if (await persist(next, history, nextResults, { replace: replacementStarted }) === 'stale') return;
   const focused = document.activeElement?.dataset;
-  const oldActors = [...(vm.enemies ?? []), ...(vm.player ? [vm.player] : [])];
+  const before = state;
   const previous = vm.phase;
   const mode = vm.mode;
   interaction.clear();
+  const oldBattlefield = previous === 'combat' ? impacts.capture() : null;
   state = next;
   dispatchError = null;
   results = nextResults;
@@ -343,14 +348,6 @@ async function update(next, outcome) {
   }
   vm = buildViewModel(next, locale);
   if (previous !== vm.phase || mode !== vm.mode) page = 0;
-  feedback = {};
-  if (vm.phase === 'combat' && previous === 'combat') {
-    for (const actor of [...vm.enemies, vm.player]) {
-      const old = oldActors.find(item => item.id === actor.id);
-      if (old && actor.hp < old.hp) feedback[actor.id] = 'hit';
-      else if (old && actor.block !== old.block) feedback[actor.id] = 'block';
-    }
-  }
   render();
   renderNotice();
   if (pendingReveal(results)) {
@@ -366,6 +363,7 @@ async function update(next, outcome) {
     if (same) same.focus({ preventScroll: true });
     else focusHeading();
   }
+  if (oldBattlefield) impacts.play(deriveCombatImpact(before, next, outcome), oldBattlefield, t);
 }
 
 const resetSession = resetRunSession({
@@ -382,7 +380,6 @@ const resetSession = resetRunSession({
     slotGroup = null;
     status.replaceChildren();
     page = 0;
-    feedback = {};
     dispatchError = null;
     replacementStarted = false;
     vm = buildViewModel(state, locale);
@@ -394,6 +391,7 @@ const resetSession = resetRunSession({
 
 function reset(...args) {
   return runCommand(async () => {
+    impacts.clear();
     const result = await resetSession(...args);
     return saveConflict.open ? 'blocked' : result;
   });
@@ -401,6 +399,7 @@ function reset(...args) {
 
 async function execute(action) {
   if (savePending || saveConflict.open || pendingReveal(results) || dialog.open || inspectorDialog.open) return;
+  impacts.clear();
   if (action.type === 'PLAY_CARD' && action.cardInstanceId === 'return-to-base' && vm.receipt && action.targetId === 'base') {
     if (await reset(state, 'return') === 'failed') drawer.returnFailed();
     return;
@@ -430,6 +429,7 @@ function openOutcome() {
     <button type="button" data-control="outcome-continue" autofocus>${esc(t('outcomeContinue'))}</button></footer>
     </div>`;
   if (!outcomeDialog.open) {
+    impacts.clear();
     interaction.clear();
     outcomeDialog.showModal();
     outcomeDialog.querySelector('[data-control="outcome-continue"]').focus({ preventScroll: true });
@@ -471,6 +471,7 @@ const interaction = bindInteraction(root, {
   },
 });
 function refreshLayout() {
+  impacts.clear();
   interaction.cancelCapture();
   if (pagedHand !== needsHandPages()) {
     interaction.clear();
@@ -480,7 +481,9 @@ function refreshLayout() {
 window.addEventListener('resize', refreshLayout);
 new ResizeObserver(refreshLayout).observe(root);
 visible.addEventListener('scroll', event => {
-  if (event.target.matches('.stage-content') && gesture.mode === 'dragging') paint(gesture);
+  if (!event.target.matches('.stage-content')) return;
+  impacts.clear();
+  if (gesture.mode === 'dragging') paint(gesture);
 }, true);
 
 function drawerContent(id, subject) {
@@ -509,7 +512,10 @@ function drawerContent(id, subject) {
 const drawer = mountDrawer(dialog, root, {
   read: () => ({ state, locale }),
   content: drawerContent,
-  prepare: id => { if (id === 'settings') interaction.clear(); },
+  prepare: id => {
+    impacts.clear();
+    if (id === 'settings') interaction.clear();
+  },
   restore(id, subject) {
     if (id === 'actor-detail') targetViews.find(target => target.id === subject)?.button.focus({ preventScroll: true });
     else if (id === 'return-card') focusHeading();
@@ -562,7 +568,9 @@ root.addEventListener('click', event => {
     case 'outcome-continue': acknowledgeOutcome(); break;
     case 'settings': case 'map': case 'reward-relic': case 'recent-results': drawer.open(id); break;
     case 'details': drawer.open(id, gesture.selectedId); break;
-    default: inspector.open(id);
+    default:
+      inspector.open(id);
+      if (inspectorDialog.open) impacts.clear();
   }
 });
 updateDocumentLocale();

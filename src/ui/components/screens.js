@@ -62,12 +62,12 @@ function chips(statuses, locale, hero) {
     ${hidden ? `<span class="chip" aria-label="${esc(t('statusOverflow', hidden))}">+${hidden}</span>` : ''}</span>`;
 }
 
-function actorView(actor, locale, feedback = '') {
+function actorView(actor, locale) {
   const t = translator(locale);
   const { id, name, hp, maxHp, block, statuses, intent } = actor;
   const hero = id === 'player';
   return `<button type="button" class="actor ${hero ? 'hero' : 'enemy'}" data-target-id="${esc(id)}"
-    data-testid="target-${esc(id)}" data-feedback="${feedback}">
+    data-testid="target-${esc(id)}"><span class="actor-face">
     ${intent ? `<span class="intent" data-testid="intent-${esc(id)}" data-intent="${esc(intent.icon)}"
       title="${esc(t('intentTitle', intent.name, label(locale, 'intent', intent.icon)))}">${icon(intent.icon)} <span>${esc(intent.compact)}</span></span>` : ''}
     <strong class="actor-name">${esc(name)}</strong>
@@ -76,16 +76,16 @@ function actorView(actor, locale, feedback = '') {
     <span class="hp-bar" aria-hidden="true" style="--hp:${hp / maxHp * 100}%">
       <span class="hp-ghost" data-hp-ghost data-max-hp="${maxHp}" hidden></span></span>
     ${hero ? `<span class="self-effect">${previewSlot}</span>` : ''}
-    ${chips(statuses, locale, hero)}</button>`;
+    ${chips(statuses, locale, hero)}</span></button>`;
 }
 
-function battle(vm, feedback) {
+function battle(vm) {
   const t = translator(vm.locale);
   const type = label(vm.locale, vm.battle.type === 'combat' ? 'phase' : 'node', vm.battle.type);
   return `<div class="battlefield" data-enemy-count="${vm.enemies.length}">${art(vm.battle, 'battle-art')}
     <h1 class="battle-heading">${esc(vm.battle.name)} · ${esc(t('battleHeader', type, vm.battle.turn))}</h1>
-    <div class="enemies" style="--foes:${vm.enemies.length}">${vm.enemies.map(enemy => actorView(enemy, vm.locale, feedback[enemy.id])).join('')}</div>
-    <div class="player-area">${actorView(vm.player, vm.locale, feedback.player)}
+    <div class="enemies" style="--foes:${vm.enemies.length}">${vm.enemies.map(enemy => actorView(enemy, vm.locale)).join('')}</div>
+    <div class="player-area">${actorView(vm.player, vm.locale)}
       <div class="energy" data-testid="energy" aria-label="${esc(t('energyLabel', vm.player.energy, vm.player.maxEnergy))}">
         <strong>${vm.player.energy}<small>/${vm.player.maxEnergy}</small></strong><span>${esc(t('energy'))}</span></div>
       <div class="piles">${vm.piles.map(pile => `<button type="button" data-control="${pile.id}" data-testid="${pile.id}"
@@ -115,7 +115,7 @@ export function historyList(history, locale) {
       ${receiptSummary(receipt, locale)}</li>`).join('')}</ol>`;
 }
 
-export function stage(vm, feedback = {}, result = {}) {
+export function stage(vm, result = {}) {
   const t = translator(vm.locale);
   const first = (extra = '') => `<div class="scene-targets">${targetButton(vm.targets[0], extra)}</div>`;
   switch (vm.phase) {
@@ -123,7 +123,7 @@ export function stage(vm, feedback = {}, result = {}) {
     case 'blessing': return `${heading(t('startingBlessing'))}${first(result.arrival?.length ?
       `<span class="arrival-result">${result.arrival.map(({ text, tone }) => `<span data-tone="${tone}">${esc(text)}</span>`).join('')}</span>` : '')}`;
     case 'map': return `${heading(t('chooseRoute'))}${mapGraph(vm.map, true, vm.locale)}`;
-    case 'combat': return battle(vm, feedback);
+    case 'combat': return battle(vm);
     case 'reward': {
       const { source, gold, relic, relicTablet } = vm.reward;
       if (source === 'treasure') {

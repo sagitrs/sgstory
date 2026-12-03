@@ -1,4 +1,6 @@
-import { createRun, dispatchWithOutcome } from '../engine/run.js';
+import { dispatchWithOutcome } from '../engine/run.js';
+import { mountDrawer } from './drawer.js';
+import { resetRunSession } from './session.js';
 import { arrivesAt, commitFeedback, emptyFeedback, pendingReveal } from './feedback.js';
 import { outcomePresenter } from './outcome-view.js';
 import { recentResults, revealBody } from './components/outcome.js';
@@ -10,7 +12,7 @@ import { loadRun, saveRun } from './storage.js';
 import { art, esc } from './components/primitives.js';
 import { actorDetail, relicDetail, selectedCardDetail } from './components/details.js';
 import { mountInspector } from './components/inspector.js';
-import { historyList, hud, localeToggle, mapGraph, seedForm, stage, tray } from './components/screens.js';
+import { historyList, hud, localeToggle, mapGraph, stage, tray } from './components/screens.js';
 
 const root = document.querySelector('#game');
 let storage;
@@ -22,9 +24,6 @@ let outcomeSlot;
 let locale = loadLocale(storage, navigator);
 let t = translator(locale);
 let vm = buildViewModel(state, locale);
-let drawerId;
-let drawerSubject;
-let seedDraft = String(vm.seed);
 let pagedHand = false;
 let storageFailed = false;
 let dispatchError = null;
@@ -310,8 +309,36 @@ function update(next, outcome) {
   }
 }
 
+const reset = resetRunSession({
+  read: () => ({ state, history, feedback: results }),
+  save: (next, nextHistory, nextResults) => saveRun(storage, next, nextHistory, nextResults),
+  publish(next, nextHistory, nextResults) {
+    interaction.clear();
+    drawer.close(false);
+    drawer.clearDraft();
+    state = next;
+    history = nextHistory;
+    results = nextResults;
+    clearTimeout(slotTimer);
+    slotGroup = null;
+    status.replaceChildren();
+    page = 0;
+    feedback = {};
+    dispatchError = null;
+    storageFailed = false;
+    vm = buildViewModel(state, locale);
+    render();
+    renderNotice();
+    focusHeading();
+  },
+});
+
 function execute(action) {
-  if (pendingReveal(results)) return;
+  if (pendingReveal(results) || dialog.open || inspectorDialog.open) return;
+  if (action.type === 'PLAY_CARD' && action.cardInstanceId === 'return-to-base' && vm.receipt && action.targetId === 'base') {
+    if (reset(state, 'return') === 'failed') drawer.returnFailed();
+    return;
+  }
   let next, outcome;
   try { ({ state: next, outcome } = dispatchWithOutcome(state, action)); }
   catch (error) {
@@ -319,7 +346,6 @@ function execute(action) {
     renderNotice();
     return;
   }
-  if (vm.receipt && next.phase === 'base') history = [next.lastReceipt, ...history].slice(0, 50);
   update(next, outcome);
 }
 
@@ -332,7 +358,7 @@ function openOutcome() {
     <header><div><h2 id="outcome-title">${esc(t('outcome'))}</h2>
     <p id="outcome-source">${esc(view.eventName(group))} · <strong>${esc(view.choiceName(group))}</strong></p>
     <p id="outcome-announcement" hidden>${esc(view.choiceName(group))} · ${esc(view.summary(group).text)}</p></div>
-    ${localeToggle(locale, true)}</header>
+    ${localeToggle(locale)}</header>
     <div class="outcome-body" tabindex="0">${revealBody(group, view, locale)}</div>
     <footer>${storageFailed ? `<p class="outcome-save-warning">${esc(t('saveUnavailable'))}</p>` : ''}
     <button type="button" data-control="outcome-continue" autofocus>${esc(t('outcomeContinue'))}</button></footer>
@@ -364,7 +390,7 @@ outcomeDialog.addEventListener('keydown', event => {
 
 const interaction = bindInteraction(root, {
   getContext: context, onChange: paint, onAction: execute,
-  onInspectActor: id => openDrawer('actor-detail', id),
+  onInspectActor: id => { if (!pendingReveal(results) && !inspectorDialog.open) drawer.open('actor-detail', id); },
   onReject: id => {
     const tile = cardTiles.get(id);
     if (!tile) return;
@@ -387,25 +413,12 @@ visible.addEventListener('scroll', event => {
   if (event.target.matches('.stage-content') && gesture.mode === 'dragging') paint(gesture);
 }, true);
 
-function sizeSetup() {
-  if (drawerId !== 'run-setup' || !dialog.open) return;
-  const viewport = window.visualViewport;
-  dialog.style.setProperty('--visual-height', `${viewport?.height ?? window.innerHeight}px`);
-  dialog.style.setProperty('--visual-top', `${viewport?.offsetTop ?? 0}px`);
-}
-window.visualViewport?.addEventListener('resize', sizeSetup);
-window.visualViewport?.addEventListener('scroll', sizeSetup);
-
-function openDrawer(id, subject) {
+function drawerContent(id, subject) {
   let title, content;
   switch (id) {
     case 'map': [title, content] = [t('mapTitle', vm.floor), mapGraph(vm.map, false, locale)]; break;
     case 'recent-results': [title, content] = [t('recentResults'), recentResults(results.recent, outcomePresenter(state, locale))]; break;
     case 'history': [title, content] = [t('runHistory'), historyList(history, locale)]; break;
-    case 'run-setup':
-      if (!dialog.open) root.style.setProperty('--setup-height', `${root.getBoundingClientRect().height}px`);
-      [title, content] = [t('runSetup'), seedForm(vm, seedDraft)];
-      break;
     case 'details': {
       const card = vm.cards.find(card => card.id === subject);
       if (!card) return;
@@ -420,31 +433,27 @@ function openDrawer(id, subject) {
       break;
     case 'reward-relic': [title, content] = [t('relic'), relicDetail(vm.reward.relic)]; break;
   }
-  drawerId = id;
-  drawerSubject = subject;
-  dialog.dataset.sheet = id;
-  // A modal makes the underlying HUD inert, so mirror its locale control here.
-  dialog.innerHTML = `<header><h2 id="drawer-title">${esc(title)}</h2><div class="drawer-actions">${localeToggle(locale, true)}
-    <form method="dialog"><button aria-label="${esc(t('closeInspection'))}" data-testid="close-drawer" autofocus>${esc(t('close'))}</button></form>
-    </div></header><div class="drawer-content">${content}</div>`;
-  if (!dialog.open) dialog.showModal();
-  sizeSetup();
+  if (title) return { title, content };
 }
 
-dialog.addEventListener('input', event => {
-  if (event.target.id === 'seed') seedDraft = event.target.value;
-});
-dialog.addEventListener('close', () => {
-  root.style.removeProperty('--setup-height');
-  if (drawerId === 'actor-detail') targetViews.find(target => target.id === drawerSubject)?.button.focus({ preventScroll: true });
-  else restoreOpener(drawerId);
+const drawer = mountDrawer(dialog, root, {
+  read: () => ({ state, locale }),
+  content: drawerContent,
+  prepare: id => { if (id === 'settings') interaction.clear(); },
+  restore(id, subject) {
+    if (id === 'actor-detail') targetViews.find(target => target.id === subject)?.button.focus({ preventScroll: true });
+    else if (id === 'return-card') focusHeading();
+    else restoreOpener(id);
+  },
+  switchLocale,
+  reset,
 });
 
-function switchLocale() {
+function switchLocale(next = otherLocale(locale), source) {
+  if (next === locale) return;
   if (gesture.mode !== 'idle') interaction.clear();
   const stageScroll = visible.querySelector('.stage-content').scrollTop;
-  const drawerScroll = dialog.scrollTop;
-  locale = otherLocale(locale);
+  locale = next;
   t = translator(locale);
   saveLocale(storage, locale);
   updateDocumentLocale();
@@ -454,16 +463,20 @@ function switchLocale() {
   renderNotice();
   if (outcomeDialog.open) openOutcome();
   else if (inspectorDialog.open) inspector.refreshLocale();
-  else if (dialog.open) {
-    openDrawer(drawerId, drawerSubject);
-    dialog.scrollTop = drawerScroll;
-    dialog.querySelector('[data-control="locale"]').focus({ preventScroll: true });
-  } else visible.querySelector('[data-control="locale"]').focus({ preventScroll: true });
+  else if (dialog.open) drawer.refreshLocale(source);
 }
 root.addEventListener('click', event => {
   const control = event.target.closest('[data-control]');
   if (!control || gesture.mode !== 'idle') return;
   const id = control.dataset.control;
+  // Native dialogs make the HUD inert for real input; keep programmatic
+  // activations under the same priority rules (including during reload).
+  if (pendingReveal(results)) {
+    if (!outcomeDialog.contains(control)) return;
+  } else {
+    const modal = dialog.open ? dialog : inspectorDialog.open ? inspectorDialog : null;
+    if (modal && !modal.contains(control)) return;
+  }
   switch (id) {
     case 'end-turn': execute({ type: 'END_TURN' }); break;
     case 'prev': case 'next': {
@@ -475,22 +488,12 @@ root.addEventListener('click', event => {
         visible.querySelector('.pager button:enabled'))?.focus();
       break;
     }
-    case 'locale': switchLocale(); break;
+    case 'locale': switchLocale(otherLocale(locale), control); break;
     case 'outcome-continue': acknowledgeOutcome(); break;
-    case 'map': case 'history': case 'run-setup': case 'reward-relic': case 'recent-results': openDrawer(id); break;
-    case 'details': openDrawer(id, gesture.selectedId); break;
+    case 'settings': case 'map': case 'reward-relic': case 'recent-results': drawer.open(id); break;
+    case 'details': drawer.open(id, gesture.selectedId); break;
     default: inspector.open(id);
   }
-});
-root.addEventListener('submit', event => {
-  if (event.target.id !== 'new-run') return;
-  event.preventDefault();
-  const draft = new FormData(event.target).get('seed').trim();
-  const number = Number(draft);
-  const seed = Number.isSafeInteger(number) && String(number) === draft ? number : draft || crypto.randomUUID();
-  seedDraft = String(seed);
-  dialog.close();
-  update(createRun({ seed }));
 });
 updateDocumentLocale();
 persist();

@@ -69,6 +69,16 @@ test('upward movement beyond 24px starts drag; legal hover arms; release dispatc
   assert.equal(ctrl.send('up', coords(85, 120, 'enemy-2')), null);
 });
 
+test('releasing a captured card over Settings cannot quick-commit', () => {
+  const card = { id: 'card-1', playable: true, legalTargets: ['player'], targetMode: 'self' };
+  const context = { cards: [card] };
+  const down = stepGesture(idleGesture(), { type: 'down', cardId: card.id, pointerId: 1, x: 100, y: 200 }, context);
+  const move = stepGesture(down.gesture, { type: 'move', pointerId: 1, x: 100, y: 80, overSettings: true }, context);
+  assert.equal(move.gesture.armed, false);
+  const release = stepGesture(move.gesture, { type: 'up', pointerId: 1, x: 100, y: 80, overSettings: true }, context);
+  assert.deepEqual(release, { gesture: idleGesture(), action: null });
+});
+
 test('quick commit arms at exactly 56px; pull-back, pointercancel and Escape clear it', () => {
   assert.equal(DRAG_THRESHOLD, 24);
   assert.equal(QUICK_COMMIT_THRESHOLD, 56);

@@ -6,9 +6,9 @@ import { label, otherLocale, translator, worldCopy } from '../i18n.js';
 
 const control = (id, content) => `<button type="button" data-control="${id}" data-testid="${id}">${content}</button>`;
 
-export function localeToggle(locale, inDrawer = false) {
+export function localeToggle(locale) {
   const t = translator(locale);
-  return `<button type="button" data-control="locale" data-testid="${inDrawer ? 'drawer-locale-toggle' : 'locale-toggle'}"
+  return `<button type="button" data-control="locale" data-testid="drawer-locale-toggle"
     aria-label="${esc(t('switchLocale'))}"><span lang="${otherLocale(locale) === 'zh' ? 'zh-CN' : 'en'}">${esc(t('localeButton'))}</span></button>`;
 }
 
@@ -21,7 +21,8 @@ export function hud(vm) {
     <span class="gold">${esc(t('goldShort', vm.gold))}</span></div>
     <nav aria-label="${esc(t('inspectRun'))}">${control('deck', esc(t('deck')))}${control('map', esc(t('map')))}
     <button type="button" data-control="relics" data-testid="relics" aria-label="${esc(t('inspectRelics', vm.relics.length))}">
-    ${icon('relic')} ${vm.relics.length}</button>${localeToggle(vm.locale)}</nav>
+    ${icon('relic')} ${vm.relics.length}</button><button type="button" data-control="settings" data-testid="settings"
+      aria-label="${esc(t('settings'))}" aria-haspopup="dialog">${icon('settings')}</button></nav>
     <div class="forecast-dock" data-forecast-dock="hud" hidden></div>
   </header>`;
 }
@@ -114,19 +115,11 @@ export function historyList(history, locale) {
       ${receiptSummary(receipt, locale)}</li>`).join('')}</ol>`;
 }
 
-export function seedForm(vm, draft) {
-  const t = translator(vm.locale);
-  return `<form id="new-run" class="seed-form"><label for="seed">${esc(t('runSeed'))}</label><div>
-    <input id="seed" name="seed" data-testid="seed" value="${esc(draft)}" placeholder="${esc(t('randomSeed'))}" maxlength="64" autocomplete="off">
-    <button type="submit" data-testid="new-run">${esc(t('newRun'))}</button></div></form>`;
-}
-
 export function stage(vm, feedback = {}, result = {}) {
   const t = translator(vm.locale);
   const first = (extra = '') => `<div class="scene-targets">${targetButton(vm.targets[0], extra)}</div>`;
   switch (vm.phase) {
-    case 'base': return `${heading(vm.title)}${first()}
-      <div class="base-controls">${control('run-setup', esc(t('runSetup')))}${control('history', esc(t('history')))}</div>`;
+    case 'base': return `${heading(vm.title)}${first()}`;
     case 'blessing': return `${heading(t('startingBlessing'))}${first(result.arrival?.length ?
       `<span class="arrival-result">${result.arrival.map(({ text, tone }) => `<span data-tone="${tone}">${esc(text)}</span>`).join('')}</span>` : '')}`;
     case 'map': return `${heading(t('chooseRoute'))}${mapGraph(vm.map, true, vm.locale)}`;

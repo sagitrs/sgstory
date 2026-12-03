@@ -238,7 +238,9 @@ async function verify(width, height, locale) {
   assert.equal(shift, 0);
   await touch('touchCancel');
   assert.deepEqual(await announcements(), [first, first, replacement]);
-  await tap('.hud [data-control="locale"]');
+  await tap('.hud [data-control="settings"]');
+  await tap(`[data-setting="language-${zh ? 'en' : 'zh'}"]`);
+  await key('Escape');
   assert.ok(await evaluate(() => document.querySelector('[role="status"]') === window.originalStatus));
   assert.deepEqual(await announcements(), [first, first, replacement]);
   console.log(`${locale} ${size}: upgrades, compound, defeat, arrival, 3 enemies/10 cards and sticky 48px Continue; appearance/replacement/5s expiry pre-release shift ${shift.toFixed(2)}px.`);

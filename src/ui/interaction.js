@@ -34,7 +34,8 @@ export function stepGesture(gesture, input, { cards, directNodes = [] }) {
     if (input.type === 'cancel') return select(null);
     if (input.type !== 'move' && input.type !== 'up') return stay();
     const card = byId(gesture.cardId);
-    const { x, y, hit } = input;
+    const { x, y, hit, overSettings } = input;
+    if (overSettings && input.type === 'up') return select(null);
     const rise = gesture.start.y - y;
     const quick = canQuickCommit(card);
     const legalHit = canDrop(card, hit);
@@ -43,7 +44,7 @@ export function stepGesture(gesture, input, { cards, directNodes = [] }) {
     // Evaluate the final sample too: a release may cross either side of the threshold.
     let activeId = null;
     if (dragging && legalHit) activeId = hit;
-    else if (dragging && quick && rise >= QUICK_COMMIT_THRESHOLD) activeId = card.legalTargets[0];
+    else if (!overSettings && dragging && quick && rise >= QUICK_COMMIT_THRESHOLD) activeId = card.legalTargets[0];
     const armed = activeId !== null;
     if (gesture.mode === 'rejected') return input.type === 'up' ? select(gesture.cardId) : stay();
     if (card?.cost === null && !card.playable && rise > DRAG_THRESHOLD) {
@@ -89,7 +90,6 @@ export function bindInteraction(root, { getContext, onChange, onAction, onReject
     if (next.action) onAction(next.action);
   };
   const point = event => ({ x: event.clientX, y: event.clientY, pointerId: event.pointerId });
-  const targetAt = ({ x, y }) => root.ownerDocument.elementFromPoint(x, y)?.closest('[data-target-id]') ?? null;
   const tapTarget = target => {
     if (!gesture.selectedId && target.matches('.actor')) onInspectActor?.(target.dataset.targetId);
     else run({ type: 'tap-target', targetId: target.dataset.targetId });
@@ -127,7 +127,9 @@ export function bindInteraction(root, { getContext, onChange, onAction, onReject
       suppressClick = true;
       release();
     }
-    run({ type, ...pos, hit: targetAt(pos)?.dataset.targetId, onCard });
+    const underPointer = doc.elementFromPoint(pos.x, pos.y);
+    run({ type, ...pos, hit: underPointer?.closest('[data-target-id]')?.dataset.targetId, onCard,
+      overSettings: !!underPointer?.closest('[data-control="settings"]') });
   };
   root.addEventListener('pointermove', event => track(event, 'move'));
   root.addEventListener('pointerup', event => {
@@ -174,7 +176,7 @@ export function bindInteraction(root, { getContext, onChange, onAction, onReject
       if (target) {
         if (!target.disabled) tapTarget(target);
       } else if (!event.target.closest('dialog, .sold') &&
-        !['locale', 'details', 'run-setup', 'prev', 'next'].includes(event.target.closest('[data-control]')?.dataset.control)) clear();
+        !['locale', 'details', 'settings', 'prev', 'next'].includes(event.target.closest('[data-control]')?.dataset.control)) clear();
     }
   });
   function clear() {
@@ -188,7 +190,7 @@ export function bindInteraction(root, { getContext, onChange, onAction, onReject
     if (!event.composedPath().includes(root) && (gesture.selectedId || gesture.mode !== 'idle')) clear();
   });
   doc.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !root.querySelector('dialog[open]') && (gesture.selectedId || gesture.mode !== 'idle')) {
+    if (event.key === 'Escape' && !event.defaultPrevented && !root.querySelector('dialog[open]') && (gesture.selectedId || gesture.mode !== 'idle')) {
       event.preventDefault();
       clear();
     }

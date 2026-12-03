@@ -78,7 +78,7 @@ export function inspectorMarkup(model, locale, panel = 'grid', stackKey) {
   const stack = panel === 'detail' && model.stacks.find(stack => stack.stackKey === stackKey);
   return `<div class="inspector-shell">
     <header class="inspector-header"><h2 id="inspector-title">${esc(t('inspectorTitle'))}</h2>
-      <div class="inspector-actions">${localeToggle(locale, true)}<form method="dialog"><button data-testid="close-drawer"
+      <div class="inspector-actions">${localeToggle(locale)}<form method="dialog"><button data-testid="close-drawer"
         aria-label="${esc(t('closeInspection'))}">${esc(t('close'))}</button></form></div></header>
     <div class="inspector-zones" role="group" aria-label="${esc(t('inspectorZone'))}">${model.zones.map(({ id, name }) =>
       button('zone', esc(name), { value: id, pressed: query.zone === id })).join('')}</div>

@@ -393,9 +393,10 @@ async function checkSetup(locale, width, height, size) {
   await tap(control('details'));
   assert.match(await evaluate(() => document.querySelector('.selected-card-detail').innerText), /Starter deck|初始牌组/);
   await close();
-  await tap(control('run-setup'));
-  assert.equal(await evaluate(() => document.querySelector('.drawer').dataset.sheet), 'run-setup');
-  await tap('#seed');
+  await tap(control('settings'));
+  await tap('[data-setting="new"]');
+  assert.equal(await evaluate(() => document.querySelector('.drawer').dataset.sheet), 'new-run');
+  assert.equal(await evaluate(() => document.activeElement.id), 'seed');
   await evaluate(() => document.querySelector('#seed').select());
   await command('Input.insertText', { text: '123456789' });
   await dimensions(width, 350);
@@ -407,12 +408,14 @@ async function checkSetup(locale, width, height, size) {
   assert.equal(await evaluate(() => document.querySelector('#seed').value), '123456789');
   await tap('.drawer [data-control="locale"]');
   if (size === '390x700' && locale === 'zh') await shot(`${locale}-base-setup-${size}`);
-  await close();
+  await tap('.drawer [data-testid="close-drawer"]');
   assert.equal((await save()).seed, states.base.seed);
-  assert.equal(await evaluate(() => document.querySelector('[data-card-id="embark-warrior"]').ariaPressed), 'true');
-  await tap(control('run-setup'));
+  assert.equal(await evaluate(() => document.querySelector('[data-card-id="embark-warrior"]').ariaPressed), 'false');
+  await tap(control('settings'));
+  await tap('[data-setting="new"]');
   assert.equal(await evaluate(() => document.querySelector('#seed').value), '123456789');
   await tap('[data-testid="new-run"]');
+  await tap('[data-setting="confirm"]');
   await until(k => JSON.parse(JSON.parse(localStorage.getItem(k)).snapshot).seed === 123456789, SAVE_KEY);
   await band('base');
 }

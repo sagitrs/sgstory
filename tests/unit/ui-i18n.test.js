@@ -84,12 +84,25 @@ test('every engine enum member displayed by the UI has bilingual labels', () => 
 
 test('S12 toolbar, dialogs, shop and pile shortcuts have bilingual copy', () => {
   for (const key of ['details', 'cardDetails', 'actorDetails', 'liveForecast', 'actorIntent', 'actorStatuses',
-    'noIntent', 'noStatuses', 'runSetup', 'history', 'sold', 'shortHint', 'shortMapHint', 'shopHint', 'blessingHint',
+    'noIntent', 'noStatuses', 'sold', 'shortHint', 'shortMapHint', 'shopHint', 'blessingHint',
     'restHint', 'treasureHint', 'rewardHint', 'baseHint', 'statusOverflow']) {
     bilingual(locale => translator(locale)(key, 3), key);
   }
   bilingual(locale => translator(locale)('pileCount', label(locale, 'pile', 'drawPile'), 5), 'pileCount');
   bilingual(locale => translator(locale)('inspectOfferRelic', locale === 'zh' ? '嵌铆钉' : 'Lodged Rivet'), 'inspectOfferRelic');
+});
+
+test('S14 Settings uses the locked bilingual vocabulary', () => {
+  const locked = {
+    settings: ['Settings', '设置'], language: ['Language', '语言'], currentRun: ['Current run', '当前挑战'],
+    records: ['Records', '记录'], runSeed: ['Run seed', '本局种子'], copySeed: ['Copy seed', '复制种子'],
+    copied: ['Copied', '已复制'], retryRun: ['Retry same seed', '使用相同种子重试'], confirmRetry: ['Confirm retry', '确认重试'],
+    abandonRun: ['Abandon to Base', '放弃本局并返回据点'], confirmAbandon: ['Confirm abandon', '确认放弃'],
+    returnToBase: ['Return to Floor 20', '返回20层据点'], newRun: ['New run', '新开一局'],
+    randomSeed: ['Random if blank', '留空则随机生成'], keepPlaying: ['Keep playing', '继续当前挑战'],
+    back: ['Back', '返回'], close: ['Close', '关闭'], runHistory: ['Run History', '战史'], recentResults: ['Recent results', '最近结果'],
+  };
+  for (const [key, expected] of Object.entries(locked)) assert.deepEqual(locales.map(locale => translator(locale)(key)), expected);
 });
 
 test('treasure reveal copy distinguishes claiming loot from skipping a card draft', () => {

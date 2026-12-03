@@ -5,7 +5,7 @@ import { arrivesAt, emptyFeedback, needsReveal, pendingReveal, RECENT_LIMIT } fr
 import { deserializeState, serializeState } from '../engine/serialize.js';
 
 export const SAVE_KEY = 'sgstory.run.v1';
-const HISTORY_LIMIT = 50;
+export const HISTORY_LIMIT = 50;
 const validHistoryEntry = entry => entry && getHeroClass(entry.heroId) && ['victory', 'defeat'].includes(entry.outcome) &&
   (typeof entry.seed === 'string' || Number.isSafeInteger(entry.seed)) &&
   ['floor', 'battlesWon', 'hp', 'maxHp', 'gold'].every(key => Number.isSafeInteger(entry[key])) &&

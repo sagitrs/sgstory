@@ -73,10 +73,12 @@ export function dropStates(gesture, { cards }) {
     .map(id => [id, allActive || id === gesture.activeId ? 'active' : 'valid']));
 }
 
-export function bindInteraction(root, { getContext, onChange, onAction, onReject }) {
+export function bindInteraction(root, { getContext, onChange, onAction, onReject, onInspectActor }) {
   let gesture = idleGesture();
   let capturedCard = null;
-  let suppressClick = null;
+  let suppressClick = false;
+  let buttonPress = null;
+  const tapSelector = 'button:is([data-target-id], [data-control]):enabled';
   const run = input => {
     const next = stepGesture(gesture, input, getContext());
     if (next.gesture !== gesture) {
@@ -88,11 +90,23 @@ export function bindInteraction(root, { getContext, onChange, onAction, onReject
   };
   const point = event => ({ x: event.clientX, y: event.clientY, pointerId: event.pointerId });
   const targetAt = ({ x, y }) => root.ownerDocument.elementFromPoint(x, y)?.closest('[data-target-id]') ?? null;
+  const tapTarget = target => {
+    if (!gesture.selectedId && target.matches('.actor')) onInspectActor?.(target.dataset.targetId);
+    else run({ type: 'tap-target', targetId: target.dataset.targetId });
+  };
+  const doc = root.ownerDocument;
+  doc.addEventListener('pointerdown', event => {
+    if (event.isPrimary && event.button === 0 && gesture.mode === 'idle') suppressClick = false;
+  }, true);
   root.addEventListener('pointerdown', event => {
     if (!event.isPrimary || event.button !== 0 || gesture.mode !== 'idle') return;
-    suppressClick = null;
     const card = event.target.closest('[data-card-id]');
-    if (!card) return;
+    if (!card) {
+      const button = event.target.closest(tapSelector);
+      buttonPress = button ? { button, ...point(event) } : null;
+      return;
+    }
+    buttonPress = null;
     card.setPointerCapture(event.pointerId);
     capturedCard = card;
     run({ type: 'down', cardId: card.dataset.cardId, ...point(event) });
@@ -110,42 +124,69 @@ export function bindInteraction(root, { getContext, onChange, onAction, onReject
     const onCard = rect && pos.x >= rect.left - 8 && pos.x <= rect.right + 8 &&
       pos.y >= rect.top - 8 && pos.y <= rect.bottom + 8;
     if (type === 'up' || type === 'cancel') {
-      suppressClick = gesture.cardId;
+      suppressClick = true;
       release();
     }
     run({ type, ...pos, hit: targetAt(pos)?.dataset.targetId, onCard });
   };
   root.addEventListener('pointermove', event => track(event, 'move'));
-  root.addEventListener('pointerup', event => track(event, 'up'));
-  root.addEventListener('pointercancel', event => track(event, 'cancel'));
+  root.addEventListener('pointerup', event => {
+    if (gesture.mode !== 'idle') return track(event, 'up');
+    const press = buttonPress;
+    if (press?.pointerId !== event.pointerId) return;
+    buttonPress = null;
+    // Native touch clicks can be swallowed immediately after a captured drag.
+    // Activate the same button on a matching up sample; keyboard/AT still uses click.
+    suppressClick = true;
+    if (Math.hypot(event.clientX - press.x, event.clientY - press.y) <= DRAG_THRESHOLD &&
+      root.ownerDocument.elementFromPoint(event.clientX, event.clientY)?.closest(tapSelector) === press.button) {
+      press.button.click();
+    }
+  });
+  root.addEventListener('pointercancel', event => {
+    if (buttonPress?.pointerId === event.pointerId) buttonPress = null;
+    track(event, 'cancel');
+  });
   root.addEventListener('lostpointercapture', event => {
     if (capturedCard === event.target) track(event, 'cancel');
   });
+  doc.addEventListener('click', event => {
+    // Pointer-up may have replaced the target or opened a dialog beneath the finger.
+    // Prevent repeat actions, including default activation of a retargeted button.
+    if (event.detail > 0 && suppressClick) {
+      suppressClick = false;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
   root.addEventListener('click', event => {
     const card = event.target.closest('[data-card-id]');
     if (card) {
-      // Pointer-up already processed the gesture. Keyboard/AT clicks still work.
-      if (event.detail > 0 && suppressClick === card.dataset.cardId) return;
       run({ type: 'tap-card', cardId: card.dataset.cardId });
     } else {
       const target = event.target.closest('[data-target-id]');
-      if (target) run({ type: 'tap-target', targetId: target.dataset.targetId });
-      else if (!event.target.closest('dialog, [data-control="locale"]')) clear();
+      if (gesture.mode !== 'idle') return;
+      if (target) {
+        if (!target.disabled) tapTarget(target);
+      } else if (!event.target.closest('dialog, .sold') &&
+        !['locale', 'details', 'run-setup', 'prev', 'next'].includes(event.target.closest('[data-control]')?.dataset.control)) clear();
     }
   });
   function clear() {
-    if (capturedCard) suppressClick = gesture.cardId;
+    buttonPress = null;
+    if (capturedCard) suppressClick = true;
     release();
     run({ type: 'clear' });
   }
-  root.ownerDocument.addEventListener('click', event => {
-    if (!root.contains(event.target) && (gesture.selectedId || gesture.mode !== 'idle')) clear();
+  doc.addEventListener('click', event => {
+    // A control may have replaced itself during this same bubbling click.
+    if (!event.composedPath().includes(root) && (gesture.selectedId || gesture.mode !== 'idle')) clear();
   });
-  root.ownerDocument.addEventListener('keydown', event => {
+  doc.addEventListener('keydown', event => {
     if (event.key === 'Escape' && !root.querySelector('dialog[open]') && (gesture.selectedId || gesture.mode !== 'idle')) {
       event.preventDefault();
       clear();
     }
   });
-  return { clear };
+  return { clear, cancelCapture: () => { if (capturedCard) clear(); } };
 }

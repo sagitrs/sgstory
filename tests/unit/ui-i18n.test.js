@@ -68,7 +68,7 @@ test('all canonical world copy has real translations in both languages', () => {
 test('every engine enum member displayed by the UI has bilingual labels', () => {
   const groups = {
     rarity: Object.values(RARITIES), cardType: Object.values(CARD_TYPES),
-    status: Object.values(STATUS_IDS), shortStatus: Object.values(STATUS_IDS),
+    status: Object.values(STATUS_IDS), shortStatus: Object.values(STATUS_IDS), statusHelp: Object.values(STATUS_IDS),
     keyword: [...Object.values(CARD_FLAGS), 'power'], node: Object.values(NODE_TYPES),
     intent: Object.values(INTENT_TYPES), phase: Object.values(PHASES),
     action: ['advance', 'skip-reward', 'rest', 'smith', 'cancel', 'open', 'remove', 'leave-shop', 'return-to-base'],
@@ -80,6 +80,16 @@ test('every engine enum member displayed by the UI has bilingual labels', () => 
   assert.equal(translator('zh')('unplayable'), '不可打出');
   assert.equal(translator('zh')('release'), '松手打出');
   assert.equal(translator('en')('release'), 'Release to play');
+});
+
+test('S12 toolbar, dialogs, shop and pile shortcuts have bilingual copy', () => {
+  for (const key of ['details', 'cardDetails', 'actorDetails', 'liveForecast', 'actorIntent', 'actorStatuses',
+    'noIntent', 'noStatuses', 'runSetup', 'history', 'sold', 'shortHint', 'shortMapHint', 'shopHint', 'blessingHint',
+    'restHint', 'treasureHint', 'rewardHint', 'baseHint', 'statusOverflow']) {
+    bilingual(locale => translator(locale)(key, 3), key);
+  }
+  bilingual(locale => translator(locale)('pileCount', label(locale, 'pile', 'drawPile'), 5), 'pileCount');
+  bilingual(locale => translator(locale)('inspectOfferRelic', locale === 'zh' ? '嵌铆钉' : 'Lodged Rivet'), 'inspectOfferRelic');
 });
 
 test('treasure reveal copy distinguishes claiming loot from skipping a card draft', () => {

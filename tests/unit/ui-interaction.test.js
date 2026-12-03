@@ -1,10 +1,22 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DRAG_THRESHOLD, dropStates, idleGesture, QUICK_COMMIT_THRESHOLD, stepGesture } from '../../src/ui/interaction.js';
+import { placeForecast } from '../../src/ui/overlay-arrow.js';
 import { buildViewModel } from '../../src/ui/viewmodel.js';
 import { createRun, dispatch } from '../../src/engine/run.js';
 import { tray } from '../../src/ui/components/screens.js';
 import { chooseBlessing, fixtures, nodeAt, quickPack, select, skip, winQuickFight } from '../helpers.js';
+
+test('arrow pills move sideways to clear text and return null when they must dock', () => {
+  const bounds = { left: 20, right: 220, top: 100, bottom: 220 };
+  const size = { width: 60, height: 20 };
+  const point = { x: 120, y: 150 };
+  const obstacle = { left: 115, right: 125, top: 100, bottom: 220 };
+  assert.deepEqual(placeForecast(point, size, bounds, []), point);
+  assert.deepEqual(placeForecast(point, size, bounds, [obstacle]), { x: 81, y: 150 });
+  assert.equal(placeForecast(point, size, bounds, [bounds]), null);
+  assert.equal(placeForecast(point, { width: 190, height: 20 }, bounds, []), null);
+});
 
 const cards = [
   { id: 'strike', playable: true, legalTargets: ['enemy-1', 'enemy-2'], targetMode: 'single-enemy' },

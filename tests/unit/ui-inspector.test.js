@@ -3,9 +3,32 @@ import { test } from 'node:test';
 import { createRun, dispatch } from '../../src/engine/run.js';
 import { deepFreeze } from '../../src/engine/types.js';
 import { inspectorMarkup } from '../../src/ui/components/inspector.js';
-import { hud } from '../../src/ui/components/screens.js';
+import { actorDetail, selectedCardDetail } from '../../src/ui/components/details.js';
+import { hud, stage } from '../../src/ui/components/screens.js';
 import { buildInspectorModel, buildViewModel, inspectorEntry } from '../../src/ui/viewmodel.js';
+import { proportionsFixtures } from '../fixtures/proportions.js';
 import { drawQueries, inspectorCombat, secrecyStates } from '../fixtures/inspector.js';
+
+test('compact pile shortcuts and read-only details expose localized content without disclosing Draw order', () => {
+  const { states, worst } = proportionsFixtures();
+  for (const locale of ['en', 'zh']) {
+    const vm = buildViewModel(states.worst, locale);
+    const markup = stage(vm);
+    for (const { id, name, count } of vm.piles) {
+      assert.ok(markup.includes(`data-control="${id}"`));
+      assert.ok(markup.includes(locale === 'zh' ? `${name}（${count} 张）` : `${name} (${count})`));
+    }
+    const details = actorDetail(vm.enemies[0], locale);
+    assert.ok(details.includes(vm.enemies[0].intent.name) && details.includes(vm.enemies[0].intent.label));
+    assert.equal((details.match(/<dd>/g) ?? []).length, vm.enemies[0].statuses.length);
+    assert.doesNotMatch(details, /<button|drawPile/);
+    const disabled = vm.cards.find(card => card.id === worst[3].id);
+    const card = selectedCardDetail(disabled, [], locale);
+    assert.ok(card.includes(disabled.unplayable) && card.includes(disabled.rules));
+    assert.match(card, /class="chip warning"/);
+    if (locale === 'zh') assert.doesNotMatch(card.replace(/<[^>]*>/g, ' '), /[a-z]/i);
+  }
+});
 
 function checkMembership(model, instances) {
   const group = list => list.map(({ cardId, upgraded }) => `${cardId}:${upgraded}`).sort();

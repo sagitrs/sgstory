@@ -4,9 +4,10 @@ import { mountTargetingArrow } from './overlay-arrow.js';
 import { buildViewModel, describeConnectionPreview } from './viewmodel.js';
 import { loadLocale, otherLocale, saveLocale, translateReason, translator } from './i18n.js';
 import { loadRun, saveRun } from './storage.js';
-import { art, cardAttributes, cardDetail, esc } from './components/primitives.js';
+import { art, esc } from './components/primitives.js';
+import { actorDetail, relicDetail, selectedCardDetail } from './components/details.js';
 import { mountInspector } from './components/inspector.js';
-import { historyList, hud, localeToggle, mapGraph, stage, tray } from './components/screens.js';
+import { historyList, hud, localeToggle, mapGraph, seedForm, stage, tray } from './components/screens.js';
 
 const root = document.querySelector('#game');
 let storage;
@@ -16,6 +17,9 @@ let locale = loadLocale(storage, navigator);
 let t = translator(locale);
 let vm = buildViewModel(state, locale);
 let drawerId;
+let drawerSubject;
+let seedDraft = String(vm.seed);
+let pagedHand = false;
 let storageFailed = false;
 let dispatchError = null;
 let page = 0;
@@ -24,8 +28,9 @@ let gesture = idleGesture();
 let paintKey;
 let targetViews;
 let cardTiles;
-let detail;
-let playerVitals;
+let toolbar;
+let hudDock;
+let trayView;
 const previews = new Map();
 const center = rect => ({ x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2 });
 const context = () => ({ cards: vm.cards, directNodes: vm.phase === 'map' ? vm.targets.map(target => target.id) : [] });
@@ -61,24 +66,57 @@ function updateDocumentLocale() {
 }
 
 function render() {
+  visible.dataset.band = vm.band;
   visible.dataset.phase = vm.phase;
   root.dataset.phase = vm.phase;
   for (const [css, color] of Object.entries({ bg: vm.theme.background, surface: vm.theme.surface,
     accent: vm.theme.accent, text: vm.theme.text })) root.style.setProperty(`--${css}`, color);
   document.querySelector('meta[name="theme-color"]').content = vm.theme.background;
-  const phase = vm.phase;
   visible.innerHTML = `${hud(vm)}<main class="stage" data-testid="stage">
     ${art(vm.theme, 'backdrop')}<div class="stage-content">${stage(vm, feedback)}</div></main>
-    <section class="tray" aria-label="${esc(t('cardTray'))}" data-testid="tray">${tray(vm, page)}</section>`;
+    <section class="tray" aria-label="${esc(t('cardTray'))}" data-testid="tray">${tray(vm, page, pagedHand)}</section>`;
+  trayView = visible.querySelector('.tray');
+  const needsPages = needsHandPages();
+  if (pagedHand !== needsPages) {
+    pagedHand = needsPages;
+    page = 0;
+    trayView.innerHTML = tray(vm, page, pagedHand);
+  }
   targetViews = [...visible.querySelectorAll('[data-target-id]')].map(button => ({
     button, id: button.dataset.targetId, badge: button.querySelector('[data-preview]'), ghost: button.querySelector('[data-hp-ghost]'),
   }));
   cardTiles = new Map([...visible.querySelectorAll('[data-card-id]')].map(tile => [tile.dataset.cardId, tile]));
-  detail = visible.querySelector('.detail');
-  playerVitals = [...visible.querySelectorAll('.hero :is(.vitals, .hp-bar, [data-preview])')];
+  toolbar = visible.querySelector('.tray-toolbar');
+  hudDock = visible.querySelector('[data-forecast-dock="hud"]');
   paintKey = undefined;
   previews.clear();
   paint(gesture);
+}
+
+// 44px toolbar, 4px separation, two 6px gutters and the tray's 20px foot.
+const needsHandPages = () => vm.band === 'combat' && vm.cards.length >= 9 && trayView.getBoundingClientRect().height < 380;
+
+function forecastFor(card, targetId) {
+  if (!card?.playable || targetId == null) return null;
+  const key = `${card.id}:${card.targetMode === 'all-enemies' ? '*' : targetId}`;
+  if (!previews.has(key)) previews.set(key, describeConnectionPreview(state, card.id, targetId, locale));
+  return previews.get(key);
+}
+
+function dockForecast(preview, thumb) {
+  const trayDock = toolbar.querySelector('.forecast-dock');
+  const bounds = toolbar.getBoundingClientRect();
+  const overToolbar = thumb && thumb.bottom > bounds.top && thumb.top < bounds.bottom &&
+    thumb.right > bounds.left && thumb.left < bounds.right;
+  const dock = preview && (overToolbar ? hudDock : trayDock);
+  for (const slot of [trayDock, hudDock]) {
+    slot.hidden = slot !== dock;
+    if (slot === dock) {
+      const text = preview.compactText || preview.lineText;
+      if (slot.textContent !== text) slot.textContent = text;
+      slot.dataset.tone = preview.tone;
+    }
+  }
 }
 
 function paint(next) {
@@ -89,12 +127,7 @@ function paint(next) {
   const allEnemies = card?.targetMode === 'all-enemies';
   const unambiguous = card?.legalTargets.length === 1 || allEnemies;
   const targetId = dragging ? next.activeId : unambiguous ? card.legalTargets[0] : null;
-  let forecast;
-  if (card?.playable && targetId != null) {
-    const key = `${id}:${allEnemies ? '*' : targetId}`;
-    if (!previews.has(key)) previews.set(key, describeConnectionPreview(state, id, targetId, locale));
-    forecast = previews.get(key);
-  }
+  const forecast = forecastFor(card, targetId);
 
   // The pointer moves much more often than the play being previewed changes.
   const key = `${dragging ? 'drag' : 'tap'}:${id ?? ''}:${targetId ?? ''}`;
@@ -106,8 +139,11 @@ function paint(next) {
       if (!ghost) continue;
       const delta = forecast?.targetDeltas[actorId];
       badge.hidden = !delta?.badgeText;
+      button.toggleAttribute('data-forecast', !badge.hidden);
       if (!badge.hidden) {
-        badge.textContent = delta.badgeText;
+        const parts = delta.badgeText.split(' · ');
+        badge.textContent = actorId === 'player' && delta.lethal ? parts.slice(0, 2).join(' ') : parts[0];
+        badge.title = delta.badgeText;
         badge.dataset.tone = delta.tone;
       }
       ghost.hidden = !delta || delta.hpAfter >= delta.hpBefore;
@@ -126,31 +162,38 @@ function paint(next) {
       else delete tile.dataset.armed;
       tile.setAttribute('aria-pressed', String(selected));
     }
-    const hint = next.armed ? `<span class="armed-prompt">${esc(t('release'))}</span> ` : '';
-    const outcome = forecast?.lineText ?
-      `<span class="detail-preview" data-tone="${esc(forecast.tone)}">${esc(forecast.lineText)}</span>` : '';
-    detail.innerHTML = card ? `<div${cardAttributes(card, 'detail')}>${hint}${outcome}${cardDetail(card)}</div>` :
-      `<span class="gesture-hint">${esc(t(vm.phase === 'map' ? 'mapHint' : 'gestureHint'))}</span>`;
-    detail.scrollTop = 0;
+    const summary = toolbar.querySelector('.toolbar-summary');
+    toolbar.querySelector('.toolbar-idle').hidden = !!card;
+    toolbar.querySelector('.armed-prompt').hidden = !next.armed;
+    toolbar.querySelector('[data-control="details"]').hidden = !card || dragging;
+    summary.hidden = !card || dragging;
+    if (card && !dragging) {
+      summary.innerHTML = `<span>${esc(card.disabledReason || card.rules)}</span>${
+        forecast?.lineText ? `<span class="forecast-text" data-tone="${esc(forecast.tone)}">${esc(forecast.compactText || forecast.lineText)}</span>` : ''}`;
+    }
   }
   const origin = cardTiles.get(id);
   const active = dragging ? targetViews.find(target => target.id === next.activeId)?.button : null;
   if (!dragging || !origin) {
     arrow.hide();
+    dockForecast(null);
     return;
   }
-  const avoid = [];
-  if (active) {
-    // Keep the snap preview clear of the thumb, and don't cover the player's
-    // own vitals when showing a projected Block change or Thorns recoil.
-    const { x, y } = next.point;
-    avoid.push({ left: x - 25, right: x + 25, top: y - 25, bottom: y + 25 });
-    if (forecast?.targetDeltas.player?.badgeText) {
-      avoid.push(...playerVitals.filter(node => !node.hidden).map(node => node.getBoundingClientRect()));
-    }
-  }
-  arrow.show(center(origin.getBoundingClientRect()), active ? center(active.getBoundingClientRect()) : next.point,
-    active ? forecast : null, avoid);
+  const { x, y } = next.point;
+  const thumb = { left: x - 26, right: x + 26, top: y - 26, bottom: y + 26 };
+  const labels = [...visible.querySelectorAll(
+    '.actor :is(.intent, .actor-name, .vitals, .hp-bar, .hp-ghost, .preview, .chip), .armed-prompt',
+  )].filter(node => !node.hidden);
+  const rects = labels.map(node => node.getBoundingClientRect());
+  const ink = labels.map((node, index) => {
+    if (!node.matches('.preview')) return rects[index];
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return range.getBoundingClientRect();
+  });
+  const placed = arrow.show(center(origin.getBoundingClientRect()), active ? center(active.getBoundingClientRect()) : next.point,
+    active ? forecast : null, visible.querySelector('.stage').getBoundingClientRect(), [thumb, ...rects], ink);
+  dockForecast(placed ? null : forecast, thumb);
 }
 
 function renderNotice() {
@@ -207,6 +250,7 @@ function execute(action) {
 
 const interaction = bindInteraction(root, {
   getContext: context, onChange: paint, onAction: execute,
+  onInspectActor: id => openDrawer('actor-detail', id),
   onReject: id => {
     const tile = cardTiles.get(id);
     if (!tile) return;
@@ -216,31 +260,73 @@ const interaction = bindInteraction(root, {
     tile.setAttribute('data-rejected', '');
   },
 });
-const refreshArrow = () => { if (gesture.mode === 'dragging') paint(gesture); };
-window.addEventListener('resize', refreshArrow);
+function refreshLayout() {
+  interaction.cancelCapture();
+  if (pagedHand !== needsHandPages()) {
+    interaction.clear();
+    render();
+  }
+}
+window.addEventListener('resize', refreshLayout);
+new ResizeObserver(refreshLayout).observe(root);
 visible.addEventListener('scroll', event => {
-  if (event.target.matches('.stage-content')) refreshArrow();
+  if (event.target.matches('.stage-content') && gesture.mode === 'dragging') paint(gesture);
 }, true);
 
-function openDrawer(id) {
-  const [title, content] = id === 'map' ? [t('mapTitle', vm.floor), mapGraph(vm.map, false, locale)] :
-    [t('runHistory'), historyList(history, locale)];
+function sizeSetup() {
+  if (drawerId !== 'run-setup' || !dialog.open) return;
+  const viewport = window.visualViewport;
+  dialog.style.setProperty('--visual-height', `${viewport?.height ?? window.innerHeight}px`);
+  dialog.style.setProperty('--visual-top', `${viewport?.offsetTop ?? 0}px`);
+}
+window.visualViewport?.addEventListener('resize', sizeSetup);
+window.visualViewport?.addEventListener('scroll', sizeSetup);
+
+function openDrawer(id, subject) {
+  let title, content;
+  switch (id) {
+    case 'map': [title, content] = [t('mapTitle', vm.floor), mapGraph(vm.map, false, locale)]; break;
+    case 'history': [title, content] = [t('runHistory'), historyList(history, locale)]; break;
+    case 'run-setup':
+      if (!dialog.open) root.style.setProperty('--setup-height', `${root.getBoundingClientRect().height}px`);
+      [title, content] = [t('runSetup'), seedForm(vm, seedDraft)];
+      break;
+    case 'details': {
+      const card = vm.cards.find(card => card.id === subject);
+      if (!card) return;
+      const forecasts = card.targetMode === 'all-enemies' ? card.legalTargets.slice(0, 1) : card.legalTargets;
+      [title, content] = [t('cardDetails'), selectedCardDetail(card, forecasts.map(target => ({
+        ...forecastFor(card, target), name: forecasts.length > 1 ? vm.targets.find(item => item.id === target)?.name : null,
+      })), locale)];
+      break;
+    }
+    case 'actor-detail':
+      [title, content] = [t('actorDetails'), actorDetail(vm.targets.find(actor => actor.id === subject), locale)];
+      break;
+    case 'reward-relic': [title, content] = [t('relic'), relicDetail(vm.reward.relic)]; break;
+  }
   drawerId = id;
+  drawerSubject = subject;
+  dialog.dataset.sheet = id;
   // A modal makes the underlying HUD inert, so mirror its locale control here.
   dialog.innerHTML = `<header><h2 id="drawer-title">${esc(title)}</h2><div class="drawer-actions">${localeToggle(locale, true)}
     <form method="dialog"><button aria-label="${esc(t('closeInspection'))}" data-testid="close-drawer" autofocus>${esc(t('close'))}</button></form>
     </div></header><div class="drawer-content">${content}</div>`;
   if (!dialog.open) dialog.showModal();
+  sizeSetup();
 }
 
+dialog.addEventListener('input', event => {
+  if (event.target.id === 'seed') seedDraft = event.target.value;
+});
 dialog.addEventListener('close', () => {
-  // The original opener may have been replaced by a locale render.
-  restoreOpener(drawerId);
+  root.style.removeProperty('--setup-height');
+  if (drawerId === 'actor-detail') targetViews.find(target => target.id === drawerSubject)?.button.focus({ preventScroll: true });
+  else restoreOpener(drawerId);
 });
 
 function switchLocale() {
   if (gesture.mode !== 'idle') interaction.clear();
-  const seedDraft = visible.querySelector('#seed')?.value;
   const stageScroll = visible.querySelector('.stage-content').scrollTop;
   const drawerScroll = dialog.scrollTop;
   locale = otherLocale(locale);
@@ -249,23 +335,23 @@ function switchLocale() {
   updateDocumentLocale();
   vm = buildViewModel(state, locale);
   render();
-  if (seedDraft !== undefined) visible.querySelector('#seed').value = seedDraft;
   visible.querySelector('.stage-content').scrollTop = stageScroll;
   renderNotice();
   if (inspectorDialog.open) inspector.refreshLocale();
   else if (dialog.open) {
-    openDrawer(drawerId);
+    openDrawer(drawerId, drawerSubject);
     dialog.scrollTop = drawerScroll;
     dialog.querySelector('[data-control="locale"]').focus({ preventScroll: true });
   } else visible.querySelector('[data-control="locale"]').focus({ preventScroll: true });
 }
 root.addEventListener('click', event => {
   const control = event.target.closest('[data-control]');
-  if (!control) return;
+  if (!control || gesture.mode !== 'idle') return;
   const id = control.dataset.control;
   switch (id) {
     case 'end-turn': execute({ type: 'END_TURN' }); break;
     case 'prev': case 'next': {
+      if (control.disabled) break;
       interaction.clear();
       page += id === 'next' ? 1 : -1;
       render();
@@ -274,7 +360,8 @@ root.addEventListener('click', event => {
       break;
     }
     case 'locale': switchLocale(); break;
-    case 'map': case 'history': openDrawer(id); break;
+    case 'map': case 'history': case 'run-setup': case 'reward-relic': openDrawer(id); break;
+    case 'details': openDrawer(id, gesture.selectedId); break;
     default: inspector.open(id);
   }
 });
@@ -284,6 +371,8 @@ root.addEventListener('submit', event => {
   const draft = new FormData(event.target).get('seed').trim();
   const number = Number(draft);
   const seed = Number.isSafeInteger(number) && String(number) === draft ? number : draft || crypto.randomUUID();
+  seedDraft = String(seed);
+  dialog.close();
   update(createRun({ seed }));
 });
 updateDocumentLocale();

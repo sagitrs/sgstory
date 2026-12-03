@@ -1,4 +1,5 @@
 import { art, cardTile, esc, icon, previewSlot, tag, targetButton } from './primitives.js';
+import { statusChips } from '../viewmodel.js';
 import { getHeroClass } from '../../worlds/index.js';
 import { label, otherLocale, translator, worldCopy } from '../i18n.js';
 
@@ -19,6 +20,7 @@ export function hud(vm) {
     <nav aria-label="${esc(t('inspectRun'))}">${control('deck', esc(t('deck')))}${control('map', esc(t('map')))}
     <button type="button" data-control="relics" data-testid="relics" aria-label="${esc(t('inspectRelics', vm.relics.length))}">
     ${icon('relic')} ${vm.relics.length}</button>${localeToggle(vm.locale)}</nav>
+    <div class="forecast-dock" data-forecast-dock="hud" hidden></div>
   </header>`;
 }
 
@@ -41,7 +43,7 @@ export function mapGraph(map, interactive = false, locale = 'en') {
     return `<${type} ${attributes} class="map-node" data-node-state="${nodeState}"
       aria-label="${esc(t('rowLabel', node.row + 1, node.label, label(locale, 'nodeState', nodeState)))}" ${node.current ? 'aria-current="location"' : ''}
       style="--node-x:${node.x / width * 100}%;--node-y:${node.y / height * 100}%">
-      ${art(node)}<span>${esc(node.label)}</span>${interactive ? previewSlot : ''}</${type}>`;
+      ${art(node)}<span>${esc(node.label)}</span></${type}>`;
   });
   return `<div class="map-graph" data-testid="diamond-map"><svg class="map-edges" viewBox="0 0 ${width} ${height}"
     preserveAspectRatio="none" aria-hidden="true"><defs><marker id="${markerId}" markerWidth="7" markerHeight="7"
@@ -49,38 +51,46 @@ export function mapGraph(map, interactive = false, locale = 'en') {
     ${tiles.join('')}</div>`;
 }
 
+function chips(statuses, locale, hero) {
+  const { shown, hidden } = statusChips(statuses, hero ? 2 : 6, hero ? 2 : 5);
+  const t = translator(locale);
+  return `<span class="status-list">${shown.map(({ label, short, amount }) =>
+    `<span class="chip" aria-label="${esc(label)} ${amount}">${esc(short)} ${amount}</span>`).join('')}
+    ${hidden ? `<span class="chip" aria-label="${esc(t('statusOverflow', hidden))}">+${hidden}</span>` : ''}</span>`;
+}
+
 function actorView(actor, locale, feedback = '') {
   const t = translator(locale);
   const { id, name, hp, maxHp, block, statuses, intent } = actor;
-  return `<button type="button" class="actor ${id === 'player' ? 'hero' : 'enemy'}" data-target-id="${esc(id)}"
+  const hero = id === 'player';
+  return `<button type="button" class="actor ${hero ? 'hero' : 'enemy'}" data-target-id="${esc(id)}"
     data-testid="target-${esc(id)}" data-feedback="${feedback}">
     ${intent ? `<span class="intent" data-testid="intent-${esc(id)}" data-intent="${esc(intent.icon)}"
-      title="${esc(t('intentTitle', intent.name, label(locale, 'intent', intent.icon)))}">${icon(intent.icon)} <span>${esc(intent.label)}</span></span>` : ''}
-    ${art(actor)}<span class="actor-info"><strong>${esc(name)}</strong>
-    <span class="vitals"><span>${esc(t('health', hp, maxHp))}</span><span class="shield" aria-label="${esc(t('blockAmount', block))}">${icon('block')} ${block}</span></span>
+      title="${esc(t('intentTitle', intent.name, label(locale, 'intent', intent.icon)))}">${icon(intent.icon)} <span>${esc(intent.compact)}</span></span>` : ''}
+    <strong class="actor-name">${esc(name)}</strong>
+    ${hero ? '' : `<span class="portrait">${art(actor)}${previewSlot}</span>`}
+    <span class="vitals"><span aria-label="${esc(t('healthLabel', hp, maxHp))}">♥ ${hp}/${maxHp}</span><span class="shield" aria-label="${esc(t('blockAmount', block))}">${icon('block')} ${block}</span></span>
     <span class="hp-bar" aria-hidden="true" style="--hp:${hp / maxHp * 100}%">
       <span class="hp-ghost" data-hp-ghost data-max-hp="${maxHp}" hidden></span></span>
-    ${statuses.length ? `<span class="status-list" data-dense="${statuses.length > 3}">${statuses.map(({ label, short, amount }) =>
-      `<span class="chip" title="${esc(label)}" aria-label="${esc(label)} ${amount}">${esc(statuses.length > 3 ? short : label)} ${amount}</span>`).join('')}</span>` : ''}
-    </span>${previewSlot}</button>`;
+    ${hero ? `<span class="self-effect">${previewSlot}</span>` : ''}
+    ${chips(statuses, locale, hero)}</button>`;
 }
 
 function battle(vm, feedback) {
   const t = translator(vm.locale);
-  const type = vm.battle.type === 'combat' ? label(vm.locale, 'phase', 'combat') : label(vm.locale, 'node', vm.battle.type);
+  const type = label(vm.locale, vm.battle.type === 'combat' ? 'phase' : 'node', vm.battle.type);
   return `<div class="battlefield" data-enemy-count="${vm.enemies.length}">${art(vm.battle, 'battle-art')}
-    <div class="scene-heading"><p class="eyebrow">${esc(t('battleHeader', type, vm.battle.turn))}</p>
-    <h1>${esc(vm.battle.name)}</h1></div>
+    <h1 class="battle-heading">${esc(vm.battle.name)} · ${esc(t('battleHeader', type, vm.battle.turn))}</h1>
     <div class="enemies" style="--foes:${vm.enemies.length}">${vm.enemies.map(enemy => actorView(enemy, vm.locale, feedback[enemy.id])).join('')}</div>
     <div class="player-area">${actorView(vm.player, vm.locale, feedback.player)}
-      <div class="combat-tools"><div class="energy" data-testid="energy" aria-label="${esc(t('energyLabel', vm.player.energy, vm.player.maxEnergy))}">
+      <div class="energy" data-testid="energy" aria-label="${esc(t('energyLabel', vm.player.energy, vm.player.maxEnergy))}">
         <strong>${vm.player.energy}<small>/${vm.player.maxEnergy}</small></strong><span>${esc(t('energy'))}</span></div>
-      <div class="piles">${vm.piles.map(pile => control(pile.id, `${esc(pile.name)} <b>${pile.count}</b>`)).join('')}</div></div>
+      <div class="piles">${vm.piles.map(pile => `<button type="button" data-control="${pile.id}" data-testid="${pile.id}"
+        aria-label="${esc(t('pileCount', pile.name, pile.count))}">${icon(pile.id)} <b>${pile.count}</b></button>`).join('')}</div>
     </div></div>`;
 }
 
-const heading = (eyebrow, title, subtitle = '') => `<div class="scene-heading"><p class="eyebrow">${esc(eyebrow)}</p>
-  <h1>${esc(title)}</h1>${subtitle ? `<p>${esc(subtitle)}</p>` : ''}</div>`;
+const heading = title => `<div class="scene-heading"><h1>${esc(title)}</h1></div>`;
 
 export function receiptSummary(receipt, locale = 'en') {
   const t = translator(locale);
@@ -102,79 +112,100 @@ export function historyList(history, locale) {
       ${receiptSummary(receipt, locale)}</li>`).join('')}</ol>`;
 }
 
+export function seedForm(vm, draft) {
+  const t = translator(vm.locale);
+  return `<form id="new-run" class="seed-form"><label for="seed">${esc(t('runSeed'))}</label><div>
+    <input id="seed" name="seed" data-testid="seed" value="${esc(draft)}" placeholder="${esc(t('randomSeed'))}" maxlength="64" autocomplete="off">
+    <button type="submit" data-testid="new-run">${esc(t('newRun'))}</button></div></form>`;
+}
+
 export function stage(vm, feedback = {}) {
   const t = translator(vm.locale);
-  const first = () => targetButton(vm.targets[0]);
+  const first = () => `<div class="scene-targets">${targetButton(vm.targets[0])}</div>`;
   switch (vm.phase) {
-    case 'base': return `${heading(t('entrance'), vm.title, vm.subtitle)}
-      <div class="scene-targets">${first()}</div>
-      <form id="new-run" class="seed-form"><label for="seed">${esc(t('runSeed'))}</label><div>
-      <input id="seed" name="seed" data-testid="seed" value="${esc(vm.seed)}" placeholder="${esc(t('randomSeed'))}" maxlength="64" autocomplete="off">
-      <button type="submit" data-testid="new-run">${esc(t('newRun'))}</button></div></form>${control('history', esc(t('runHistory')))}`;
-    case 'blessing': return `${heading(t('startingBlessing'), vm.title, vm.subtitle)}
-      <div class="scene-targets">${first()}</div><p class="scene-note">${esc(t('offerBlessing'))}</p>`;
-    case 'map': return `${heading(t('chooseRoute'), vm.title)}${mapGraph(vm.map, true, vm.locale)}`;
+    case 'base': return `${heading(vm.title)}${first()}
+      <div class="base-controls">${control('run-setup', esc(t('runSetup')))}${control('history', esc(t('history')))}</div>`;
+    case 'blessing': return `${heading(t('startingBlessing'))}${first()}`;
+    case 'map': return `${heading(t('chooseRoute'))}${mapGraph(vm.map, true, vm.locale)}`;
     case 'combat': return battle(vm, feedback);
     case 'reward': {
       const { source, gold, relic } = vm.reward;
-      const treasure = source === 'treasure';
-      return `${treasure ? heading(t('treasure'), t('treasureOpened'), t('treasureOpenedSubtitle')) :
-        heading(t('spoils'), t('claimReward'), t(source === 'boss' ? 'rewardBoss' : 'rewardNormal'))}
-        <div class="spoils">${tag(t('gold', `+${gold}`), 'gold')}
-        ${relic ? `<div class="relic-prize">${art(relic)}<div><h2>${esc(relic.name)}</h2>
-          <p>${esc(relic.description)}</p></div></div>` : treasure ? `<p class="scene-note">${esc(t('floorRelicsCollected'))}</p>` : ''}
-        </div><div class="scene-targets">${first()}</div>`;
+      if (source === 'treasure') {
+        return `${heading(t('treasureOpened'))}${tag(t('gold', `+${gold}`), 'gold')}
+          ${relic ? `<div class="relic-prize">${art(relic)}<div><h2>${esc(relic.name)}</h2>
+            <p>${esc(relic.description)}</p></div></div>` : `<p>${esc(t('floorRelicsCollected'))}</p>`}${first()}`;
+      }
+      return `${heading(t('claimReward'))}
+        <div class="spoils-line">${tag(t('gold', `+${gold}`), 'gold')}
+          ${relic ? `<button type="button" data-control="reward-relic" aria-label="${esc(t('inspectOfferRelic', relic.name))}">
+            ${icon('relic')}${esc(relic.name)} · ${esc(t('details'))}</button>` : ''}</div>${first()}`;
     }
-    case 'event': return `${heading(t('encounter'), vm.targets[0].name, vm.vignette)}<div class="scene-targets">${first()}</div>`;
-    case 'rest': return `${heading(t('respite'), t('warmth'), t(vm.mode === 'smith' ? 'smithAtCampfire' : 'restOrSmith'))}
-      <div class="scene-targets">${first()}</div>`;
-    case 'treasure': return `${heading(t('treasure'), t('sealedChest'), t('chestContents'))}
-      <div class="scene-targets">${first()}</div>`;
-    case 'shop': return `${heading(t('tradingPost'), t('merchant', vm.title), t(vm.mode === 'remove' ? 'removeAtPedestal' : 'shopOptions'))}
-      <div class="scene-targets two">${targetButton(vm.targets[0])}${targetButton(vm.targets[1],
-      tag(t('goldShort', vm.removalPrice), 'gold') + (vm.removalUsed ? tag(t('serviceUsed')) : ''))}</div>`;
+    case 'event': return `${heading(vm.targets[0].name)}<div class="vignette" tabindex="0"><p>${esc(vm.vignette)}</p></div>${first()}`;
+    case 'rest': return `${heading(t('warmth'))}${first()}`;
+    case 'treasure': return `${heading(t('sealedChest'))}${first()}`;
+    case 'shop': return `${heading(t('merchant', vm.title))}<div class="scene-targets two">
+      ${targetButton(vm.targets[0])}${targetButton(vm.targets[1], `<span class="pedestal-price">${tag(t('goldShort', vm.removalPrice), 'gold')}
+      ${vm.removalUsed ? tag(t('serviceUsed')) : ''}</span>`)}</div>`;
     case 'victory': case 'defeat': {
       const title = vm.phase === 'defeat' ? t('towerPrevails') : vm.floor === 23 ? t('towerConquered') : t('floorConquered', vm.title);
-      return `${heading(t('runReceipt'), title)}<p class="scene-note receipt-seed">${esc(t('seedLabel', vm.receipt.seed))}</p>
-        ${receiptSummary(vm.receipt, vm.locale)}<div class="scene-targets">${first()}</div>`;
+      return `${heading(title)}<p class="receipt-seed">${esc(t('seedLabel', vm.receipt.seed))}</p>
+        ${receiptSummary(vm.receipt, vm.locale)}${first()}`;
     }
   }
 }
 
-function trayPages(vm) {
-  if (vm.phase === 'combat' || (vm.phase === 'shop' && vm.mode === 'browse')) return [vm.cards];
-  const pinned = ['remove', 'smith'].includes(vm.mode) ?
-    vm.cards.filter(card => ['cancel', 'leave-shop'].includes(card.id)) : [];
-  const cards = vm.cards.filter(card => !pinned.includes(card));
-  if (vm.mode === 'remove') cards.sort((a, b) => Number(b.type === 'curse') - Number(a.type === 'curse'));
-  const capacity = 9 - pinned.length;
-  return Array.from({ length: Math.max(1, Math.ceil(cards.length / capacity)) }, (_, page) =>
-    [...cards.slice(page * capacity, (page + 1) * capacity), ...pinned]);
+const handRows = [[], [1], [2], [3], [2, 2], [3, 2], [3, 3], [4, 3], [4, 4], [3, 3, 3], [4, 3, 3]];
+const pinnedIds = ['cancel', 'leave-shop', 'skip-reward'];
+
+function rowsOf(items, lengths, print) {
+  let start = 0;
+  return lengths.map(length => {
+    const row = items.slice(start, start += length);
+    return `<div class="card-row">${row.map(print).join('')}</div>`;
+  }).join('');
 }
 
-export function tray(vm, page) {
+export function tray(vm, page, pageDenseHand = false) {
   const t = translator(vm.locale);
-  const isCombat = vm.phase === 'combat';
-  const shopRack = vm.phase === 'shop' && vm.mode === 'browse';
-  const groups = trayPages(vm);
-  const pages = groups.length;
-  page = Math.min(page, pages - 1);
-  const cards = groups[page];
-  const draft = vm.phase === 'reward' && cards.some(card => card.displayRarity);
-  const cols = draft ? 3 : isCombat ? Math.max(1, Math.min(5, cards.length)) : cards.length <= 4 ? Math.max(1, cards.length) : 3;
-  const rows = shopRack ? 3 : Math.max(1, Math.ceil(cards.length / cols));
-  return `<div class="tray-controls"><h2>${esc(isCombat ? label(vm.locale, 'pile', 'hand') : t('actionCards'))} <small>${vm.cards.length}</small></h2>
-    ${pages > 1 ? `<nav class="pager" aria-label="${esc(t('cardPages'))}">
+  const combat = vm.band === 'combat';
+  const shelf = vm.shelf;
+  const picker = ['shop-remove', 'rest-smith'].includes(vm.band);
+  const landscape = ['reward-draft', 'blessing'].includes(vm.band) || (vm.band === 'event' && vm.cards.length >= 3);
+  const pinned = picker || shelf || landscape ? vm.cards.filter(card => pinnedIds.includes(card.id) || card.id === 'remove') : [];
+  const choices = vm.cards.filter(card => !pinned.includes(card));
+  if (vm.band === 'shop-remove') choices.sort((a, b) => Number(b.type === 'curse') - Number(a.type === 'curse'));
+  const capacity = picker ? 6 : pageDenseHand ? 5 : Math.max(1, choices.length);
+  const pages = Math.max(1, Math.ceil(choices.length / capacity));
+  page = Math.max(0, Math.min(page, pages - 1));
+  const cards = choices.slice(page * capacity, (page + 1) * capacity);
+  const lengths = combat ? handRows[cards.length] : picker || shelf ? [3, 3] : landscape ?
+    cards.map(() => 1) : cards.length ? [cards.length] : [];
+  const columns = Math.max(1, ...lengths);
+  const hint = { base: 'baseHint', blessing: 'blessingHint', rest: 'restHint', shop: vm.mode === 'remove' ? 'removeAtPedestal' : 'shopHint',
+    reward: 'rewardHint', treasure: 'treasureHint', map: 'shortMapHint' }[vm.phase] ?? 'shortHint';
+  const print = (card, lod = 'compact', slot = '') => cardTile(card, { locale: vm.locale, lod, slot,
+    microOnly: lod === 'compact' && !!card.micro && ((combat && cards.length >= 7) || card.rules.length > (vm.locale === 'zh' ? 16 : 26)) });
+  const offer = (item, lod) => item.sold ?
+    `<div class="sold" data-shelf-slot="${esc(item.id)}">${esc(t('sold'))}</div>` :
+    print(choices.find(card => card.id === item.id), lod, item.id);
+  return `<div class="tray-toolbar" data-testid="tray-toolbar">
+    <div class="toolbar-idle"><h2>${esc(combat ? label(vm.locale, 'pile', 'hand') : t('actionCards'))} <small>${vm.cards.length}</small></h2>
+    <span>${esc(t(hint))}</span></div>
+    <div class="toolbar-summary" data-testid="card-detail" aria-live="polite" hidden></div>
+    <span class="armed-prompt" hidden>${esc(t('release'))}</span>
+    <div class="forecast-dock" data-forecast-dock="toolbar" hidden></div>
+    <button type="button" data-control="details" data-testid="details" hidden>${esc(t('details'))}</button>
+    ${pages > 1 ? `<nav class="pager" aria-label="${esc(t('cardPages'))}" data-pages="${pages}">
       <button type="button" data-control="prev" aria-label="${esc(t('previousPage'))}" ${page === 0 ? 'disabled' : ''}>‹</button>
       <span>${page + 1}/${pages}</span><button type="button" data-control="next" aria-label="${esc(t('nextPage'))}"
       ${page + 1 === pages ? 'disabled' : ''}>›</button></nav>` : ''}
-    ${isCombat ? control('end-turn', esc(t('endTurn'))) : ''}</div>
-    <div class="detail" id="card-detail" data-testid="card-detail" aria-live="polite"></div>
-    <div class="hand ${rows > 1 ? 'compact' : ''}${shopRack ? ' shop-rack' : ''}${draft ? ' reward-draft' : ''}" style="--columns:${cols};--rows:${rows}" data-testid="hand"
-      ${isCombat ? `data-hand-density="${vm.handDensity}"` : ''}>
-    ${cards.map((card, index) => cardTile(card, index, cards.length, {
-      showMicro: vm.handDensity === 'normal' || (shopRack && Boolean(card.origin)), locale: vm.locale,
-      lod: (draft && card.displayRarity) || card.grantedCards ? 'draft' : 'compact',
-    })).join('') ||
-      `<p class="empty">${esc(t('emptyHand'))}</p>`}</div>`;
+    ${combat ? control('end-turn', esc(t('endTurn'))) : ''}</div>
+    <div class="hand" data-testid="hand" data-layout="${shelf ? 'shelf' : picker ? 'picker' : landscape ? 'landscape' : combat ? 'combat' : cards.length === 1 ? 'single' : 'choices'}"
+    style="--columns:${columns};--rows:${Math.max(1, lengths.length)}"
+    ${combat ? `data-hand-density="${vm.handDensity}" data-visible-cards="${cards.length}"${cards.length >= 7 ? ' data-compact' : ''}` : ''}>
+    ${shelf ? rowsOf(shelf.cards, lengths, item => offer(item, 'compact')) :
+      rowsOf(cards, lengths, card => print(card, landscape ? 'draft' : 'compact'))}
+    ${shelf ? `<div class="relic-row">${shelf.relics.map(item => offer(item, 'relic')).join('')}</div>` : ''}
+    ${pinned.length ? `<div class="action-row">${pinned.map(card => print(card, 'action')).join('')}</div>` : ''}
+    ${!vm.cards.length ? `<p class="empty">${esc(t('emptyHand'))}</p>` : ''}</div>`;
 }

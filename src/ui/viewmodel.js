@@ -50,7 +50,7 @@ export function formatCardMicro(def, locale = 'en') {
     const loss = def.endTurnInHand?.find(effect => effect.type === 'lose-hp');
     if (loss) return t('hpDelta', -loss.amount);
     if (isAffliction(def)) return ['ethereal', 'exhaust'].map(key => def.flags?.[key] && label(locale, 'keyword', key))
-      .find(Boolean) ?? '';
+      .find(Boolean) ?? t('unplayable');
     return t(def.cost === null ? 'unplayable' : 'noEffect');
   }
   const { amount } = effect;
@@ -101,6 +101,10 @@ export function cardView(resolved, id = resolved.id, definitions, locale = 'en',
   const unplayable = cost === null ? translator(locale)('unplayable') : null;
   return { id, name: nameOf(locale, resolved), type, cost, rarity, displayRarity, rarityLabel, typeLabel,
     upgraded: !!flags.upgraded, unplayable, targetMode,
+    keywordDetails: [...keywords, ...(unplayable ? ['unplayable'] : [])].flatMap(id => {
+      const text = label(locale, 'keywordHelp', id);
+      return text ? [{ name: id === 'unplayable' ? unplayable : label(locale, 'keyword', id), text }] : [];
+    }),
     origin: originOf(resolved, locale, heroId), keywords: keywords.map(key => label(locale, 'keyword', key)),
     rarityType: rarityLabel ? `${rarityLabel} · ${typeLabel}` : typeLabel,
     rules: formatCardRules(resolved, definitions, locale), micro: formatCardMicro(resolved, locale), ...artSlot(type, resolved) };
@@ -114,17 +118,18 @@ export function enemyIntentView(enemy, player, summons = [], definitions = [], l
   const t = translator(locale);
   const intent = getEnemyIntent(enemy);
   const { type, effects } = intent;
-  const badges = effects.map(effect => {
+  const badges = compact => effects.map(effect => {
     switch (effect.type) {
       case 'attack': return t('damage', hitText(attackDamage(effect.amount, enemy, effect.target === 'self' ? enemy : player), effect.hits));
       case 'block': return t('blockBadge', effect.amount);
-      case 'status': return `${signed(effect.amount)} ${label(locale, 'status', effect.status)}`;
+      case 'status': return `${signed(effect.amount)} ${label(locale, compact ? 'shortStatus' : 'status', effect.status)}`;
       case 'summon': return t('summon', nameOf(locale, named(summons, effect.enemyId)));
       default: return formatCardRules({ effects: [effect] }, definitions, locale);
     }
   });
   const typeName = label(locale, 'intent', type);
-  return { icon: type, name: intentName(locale, intent) ?? typeName, label: t('badgeJoin', badges) || typeName };
+  return { icon: type, name: intentName(locale, intent) ?? typeName,
+    label: t('badgeJoin', badges(false)) || typeName, compact: t('badgeJoin', badges(true)) || typeName };
 }
 
 const statusPreview = (statuses, locale) => Object.entries(statuses).filter(([, amount]) => amount !== 0)
@@ -221,6 +226,7 @@ function describeCombatConnection(state, cardId, targetId, locale, t) {
   }
 
   const playerBadge = [];
+  let urgent = '';
   if (player.hpLoss || player.heal) {
     const thornsOnly = recoil.hpLoss && recoil.hpLoss === player.hpLoss && !player.heal;
     const hp = t('previewHp', thornsOnly ? range(player.hpBefore, player.hpAfter) : change(player.hpBefore, player.hpAfter));
@@ -231,6 +237,8 @@ function describeCombatConnection(state, cardId, targetId, locale, t) {
   if (player.lethal) {
     parts.unshift(t('previewDefeat'));
     playerBadge.unshift(t('previewDefeat'));
+    const hp = range(player.hpBefore, player.hpAfter);
+    urgent = joinPreview([t('previewDefeat'), recoil.hpLoss ? t('previewThorns', hp) : t('previewHp', hp)]);
   }
   if (player.blockGain || player.blockBefore !== player.blockAfter) {
     const block = t('previewBlock', change(player.blockBefore, player.blockAfter));
@@ -238,7 +246,9 @@ function describeCombatConnection(state, cardId, targetId, locale, t) {
     playerBadge.push(block);
   }
   if (recoil.blocked && (player.blockGain || !recoil.hpLoss)) parts.push(t('previewThornsBlock', recoil.blocked));
-  parts.push(...statusChanges(trace.playerStatusesApplied, locale));
+  const playerStatuses = statusChanges(trace.playerStatusesApplied, locale);
+  parts.push(...playerStatuses);
+  if (!playerBadge.length) playerBadge.push(...playerStatuses);
   if (trace.retainsBlock) parts.push(t('microRetainBlock'));
   if (trace.draw) parts.push(t('previewDraw', trace.draw));
   if (trace.energyGain || !parts.length && player.energyBefore !== player.energyAfter) {
@@ -260,7 +270,9 @@ function describeCombatConnection(state, cardId, targetId, locale, t) {
   const playerTone = player.hpLoss || player.lethal ? 'danger' : 'positive';
   deltas.push(['player', actorDelta(player, playerTone, joinPreview(playerBadge))]);
   const tone = player.lethal ? 'danger' : kills ? 'lethal' : player.hpLoss ? 'danger' : foes.length ? 'normal' : 'positive';
-  return preview(parts.length ? parts : [t('previewNoChange')], tone, Object.fromEntries(deltas));
+  const compactText = urgent || (kills === foes.length && kills ? t('previewAllLethal') :
+    kills ? t('previewKills', kills, foes.length) : parts[0]);
+  return { ...preview(parts.length ? parts : [t('previewNoChange')], tone, Object.fromEntries(deltas)), compactText };
 }
 
 function smithDiff(def, definitions, locale, t) {
@@ -411,11 +423,11 @@ function mapView(state, pack, locale) {
     getReachableNodeIds(graph, currentNodeId, visitedNodeIds) : [];
   const nodes = graph.nodes.map(node => ({
     id: node.id, type: node.type, label: label(locale, 'node', node.type), row: node.row,
-    x: 180 + (node.column - (graph.rows[node.row].length - 1) / 2) * 105, y: 21 + node.row * 47,
+    x: 180 + (node.column - (graph.rows[node.row].length - 1) / 2) * 105, y: 22 + node.row * 50,
     reachable: reachable.includes(node.id), current: node.id === currentNodeId, visited: visitedNodeIds.includes(node.id),
     ...artSlot(node.type, node, pack.targets?.[node.id]),
   }));
-  return { nodes, rows: graph.rows, edges: graph.edges, width: 360, height: 324 };
+  return { nodes, rows: graph.rows, edges: graph.edges, width: 360, height: 344 };
 }
 
 const actionRules = {
@@ -505,6 +517,25 @@ function combatViews(state, locale) {
 
 const statusesOf = (actor, locale) => Object.entries(actor.statuses ?? {}).filter(([, amount]) => amount !== 0)
   .map(([id, amount]) => ({ id, amount, label: label(locale, 'status', id), short: label(locale, 'shortStatus', id) }));
+
+const priorityStatuses = ['weak', 'vulnerable', 'strength', 'frail', 'poison', 'thorns'];
+
+export function statusChips(statuses, limit, overflow = limit - 1) {
+  if (statuses.length <= limit) return { shown: statuses, hidden: 0 };
+  const priority = id => priorityStatuses.includes(id) ? priorityStatuses.indexOf(id) : priorityStatuses.length;
+  const shown = [...statuses].sort((a, b) => priority(a.id) - priority(b.id)).slice(0, overflow);
+  return { shown, hidden: statuses.length - shown.length };
+}
+
+export function bandFor({ phase, mode, reward }) {
+  switch (phase) {
+    case 'shop': return mode === 'remove' ? 'shop-remove' : 'shop-browse';
+    case 'rest': return mode === 'smith' ? 'rest-smith' : 'rest-choice';
+    case 'reward': return reward.source === 'treasure' ? 'reward-treasure' : 'reward-draft';
+    case 'victory': case 'defeat': return 'receipt';
+    default: return phase;
+  }
+}
 
 const pileIds = ['drawPile', 'discardPile', 'exhaustPile'];
 const cardTypes = ['attack', 'skill', 'power', 'status', 'curse'];
@@ -694,11 +725,17 @@ export function buildViewModel(state, locale = 'en') {
       model.mode = scene.mode;
       model.removalPrice = getRemovalPrice(state);
       model.removalUsed = scene.removed;
+      if (scene.mode === 'browse') {
+        const shelf = (offers, prefix) => offers.map(({ id, purchased }) => ({
+          id: `${prefix}-${id}`, sold: purchased,
+        }));
+        model.shelf = { cards: shelf(scene.cards, 'buy'), relics: shelf(scene.relics, 'relic') };
+      }
       break;
     case 'victory': case 'defeat':
       model.targets = [target('base', t('returnToBase'), 'portal')];
       model.receipt = createRunReceipt(state);
       break;
   }
-  return model;
+  return { ...model, band: bandFor(model) };
 }

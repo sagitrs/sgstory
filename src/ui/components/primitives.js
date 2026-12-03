@@ -9,6 +9,9 @@ const shapes = {
   blessing: 'M12 2l2 6 6 2-6 2-2 6-2-6-6-2 6-2zM4 22h16',
   combat: 'M4 3l2 1 13 13 2 4-4-2L4 6 4 3zM20 3l-2 1L5 17l-2 4 4-2L20 6V3z',
   attack: 'M20 3l-1 7L9 19l-4-4L14 5zM4 14l6 6m-4-2-3 3',
+  drawPile: 'M4 8h16v13H4zM6 5h12M8 2h8m-3 15 3-3-3-3m-5 3h8',
+  discardPile: 'M3 15h5l2 3h4l2-3h5l-2 6H5zm9-13v10m-4-4 4 4 4-4',
+  exhaustPile: 'M12 2c1 6-7 7-7 13a7 7 0 0 0 14 0c0-3-2-5-3-6 0 4-3 4-3 2 0-3 1-5-1-9zm0 13c2 2 3 4 0 6-3-2-2-4 0-6z',
   block: 'M12 2l8 4v6c0 4-4 8-8 10-4-2-8-6-8-10V6zM8 12l3 3 5-6',
   power: 'M13 2L5 14h6l-1 8 9-13h-6z',
   skill: 'M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z',
@@ -71,25 +74,25 @@ export const rarityGem = card => Object.hasOwn(gemPaths, card.displayRarity) ?
 export const printedName = card => card.upgraded ?
   `${esc(card.name.slice(0, -1))}<span class="upgrade-mark">+</span>` : esc(card.name);
 
-export function cardTile(card, index, count, { showMicro = false, locale = 'en', lod = 'compact' } = {}) {
+export function cardTile(card, { locale = 'en', lod = 'compact', microOnly = false, slot = '' } = {}) {
   const t = translator(locale);
-  const angle = (index % 5 - (Math.min(count - Math.floor(index / 5) * 5, 5) - 1) / 2);
   const grant = card.grantedCards?.[0];
   const gem = rarityGem(card);
+  const price = card.price == null ? '' : `<span class="price">${esc(t('goldShort', card.price))}</span>`;
   return `<button type="button" class="card" data-card-id="${esc(card.id)}"${cardAttributes(card, lod)}
-    data-testid="card-${esc(card.id)}" style="--fan:${angle};--arc:${Math.abs(angle)}"
+    data-testid="card-${esc(card.id)}"${slot ? ` data-shelf-slot="${esc(slot)}"` : ''}
     aria-label="${esc([card.name, card.cost != null ? t('energyAmount', card.cost) : '', card.price != null ? t('gold', card.price) : '',
       card.rarityType, card.origin?.full, card.rules, ...card.keywords, card.unplayable ?? card.disabledReason].filter(Boolean).join(locale === 'zh' ? '；' : '. '))}"
     aria-pressed="false"${card.playable ? '' : ' aria-disabled="true"'}>
-    <span class="card-head">${card.cost === undefined ? '' : `<span class="cost"${card.cost === null ? ' data-unplayable' : ''}>${card.cost ?? '×'}</span>`}
-    ${lod === 'compact' ? gem : ''}${card.price == null ? '' : `<span class="price">${esc(t('goldShort', card.price))}</span>`}</span>
-    ${art(card)}<span class="card-name"${locale === 'en' && /[a-z]{9,}/i.test(card.name) ? ' data-long-name' : ''}>${printedName(card)}</span>
-    ${grant ? `<span class="card-grant">${esc(grant.name)}</span>` : ''}
-    ${lod === 'draft' ? `<span class="rarity-divider">${gem || '<i></i>'}</span><span class="rarity-type">${esc(card.rarityType)}</span>` : ''}
-    ${showMicro && card.micro ? `<span class="card-micro" aria-hidden="true">${esc(card.micro)}</span>` : ''}
+    <span class="card-face">${lod === 'action' ? price :
+      `<span class="card-visual"><span class="card-head">${card.cost === undefined ? '' : `<span class="cost"${card.cost === null ? ' data-unplayable' : ''}>${card.cost ?? '×'}</span>`}${gem}${lod === 'relic' ? '' : price}</span>${art(card)}</span>`}
+    <span class="card-copy"><span class="card-name">${printedName(card)}</span>${lod === 'relic' ? price : ''}
+    ${grant ? `<span class="card-grant">${printedName(grant)}</span>` : ''}
+    ${lod === 'draft' && card.rarityType ? `<span class="rarity-type">${esc(card.rarityType)}</span>` : ''}
+    ${lod === 'compact' && card.micro ? `<span class="card-micro">${esc(card.micro)}</span>` : ''}
     ${card.embark ? `<span class="embark-hp">${esc(card.embark.hp)}</span>
-    <span class="card-rule">${esc(card.embark.archetype)}</span>` :
-    `<span class="card-rule">${esc(grant?.rules ?? card.rules)}</span>`}</button>`;
+    <span class="card-rule">${esc(card.embark.archetype)}</span>` : lod !== 'action' && lod !== 'relic' && !microOnly ?
+    `<span class="card-rule">${esc(card.rules)}</span>` : ''}</span></span></button>`;
 }
 
 export function cardDetail(card, compactOrigin = false, extra = '') {
@@ -109,5 +112,5 @@ export function cardDetail(card, compactOrigin = false, extra = '') {
 
 export function targetButton(target, extra = '') {
   return `<button type="button" class="scene-target" data-testid="target-${esc(target.id)}" data-target-id="${esc(target.id)}">
-    ${art(target)} <strong>${esc(target.name)}</strong>${extra}${previewSlot}</button>`;
+    ${art(target)} <span><strong>${esc(target.name)}</strong>${extra}</span></button>`;
 }

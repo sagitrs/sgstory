@@ -8,8 +8,9 @@ import { test } from 'node:test';
 import { previewCardPlay, resolveCardDefinition } from '../../src/engine/effects.js';
 import { createRun, createRunReceipt, dispatch, getActionCards, getRemovalPrice, getRunCardDefinitions } from '../../src/engine/run.js';
 import { deepFreeze, PHASES } from '../../src/engine/types.js';
-import { buildViewModel, cardView, describeConnectionPreview, enemyIntentView, formatPreview, getLivePreview } from '../../src/ui/viewmodel.js';
+import { bandFor, buildViewModel, statusChips, cardView, describeConnectionPreview, enemyIntentView, formatPreview, getLivePreview } from '../../src/ui/viewmodel.js';
 import { art, cardAttributes, cardDetail, cardTile, esc, icon } from '../../src/ui/components/primitives.js';
+import { relicDetail } from '../../src/ui/components/details.js';
 import { historyList, hud, stage, tray } from '../../src/ui/components/screens.js';
 import { label, translator, worldCopy } from '../../src/ui/i18n.js';
 import { createDefaultWorldRegistry, getHeroClass, listHeroClasses } from '../../src/worlds/index.js';
@@ -37,6 +38,28 @@ function eventLeave(state) {
   return play(state, card.id, 'event');
 }
 const beforeMidpoint = () => eventLeave(select(finishWithSkip(firstFight(toMap(open()))), 'f21-r2-n1'));
+
+test('phase, scene mode and reward source explicitly choose a mobile band', () => {
+  for (const [phase, mode, source, expected] of [
+    ['base', null, null, 'base'], ['map', null, null, 'map'], ['combat', null, null, 'combat'],
+    ['shop', 'browse', null, 'shop-browse'], ['shop', 'remove', null, 'shop-remove'],
+    ['rest', 'browse', null, 'rest-choice'], ['rest', 'smith', null, 'rest-smith'],
+    ...['combat', 'elite', 'boss'].map(source => ['reward', null, source, 'reward-draft']),
+    ['reward', null, 'treasure', 'reward-treasure'], ['treasure', null, null, 'treasure'],
+    ['blessing', null, null, 'blessing'], ['event', null, null, 'event'],
+    ['victory', null, null, 'receipt'], ['defeat', null, null, 'receipt'],
+  ]) assert.equal(bandFor({ phase, mode, reward: { source } }), expected);
+});
+
+test('status overflow prioritizes combat modifiers without changing full inspection data', () => {
+  const statuses = deepFreeze(['ritual', 'metallicize', 'dexterity', 'thorns', 'poison', 'frail', 'strength', 'vulnerable', 'weak']
+    .map(id => ({ id, amount: 2 })));
+  assert.deepEqual(statusChips(statuses, 6).shown.map(status => status.id), ['weak', 'vulnerable', 'strength', 'frail', 'poison']);
+  assert.equal(statusChips(statuses, 6).hidden, 4);
+  assert.deepEqual(statusChips(statuses, 2, 2).shown.map(status => status.id), ['weak', 'vulnerable']);
+  assert.equal(statusChips(statuses, 2, 2).hidden, 7);
+  assert.equal(statuses.length, 9);
+});
 
 test('base class cards compare complete starter decks and shared origins follow the active hero', () => {
   const base = open();
@@ -142,6 +165,17 @@ test('event, treasure, shop selection and rest/smith expose engine-backed cards,
   assert.deepEqual(priced.cards.filter(card => card.price !== undefined).map(card => card.price),
     [...shop.scene.cards, ...shop.scene.relics, { price: getRemovalPrice(shop) }].map(({ price }) => price));
   assert.equal(priced.removalPrice, 75);
+  const bought = [priced.shelf.cards[2], priced.shelf.relics[0]];
+  const sold = bought.reduce((state, item) => play(state, item.id, 'merchant'),
+    { ...shop, player: { ...shop.player, gold: 500 } });
+  for (const locale of ['en', 'zh']) {
+    const soldView = buildViewModel(sold, locale);
+    assert.deepEqual(Object.values(soldView.shelf).flat().map(x => x.id), Object.values(priced.shelf).flat().map(x => x.id));
+    for (const item of bought) {
+      assert.ok(!soldView.cards.some(card => card.id === item.id));
+      assert.ok(tray(soldView, 0).includes(`<div class="sold" data-shelf-slot="${item.id}">${translator(locale)('sold')}</div>`));
+    }
+  }
   const unavailable = buildViewModel({ ...shop, player: { ...shop.player, gold: 0 } });
   assert.ok(unavailable.cards.filter(card => card.price !== undefined).every(card => !card.playable && !card.legalTargets.length));
   const remove = play(shop, 'remove', 'pedestal');
@@ -177,7 +211,7 @@ test('opened treasure shows localized loot and a single Continue card, including
       [['skip-reward', t('continueTreasure'), t('continueTreasureRules'), ['reward'], true]]);
     const html = stage(vm);
     assert.ok(html.includes(`<h1>${t('treasureOpened')}</h1>`));
-    assert.ok(html.includes(t('treasureOpenedSubtitle')));
+    assert.equal(vm.band, 'reward-treasure');
     assert.ok(html.includes(`<strong>${t('treasureSpoils')}</strong>`));
     assert.ok(html.includes(t('gold', `+${opened.scene.gold}`)));
     assert.ok(!html.includes(t('floorRelicsCollected')));
@@ -192,7 +226,7 @@ test('opened treasure shows localized loot and a single Continue card, including
   }
 });
 
-test('treasure, elite and boss rewards render relic art, localized name and full effect together', () => {
+test('treasure shows full relic effects inline; elite and boss drafts expose them in a read-only detail', () => {
   const mid = beforeMidpoint();
   const treasure = play(select(mid, 'f21-r3-n2'), 'open', 'chest');
   const elite = winQuickFight(select(mid, 'f21-r3-n0'));
@@ -205,11 +239,17 @@ test('treasure, elite and boss rewards render relic art, localized name and full
       const description = worldCopy(locale, relic, 'description');
       assert.equal(vm.reward.relic.name, name);
       assert.equal(vm.reward.relic.description, description);
-      const panel = stage(vm).split('<div class="relic-prize">')[1]?.split('</div></div>')[0];
-      assert.match(panel, /class="art /);
-      assert.ok(panel.includes(`<h2>${esc(name)}</h2>`));
+      const markup = stage(vm);
+      const panel = state === treasure ? markup : relicDetail(vm.reward.relic);
+      assert.match(panel, /class="relic-prize".*class="art /s);
+      assert.ok(panel.includes(esc(name)));
       assert.ok(panel.includes(`<p>${esc(description)}</p>`));
-      if (state !== treasure) assert.equal(vm.cards.at(-1).name, label(locale, 'action', 'skip-reward'));
+      if (state !== treasure) {
+        assert.equal(vm.band, 'reward-draft');
+        assert.match(markup, /<button type="button" data-control="reward-relic"/);
+        assert.ok(!markup.includes(esc(description)));
+        assert.equal(vm.cards.at(-1).name, label(locale, 'action', 'skip-reward'));
+      }
     }
   }
 });
@@ -324,9 +364,9 @@ test('type, rarity, origin and upgrade occupy independent channels across the th
     const html = tray(vm, 0);
     assert.match(html, /data-card-id="stoked-hearth" data-card-lod="draft" data-card-type="skill" data-origin="world" data-origin-floor="21" data-rarity="special"/);
     assert.ok(html.includes(badge));
-    assert.match(html, /class="rarity-divider"/);
+    assert.match(html, /class="rarity-type"/);
     const brand = print('kiln-brand', locale, true);
-    const tile = cardTile({ ...brand, playable: true }, 0, 5, { showMicro: true, locale });
+    const tile = cardTile({ ...brand, playable: true }, { locale });
     assert.match(tile, /data-card-lod="compact".*data-card-type="skill".*data-rarity="special" data-upgraded="true"/);
     assert.match(tile, /class="rarity-gem"/);
     assert.match(tile, /class="upgrade-mark">\+/);
@@ -337,7 +377,7 @@ test('type, rarity, origin and upgrade occupy independent channels across the th
       ['iron-shackle', 'curse'], ['greed-debt', 'curse', 1]]) {
       const view = print(id, locale);
       assert.equal(view.displayRarity, 'none');
-      const tile = cardTile({ ...view, playable: view.cost !== null }, 0, 5, { locale, showMicro: true });
+      const tile = cardTile({ ...view, playable: view.cost !== null }, { locale });
       assert.ok(tile.includes(`data-card-type="${type}"`));
       assert.match(tile, /data-rarity="none"/);
       assert.doesNotMatch(tile, /class="rarity-gem"|class="rarity-type"/);
@@ -397,7 +437,7 @@ test('all phases produce bilingual HUD, scene, tray and accessibility copy witho
   }
 });
 
-test('combat hand switches badges off at six cards and restores them at five', () => {
+test('combat hand keeps micro effects visible as the hand grows and shrinks', () => {
   const normal = firstFight(toMap(open()));
   const kilnTithe = chooseBlessing(altar(open()), 'kiln-tithe');
   const crowded = firstFight(kilnTithe);
@@ -411,7 +451,7 @@ test('combat hand switches badges off at six cards and restores them at five', (
     assert.ok(vm.cards.every(card => card.micro));
     const html = tray(vm, 0);
     assert.match(html, new RegExp(`data-hand-density="${density}"`));
-    assert.equal((html.match(/class="card-micro"/g) ?? []).length, density === 'normal' ? count : 0);
+    assert.equal((html.match(/class="card-micro"/g) ?? []).length, count);
     assert.match(html, /aria-label="[^"]*(?:Block|dmg)/i, 'full rules remain available to screen readers');
   }
   assert.doesNotMatch(tray(buildViewModel(altar(open())), 0), /data-hand-density|card-micro/);
@@ -707,7 +747,7 @@ test('intent badges use exact current Strength, Weak and Vulnerable, and label s
       { type: 'summon', enemyId: 'coal' }],
   }] })], summons: [enemy({ id: 'coal', name: 'Little Coal' })] });
   const { player, enemies: [foe] } = source;
-  assert.deepEqual(enemyIntentView(foe, player), { icon: 'attack', name: 'Attack', label: '8×3 DMG' });
+  assert.deepEqual(enemyIntentView(foe, player), { icon: 'attack', name: 'Attack', label: '8×3 DMG', compact: '8×3 DMG' });
   foe.statuses = { strength: 3, weak: 1 };
   player.statuses.vulnerable = 1;
   assert.equal(enemyIntentView(foe, player).label, '12×3 DMG');
@@ -728,7 +768,8 @@ test('intent badges use exact current Strength, Weak and Vulnerable, and label s
   }
   const marsh = floor22Marsh.pools.enemies.boss[0];
   assert.deepEqual(enemyIntentView({ definition: marsh.enemies[0], intentIndex: 0 }, player, marsh.summons, getRunCardDefinitions(createDefaultWorldRegistry()), 'zh'),
-    { icon: 'summon', name: '唤起倒影', label: '召唤 碎镜仆从·将 1 张「眩晕」加入弃牌' });
+    { icon: 'summon', name: '唤起倒影', label: '召唤 碎镜仆从·将 1 张「眩晕」加入弃牌',
+      compact: '召唤 碎镜仆从·将 1 张「眩晕」加入弃牌' });
   const arbiter = floor23Spire.pools.enemies.boss[0].enemies[0];
   assert.equal(enemyIntentView({ definition: arbiter, intentIndex: 0 }, player, [], [], 'zh').label, '+17 甲·+2 仪式');
 });

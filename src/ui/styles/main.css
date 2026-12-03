@@ -190,12 +190,13 @@ h1:focus { outline: none; }
 .enemies { display: grid; grid-template-columns: repeat(var(--foes), minmax(0, 1fr)); justify-items: center; gap: 6px; }
 .actor {
   position: relative; min-width: 0; width: 100%; border-radius: 9px;
-  display: grid; gap: 2px; padding: 3px; align-items: center;
+  display: grid; padding: 3px;
   background: linear-gradient(155deg, var(--surface), var(--panel)); border: 1px solid var(--line);
 }
-.enemy { grid-template-rows: minmax(18px, auto) auto minmax(22px, 1fr) 15px 5px 30px; }
+.actor-face { display: grid; gap: 2px; align-items: center; min-width: 0; min-height: 0; }
+.enemy .actor-face { grid-template-rows: minmax(18px, auto) auto minmax(22px, 1fr) 15px 5px 30px; }
 [data-enemy-count="1"] .enemy { max-width: 220px; }
-[data-enemy-count="3"] .enemy { grid-template-rows: minmax(18px, auto) auto minmax(22px, 1fr) 15px 5px 42px; }
+[data-enemy-count="3"] .enemy .actor-face { grid-template-rows: minmax(18px, auto) auto minmax(22px, 1fr) 15px 5px 42px; }
 :is(.actor, .scene-target, .map-node) > * { pointer-events: none; }
 .actor-name { font-size: 12px; line-height: 13px; overflow-wrap: anywhere; }
 .portrait { position: relative; display: grid; height: 100%; min-height: 0; }
@@ -231,7 +232,8 @@ h1:focus { outline: none; }
 [data-enemy-count="3"] .enemy .status-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .status-list .chip { font-size: 10px; line-height: 12px; padding: 0 1px; white-space: nowrap; text-align: center; }
 .player-area { display: grid; grid-template-columns: minmax(0, 1fr) 40px auto; gap: 5px; align-items: center; }
-.hero { height: 100%; grid-template-rows: 12px 12px 5px 13px 14px; gap: 0; text-align: start; padding: 3px 4px; }
+.hero { height: 100%; text-align: start; padding: 3px 4px; }
+.hero .actor-face { grid-template-rows: 12px 12px 5px 13px 14px; gap: 0; }
 .energy {
   border: 1px solid #ffdf92; border-radius: 50%; width: 40px; height: 40px;
   color: #fff0b3; box-shadow: 0 0 12px #ffad423b; background: radial-gradient(ellipse, #77432a, #241812);
@@ -242,10 +244,30 @@ h1:focus { outline: none; }
 .piles { display: flex; gap: 4px; }
 .piles button { width: 44px; height: 44px; padding: 2px; font-size: 12px; }
 .piles button .icon { font-size: 15px; color: var(--accent); }
-.actor[data-feedback="hit"] { animation: hit .24s ease-out; }
-.actor[data-feedback="block"] { animation: block .35s ease-out; }
-@keyframes hit { 35% { box-shadow: inset 0 0 20px #f5655b9c; } }
-@keyframes block { 40% { box-shadow: inset 0 0 20px #a0d7ff88; } }
+.impact-fx { position: absolute; overflow: hidden; z-index: 3; }
+.impact-fx, .impact-fx * { pointer-events: none; }
+.impact-fx > * { position: absolute; opacity: 0; }
+.impact-pill {
+  display: inline-flex; align-items: center; gap: 5px; width: max-content; white-space: nowrap;
+  padding: 4px 8px; border: 1px solid #ffffff33; border-radius: 99px; background: #171820;
+  box-shadow: 0 2px 7px #0009; font: 800 18px/1 system-ui, sans-serif; font-variant-numeric: tabular-nums;
+  color: #FFACA1;
+}
+.impact-pill.impact-small { font-size: 16px; }
+.impact-pill svg { width: 12px; height: 12px; flex: none; fill: none; stroke: currentColor;
+  stroke-width: 1.35; stroke-linejoin: round; stroke-linecap: round; }
+.impact-pill:is([data-kind="block"], [data-kind="blocked"]) { color: #B9E2FF; }
+.impact-pill[data-kind="heal"] { color: #A8F0B1; }
+.impact-pill[data-kind="poison"] { color: #C0DE8C; }
+.impact-pill[data-kind="burn"] { color: #FFBC83; }
+.impact-pill[data-kind="thorns"] { color: #E2B8FF; }
+:is(.impact-tint, .impact-silhouette) {
+  --impact-ink: #FFACA1;
+  border: 1px solid var(--impact-ink); border-radius: 9px;
+  box-shadow: inset 0 0 22px var(--impact-ink);
+}
+.impact-silhouette { background: color-mix(in srgb, var(--impact-ink) 32%, #171820); }
+.impact-fx :is(.impact-tint, .impact-silhouette)[data-kind="thorns"] { --impact-ink: #E2B8FF; }
 .tray {
   position: relative; min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 0 8px 20px;
   background: linear-gradient(var(--surface), var(--panel) 58%); box-shadow: inset 0 1px var(--line);

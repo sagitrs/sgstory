@@ -74,7 +74,7 @@ export function dropStates(gesture, { cards }) {
     .map(id => [id, allActive || id === gesture.activeId ? 'active' : 'valid']));
 }
 
-export function bindInteraction(root, { getContext, onChange, onAction, onReject, onInspectActor }) {
+export function bindInteraction(root, { getContext, onChange, onAction, onReject, onInspectActor, inputBlocked }) {
   let gesture = idleGesture();
   let capturedCard = null;
   let suppressClick = false;
@@ -98,7 +98,11 @@ export function bindInteraction(root, { getContext, onChange, onAction, onReject
   };
   const doc = root.ownerDocument;
   doc.addEventListener('pointerdown', event => {
-    if (event.isPrimary && event.button === 0 && gesture.mode === 'idle') suppressClick = false;
+    if (event.isPrimary && event.button === 0 && gesture.mode === 'idle') {
+      // A press blocked while saving may synthesize its click after the
+      // transaction settles. Don't carry that activation into the new UI.
+      suppressClick = root.contains(event.target) && !!inputBlocked?.();
+    }
   }, true);
   root.addEventListener('pointerdown', event => {
     if (!event.isPrimary || event.button !== 0 || gesture.mode !== 'idle') return;
@@ -194,8 +198,8 @@ export function bindInteraction(root, { getContext, onChange, onAction, onReject
     }
   });
   function clear() {
+    if (capturedCard || buttonPress) suppressClick = true;
     buttonPress = null;
-    if (capturedCard) suppressClick = true;
     release();
     run({ type: 'clear' });
   }

@@ -155,7 +155,7 @@ export function mountDrawer(dialog, game, { read, content, restore, prepare, swi
   }
 
   dialog.addEventListener('pointerdown', event => { backdropDown = event.target === dialog; });
-  dialog.addEventListener('click', event => {
+  dialog.addEventListener('click', async event => {
     if (!dialog.open) return;
     if (event.target === dialog && backdropDown) return close();
     const id = event.target.closest('[data-setting]')?.dataset.setting;
@@ -175,7 +175,7 @@ export function mountDrawer(dialog, game, { read, content, restore, prepare, swi
         break;
       case 'retry': case 'return':
         if (isFinished(read().state.phase)) {
-          if (reset(expected, id) === 'failed') confirm(id, id, launchPoint(event), { failed: true });
+          if (await reset(expected, id) === 'failed') confirm(id, id, launchPoint(event), { failed: true });
           break;
         }
         // Unfinished Retry is only available after an explicit confirmation.
@@ -187,7 +187,7 @@ export function mountDrawer(dialog, game, { read, content, restore, prepare, swi
         const { launch } = frame;
         if (event.detail > 0 && launch && event.timeStamp - launch.time < 600 &&
           Math.hypot(event.clientX - launch.x, event.clientY - launch.y) < 18) return;
-        const result = reset(expected, frame.action, () => frame.seed ?? (frame.random ??= randomSeed()));
+        const result = await reset(expected, frame.action, () => frame.seed ?? (frame.random ??= randomSeed()));
         if (result === 'failed') showError();
         break;
       }

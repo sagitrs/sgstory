@@ -24,7 +24,8 @@ if (path) {
 
 const { states, normal, worst, curse } = proportionsFixtures();
 const browser = await openChromium(process.env.CHROMIUM_BIN ?? 'chromium');
-const { command, evaluate, until, tap, key } = browser;
+const { command, evaluate, until, key } = browser;
+const tap = async selector => { await browser.tap(selector); await browser.settled(); };
 const dimensions = (width, height) => command('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
 const control = id => `.bands [data-control="${id}"]`;
 const tile = id => `[data-card-id="${id}"]`;
@@ -48,7 +49,7 @@ async function load(state, locale) {
   }, SAVE_KEY, serializeState(state), LOCALE_KEY, locale);
   await evaluate(() => { window.pendingReload = true; });
   await command('Page.reload');
-  await until((phase, lc) => !window.pendingReload && document.querySelector('#game')?.dataset.phase === phase && document.documentElement.lang === lc,
+  await until((phase, lc) => !window.pendingReload && document.querySelector('#game')?.dataset.phase === phase && document.documentElement.lang === lc && !document.querySelector('#game[data-save-pending]'),
     state.phase, locale === 'zh' ? 'zh-CN' : 'en');
   await evaluate(async () => { await document.fonts.ready; });
 
@@ -134,7 +135,7 @@ async function shifts(row) {
   async function stable() {
     assert.equal(await evaluate(() => window.originalHand === document.querySelector('.hand')), true);
     shift = Math.max(shift, delta(idle, await rectangles()));
-    assert.ok(shift <= 1, `Row ${row + 1}: shifted ${shift}px`);
+    assert.equal(shift, 0, `Row ${row + 1}: shifted ${shift}px`);
   }
   await monitorWrites();
   await touch('Start', cardPoint);

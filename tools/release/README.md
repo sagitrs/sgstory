@@ -21,9 +21,12 @@ The individual entry points are `verify-g2.mjs`, `tests/browser/journeys.mjs`,
 same `--out` flag. G3 drives the unmodified app with trusted input only;
 its policy uses read-only saved progress, and CDP observes each save. G4
 deliberately uses fixtures to reach difficult geometry and fault cases.
-G6 uses the tracked runtime files from the exact candidate, comparing checkout
-bytes to the Git blobs and to HTTP responses from the extracted archive.
-A root LICENSE is included only if present.
+G6 requires exactly one tracked regular root `LICENSE` with the reviewed
+SHA-256. It compares the paths and bytes of all 62 archive members against
+the exact candidate's Git blobs and extracted files, then verifies hashes on
+126 HTTP GETs (63 per mount, including the mount root and `LICENSE`). The ZIP
+contains only the runtime inventory (including the 18 Batch 1 WebPs), not test
+fixtures, qualification tooling, or receipts.
 
 These are **local automated** gates, not a release authorization. They do not
 certify the remote mainline Pages deployment, physical standalone launch,

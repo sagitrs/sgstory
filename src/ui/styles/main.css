@@ -250,6 +250,7 @@ button[data-control="locale"] { border-radius: 99px; color: var(--target); min-w
 .card-pills .warning { color: #ffb4a8; }
 [data-phase="shop"]:has(.hand:not(.shop-rack)) .detail { flex-basis: 108px; }
 .detail .warning { color: #ffb4a8; }
+.bands[data-phase="blessing"] { grid-template-rows: minmax(50px, 8fr) minmax(0, 48fr) minmax(0, 44fr); }
 [data-phase="blessing"] .detail { flex-basis: 100px; }
 .detail-preview { display: block; color: var(--preview-ink, #ffe7ad); font-weight: 800; }
 .armed-prompt {
@@ -363,6 +364,10 @@ button[data-control="locale"] { border-radius: 99px; color: var(--target); min-w
 .card[data-card-lod="draft"] .card-rule { display: block; line-height: 1.2; }
 .card .art { width: 100%; flex: 1 1 20px; min-height: 0; border-radius: 5px; background: radial-gradient(ellipse, var(--surface), var(--panel)); }
 .card .emblem { font-size: clamp(1rem, 4dvh, 2.6rem); }
+/* Reserve room for the emblem even when the blessing and grant text wrap. */
+[data-phase="blessing"] .card[data-card-lod="draft"] { gap: 2px; }
+[data-phase="blessing"] .card[data-card-lod="draft"] .art { min-height: 32px; }
+[data-phase="blessing"] .card[data-card-lod="draft"] .emblem { font-size: 1.65rem; }
 .card-head {
   position: absolute; z-index: 1; pointer-events: none; inset: 4px 4px auto;
   display: flex; justify-content: space-between; align-items: flex-start; gap: 2px;

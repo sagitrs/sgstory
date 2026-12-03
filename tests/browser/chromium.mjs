@@ -1,17 +1,31 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createStaticServer } from '../../tools/serve.mjs';
 
-export async function openChromium(binary) {
-  const server = createStaticServer();
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const url = `http://127.0.0.1:${server.address().port}`;
+export async function openChromium(binary, { url, profileDir = tmpdir(), touchPoints = 1 } = {}) {
+  const server = !url && createStaticServer();
+  if (server) {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    url = `http://127.0.0.1:${server.address().port}`;
+  }
+  const profile = await mkdtemp(join(profileDir, 'sgstory-chromium-'));
   const chrome = spawn(binary, ['--headless', '--remote-debugging-pipe', '--disable-gpu', '--no-first-run',
-    '--no-sandbox', '--disable-background-networking'], { stdio: ['ignore', 'ignore', 'inherit', 'pipe', 'pipe'] });
+    '--no-sandbox', '--disable-background-networking', `--user-data-dir=${profile}`],
+  { stdio: ['ignore', 'ignore', 'inherit', 'pipe', 'pipe'] });
   const pending = new Map();
   const errors = [];
+  const requests = new Map();
+  const listeners = new Map();
+  const on = (method, listener) => {
+    const set = listeners.get(method) ?? new Set();
+    listeners.set(method, set);
+    set.add(listener);
+    return () => set.delete(listener);
+  };
   let buffer = '', id = 0, sessionId;
   chrome.stdio[4].setEncoding('utf8');
   chrome.stdio[4].on('data', chunk => {
@@ -21,11 +35,20 @@ export async function openChromium(binary) {
       const reply = JSON.parse(buffer.slice(0, end));
       buffer = buffer.slice(end + 1);
       if (reply.id) {
-        const { resolve, reject } = pending.get(reply.id);
+        const runner = pending.get(reply.id);
+        if (!runner) continue;
+        const { resolve, reject, timer } = runner;
+        clearTimeout(timer);
         pending.delete(reply.id);
         if (reply.error) reject(new Error(JSON.stringify(reply.error)));
         else resolve(reply.result);
       }
+      for (const listener of listeners.get(reply.method) ?? []) listener(reply.params);
+      if (reply.method === 'Network.requestWillBeSent') requests.set(reply.params.requestId, reply.params.request.url);
+      if (reply.method === 'Network.loadingFailed' && !reply.params.canceled) {
+        errors.push({ loadingFailed: true, url: requests.get(reply.params.requestId), errorText: reply.params.errorText });
+      }
+      if (['Network.loadingFinished', 'Network.loadingFailed'].includes(reply.method)) requests.delete(reply.params.requestId);
       if (reply.method === 'Runtime.exceptionThrown' ||
           (reply.method === 'Runtime.consoleAPICalled' && reply.params.type === 'error') ||
           (reply.method === 'Log.entryAdded' && reply.params.entry.level === 'error') ||
@@ -33,14 +56,23 @@ export async function openChromium(binary) {
     }
   });
   const command = (method, params = {}) => new Promise((resolve, reject) => {
-    pending.set(++id, { resolve, reject });
-    chrome.stdio[3].write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
+    const callId = ++id;
+    const timer = setTimeout(() => {
+      pending.delete(callId);
+      reject(new Error(`CDP timeout: ${method}`));
+    }, 15_000);
+    pending.set(callId, { resolve, reject, timer });
+    chrome.stdio[3].write(`${JSON.stringify({ id: callId, method, params, sessionId })}\0`);
   });
   let terminated = false;
   const done = new Promise(resolve => {
     const stop = error => {
       terminated = true;
-      for (const runner of pending.values()) runner.reject(error);
+      for (const runner of pending.values()) {
+        clearTimeout(runner.timer);
+        runner.reject(error);
+      }
+      pending.clear();
       resolve();
     };
     chrome.once('exit', code => stop(new Error(`Chromium exited with ${code}`)));
@@ -49,14 +81,15 @@ export async function openChromium(binary) {
   const close = async () => {
     if (!terminated) chrome.kill();
     await done;
-    await new Promise(resolve => server.close(resolve));
+    if (server) await new Promise(resolve => server.close(resolve));
+    await rm(profile, { recursive: true, force: true, maxRetries: 3 });
   };
   try {
     const { targetId } = await command('Target.createTarget', { url: 'about:blank' });
     ({ sessionId } = await command('Target.attachToTarget', { targetId, flatten: true }));
     for (const domain of ['Page', 'Runtime', 'Log', 'Network']) await command(`${domain}.enable`);
     await command('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-    await command('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+    await command('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: touchPoints });
     const evaluate = async (fn, ...args) => {
       const reply = await command('Runtime.evaluate', {
         expression: `(${fn})(...${JSON.stringify(args)})`, awaitPromise: true, returnByValue: true,
@@ -82,12 +115,15 @@ export async function openChromium(binary) {
       await command('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     };
     const key = async (key, windowsVirtualKeyCode = key === 'Tab' ? 9 : 27) => {
-      for (const type of ['rawKeyDown', 'keyUp']) await command('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode });
+      const enter = key === 'Enter';
+      await command('Input.dispatchKeyEvent', { type: enter ? 'keyDown' : 'rawKeyDown', key, code: key, windowsVirtualKeyCode,
+        ...(enter && { text: '\r', unmodifiedText: '\r' }) });
+      await command('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode });
     };
     const shot = async path => {
       const { data } = await command('Page.captureScreenshot', { format: 'png' });
       await writeFile(path, Buffer.from(data, 'base64'));
     };
-    return { url, command, evaluate, until, tap, key, shot, close, errors };
+    return { url, command, evaluate, until, tap, key, shot, close, errors, on };
   } catch (error) { await close(); throw error; }
 }

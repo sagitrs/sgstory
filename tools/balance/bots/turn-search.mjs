@@ -63,8 +63,8 @@ function byResult(a, b) {
 
 function search(root) {
   const base = new Map(root.cards.map(card => [card.id, card]));
-  const handFlags = new Map(root.cards.map(({ id, flags, upgrade }) =>
-    [id, { id, flags, upgrade: upgrade && { flags: upgrade.flags } }]));
+  const handFlags = new Map(root.cards.map(({ id, flags, upgrade, endTurnInHand }) =>
+    [id, { id, flags, endTurnInHand, upgrade: upgrade && { flags: upgrade.flags } }]));
   const resolved = new Map();
   const definition = ({ cardId, upgraded }) => {
     const key = `${cardId}:${+upgraded}`;
@@ -73,25 +73,27 @@ function search(root) {
   };
 
   // Cache identical actor consequences, not whole next-turn states. Until
-  // then enemy intents are fixed, and they don't read the player's energy or
-  // piles. An end hook with a draw could advance RNG before a summon, so opt
-  // out in that case. Retain/exhaust value is still scored per candidate.
+  // then enemy intents are fixed. Include the ordered hand triggers in the
+  // key, since playing a card can change which effects fire before enemies act.
   const endings = new Map();
-  const cacheEndings = !root.modifiers.some(def => def.hooks?.onTurnEnd?.some(effect => effect.type === 'draw'));
+  const endEffects = [...root.modifiers.flatMap(def => def.hooks?.onTurnEnd ?? []),
+    ...root.cards.flatMap(def => def.endTurnInHand ?? [])];
+  const changesHand = endEffects.some(effect => effect.type === 'draw' || effect.type === 'add-card');
 
   function evaluate(node, drawn) {
     const { combat, actors } = node;
     const immediate = combat.phase !== 'player';
     let after = combat;
     if (!immediate) {
-      const key = `${actors}|${combat.rng.state}`;
-      after = cacheEndings ? endings.get(key) : null;
+      const triggers = combat.hand.map(card => card.cardId).filter(id => handFlags.get(id).endTurnInHand?.length);
+      const key = `${actors}|${combat.rng.state}|${triggers.join(',')}`;
+      after = changesHand ? null : endings.get(key);
       if (!after) {
-        // endTurn only reads retain/ethereal flags on the old hand, so
-        // keep every mutable pile without cloning the whole card catalog.
-        const result = endTurn({ ...combat, cards: [...new Set(combat.hand.map(card => handFlags.get(card.cardId)))] });
+        // Avoid cloning the full card catalog unless effects can change the hand.
+        const cards = changesHand ? [...handFlags.values()] : [...new Set(combat.hand.map(card => handFlags.get(card.cardId)))];
+        const result = endTurn({ ...combat, cards });
         after = { player: result.player, enemies: result.enemies, phase: result.phase };
-        if (cacheEndings) endings.set(key, after);
+        if (!changesHand) endings.set(key, after);
       }
     }
     // If ending the turn would kill us, consider an unrevealed draw only as

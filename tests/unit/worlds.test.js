@@ -246,12 +246,12 @@ test('registry registration is immutable, isolated, sorted and validates uniquen
   collision.pools.cards[0].id = 'steam-vent';
   assert.throws(() => registerWorldPack(full, collision), /registry card IDs/);
   collision.pools.cards[0].id = 'other-vent';
-  collision.pools.extraCards = [{ id: 'twin-cut', name: 'Collision', type: 'status', rarity: 'special',
-    cost: null, targetMode: 'none', effects: [] }];
+  collision.pools.extraCards.push({ id: 'twin-cut', name: 'Collision', type: 'status', rarity: 'special',
+    cost: null, targetMode: 'none', effects: [] });
   assert.throws(() => registerWorldPack(full, collision), /registry card IDs/);
-  collision.pools.extraCards[0].id = 'test-daze';
+  collision.pools.extraCards.at(-1).id = 'test-daze';
   assert.deepEqual(createWorldRegistry(JSON.parse(JSON.stringify(full))), full);
-  assert.ok(Object.isFrozen(registerWorldPack(full, collision)[2].pools.extraCards[0]));
+  assert.ok(Object.isFrozen(registerWorldPack(full, collision)[2].pools.extraCards.at(-1)));
 });
 
 test('definition validators reject malformed cards, status keys, intents, hooks and events', () => {
@@ -291,6 +291,33 @@ test('World Pack strict schema rejects incomplete pools and dangling cross-refer
     type: 'summon', name: 'Call', effects: [{ type: 'summon', enemyId: 'absent' }],
   }), /unknown summon/);
   assert.throws(() => validateWorldPack({ ...floor20Base, topology: { type: 'full-mesh', nodes: [] } }), /nodes/);
+});
+
+test('world packs validate shared affliction references and keep signature cards Altar-only', () => {
+  const add = (cardId, pile = 'discardPile') => ({ type: 'add-card', cardId, pile });
+  const grant = cardId => ({ type: 'card', cardId });
+  const valid = structuredClone(floor21Kiln);
+  const effectList = pack => pack.pools.enemies.elite[0].enemies[0].intents[1].effects;
+  effectList(valid).push(add('slag-gunk'));
+  assert.equal(validateWorldPack(valid), valid);
+  for (const [mutate, reason] of [
+    [pack => effectList(pack).push(add('iron-shackle')), /combat effect cardId/],
+    [pack => effectList(pack).push(add('kiln-brand')), /combat effect cardId/],
+    [pack => pack.pools.blessings[0].effects = [grant('cinder-burn')], /blessing effect cardId/],
+    [pack => pack.pools.events[0].choices[0].effects.push(grant('kiln-brand')), /event effect cardId/],
+    [pack => pack.pools.events[0].choices[0].effects.push(grant('dazed')), /event effect cardId/],
+    [pack => pack.pools.cards[0].rarity = 'special', /rarity/],
+    [pack => { pack.pools.cards[0].type = 'status'; delete pack.pools.cards[0].upgrade; }, /draft pools/],
+    [pack => pack.pools.extraCards[0].endTurnInHand = [{ type: 'lose-hp', amount: 2 }], /requires a status or curse/],
+  ]) {
+    const copy = structuredClone(floor21Kiln);
+    mutate(copy);
+    assert.throws(() => validateWorldPack(copy), reason);
+  }
+  const collision = structuredClone(floor21Kiln);
+  collision.pools.extraCards.push({ id: 'dazed', name: 'Duplicate', type: 'status', rarity: 'special',
+    cost: null, effects: [], targetMode: 'none' });
+  assert.throws(() => createWorldRegistry([collision]), /registry card IDs/);
 });
 
 test('engine and packs use neither browser imports nor browser globals', async () => {

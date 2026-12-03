@@ -41,9 +41,10 @@ different draft and play profile.
   and bot. Turns count observed player turns. HP minima are sampled at engine
   action boundaries.
 - **Cards:** offer counts are reward/shop slots per visit, not visits
-  re-counted on each purchase. Picks include event grants, but only
-  reward/shop acquisitions count toward pick rate. Plays include temporary
-  cards; deck inclusion is binary per episode and deck origins count copies.
+  re-counted on each purchase. Picks include event and Altar grants, but only
+  reward/shop acquisitions count toward pick rate. Plays include temporary cards;
+  deck inclusion is binary per episode. Special, Status, and Curse cards are
+  reported separately without draft balance flags.
   Deltas compare completed runs to that hero's completed-run baseline.
   OP thresholds are +12 percentage points (12 final decks and 12% pick rate)
   or +25 points (8 final decks). Traps trigger at −12 points (12 decks),
@@ -52,8 +53,8 @@ different draft and play profile.
 - **Encounters:** HP drain is the nonnegative net change from entry to end.
   Flags need at least five completed fights and use different thresholds
   for normal fights, elites and bosses.
-- **Adoption:** averages are winning decks only; shares exclude starters and
-  use copies, not unique IDs.
+- **Adoption:** averages are winning decks only; Class and World shares exclude
+  starters and non-draft cards and use copies, not unique IDs.
 
 These are triage heuristics, not causal estimates. Hero/bot strategies, routing,
 and access to later floors all influence the samples. Compare matrices on the

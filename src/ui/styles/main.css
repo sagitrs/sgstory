@@ -242,8 +242,16 @@ button[data-control="locale"] { border-radius: 99px; color: var(--target); min-w
 }
 [data-phase="base"] .detail { flex-basis: 96px; overflow-wrap: normal; }
 .detail strong, .inspect-list strong { color: var(--text); }
-.detail strong::after { content: ' —'; }
+.detail strong::after, .inspect-list .card-title::after { content: ' —'; }
+.card-pills { display: flex; flex-wrap: wrap; gap: 3px; margin-bottom: 3px; }
+.card-pills .chip { font-size: .68rem; line-height: 1.2; padding: 1px 5px; }
+.card-pills .rarity-pill { color: var(--rarity-ink, var(--muted)); }
+.card-pills .type-pill { color: var(--type-ink); }
+.card-pills .warning { color: #ffb4a8; }
+[data-phase="shop"]:has(.hand:not(.shop-rack)) .detail { flex-basis: 108px; }
 .detail .warning { color: #ffb4a8; }
+.bands[data-phase="blessing"] { grid-template-rows: minmax(50px, 8fr) minmax(0, 48fr) minmax(0, 44fr); }
+[data-phase="blessing"] .detail { flex-basis: 100px; }
 .detail-preview { display: block; color: var(--preview-ink, #ffe7ad); font-weight: 800; }
 .armed-prompt {
   position: relative; z-index: 5; display: block; width: fit-content;
@@ -273,26 +281,100 @@ button[data-control="locale"] { border-radius: 99px; color: var(--target); min-w
 .shop-rack .card-head { position: static; width: 100%; }
 .shop-rack .cost, .shop-rack .price { min-height: 17px; }
 .shop-rack .cost { min-width: 17px; }
-.shop-rack .card .emblem { font-size: 1rem; }
+.shop-rack .card .emblem { font-size: 1.2rem; }
+
+/* Type owns the shape, surface and ink; rarity owns only the outer edge and gem. */
+[data-card-type="attack"] {
+  --type-light: #532b32; --type-dark: #27161d; --type-ink: #ff918a; --shape: 2px 10px;
+}
+[data-card-type="skill"] {
+  --type-light: #2b4153; --type-dark: #161f2e; --type-ink: #b2d7ed; --shape: 4px;
+}
+[data-card-type="power"] {
+  --type-light: #604127; --type-dark: #2c1f1c; --type-ink: #ffcd80; --shape: 50% 50% 5px 5px / 22px 22px 5px 5px;
+}
+[data-card-type="status"] {
+  --type-light: #393634; --type-dark: #211e1d; --type-ink: #e4ac88; --shape: 5px; --rarity-edge: #817269;
+}
+[data-card-type="curse"] {
+  --type-light: #392746; --type-dark: #201628; --type-ink: #e8b4ff; --shape: 8px 4px; --rarity-edge: #8864a6;
+}
+[data-rarity="starter"] { --rarity-edge: #938d81; --rarity-ink: #d5c7b1; }
+[data-rarity="common"] { --rarity-edge: #9a7458; --rarity-ink: #edcbaf; }
+[data-rarity="uncommon"] {
+  --rarity-edge: linear-gradient(135deg, #e2f6ff, #6ec6ff 40%, #406d8c 68%, #8bd3ff);
+  --rarity-ink: #8bd3ff; --rarity-glow: #6ec6ff46;
+}
+[data-rarity="rare"] {
+  --rarity-edge: linear-gradient(135deg, #fff3bd, #f5c542 18%, #aa6926 56%, #ffe082);
+  --rarity-ink: #ffe082; --rarity-glow: #f5c54250;
+}
+[data-rarity="special"] {
+  --rarity-edge: linear-gradient(145deg, #fff0af, #91f4f8 28%, #996eef 57%, #e5afff 73%, #f9d98c);
+  --rarity-ink: #fff0af; --rarity-glow: #af8dff80;
+}
+.card[data-rarity] {
+  border: 1px solid transparent;
+  border-radius: var(--shape);
+  background: linear-gradient(155deg, var(--type-light), var(--type-dark) 82%) padding-box,
+    var(--rarity-edge) border-box;
+  box-shadow: 0 3px 6px #0009, 0 0 6px var(--rarity-glow, transparent);
+}
+.card:is([data-rarity="starter"], [data-rarity="common"], [data-rarity="none"]) {
+  background: linear-gradient(155deg, var(--type-light), var(--type-dark) 82%) padding-box;
+  border-color: var(--rarity-edge);
+}
+.card[data-rarity] .art { background: none; }
+[data-card-type] .art .emblem { color: var(--type-ink, var(--accent)); }
+.card:is([data-card-type="status"], [data-card-type="curse"], [data-rarity="rare"])::before {
+  content: ''; position: absolute; pointer-events: none; inset: 3px; border-radius: inherit;
+}
+.card[data-card-type="status"]::before { border: 1px dashed #b799836e; }
+.card[data-card-type="curse"]::before { border: 3px double #ae82cb95; }
+.card[data-rarity="rare"]::before { inset: 0; box-shadow: inset 2px 2px 4px -2px #fffac7; }
+.card .cost[data-unplayable] { color: #c7b3a8; border-color: #7c6961; background: #292220; }
+.card[data-card-type="curse"] .cost[data-unplayable] { color: #e8b4ff; border-color: #a778ba; background: #2e1739; }
 
 [data-origin-floor="21"] { --origin-ink: #ffad77; }
 [data-origin-floor="22"] { --origin-ink: #8befce; }
 [data-origin-floor="23"] { --origin-ink: #d4bbff; }
-.card[data-origin="world"], .inspect-list [data-origin="world"] {
-  border-inline-start: 2px solid color-mix(in srgb, var(--origin-ink) 70%, var(--panel));
+.card[data-origin="world"], .inspect-list [data-origin="world"] { position: relative; }
+.card[data-origin="world"]::after, .inspect-list [data-origin="world"]::after {
+  content: ''; position: absolute; inset: 24% auto 14% 4px; width: 3px; border-radius: 4px;
+  background: var(--origin-ink, var(--accent)); pointer-events: none;
 }
+.inspect-list [data-origin="world"] { padding-inline-start: 12px; }
 .origin-pill {
   flex: none; white-space: nowrap; line-height: 1.25; border-radius: 99px;
   color: var(--origin-ink, var(--muted)); border-color: color-mix(in srgb, currentColor 50%, transparent);
 }
-.card-head .origin-pill { font-size: .62rem; align-self: center; }
-.reward-draft .card-head .origin-pill { margin-left: auto; }
+[data-upgraded="true"] :is(.card-name, .card-title), .upgrade-mark { color: #7ee787; }
+.rarity-gem { width: 13px; height: 13px; flex: none; color: var(--rarity-ink); filter: drop-shadow(0 0 3px var(--rarity-glow)); }
+.card-head .rarity-gem { margin-left: auto; align-self: center; }
+.rarity-divider { display: flex; align-items: center; gap: 4px; width: 75%; }
+.rarity-divider::before, .rarity-divider::after { content: ''; flex: 1; height: 1px; background: var(--rarity-ink); opacity: .5; }
+.rarity-divider i { width: 4px; height: 4px; background: var(--rarity-ink); border-radius: 50%; }
+.rarity-type { font-size: .65rem; font-weight: 760; color: var(--rarity-ink, var(--type-ink)); white-space: nowrap; }
+.card-grant { color: #ffedc5; font-size: .75rem; font-weight: 750; }
+.reward-draft { grid-template-rows: minmax(0, 1fr) auto; }
+.reward-draft .card[data-card-type="action"] { grid-column: 1 / -1; min-height: 32px; }
+.reward-draft .card[data-card-type="action"] .art { display: none; }
+.card[data-card-lod="draft"] { padding-inline: 8px; }
+.card[data-card-lod="draft"] .card-name { font-size: .83rem; }
+.card[data-card-lod="draft"] .card-rule { display: block; line-height: 1.2; }
 .card .art { width: 100%; flex: 1 1 20px; min-height: 0; border-radius: 5px; background: radial-gradient(ellipse, var(--surface), var(--panel)); }
 .card .emblem { font-size: clamp(1rem, 4dvh, 2.6rem); }
+/* Reserve room for the emblem even when the blessing and grant text wrap. */
+[data-phase="blessing"] .card[data-card-lod="draft"] { gap: 2px; }
+[data-phase="blessing"] .card[data-card-lod="draft"] .art { min-height: 32px; }
+[data-phase="blessing"] .card[data-card-lod="draft"] .emblem { font-size: 1.65rem; }
 .card-head {
   position: absolute; z-index: 1; pointer-events: none; inset: 4px 4px auto;
   display: flex; justify-content: space-between; align-items: flex-start; gap: 2px;
 }
+.card[data-rarity] .card-head { position: static; width: 100%; padding-inline: 4px; }
+.card[data-card-type="power"] .card-head { padding-inline: 9px; }
+.card[data-rarity] .card-head:has(.price) { padding-inline: 0; }
 .cost, .price { display: grid; place-items: center; min-width: 21px; min-height: 21px; padding-inline: 3px; font-size: .71rem; font-weight: 850; }
 .cost { border-radius: 50%; color: #ffe6a6; border: 1px solid #ca9054; background: #281c13; }
 .price { margin-left: auto; border-radius: 3px; color: var(--gold); border: 1px solid #ca9054; background: #281c13; }
@@ -313,7 +395,7 @@ button[data-control="locale"] { border-radius: 99px; color: var(--target); min-w
   max-width: 100%; padding: 2px 1px; border-radius: 4px;
   color: var(--accent); background: var(--panel);
   font-size: .58rem; font-weight: 800; line-height: 1.15; letter-spacing: -.02em;
-  overflow-wrap: normal; text-wrap: balance;
+  white-space: nowrap;
 }
 /* Keep long live card names intact in the narrow, five-column fan. */
 [data-hand-density] .card-name[data-long-name] { font-size: .62rem; letter-spacing: -.02em; }
@@ -322,7 +404,12 @@ button[data-control="locale"] { border-radius: 99px; color: var(--target); min-w
   [data-hand-density] .card-name[data-long-name] { font-size: .58rem; }
   .card-micro { font-size: .54rem; }
 }
-.card[aria-disabled="true"] { filter: saturate(.35); }
+.card[aria-disabled="true"]:not(:has(.cost[data-unplayable])) { filter: saturate(.48); }
+.card[data-rejected] { animation: reject-card .26s ease-out; }
+@keyframes reject-card {
+  20%, 60% { translate: -3px 0; }
+  40%, 80% { translate: 3px 0; }
+}
 .card[data-card-state="selected"], .card[data-card-state="dragging"], .card[data-card-state="armed"] {
   z-index: 2; border-color: var(--target); transform: translateY(-4px); box-shadow: 0 4px 12px #000a, 0 0 9px #ffcc7666;
 }

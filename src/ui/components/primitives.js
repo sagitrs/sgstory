@@ -12,6 +12,8 @@ const shapes = {
   block: 'M12 2l8 4v6c0 4-4 8-8 10-4-2-8-6-8-10V6zM8 12l3 3 5-6',
   power: 'M13 2L5 14h6l-1 8 9-13h-6z',
   skill: 'M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z',
+  status: 'M12 2c1 5-5 7-3 11 1 2 3 1 4-2 4 2 6 7 2 10-6 4-13-2-10-8l2 2c-1-6 4-7 5-13z',
+  curse: 'M4 9V6a4 4 0 0 1 8 0v3M3 9h10v5H3zM8 14v3a3 3 0 0 0 6 0v-1m-1 4 4 2 4-5-4-3-4 6z',
   elite: 'M3 7l5 4 4-7 4 7 5-4-2 12H5z',
   boss: 'M4 8c0-8 6-5 8-2 2-3 8-6 8 2v8l-4 4H8l-4-4zM8 12h1m6 0h1m-6 5h4',
   event: 'M8 8a4 4 0 1 1 7 3c-2 2-3 2-3 5m0 4h.01',
@@ -51,29 +53,56 @@ export function originAttributes({ origin }) {
   return ` data-origin="${esc(origin.kind)}"${origin.floor === undefined ? '' : ` data-origin-floor="${esc(origin.floor)}"`}`;
 }
 
-const originPill = ({ origin }, full = false) => origin ? tag(full ? origin.full : origin.short, 'origin-pill') : '';
+export function cardAttributes(card, lod) {
+  return ` data-card-lod="${lod}" data-card-type="${esc(card.type)}"${originAttributes(card)}` +
+    (card.displayRarity ? ` data-rarity="${esc(card.displayRarity)}" data-upgraded="${card.upgraded}"` : '');
+}
 
-export function cardTile(card, index, count, showMicro = false, locale = 'en', showOrigin = false) {
+const gemPaths = {
+  uncommon: '<path d="m8 1 6 7-6 7-6-7Z" fill="currentColor"/><path d="m8 1 2 7H2Z" fill="#fff" opacity=".65"/>',
+  rare: '<path d="M5 2h6l4 5-7 8-7-8Z" fill="currentColor"/><path d="M5 2h6l-1 5H6Z" fill="#fff4c1"/><path d="m8 15 2-8h5Z" fill="#9a5a1f"/>',
+  special: '<path d="m8 0 2.4 5.6L16 8l-5.6 2.4L8 16l-2.4-5.6L0 8l5.6-2.4Z" fill="currentColor"/><path d="M8 0v8H0l5.6-2.4Z" fill="#d4ffff"/><path d="M16 8l-5.6 2.4L8 16V8Z" fill="#ddb3ff"/>',
+};
+const rarityGem = card => Object.hasOwn(gemPaths, card.displayRarity) ?
+  `<svg class="rarity-gem" viewBox="0 0 16 16" aria-hidden="true">${gemPaths[card.displayRarity]}</svg>` : '';
+
+const printedName = card => card.upgraded ?
+  `${esc(card.name.slice(0, -1))}<span class="upgrade-mark">+</span>` : esc(card.name);
+
+export function cardTile(card, index, count, { showMicro = false, locale = 'en', lod = 'compact' } = {}) {
   const t = translator(locale);
   const angle = (index % 5 - (Math.min(count - Math.floor(index / 5) * 5, 5) - 1) / 2);
-  return `<button type="button" class="card" data-card-id="${esc(card.id)}" data-card-type="${esc(card.type)}"${originAttributes(card)}
+  const grant = card.grantedCards?.[0];
+  const gem = rarityGem(card);
+  return `<button type="button" class="card" data-card-id="${esc(card.id)}"${cardAttributes(card, lod)}
     data-testid="card-${esc(card.id)}" style="--fan:${angle};--arc:${Math.abs(angle)}"
     aria-label="${esc([card.name, card.cost != null ? t('energyAmount', card.cost) : '', card.price != null ? t('gold', card.price) : '',
-      card.origin?.full, card.rules, ...card.keywords, card.disabledReason].filter(Boolean).join(locale === 'zh' ? '；' : '. '))}"
+      card.rarityType, card.origin?.full, card.rules, ...card.keywords, card.unplayable ?? card.disabledReason].filter(Boolean).join(locale === 'zh' ? '；' : '. '))}"
     aria-pressed="false"${card.playable ? '' : ' aria-disabled="true"'}>
-    <span class="card-head">${card.cost === undefined ? '' : `<span class="cost">${card.cost ?? '–'}</span>`}
-    ${showOrigin ? originPill(card) : ''}${card.price == null ? '' : `<span class="price">${esc(t('goldShort', card.price))}</span>`}</span>
-    ${art(card)}<span class="card-name"${locale === 'en' && /[a-z]{9,}/i.test(card.name) ? ' data-long-name' : ''}>${esc(card.name)}</span>
+    <span class="card-head">${card.cost === undefined ? '' : `<span class="cost"${card.cost === null ? ' data-unplayable' : ''}>${card.cost ?? '×'}</span>`}
+    ${lod === 'compact' ? gem : ''}${card.price == null ? '' : `<span class="price">${esc(t('goldShort', card.price))}</span>`}</span>
+    ${art(card)}<span class="card-name"${locale === 'en' && /[a-z]{9,}/i.test(card.name) ? ' data-long-name' : ''}>${printedName(card)}</span>
+    ${grant ? `<span class="card-grant">${esc(grant.name)}</span>` : ''}
+    ${lod === 'draft' ? `<span class="rarity-divider">${gem || '<i></i>'}</span><span class="rarity-type">${esc(card.rarityType)}</span>` : ''}
     ${showMicro && card.micro ? `<span class="card-micro" aria-hidden="true">${esc(card.micro)}</span>` : ''}
     ${card.embark ? `<span class="embark-hp">${esc(card.embark.hp)}</span>
     <span class="card-rule">${esc(card.embark.archetype)}</span>` :
-    `<span class="card-rule">${esc(card.rules)}</span>`}</button>`;
+    `<span class="card-rule">${esc(grant?.rules ?? card.rules)}</span>`}</button>`;
 }
 
-export function cardDetail(card, compactOrigin = false) {
+export function cardDetail(card, compactOrigin = false, extra = '') {
   if (!card) return '';
-  return `${originPill(card, !compactOrigin)} <strong>${esc(card.name)}</strong> <span>${esc(card.rules)}</span>
-    ${card.keywords.map(word => tag(word)).join(' ')} ${card.disabledReason ? tag(card.disabledReason, 'warning') : ''}`;
+  const pills = [
+    card.rarityLabel && tag(card.rarityLabel, 'rarity-pill'),
+    card.typeLabel && tag(card.typeLabel, 'type-pill'),
+    card.origin && tag(compactOrigin ? card.origin.short : card.origin.full, 'origin-pill'),
+    card.unplayable && tag(card.unplayable, 'warning'),
+    ...card.keywords.filter((word, i) => i !== 0 || card.type !== 'power').map(word => tag(word)),
+    card.disabledReason && card.disabledReason !== card.unplayable && tag(card.disabledReason, 'warning'),
+    extra,
+  ].filter(Boolean);
+  return `${pills.length ? `<span class="card-pills">${pills.join('')}</span>` : ''}
+    <strong class="card-title">${printedName(card)}</strong> <span>${esc(card.rules)}</span>`;
 }
 
 export function targetButton(target, extra = '') {

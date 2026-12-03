@@ -45,6 +45,11 @@ export function stepGesture(gesture, input, { cards, directNodes = [] }) {
     if (dragging && legalHit) activeId = hit;
     else if (dragging && quick && rise >= QUICK_COMMIT_THRESHOLD) activeId = card.legalTargets[0];
     const armed = activeId !== null;
+    if (gesture.mode === 'rejected') return input.type === 'up' ? select(gesture.cardId) : stay();
+    if (card?.cost === null && !card.playable && rise > DRAG_THRESHOLD) {
+      const next = input.type === 'up' ? select(card.id) : stay({ ...gesture, mode: 'rejected', selectedId: card.id });
+      return { ...next, rejectedId: card.id };
+    }
     if (input.type === 'up') {
       if (dragging) return armed ? commit(play(card, activeId)) : select(null);
       return moved || input.onCard === false ? select(null) : tap(gesture.cardId);
@@ -68,7 +73,7 @@ export function dropStates(gesture, { cards }) {
     .map(id => [id, allActive || id === gesture.activeId ? 'active' : 'valid']));
 }
 
-export function bindInteraction(root, { getContext, onChange, onAction }) {
+export function bindInteraction(root, { getContext, onChange, onAction, onReject }) {
   let gesture = idleGesture();
   let capturedCard = null;
   let suppressClick = null;
@@ -78,6 +83,7 @@ export function bindInteraction(root, { getContext, onChange, onAction }) {
       gesture = next.gesture;
       onChange(gesture);
     }
+    if (next.rejectedId) onReject?.(next.rejectedId);
     if (next.action) onAction(next.action);
   };
   const point = event => ({ x: event.clientX, y: event.clientY, pointerId: event.pointerId });

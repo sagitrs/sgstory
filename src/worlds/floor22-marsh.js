@@ -38,6 +38,8 @@ export const floor22Marsh = deepFreeze({
   topology: { type: 'diamond-dag', rows: DIAMOND_ROWS },
   pools: {
     cards,
+    extraCards: [{ ...card('mirror-prism', 'Mirror Prism', 'special', 'skill', 0, 'self',
+      [block(8), draw(2)], { effects: [block(12), draw(2)] }, { retain: true, exhaust: true }), pool: 'world', floor: 22 }],
     blessings: [
       {
         id: 'dew-crown', name: 'Dew Crown', scope: 'floor',
@@ -45,9 +47,9 @@ export const floor22Marsh = deepFreeze({
         hooks: { onCombatStart: [poison(3, 'all-enemies')] },
       },
       {
-        id: 'moss-mantle', name: 'Moss Mantle', scope: 'floor',
-        description: 'Start each fight on this floor with 2 Dexterity.',
-        hooks: { onCombatStart: [status('dexterity', 2)] },
+        id: 'moss-mantle', name: 'Moss Mantle', scope: 'run',
+        description: 'Add Mirror Prism to your deck for the rest of the run.',
+        effects: [{ type: 'card', cardId: 'mirror-prism' }],
       },
       {
         id: 'clearwater-oath', name: 'Clearwater Oath', scope: 'run',
@@ -96,7 +98,8 @@ export const floor22Marsh = deepFreeze({
         {
           ...encounter('sovereign-of-shards-fight', 'Sovereign of Shards',
             enemy('sovereign-of-shards', 'Sovereign of Shards', 107,
-              intent('summon', 'Raise a Reflection', { type: 'summon', enemyId: shard.id }),
+              intent('summon', 'Raise a Reflection', { type: 'summon', enemyId: shard.id },
+                { type: 'add-card', cardId: 'dazed', pile: 'discardPile' }),
               intent('mixed', 'Splinter Rain', attack(13), weak(2), frail(2)),
               intent('mixed', 'Silver Venom', attack(10), poison(4)),
               hit('Crownfall', 18))),

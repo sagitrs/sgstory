@@ -56,10 +56,13 @@ export function quickPack(floor, edit = () => {}) {
   if (floor !== 21) {
     pack.id = `floor${floor}-fixture`;
     pack.floor = floor;
-    for (const card of pack.pools.cards) card.floor = floor;
+    for (const card of [...pack.pools.cards, ...pack.pools.extraCards]) card.floor = floor;
     pack.topology.rows[4][0] = 'elite';
-    for (const key of ['cards', 'relics', 'blessings']) {
+    for (const key of ['cards', 'extraCards', 'relics', 'blessings']) {
       for (const item of pack.pools[key]) item.id = `f${floor}-${item.id}`;
+    }
+    for (const blessing of pack.pools.blessings) {
+      for (const effect of blessing.effects ?? []) if (effect.type === 'card') effect.cardId = `f${floor}-${effect.cardId}`;
     }
   }
   edit(pack);

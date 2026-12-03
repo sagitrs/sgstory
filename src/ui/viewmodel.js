@@ -1,5 +1,6 @@
 import { attackDamage, getCardDefinition, getEnemyIntent, inspectCardPlay, previewCardPlay, resolveCardDefinition } from '../engine/effects.js';
 import { createRunReceipt, dispatch, getActionCards, getActiveModifiers, getRemovalPrice, getRunCardDefinitions } from '../engine/run.js';
+import { isAffliction } from '../engine/types.js';
 import { getReachableNodeIds } from '../engine/topology.js';
 import { DEFAULT_HERO_ID, getHeroClass, getWorldPack } from '../worlds/index.js';
 import { intentName, label, translateReason, translator, worldCopy } from './i18n.js';
@@ -20,7 +21,7 @@ const targetsSelf = effect => !effect.target || effect.target === 'self';
 
 export function formatCardRules(def, definitions = [], locale = 'en') {
   const t = translator(locale);
-  return def.effects.map(effect => {
+  const rule = effect => {
     const { amount, type } = effect;
     const all = targetsAll(def, effect);
     switch (type) {
@@ -34,7 +35,10 @@ export function formatCardRules(def, definitions = [], locale = 'en') {
       case 'retain-block': return t('retainBlock');
       case 'add-card': return t('addToPile', amount ?? 1, nameOf(locale, named(definitions, effect.cardId)), label(locale, 'pile', effect.pile));
     }
-  }).join(' · ') || worldCopy(locale, def, 'description') || t('noEffect');
+  };
+  const inHand = (def.endTurnInHand ?? []).map(rule).filter(Boolean);
+  return [...def.effects.map(rule), ...(inHand.length ? [t('endTurnInHand', inHand.join(' · '))] : [])]
+    .filter(Boolean).join(' · ') || worldCopy(locale, def, 'description') || t('noEffect');
 }
 
 // Printed values, not a combat forecast. Keep the badge to one primary value
@@ -42,7 +46,13 @@ export function formatCardRules(def, definitions = [], locale = 'en') {
 export function formatCardMicro(def, locale = 'en') {
   const t = translator(locale);
   const [effect, rider] = def.effects;
-  if (!effect) return t(def.cost === null ? 'unplayable' : 'noEffect');
+  if (!effect) {
+    const loss = def.endTurnInHand?.find(effect => effect.type === 'lose-hp');
+    if (loss) return t('hpDelta', -loss.amount);
+    if (isAffliction(def)) return ['ethereal', 'exhaust'].map(key => def.flags?.[key] && label(locale, 'keyword', key))
+      .find(Boolean) ?? '';
+    return t(def.cost === null ? 'unplayable' : 'noEffect');
+  }
   const { amount } = effect;
   const all = targetsAll(def, effect);
   const debuff = rider?.type === 'status' && !targetsSelf(rider) && label(locale, 'microDebuff', rider.status);
@@ -81,8 +91,15 @@ export function cardView(resolved, id = resolved.id, definitions, locale = 'en',
   const { type, cost, rarity, targetMode, flags = {} } = resolved;
   const keywords = ['exhaust', 'innate', 'retain', 'ethereal', 'upgraded'].filter(key => flags[key]);
   if (type === 'power') keywords.unshift('power');
-  return { id, name: nameOf(locale, resolved), type, cost, rarity, targetMode,
+  const affliction = isAffliction(resolved);
+  const displayRarity = affliction ? 'none' : rarity;
+  const rarityLabel = affliction ? null : label(locale, 'rarity', rarity);
+  const typeLabel = label(locale, 'cardType', type);
+  const unplayable = cost === null ? translator(locale)('unplayable') : null;
+  return { id, name: nameOf(locale, resolved), type, cost, rarity, displayRarity, rarityLabel, typeLabel,
+    upgraded: !!flags.upgraded, unplayable, targetMode,
     origin: originOf(resolved, locale, heroId), keywords: keywords.map(key => label(locale, 'keyword', key)),
+    rarityType: rarityLabel ? `${rarityLabel} · ${typeLabel}` : typeLabel,
     rules: formatCardRules(resolved, definitions, locale), micro: formatCardMicro(resolved, locale), ...artSlot(type, resolved) };
 }
 
@@ -351,8 +368,10 @@ function describeSceneConnection(state, action, targetId, locale, t) {
         }
         return [timing.length && t(key, joinPreview(timing)), ...bonuses];
       });
-      return preview([gold, maxHp, hp || (blessing.effects?.some(effect => effect.type === 'heal') && t('previewFullHp', player.hp)),
-        ...hooks, blessing.scope === 'floor' && t('previewFloorScope')], 'positive');
+      const granted = after.deck.filter(card => !named(state.deck, card.id));
+      return preview([...granted.map(card => t('previewAddNamed', cardName(card))),
+        gold, maxHp, hp || (blessing.effects?.some(effect => effect.type === 'heal') && t('previewFullHp', player.hp)),
+        ...hooks, blessing.scope === 'floor' && hooks.length > 0 && t('previewFloorScope')], 'positive');
     }
     case 'CHOOSE_EVENT': {
       const event = named(pack.pools.events, named(state.graph.nodes, state.currentNodeId)?.contentId);
@@ -360,6 +379,7 @@ function describeSceneConnection(state, action, targetId, locale, t) {
       const relics = after.relics.length - state.relics.length;
       const added = after.deck.filter(card => !named(state.deck, card.id));
       const removed = state.deck.filter(card => !named(after.deck, card.id)).length;
+      const cursed = added.some(card => named(definitions(), card.cardId).type === 'curse');
       const upgrades = after.deck.filter(card => card.upgraded && named(state.deck, card.id)?.upgraded === false).length;
       const parts = [gold, maxHp, hp, relics && t('previewRelics', relics), upgrades && t('previewRandomUpgrade', upgrades),
         removed && t('previewRandomRemove', removed), ...added.map(card => t('previewAddNamed', cardName(card))),
@@ -367,7 +387,7 @@ function describeSceneConnection(state, action, targetId, locale, t) {
       if (!hp && choice.effects.some(effect => effect.type === 'heal')) parts.push(t('previewFullHp', player.hp));
       if (after.phase === 'defeat') parts.unshift(t('previewDefeat'));
       return preview(parts.some(Boolean) ? parts : [t('previewLeaveEvent')],
-        after.phase === 'defeat' || player.hp < before.hp ? 'danger' : player.gold < before.gold || removed ? 'cost' :
+        cursed || after.phase === 'defeat' || player.hp < before.hp ? 'danger' : player.gold < before.gold || removed ? 'cost' :
         player.hp > before.hp || gold || relics || added.length || upgrades || maxHp ? 'positive' : 'normal');
     }
     default: return preview([t('actionUnavailable')]);
@@ -432,19 +452,23 @@ function actionViews(state, pack, definitions, event, locale) {
     const choice = named(event?.choices, choiceId);
     const source = choice ?? named(pack.pools?.blessings, blessingId) ?? named(pack.pools?.relics, relicId);
     const instance = named(state.deck, cardInstanceId);
-    const card = cardId ? cardView(resolveCardDefinition(named(definitions, cardId)), id, definitions, locale, state.heroId) : instance ?
-      cardFromInstance(instance, definitions, locale, state.heroId, type === 'SMITH' || instance.upgraded) : null;
+    const print = (cardId, viewId = id) => cardView(resolveCardDefinition(named(definitions, cardId)), viewId, definitions, locale, state.heroId);
+    const grants = blessingId ? (source.effects ?? []).flatMap(effect => effect.type === 'card' ? [print(effect.cardId, effect.cardId)] : []) : [];
+    const card = cardId ? print(cardId) : instance ?
+      cardFromInstance(instance, definitions, locale, state.heroId, type === 'SMITH' || instance.upgraded) : grants[0];
     const treasureContinue = type === 'SKIP_REWARD' && state.scene.source === 'treasure';
     const name = treasureContinue ? t('continueTreasure') :
-      card?.name ?? (source ? nameOf(locale, source) : label(locale, 'action', id) ?? t('unknownName'));
+      (grants.length ? nameOf(locale, source) : card?.name) ?? (source ? nameOf(locale, source) : label(locale, 'action', id) ?? t('unknownName'));
     const fallbackIcon = state.phase === 'map' || treasureContinue ? 'advance' :
       relicId ? 'relic' : type === 'REMOVE_CARD' ? 'pedestal' : state.phase;
-    let rules = card?.rules ?? worldCopy(locale, source, 'description');
+    let rules = grants.length ? [worldCopy(locale, source, 'description'),
+      ...grants.map(grant => grant.rules)].filter(Boolean).join(' · ') :
+      card?.rules ?? worldCopy(locale, source, 'description');
     if (treasureContinue) rules = t('continueTreasureRules');
     else if (!rules && actionRules[type]) rules = t(actionRules[type]);
     if (type === 'REST') rules = t('restHeal', Math.floor(state.player.maxHp * 0.30));
     if (type === 'SMITH') rules = card ? t('upgradeCard', card.name, card.rules) : t('chooseUpgrade');
-    if (type === 'REMOVE_CARD') rules = card ? t('removeCard', card.name) : t('chooseRemoval');
+    if (type === 'REMOVE_CARD') rules = card ? `${t('removeCard', card.name)} · ${card.rules}` : t('chooseRemoval');
     if (!rules && choice) rules = choice.effects.map(effect => {
       switch (effect.type) {
         case 'gold': return t('eventGold', effect.amount);
@@ -456,7 +480,9 @@ function actionViews(state, pack, definitions, event, locale) {
       }
     }).join(' · ') || t('eventLeave');
     const reason = price > state.player.gold ? 'Not enough gold' : choice ? affordEvent(choice.effects, state, definitions) : null;
-    return { id, type: 'action', keywords: [], ...artSlot(fallbackIcon, source), ...card, name,
+    // Scene actions target a pedestal, altar, etc., not the printed combat target.
+    return { type: 'action', keywords: [], ...artSlot(fallbackIcon, source), ...card, id, name, targetMode: undefined,
+      ...(grants.length ? { grantedCards: grants } : {}),
       rules: rules ?? t('unknownDescription'), price, legalTargets: reason ? [] : legalTargets,
       playable: !reason && legalTargets.length > 0, disabledReason: translateReason(locale, reason), repeatable: legalTargets.length === 1 };
   });
@@ -468,7 +494,7 @@ function combatViews(state, locale) {
     const card = cardFromInstance(instance, combat.cards, locale, state.heroId);
     const first = card.targetMode === 'single-enemy' ? combat.enemies.find(enemy => enemy.hp > 0)?.id : null;
     const { legalTargets, reason } = inspectCardPlay(state, card.id, first);
-    return { ...card, playable: reason === null, disabledReason: translateReason(locale, reason),
+    return { ...card, playable: reason === null, disabledReason: card.unplayable ?? translateReason(locale, reason),
       legalTargets: reason ? [] : card.targetMode === 'none' ? ['player'] : legalTargets,
       repeatable: card.targetMode !== 'single-enemy' };
   });

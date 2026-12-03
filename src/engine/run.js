@@ -1,5 +1,5 @@
 import { createDefaultWorldRegistry, createWorldRegistry, DEFAULT_HERO_ID, getClassCards, getHeroClass,
-  getWorldPack, listUnlockedHeroClasses } from '../worlds/index.js';
+  getWorldPack, listUnlockedHeroClasses, STATUS_CARDS, CURSE_CARDS } from '../worlds/index.js';
 import { createRng, restoreRng } from './rng.js';
 import { endTurn, playCard, startCombat } from './combat.js';
 import { generateTopology, getReachableNodeIds } from './topology.js';
@@ -26,7 +26,7 @@ function requireHero(heroId) {
 export function getRunCardDefinitions(registry, heroId = DEFAULT_HERO_ID) {
   const { starterCards, classCards } = requireHero(heroId);
   return [
-    ...starterCards, ...classCards,
+    ...starterCards, ...classCards, ...STATUS_CARDS, ...CURSE_CARDS,
     ...registry.flatMap(pack => [...(pack.pools?.cards ?? []), ...(pack.pools?.extraCards ?? [])]),
   ];
 }
@@ -57,6 +57,8 @@ function freshRun(seed, registry, heroId, lastReceipt = null) {
 }
 
 function addCard(state, cardId) {
+  const def = cardDef(state, cardId);
+  check(def && def.type !== 'status', state.phase, 'only permanent cards can enter the deck');
   state.deck.push({ id: `card-${state.nextCardId++}`, cardId, upgraded: false });
 }
 

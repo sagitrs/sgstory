@@ -65,6 +65,12 @@ export function endTurn(state) {
   const { player } = combat;
   tickEndOfTurnPowers(player);
   fireHooks(combat, rng, 'onTurnEnd');
+  // Fire only the cards in hand at this point, not cards drawn by their triggers.
+  for (const instance of [...combat.hand]) {
+    if (combat.phase !== COMBAT_PHASES.PLAYER) break;
+    const { endTurnInHand } = getCardDefinition(combat, instance);
+    if (endTurnInHand) applyEffects(combat, rng, endTurnInHand);
+  }
   if (combat.phase !== COMBAT_PHASES.PLAYER) {
     combat.rng = rng.serialize();
     return combat;

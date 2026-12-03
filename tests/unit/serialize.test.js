@@ -258,3 +258,43 @@ test('deserialize rejects malformed, incompatible and internally inconsistent sn
   invalid(combat, item => item.clearedFloors.push(21), /battle progress/);
   invalid(combat, item => item.scene = { type: 'combat' }, /unexpected scene/);
 });
+
+
+test('snapshots accept temporary statuses and permanent curses, but not the reverse', () => {
+  const pack = quickPack(21, pack => {
+    pack.topology.slots.event = ['borrowed-mold'];
+    const clash = pack.pools.enemies.normal[0].enemies[0];
+    clash.intents = [{ type: 'mixed', name: 'Burn', effects: [{ type: 'add-card', cardId: 'cinder-burn', pile: 'hand' }] }];
+    pack.topology.slots.combat = [pack.pools.enemies.normal[0].id];
+  });
+  const altar = select(createRun({ registry: fixtures(pack) }), 'portal-f21');
+  const map = roundTrip(chooseBlessing(altar, 'stoked-hearth'));
+  assert.equal(map.deck.at(-1).cardId, 'kiln-brand');
+  const clean = skip(winQuickFight(select(map, nodeAt(map, 1, 'combat'))));
+  const event = select(clean, nodeAt(clean, 2, 'event'));
+  const cursed = roundTrip(play(event, 'take-the-shackle', 'event'));
+  const shop = select(cursed, nodeAt(cursed, 3, 'shop'));
+  const depart = dispatch(shop, { type: 'LEAVE_SHOP' });
+  const battle = select(depart, nodeAt(depart, 4, 'combat'));
+  const active = roundTrip(dispatch(battle, { type: 'END_TURN' }));
+  const burn = active.combat.hand.find(card => card.cardId === 'cinder-burn');
+  assert.equal(burn.id, 'temp-1');
+  assert.equal(active.deck.at(-1).cardId, 'iron-shackle');
+  for (const invalid of ['iron-shackle', 'kiln-brand']) {
+    const tampered = structuredClone(active);
+    tampered.combat.hand.find(card => card.id === burn.id).cardId = invalid;
+    assert.throws(() => deserializeState(serializeState(tampered)), /cannot be temporary/);
+  }
+  const badDeck = structuredClone(active);
+  badDeck.deck.at(-1).cardId = 'dazed';
+  assert.throws(() => deserializeState(serializeState(badDeck)), /status cards are combat-only/);
+  // Return a legitimate terminal snapshot, then tamper with its stored receipt.
+  let defeat = structuredClone(active);
+  defeat.player.hp = defeat.combat.player.hp = 2;
+  defeat = roundTrip(dispatch(defeat, { type: 'END_TURN' }));
+  assert.equal(defeat.phase, 'defeat');
+  const base = roundTrip(dispatch(defeat, { type: 'RETURN_TO_BASE' }));
+  assert.equal(base.lastReceipt.deck.at(-1).cardId, 'iron-shackle');
+  base.lastReceipt.deck.at(-1).cardId = 'slag-gunk';
+  assert.throws(() => deserializeState(serializeState(base)), /lastReceipt.deck: status cards are combat-only/);
+});

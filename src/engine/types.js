@@ -1,3 +1,5 @@
+import { STATUS_CARDS, CURSE_CARDS } from '../worlds/affliction-cards.js';
+
 const enumeration = (...values) => Object.freeze(Object.fromEntries(
   values.map(value => [value.toUpperCase().replaceAll('-', '_'), value]),
 ));
@@ -5,6 +7,8 @@ const enumeration = (...values) => Object.freeze(Object.fromEntries(
 export const CARD_TYPES = enumeration('attack', 'skill', 'power', 'status', 'curse');
 export const TARGET_MODES = enumeration('single-enemy', 'all-enemies', 'self', 'none');
 export const RARITIES = enumeration('starter', 'common', 'uncommon', 'rare', 'special');
+export const isAffliction = card => card.type === 'status' || card.type === 'curse';
+export const isAltarCard = card => card.rarity === 'special' && !isAffliction(card);
 export const NODE_TYPES = enumeration('portal', 'blessing', 'combat', 'elite', 'event', 'rest', 'treasure', 'shop', 'boss');
 export const INTENT_TYPES = enumeration('attack', 'block', 'buff', 'debuff', 'summon', 'mixed', 'wait');
 export const STATUS_IDS = enumeration('vulnerable', 'weak', 'frail', 'strength', 'dexterity', 'poison', 'metallicize', 'thorns', 'ritual');
@@ -138,7 +142,7 @@ function cost(value, type, p) {
 
 export function validateCardDef(def, p = 'card') {
   shape(def, ['id', 'name', 'type', 'rarity', 'cost', 'targetMode', 'effects'],
-    ['description', 'flags', 'upgrade', 'art', 'pool', 'heroId', 'floor'], p);
+    ['description', 'flags', 'upgrade', 'art', 'pool', 'heroId', 'floor', 'endTurnInHand'], p);
   named(def, p);
   if (Object.hasOwn(def, 'pool')) member(def.pool, ['starter', 'class', 'world'], `${p}.pool`);
   if (def.pool === 'class' || (def.pool === 'starter' && Object.hasOwn(def, 'heroId'))) id(def.heroId, `${p}.heroId`);
@@ -158,7 +162,12 @@ export function validateCardDef(def, p = 'card') {
     }
   }
   cardEffects(def.effects, `${p}.effects`);
+  if (Object.hasOwn(def, 'endTurnInHand')) {
+    check(isAffliction(def), p, 'endTurnInHand requires a status or curse');
+    validateEffects(def.endTurnInHand, `${p}.endTurnInHand`, 'hook');
+  }
   if (Object.hasOwn(def, 'upgrade')) {
+    check(!isAffliction(def), p, 'status and curse cards cannot be upgraded');
     const u = def.upgrade;
     shape(u, [], ['cost', 'effects', 'flags', 'description', 'art'], `${p}.upgrade`);
     validateOptionalArt(u, `${p}.upgrade`);
@@ -175,6 +184,7 @@ function validateDraftPool(cards, pool, originKey, origin, p) {
   for (const card of cards) {
     check(card.pool === pool && card[originKey] === origin, p, `invalid origin for ${card.id}`);
     member(card.rarity, ['common', 'uncommon', 'rare'], `${p}.${card.id}.rarity`);
+    check(!isAffliction(card), p, `status and curse cards cannot enter draft pools`);
     check(card.upgrade && card.cost !== null, p, `pool card ${card.id} must be playable and upgradeable`);
   }
   for (const [rarity, min] of [['common', 1], ['uncommon', 1], ['rare', 2]]) {
@@ -196,12 +206,13 @@ export function validateHeroClass(hero, p = 'heroClass') {
   unique(ids, `${p}.cards`);
   validateDraftPool(hero.classCards, 'class', 'heroId', hero.id, `${p}.classCards`);
   for (const card of hero.starterCards) {
-    check(card.pool === 'starter' && (card.heroId === undefined || card.heroId === hero.id) && card.rarity === 'starter', p,
+    check(card.pool === 'starter' && (card.heroId === undefined || card.heroId === hero.id) && card.rarity === 'starter' && !isAffliction(card), p,
       `invalid starter origin or rarity for ${card.id}`);
   }
   for (const card of cards) {
     for (const effect of [...card.effects, ...(card.upgrade?.effects ?? [])]) {
-      if (effect.type === 'add-card') check(ids.includes(effect.cardId), p, `unknown card ${effect.cardId}`);
+      if (effect.type === 'add-card') check([...cards, ...STATUS_CARDS].some(def => def.id === effect.cardId), p,
+        `unknown card ${effect.cardId}`);
     }
   }
   array(hero.starterDeck, `${p}.starterDeck`, 1);
@@ -394,7 +405,8 @@ export function validateWorldPack(pack, p = 'worldPack') {
   }
   unique([...cards, ...extraCards].map(card => card.id), `${p}.pools.cards/extraCards`);
   validateDraftPool(cards, 'world', 'floor', pack.floor, `${p}.pools.cards`);
-  check(extraCards.every(card => !card.pool), `${p}.pools.extraCards`, 'extra cards must be outside the draft pools');
+  check(extraCards.every(card => !card.pool || (isAltarCard(card) && card.pool === 'world' && card.floor === pack.floor)),
+    `${p}.pools.extraCards`, 'extra cards must be outside the draft pools');
 
   const slots = { combat: enemies.normal, elite: enemies.elite, boss: enemies.boss, event: events };
   if (Object.hasOwn(t, 'slots')) {
@@ -409,18 +421,27 @@ export function validateWorldPack(pack, p = 'worldPack') {
   unique([...enemies.normal, ...enemies.elite, ...enemies.boss].map(encounter => encounter.id),
     `${p}.pools.enemies`);
 
-  // Packs are isolated; transient or granted card references must resolve locally.
-  const cardIds = [...cards, ...extraCards].map(card => card.id);
+  // Packs can only reference their own cards and the shared affliction catalog.
+  const definitions = [...cards, ...extraCards, ...STATUS_CARDS, ...CURSE_CARDS];
+  const blessingCardIds = definitions.filter(card => !isAffliction(card)).map(card => card.id);
   const effectLists = [
-    ...[...cards, ...extraCards].flatMap(card => [card.effects, card.upgrade?.effects ?? []]),
+    ...[...cards, ...extraCards].flatMap(card => [card.effects, card.upgrade?.effects ?? [], card.endTurnInHand ?? []]),
     ...[...blessings, ...relics].flatMap(modifier => Object.values(modifier.hooks ?? {})),
-    ...blessings.map(blessing => blessing.effects ?? []),
-    ...events.flatMap(event => event.choices.map(choice => choice.effects)),
     ...[...enemies.normal, ...enemies.elite, ...enemies.boss].flatMap(encounter =>
       [...encounter.enemies, ...(encounter.summons ?? [])].flatMap(enemy => enemy.intents.map(intent => intent.effects))),
   ];
+  const combatCardIds = definitions.filter(card => card.type !== 'curse' && !isAltarCard(card)).map(card => card.id);
+  const eventCardIds = definitions.filter(card => card.type !== 'status' && !isAltarCard(card)).map(card => card.id);
   for (const effect of effectLists.flat()) {
-    if (Object.hasOwn(effect, 'cardId')) member(effect.cardId, cardIds, `${p}.pools effect cardId`);
+    if (effect.type === 'add-card') member(effect.cardId, combatCardIds, `${p}.pools combat effect cardId`);
+  }
+  for (const { effects = [] } of blessings) {
+    for (const effect of effects) {
+      if (effect.type === 'card') member(effect.cardId, blessingCardIds, `${p}.pools blessing effect cardId`);
+    }
+  }
+  for (const effect of events.flatMap(event => event.choices.flatMap(choice => choice.effects))) {
+    if (effect.type === 'card') member(effect.cardId, eventCardIds, `${p}.pools event effect cardId`);
   }
   return pack;
 }

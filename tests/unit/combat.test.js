@@ -4,6 +4,9 @@ import { endTurn, playCard } from '../../src/engine/combat.js';
 import { getEnemyIntent, previewCardPlay } from '../../src/engine/effects.js';
 import { createRng, restoreRng } from '../../src/engine/rng.js';
 import { deepFreeze } from '../../src/engine/types.js';
+import { CURSE_CARDS, STATUS_CARDS } from '../../src/worlds/index.js';
+import { floor21Kiln } from '../../src/worlds/floor21-kiln.js';
+import { floor22Marsh } from '../../src/worlds/floor22-marsh.js';
 import { attack, attacking, block, enemy, fight, offensive, skill, status, wait } from '../helpers.js';
 
 const hook = hooks => ({ id: 'test-modifier', name: 'Test Modifier', hooks });
@@ -219,4 +222,49 @@ test('Thorns can kill the player during their own card play, including a double 
   assert.equal(next.player.hp, 0);
   assert.equal(next.phase, 'defeat');
   assert.equal(next.player.statuses.strength, undefined);
+});
+
+
+test('Burn and Greed Debt trigger together through Block before hand cleanup; lethal Burn stops the turn', () => {
+  const cards = [...STATUS_CARDS, ...CURSE_CARDS, filler];
+  const combat = fight(cards, { deckIds: ['greed-debt', 'filler'], enemies: [enemy({ intents: [attacking(3)] })] });
+  combat.hand.unshift({ id: 'temp-1', cardId: 'cinder-burn', upgraded: false });
+  combat.nextTempId = 2;
+  combat.player.block = 50;
+  const result = endTurn(combat);
+  assert.equal(result.player.hp, combat.player.hp - 3);
+  assert.equal(result.turn, 2);
+  assert.equal(combat.player.hp, 75);
+  const lethal = endTurn({ ...combat, player: { ...combat.player, hp: 2 } });
+  assert.equal(lethal.phase, 'defeat');
+  assert.equal(lethal.player.hp, 0);
+  assert.equal(lethal.player.block, 50);
+  assert.equal(lethal.turn, 1);
+  assert.deepEqual(lethal.hand, combat.hand);
+});
+
+test('Dazed exhausts on turn end and Slag Gunk can be played for 1 Energy to clear it', () => {
+  const combat = fight([...STATUS_CARDS, filler], { deckIds: ['filler'],
+    modifiers: [hook({ onCombatStart: ['dazed', 'slag-gunk'].map(cardId => ({ type: 'add-card', cardId, pile: 'hand' })) })] });
+  assert.equal(previewCardPlay(combat, 'temp-1').playable, false);
+  const preview = previewCardPlay(combat, 'temp-2');
+  assert.deepEqual([preview.playable, preview.cost, preview.exhausts], [true, 1, true]);
+  const played = playCard(combat, 'temp-2');
+  assert.equal(played.player.energy, combat.player.energy - 1);
+  assert.deepEqual(ids(played.exhaustPile), ['temp-2']);
+  const next = endTurn(played);
+  assert.deepEqual(ids(next.exhaustPile), ['temp-2', 'temp-1']);
+});
+
+test('Bank Coals and Raise a Reflection inject one temporary status into the discard pile', () => {
+  for (const [encounter, intentIndex, cardId] of [
+    [floor21Kiln.pools.enemies.elite[0], 1, 'cinder-burn'], [floor22Marsh.pools.enemies.boss[0], 0, 'dazed'],
+  ]) {
+    const combat = fight([...STATUS_CARDS, filler], { enemies: encounter.enemies, summons: encounter.summons,
+      deckIds: Array(10).fill('filler') });
+    combat.enemies[0].intentIndex = intentIndex;
+    const next = endTurn(combat);
+    assert.equal(next.player.hp, combat.player.hp);
+    assert.deepEqual(next.discardPile.filter(card => card.id.startsWith('temp-')), [{ id: 'temp-1', cardId, upgraded: false }]);
+  }
 });

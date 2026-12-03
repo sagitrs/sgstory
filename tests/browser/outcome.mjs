@@ -19,7 +19,8 @@ function outsideRepo(path) {
 if (out) { outsideRepo(out); await mkdir(out, { recursive: true }); outsideRepo(await realpath(out)); }
 const states = outcomeFixtures();
 const browser = await openChromium(process.env.CHROMIUM_BIN ?? 'chromium');
-const { command, evaluate, until, tap, key } = browser;
+const { command, evaluate, until, key } = browser;
+const tap = async selector => { await browser.tap(selector); await browser.settled(); };
 const sheet = '.outcome-sheet';
 const proceed = '[data-control="outcome-continue"]';
 const localeButton = `${sheet} [data-control="locale"]`;
@@ -45,7 +46,7 @@ const center = selector => evaluate(s => {
 async function reload() {
   await evaluate(() => { window.reloading = true; });
   await command('Page.reload');
-  await until(() => !window.reloading && !!document.querySelector('.bands'));
+  await until(() => !window.reloading && !!document.querySelector('.bands') && !document.querySelector('#game[data-save-pending]'));
   await ready();
 }
 async function load(state, locale) {

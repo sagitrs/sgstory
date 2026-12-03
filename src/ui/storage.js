@@ -137,31 +137,130 @@ export function saveRun(storage, state, history, feedback = emptyFeedback()) {
   }
 }
 
-export function openRunSlot(storage) {
+const coordinatorName = 'sgstory.save-coordinator';
+const coordinatorStore = 'slots';
+
+async function openCoordinator() {
+  return new Promise((resolve, reject) => {
+    const request = globalThis.indexedDB.open(coordinatorName, 1);
+    let blocked = false;
+    request.onblocked = () => { blocked = true; reject(new Error('Save coordinator blocked')); };
+    request.onerror = () => reject(request.error);
+    request.onupgradeneeded = () => {
+      if (blocked) request.transaction.abort();
+      else request.result.createObjectStore(coordinatorStore);
+    };
+    request.onsuccess = () => {
+      const db = request.result;
+      if (blocked) { db.close(); return; }
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
+  });
+}
+
+function exclusiveTurn(db, operate) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(coordinatorStore, 'readwrite', { durability: 'strict' });
+    const slots = tx.objectStore(coordinatorStore);
+    const request = slots.get(SAVE_KEY);
+    let result, error;
+    tx.oncomplete = () => resolve(result);
+    tx.onabort = () => reject(error ?? tx.error ?? new Error('Save coordinator aborted'));
+    request.onsuccess = () => {
+      // Keep the comparison, synchronous localStorage write, and metadata
+      // update in this active transaction callback. No async work in the turn.
+      try { result = operate(request.result, meta => slots.put(meta, SAVE_KEY)); }
+      catch (cause) {
+        error = cause;
+        try { tx.abort(); } catch { /* Already aborted. */ }
+      }
+    };
+  });
+}
+
+export async function openRunSlot(storage) {
+  // Always use IndexedDB in the browser, including on insecure LAN origins.
+  const db = await openCoordinator().catch(() => null);
+  return openCoordinatedSlot(storage, operate => exclusiveTurn(db, operate));
+}
+
+const rawDigest = raw => raw === null ? null : snapshotKey(raw);
+const nextMeta = (meta, raw) => ({ generation: (meta?.generation ?? 0) + 1, digest: rawDigest(raw) });
+
+// Coordination is injectable for deterministic transaction tests, not as a
+// browser fallback. Only metadata is stored in IDB; localStorage is the truth.
+export async function openCoordinatedSlot(storage, exclusive) {
   let expected = readSlot(storage);
+  let generation;
+  try {
+    ({ raw: expected, generation } = await exclusive((meta, put) => {
+      const raw = readSlot(storage);
+      if (raw === undefined) throw new Error('Cannot read save slot');
+      if (!meta || meta.digest !== rawDigest(raw)) {
+        meta = nextMeta(meta, raw);
+        put(meta); // Reconcile external writes or a writer lost after setItem.
+      }
+      return { raw, generation: meta.generation };
+    }));
+  } catch { /* No exclusion: retain the readable baseline for memory-only play. */ }
   const { run, repair } = decodeRun(expected);
   let recovery = !!run.recovery;
+  let halted = false;
+  let busy = false;
+  const failed = () => {
+    const live = readSlot(storage);
+    if (expected !== undefined && live !== expected) {
+      halted = true;
+      return 'stale';
+    }
+    return 'failed';
+  };
   return {
     run,
     repair,
-    unavailable: expected === undefined,
-    commit(state, history, feedback, { replace = false } = {}) {
-      if (expected === undefined) return 'failed'; // Never replace a slot we couldn't read.
-      if (recovery && !replace) return 'recovery';
+    unavailable: generation === undefined,
+    async commit(state, history, feedback, { replace = false } = {}) {
+      if (halted) return 'stale';
+      if (generation === undefined || busy) return failed();
+      let wrote = false;
+      const stale = () => {
+        halted = true;
+        return { result: 'stale' };
+      };
+      busy = true;
       try {
         const data = encodeRun(state, history, feedback);
-        const live = readSlot(storage);
-        if (live === undefined) return 'failed';
-        // Exact outer-envelope comparison includes the revision. It also
-        // distinguishes legacy writes, deletion and changes to corrupt data.
-        if (live !== expected) return 'stale';
-        storage.setItem(SAVE_KEY, data);
-        expected = data;
-        recovery = false;
-        return 'saved';
+        const turn = await exclusive((meta, put) => {
+          const live = readSlot(storage);
+          if (live === undefined) return stale();
+          if (!meta || meta.digest !== rawDigest(live)) {
+            // Never execute a command during reconciliation, even if its raw
+            // baseline happens to agree. Invalidate all outstanding readers.
+            const result = stale();
+            put(nextMeta(meta, live));
+            return result;
+          }
+          if (meta.generation !== generation || live !== expected) return stale();
+          if (recovery && !replace) return { result: 'recovery' };
+          const next = nextMeta(meta, data);
+          storage.setItem(SAVE_KEY, data);
+          wrote = true;
+          put(next);
+          return { result: 'saved', generation: next.generation };
+        });
+        if (turn.result === 'saved') {
+          expected = data;
+          generation = turn.generation;
+          recovery = false;
+        }
+        return turn.result;
       } catch {
-        return 'failed';
-      }
+        // setItem isn't rolled back by IDB. Don't publish or retry: reload
+        // adopts the actual durable envelope and repairs the metadata only.
+        if (wrote || halted) return stale().result;
+        return failed();
+      } finally { busy = false; }
     },
   };
 }

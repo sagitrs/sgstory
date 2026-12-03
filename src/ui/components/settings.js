@@ -49,6 +49,8 @@ export function replacementPrompt(state, locale, action, seed, failed) {
   const finished = isFinished(state.phase);
   const hero = heroName(state, locale);
   const active = !finished && state.phase !== 'base';
+  const showsSeed = ['new', 'retry', 'abandon'].includes(action);
+  const shownSeed = action === 'new' ? seed : state.seed;
   const destination = { retry: t('retryDestination', hero), abandon: t('abandonDestination'),
     return: t('returnToBase'), new: t('newDestination') }[action];
   return {
@@ -56,8 +58,8 @@ export function replacementPrompt(state, locale, action, seed, failed) {
     content: `<div class="replacement-copy"><p>${esc(active ? t('loseRun', hero, state.floor) :
       finished ? t('fileReceipt') : t('replaceBase'))}</p><p>${esc(destination)}</p>
       ${active ? `<p class="replacement-note">${esc(t('unfinishedHistory'))}</p>` : ''}
-      ${action === 'new' ? `<p class="replacement-note">${seed === null ? esc(t('randomSeed')) :
-        `<span>${esc(t('runSeed'))}</span> <code>${esc(seed)}</code>`}</p>` : ''}
+      ${showsSeed ? `<p class="replacement-note">${shownSeed === null ? esc(t('randomSeed')) :
+        `<span>${esc(t('runSeed'))}</span> <code>${esc(shownSeed)}</code>`}</p>` : ''}
       <p class="reset-error" role="alert"${failed ? '' : ' hidden'}>${failed ? esc(t('resetSaveError')) : ''}</p></div>`,
     footer: `${button('keep', t('keepPlaying'))}${button('confirm', t(confirmLabels[action]), 'settings-primary')}`,
   };

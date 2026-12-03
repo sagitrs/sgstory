@@ -38,7 +38,7 @@ test('seed entry accepts only canonical safe integers as numbers, with a blank r
 });
 
 for (const heroId of ['warrior', 'rogue']) for (const seed of [7, '7']) {
-  test(`lifecycle across every phase: ${heroId}, ${typeof seed} ${seed}`, () => {
+  test(`lifecycle across every phase: ${heroId}, ${typeof seed} ${seed}`, async () => {
     for (const [scene, state] of Object.entries(settingsFixtures(seed, heroId))) {
       const fromBase = scene === 'base';
       const terminal = ['defeat', 'victory'].includes(scene);
@@ -50,13 +50,13 @@ for (const heroId of ['warrior', 'rogue']) for (const seed of [7, '7']) {
         let seedReads = 0;
         const apply = () => h.reset(state, action, () => { seedReads++; return '007'; });
         if (!actions.includes(action)) {
-          assert.equal(apply(), 'blocked');
+          assert.equal(await apply(), 'blocked');
           assert.equal(h.writes.length, 0);
           assert.equal(seedReads, 0);
           continue;
         }
-        assert.equal(apply(), 'saved');
-        assert.equal(apply(), 'blocked', 'stale opener must not reset or file again');
+        assert.equal(await apply(), 'saved');
+        assert.equal(await apply(), 'blocked', 'stale opener must not reset or file again');
         assert.equal(seedReads, action === 'new' ? 1 : 0);
         assert.equal(h.writes.length, 1);
         assert.equal(h.published.length, 1);
@@ -70,30 +70,32 @@ for (const heroId of ['warrior', 'rogue']) for (const seed of [7, '7']) {
   });
 }
 
-test('terminal filing is re-entry-safe and capped, without deduplicating separate identical attempts', () => {
+test('terminal filing is re-entry-safe and capped, without deduplicating separate identical attempts', async () => {
   const { victory } = settingsFixtures(7, 'rogue');
   const receipt = createRunReceipt(victory);
   const oldHistory = Array.from({ length: HISTORY_LIMIT }, (_, seed) => ({ ...receipt, seed: `old-${seed}` }));
   const h = harness(victory, oldHistory);
-  h.storage.reenter = () => assert.equal(h.reset(victory, 'return'), 'blocked');
-  assert.equal(h.reset(victory, 'retry'), 'saved');
-  assert.equal(h.reset(victory, 'return'), 'blocked');
+  let reentry;
+  h.storage.reenter = () => { reentry = h.reset(victory, 'return'); };
+  assert.equal(await h.reset(victory, 'retry'), 'saved');
+  assert.equal(await reentry, 'blocked');
+  assert.equal(await h.reset(victory, 'return'), 'blocked');
   assert.deepEqual(h.read().history, [receipt, ...oldHistory.slice(0, 49)]);
   const separate = settingsFixtures(7, 'rogue').victory;
   assert.notEqual(separate, victory);
   assert.deepEqual(createRunReceipt(separate), receipt);
   const second = harness(separate, h.read().history);
-  assert.equal(second.reset(separate, 'return'), 'saved');
+  assert.equal(await second.reset(separate, 'return'), 'saved');
   assert.deepEqual(second.read().history, [receipt, receipt, ...oldHistory.slice(0, 48)]);
 });
 
-test('unread outcomes block all resets, failed writes leave the previous attempt intact, same-seed success clears feedback', () => {
+test('unread outcomes block all resets, failed writes leave the previous attempt intact, same-seed success clears feedback', async () => {
   const { event } = settingsFixtures('7', 'warrior');
   const { state, feedback } = eventFeedback(event);
   assert.notEqual(feedback.pendingId, null);
   const unread = harness(state, [], feedback);
   for (const action of ['retry', 'abandon', 'new']) {
-    assert.equal(unread.reset(state, action, () => assert.fail('cannot generate a seed before acknowledgement')), 'blocked');
+    assert.equal(await unread.reset(state, action, () => assert.fail('cannot generate a seed before acknowledgement')), 'blocked');
   }
   assert.equal(unread.writes.length, 0);
 
@@ -103,12 +105,12 @@ test('unread outcomes block all resets, failed writes leave the previous attempt
   const old = h.data.get(SAVE_KEY);
   const before = h.read();
   h.storage.fail = true;
-  assert.equal(h.reset(state, 'retry'), 'failed');
+  assert.equal(await h.reset(state, 'retry'), 'failed');
   assert.equal(h.read(), before);
   assert.equal(h.data.get(SAVE_KEY), old);
   assert.deepEqual(loadRun(h.storage).feedback, acknowledged);
   h.storage.fail = false;
-  assert.equal(h.reset(state, 'retry'), 'saved');
+  assert.equal(await h.reset(state, 'retry'), 'saved');
   const { snapshot, history, feedbackV1 } = JSON.parse(h.data.get(SAVE_KEY));
   assert.equal(JSON.parse(snapshot).seed, state.seed);
   assert.notEqual(feedbackV1.snapshotKey, JSON.parse(old).feedbackV1.snapshotKey);

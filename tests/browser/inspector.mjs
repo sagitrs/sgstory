@@ -227,10 +227,13 @@ async function verifyLocale(locale) {
   await key('Escape');
   await checkClosed('relics');
   await load(createRun(), locale);
-  await tap(opener('history'));
+  await tap(opener('settings'));
+  await tap('[data-setting="history"]');
   assert.equal(await evaluate(() => document.querySelector('dialog[open]').className), 'drawer');
   await key('Escape');
-  await checkClosed('history');
+  await until(() => document.activeElement.dataset.setting === 'history');
+  await key('Escape');
+  await checkClosed('settings');
   console.log(`${locale}: first four Deck and Relic tiles fully visible; grid/footer ${deck.bounds.height}/${deck.footer[0]}px (Deck), ${relics.bounds.height}/${relics.footer[0]}px (Relics). No clipping, overflow, or unintended language leakage; touch, Esc, scroll, locale, and focus checks passed.`);
 }
 

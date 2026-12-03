@@ -430,10 +430,11 @@ test('all phases produce bilingual HUD, scene, tray and accessibility copy witho
     const zhMarkup = markup(zh);
     // Ignore markup and opaque IDs. Include all rendered strings and accessible names.
     const spoken = [...zhMarkup.matchAll(/(?:aria-label|placeholder|title)="([^"]*)"/g)].map(match => match[1]).join(' ');
-    const visible = zhMarkup.replace('<span lang="en">EN</span>', '').replace(/<[^>]*>/g, ' ');
+    const visible = zhMarkup.replace(/<[^>]*>/g, ' ');
     assert.match(visible, /[\u4e00-\u9fff]/u);
     assert.doesNotMatch(`${visible} ${spoken}`.replace(/&[a-z]+;/gi, ''), /[a-z]/iu, state.phase);
-    assert.match(markup(en), /data-testid="locale-toggle"/);
+    assert.match(markup(en), /data-testid="settings"\s+aria-label="Settings" aria-haspopup="dialog"><svg/);
+    assert.doesNotMatch(markup(en), /locale-toggle|run-setup/);
   }
 });
 

@@ -2,10 +2,10 @@ import { createRun, dispatch } from '../engine/run.js';
 import { bindInteraction, dropStates, idleGesture } from './interaction.js';
 import { mountTargetingArrow } from './overlay-arrow.js';
 import { buildViewModel, describeConnectionPreview } from './viewmodel.js';
-import { label, loadLocale, otherLocale, saveLocale, translateReason, translator } from './i18n.js';
+import { loadLocale, otherLocale, saveLocale, translateReason, translator } from './i18n.js';
 import { loadRun, saveRun } from './storage.js';
 import { art, cardDetail, esc, originAttributes, tag } from './components/primitives.js';
-import { hud, localeToggle, mapGraph, receiptSummary, stage, tray } from './components/screens.js';
+import { historyList, hud, localeToggle, mapGraph, stage, tray } from './components/screens.js';
 
 const root = document.querySelector('#game');
 let storage;
@@ -218,9 +218,7 @@ function drawerCopy(id) {
     case 'relics': return [t('relicsAndBlessings'), vm.modifiers.length ? `<ul class="inspect-list">${vm.modifiers.map(mod =>
       `<li>${art(mod)}<div><strong>${esc(mod.name)}</strong> ${tag(t(mod.scope ? 'blessing' : 'relic'))}
       <p>${esc(mod.description)}</p></div></li>`).join('')}</ul>` : empty(t('noModifiers'))];
-    case 'history': return [t('runHistory'), history.length ? `<ol class="history">${history.map(receipt => `<li>
-      <strong>${esc(label(locale, 'phase', receipt.outcome))}</strong> <span>${esc(t('seedLabel', receipt.seed))}</span>
-      ${receiptSummary(receipt, locale)}</li>`).join('')}</ol>` : empty(t('noHistory'))];
+    case 'history': return [t('runHistory'), historyList(history, locale)];
     default: {
       const pile = vm.piles?.find(pile => pile.id === id);
       if (!pile) return null;

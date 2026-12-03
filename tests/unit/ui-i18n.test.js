@@ -27,13 +27,15 @@ function entry(def, ...fields) {
 test('all canonical world copy has real translations in both languages', () => {
   const registry = createDefaultWorldRegistry();
   assert.equal(registry.length, 4);
-  const totals = { cards: 0, blessings: 0, relics: 0, events: 0 };
+  const totals = { blessings: 0, relics: 0, events: 0 };
+  const cardIds = new Set();
   for (const hero of listHeroClasses()) {
     entry(hero);
-    bilingual(locale => label(locale, 'heroOrigin', hero.id), hero.id);
-    const cards = [...hero.starterCards, ...hero.classCards];
-    totals.cards += cards.length;
-    cards.forEach(card => entry(card));
+    bilingual(locale => label(locale, 'archetype', hero.id), hero.id);
+    for (const card of [...hero.starterCards, ...hero.classCards]) {
+      cardIds.add(card.id);
+      entry(card);
+    }
   }
   for (const pack of registry) {
     entry(pack, 'subtitle');
@@ -41,7 +43,7 @@ test('all canonical world copy has real translations in both languages', () => {
     if (!pack.pools) continue;
     bilingual(locale => label(locale, 'worldOrigin', pack.floor), pack.id);
     const { cards, extraCards = [], blessings, relics, enemies, events } = pack.pools;
-    totals.cards += cards.length;
+    cards.forEach(card => cardIds.add(card.id));
     [...cards, ...extraCards].forEach(card => entry(card));
     totals.blessings += blessings.length;
     totals.relics += relics.length;
@@ -59,7 +61,8 @@ test('all canonical world copy has real translations in both languages', () => {
       event.choices.forEach(choice => entry(choice, 'description'));
     }
   }
-  assert.deepEqual(totals, { cards: 45, blessings: 9, relics: 9, events: 6 });
+  assert.equal(cardIds.size, 65);
+  assert.deepEqual(totals, { blessings: 9, relics: 9, events: 6 });
 });
 
 test('every engine enum member displayed by the UI has bilingual labels', () => {
@@ -67,7 +70,7 @@ test('every engine enum member displayed by the UI has bilingual labels', () => 
     status: Object.values(STATUS_IDS), shortStatus: Object.values(STATUS_IDS),
     keyword: [...Object.values(CARD_FLAGS), 'power'], node: Object.values(NODE_TYPES),
     intent: Object.values(INTENT_TYPES), phase: Object.values(PHASES),
-    action: ['portal', 'advance', 'skip-reward', 'rest', 'smith', 'cancel', 'open', 'remove', 'leave-shop', 'return-to-base'],
+    action: ['advance', 'skip-reward', 'rest', 'smith', 'cancel', 'open', 'remove', 'leave-shop', 'return-to-base'],
   };
   for (const [group, ids] of Object.entries(groups)) {
     for (const id of ids) bilingual(locale => label(locale, group, id), `${group}.${id}`);

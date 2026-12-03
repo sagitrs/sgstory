@@ -1,5 +1,5 @@
 import { createDefaultWorldRegistry, createWorldRegistry, DEFAULT_HERO_ID, getClassCards, getHeroClass,
-  getWorldPack } from '../worlds/index.js';
+  getWorldPack, listUnlockedHeroClasses } from '../worlds/index.js';
 import { createRng, restoreRng } from './rng.js';
 import { endTurn, playCard, startCombat } from './combat.js';
 import { generateTopology, getReachableNodeIds } from './topology.js';
@@ -258,7 +258,8 @@ export function getActionCards(state) {
   const travel = (id, name) => make(id, name, getReachableNodeIds(state.graph, state.currentNodeId, state.visitedNodeIds),
     { type: 'SELECT_NODE' });
   switch (state.phase) {
-    case 'base': return [travel('portal', 'Enter Portal')];
+    case 'base': return listUnlockedHeroClasses().map(hero => make(`embark-${hero.id}`, `${hero.name} · Embark`,
+      getReachableNodeIds(state.graph, state.currentNodeId, state.visitedNodeIds), { type: 'EMBARK', heroId: hero.id }));
     case 'map': return [travel('advance', 'Advance')];
     case 'blessing':
       return state.scene.optionIds.map(id => {
@@ -310,7 +311,7 @@ export function getActionCards(state) {
 }
 
 const ACTION_FIELDS = {
-  PLAY_CARD: [['cardInstanceId'], ['targetId']], SELECT_NODE: [['nodeId'], []], END_TURN: [[], []],
+  PLAY_CARD: [['cardInstanceId'], ['targetId']], EMBARK: [['heroId', 'nodeId'], []], SELECT_NODE: [['nodeId'], []], END_TURN: [[], []],
   CHOOSE_BLESSING: [['blessingId'], []], TAKE_REWARD: [['cardId'], []], SKIP_REWARD: [[], []],
   CHOOSE_EVENT: [['choiceId'], []], REST: [[], []], SMITH: [[], ['cardInstanceId']], OPEN_TREASURE: [[], []],
   BUY_CARD: [['cardId'], []], BUY_RELIC: [['relicId'], []], REMOVE_CARD: [[], ['cardInstanceId']],
@@ -337,21 +338,27 @@ export function dispatch(state, action) {
     const card = getActionCards(state).find(card => card.id === action.cardInstanceId);
     check(card, 'PLAY_CARD', `no such action card in ${state.phase}: ${action.cardInstanceId}`);
     check(card.legalTargets.includes(action.targetId), 'PLAY_CARD', `illegal target: ${action.targetId}`);
-    action = card.command.type === 'SELECT_NODE' ? { ...card.command, nodeId: action.targetId } : card.command;
+    action = ['EMBARK', 'SELECT_NODE'].includes(card.command.type) ?
+      { ...card.command, nodeId: action.targetId } : card.command;
   }
   if (action.type === 'RETURN_TO_BASE') {
     requirePhase(state, action, 'victory', 'defeat');
     return freshRun(Object.hasOwn(action, 'seed') ? action.seed : state.seed, state.registry, state.heroId, createRunReceipt(state));
   }
 
-  const next = structuredClone({ ...state, registry: null, combat: null });
+  if (action.type === 'EMBARK') {
+    requirePhase(state, action, 'base');
+    check(listUnlockedHeroClasses().some(hero => hero.id === action.heroId), action.type, 'hero class is not available');
+  }
+  const next = action.type === 'EMBARK' ? freshRun(state.seed, state.registry, action.heroId, state.lastReceipt) :
+    structuredClone({ ...state, registry: null, combat: null });
   next.registry = state.registry;
   let rng = restoreRng(next.rng);
   switch (action.type) {
-    case 'SELECT_NODE': {
-      requirePhase(next, action, 'base', 'map');
+    case 'EMBARK': case 'SELECT_NODE': {
+      if (action.type === 'SELECT_NODE') requirePhase(next, action, 'map');
       const ids = getReachableNodeIds(next.graph, next.currentNodeId, next.visitedNodeIds);
-      check(ids.includes(action.nodeId), 'SELECT_NODE', `node is not reachable: ${action.nodeId}`);
+      check(ids.includes(action.nodeId), action.type, `node is not reachable: ${action.nodeId}`);
       rng = enterNode(next, next.graph.nodes.find(node => node.id === action.nodeId), rng);
       break;
     }

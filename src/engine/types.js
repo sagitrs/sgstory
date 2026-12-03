@@ -15,7 +15,7 @@ export const CARD_FLAGS = Object.freeze(Object.fromEntries(
 export const PHASES = enumeration('base', 'blessing', 'map', 'combat', 'reward', 'event', 'rest', 'treasure', 'shop', 'victory', 'defeat');
 export const COMBAT_PHASES = enumeration('player', 'victory', 'defeat');
 export const ACTION_TYPES = Object.freeze(Object.fromEntries([
-  'PLAY_CARD', 'SELECT_NODE', 'END_TURN', 'CHOOSE_BLESSING', 'TAKE_REWARD', 'SKIP_REWARD',
+  'PLAY_CARD', 'EMBARK', 'SELECT_NODE', 'END_TURN', 'CHOOSE_BLESSING', 'TAKE_REWARD', 'SKIP_REWARD',
   'CHOOSE_EVENT', 'REST', 'SMITH', 'OPEN_TREASURE', 'BUY_CARD', 'BUY_RELIC', 'REMOVE_CARD',
   'LEAVE_SHOP', 'CANCEL_SELECTION', 'RETURN_TO_BASE',
 ].map(type => [type, type])));
@@ -141,7 +141,7 @@ export function validateCardDef(def, p = 'card') {
     ['description', 'flags', 'upgrade', 'art', 'pool', 'heroId', 'floor'], p);
   named(def, p);
   if (Object.hasOwn(def, 'pool')) member(def.pool, ['starter', 'class', 'world'], `${p}.pool`);
-  if (def.pool === 'starter' || def.pool === 'class') id(def.heroId, `${p}.heroId`);
+  if (def.pool === 'class' || (def.pool === 'starter' && Object.hasOwn(def, 'heroId'))) id(def.heroId, `${p}.heroId`);
   else check(!Object.hasOwn(def, 'heroId'), p, 'heroId requires a starter or class pool');
   if (def.pool === 'world') integer(def.floor, `${p}.floor`, 1);
   else check(!Object.hasOwn(def, 'floor'), p, 'floor requires a world pool');
@@ -184,8 +184,9 @@ function validateDraftPool(cards, pool, originKey, origin, p) {
 
 export function validateHeroClass(hero, p = 'heroClass') {
   shape(hero, ['id', 'name', 'maxHp', 'gold', 'maxEnergy', 'drawPerTurn', 'maxHandSize',
-    'starterCards', 'starterDeck', 'classCards'], ['art'], p);
+    'starterCards', 'starterDeck', 'classCards', 'defaultUnlocked'], ['art'], p);
   named(hero, p);
+  check(typeof hero.defaultUnlocked === 'boolean', `${p}.defaultUnlocked`, 'expected boolean');
   for (const key of ['maxHp', 'maxEnergy', 'drawPerTurn', 'maxHandSize']) integer(hero[key], `${p}.${key}`, 1);
   integer(hero.gold, `${p}.gold`);
   array(hero.starterCards, `${p}.starterCards`, 1);
@@ -195,7 +196,7 @@ export function validateHeroClass(hero, p = 'heroClass') {
   unique(ids, `${p}.cards`);
   validateDraftPool(hero.classCards, 'class', 'heroId', hero.id, `${p}.classCards`);
   for (const card of hero.starterCards) {
-    check(card.pool === 'starter' && card.heroId === hero.id && card.rarity === 'starter', p,
+    check(card.pool === 'starter' && (card.heroId === undefined || card.heroId === hero.id) && card.rarity === 'starter', p,
       `invalid starter origin or rarity for ${card.id}`);
   }
   for (const card of cards) {
@@ -423,6 +424,10 @@ export function validateWorldPack(pack, p = 'worldPack') {
   }
   return pack;
 }
+
+export const sameData = (a, b) => a === b || Boolean(a && b && typeof a === 'object' && typeof b === 'object' &&
+  Array.isArray(a) === Array.isArray(b) && Object.keys(a).length === Object.keys(b).length &&
+  Object.keys(a).every(key => Object.hasOwn(b, key) && sameData(a[key], b[key])));
 
 export function deepFreeze(value) {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {

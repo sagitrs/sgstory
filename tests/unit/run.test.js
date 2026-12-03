@@ -7,9 +7,11 @@ import { deepFreeze } from '../../src/engine/types.js';
 import { floor21Kiln } from '../../src/worlds/floor21-kiln.js';
 import { floor22Marsh } from '../../src/worlds/floor22-marsh.js';
 import { floor23Spire } from '../../src/worlds/floor23-spire.js';
-import { STARTER_DECK } from '../../src/worlds/starter.js';
+import { getHeroClass, listHeroClasses } from '../../src/worlds/index.js';
 import { attacking, chooseBlessing, fixtures, nodeAt, play, quickDungeon, quickPack, quickRouteToBoss,
   select, skip, winQuickFight } from '../helpers.js';
+
+const { starterDeck: STARTER_DECK } = getHeroClass('warrior');
 
 function atBlessing(pack = quickPack(21), ...more) {
   return select(createRun({ seed: 'controller', registry: fixtures(pack, ...more) }), 'portal-f21');
@@ -47,14 +49,24 @@ function beforeBoss(state) {
   return select(state, nodeAt(state, 5, 'rest'));
 }
 
-test('portal/select commands agree, blessing options are unique, and starting a fight preserves run deck', () => {
+test('both class cards initialize exact starters via the unified portal command', () => {
   const start = deepFreeze(createRun({ seed: 125, registry: fixtures(quickPack(21)) }));
-  assert.deepEqual(getActionCards(start)[0].legalTargets, ['portal-f21']);
-  const altar = select(start, 'portal-f21');
-  assert.deepEqual(altar, play(start, 'portal', 'portal-f21'));
-  assert.equal(altar.floor, 21);
-  assert.equal(altar.phase, 'blessing');
-  assert.equal(new Set(altar.scene.optionIds).size, 3);
+  assert.deepEqual(getActionCards(start).map(({ id, legalTargets }) => [id, legalTargets]),
+    [['embark-warrior', ['portal-f21']], ['embark-rogue', ['portal-f21']]]);
+  for (const [heroId, maxHp, size] of [['warrior', 80, 10], ['rogue', 70, 12]]) {
+    const embarked = play(start, `embark-${heroId}`, 'portal-f21');
+    assert.deepEqual(embarked, dispatch(start, { type: 'EMBARK', heroId, nodeId: 'portal-f21' }));
+    assert.equal(embarked.heroId, heroId);
+    assert.equal(embarked.floor, 21);
+    assert.equal(embarked.phase, 'blessing');
+    assert.equal(new Set(embarked.scene.optionIds).size, 3);
+    assert.deepEqual(embarked.player, { hp: maxHp, maxHp, gold: 99, maxEnergy: 3, drawPerTurn: 5, maxHandSize: 10 });
+    assert.deepEqual(embarked.deck, getHeroClass(heroId).starterDeck);
+    assert.equal(embarked.deck.length, size);
+    assert.equal(embarked.nextCardId, size + 1);
+    assert.throws(() => dispatch(embarked, { type: 'EMBARK', heroId, nodeId: 'portal-f21' }), /not legal in phase/);
+  }
+  const altar = play(start, 'embark-warrior', 'portal-f21');
   const map = play(altar, 'warm-anvil', 'altar');
   assert.deepEqual(map, onMap(altar));
   assert.equal(map.phase, 'map');
@@ -68,10 +80,31 @@ test('portal/select commands agree, blessing options are unique, and starting a 
   assert.equal(start.phase, 'base');
 });
 
-test('seeded drafts reserve both origins and shops stock exactly three from each current pool', () => {
+test('Smoke Step blocks and weakens the selected enemy in one action', () => {
+  const pack = quickPack(21, pack => {
+    for (const fight of pack.pools.enemies.normal) fight.enemies.forEach(enemy => { enemy.maxHp = 30; });
+  });
+  const start = createRun({ seed: 'smoke-step', registry: fixtures(pack) });
+  const map = onMap(play(start, 'embark-rogue', 'portal-f21'));
+  // Start with the whole deck visible so the test is independent of the shuffle.
+  map.player.maxHandSize = map.player.drawPerTurn = 12;
+  const battle = select(map, nodeAt(map, 1, 'combat'));
+  const { id } = battle.combat.hand.find(card => card.cardId === 'smoke-step');
+  assert.throws(() => play(battle, id, 'player'), /illegal target/i);
+  const after = play(battle, id, 'enemy-1');
+  assert.equal(after.phase, 'combat');
+  assert.equal(after.scene, null);
+  assert.equal(after.combat.player.block, 7);
+  assert.equal(after.combat.player.energy, battle.combat.player.energy - 1);
+  assert.equal(after.combat.enemies[0].statuses.weak, 1);
+  assert.equal(after.combat.hand.length, battle.combat.hand.length - 1);
+  assert.ok(after.combat.discardPile.some(card => card.id === id));
+});
+
+for (const { id: heroId, name } of listHeroClasses()) test(`${name}: seeded drafts and shops split Class and current World pools`, () => {
   const packs = [floor21Kiln, floor22Marsh, floor23Spire].map(pack => quickDungeon(pack));
   const registry = fixtures(...packs);
-  const defs = new Map(getRunCardDefinitions(registry).map(def => [def.id, def]));
+  const defs = new Map(getRunCardDefinitions(registry, heroId).map(def => [def.id, def]));
   const totals = new Map();
   function checkDraft(reward, source) {
     assert.equal(reward.scene.source, source);
@@ -88,7 +121,7 @@ test('seeded drafts reserve both origins and shops stock exactly three from each
   }
   const seeds = 120;
   for (let seed = 0; seed < seeds; seed++) {
-    let altar = select(createRun({ seed, registry }), 'portal-f21');
+    let altar = play(createRun({ seed, registry }), `embark-${heroId}`, 'portal-f21');
     for (const pack of packs) {
       let state = chooseBlessing(altar, pack.pools.blessings[0].id);
       const normal = winQuickFight(select(state, nodeAt(state, 1, 'combat')));
@@ -175,7 +208,7 @@ test('campfire Rest heals floor(30% of max HP) and Smith upgrades exactly one el
   const rest = beforeBoss(dispatch(shop, { type: 'LEAVE_SHOP' }));
   const healed = play(rest, 'rest', 'campfire');
   assert.deepEqual(healed, dispatch(rest, { type: 'REST' }));
-  assert.equal(healed.player.hp, rest.player.hp + 22);
+  assert.equal(healed.player.hp, rest.player.hp + 24);
   const selecting = play(rest, 'smith', 'campfire');
   assert.equal(selecting.scene.mode, 'smith');
   assert.deepEqual(dispatch(selecting, { type: 'CANCEL_SELECTION' }), rest);
@@ -277,7 +310,7 @@ test('bosses grant a three-Rare draft, a relic, and heal between registered floo
     assert.equal(new Set(boss.scene.cardIds).size, 3);
     assert.ok(boss.scene.cardIds.every(id => defs.find(card => card.id === id)?.rarity === 'rare'));
     state = dispatch(boss, { type: 'TAKE_REWARD', cardId: boss.scene.cardIds[0] });
-    assert.equal(state.player.hp, boss.player.hp + (floor < 23 ? Math.floor((75 - boss.player.hp) / 2) : 0));
+    assert.equal(state.player.hp, boss.player.hp + (floor < 23 ? Math.floor((boss.player.maxHp - boss.player.hp) / 2) : 0));
   }
 
   assert.equal(state.phase, 'victory');
@@ -290,7 +323,7 @@ test('bosses grant a three-Rare draft, a relic, and heal between registered floo
   assert.equal(receipt.outcome, 'victory');
   const base = play(state, 'return-to-base', 'base');
   assert.equal(base.phase, 'base');
-  assert.equal(base.player.hp, 75);
+  assert.equal(base.player.hp, 80);
   assert.equal(base.player.gold, 99);
   assert.deepEqual(base.deck, STARTER_DECK);
   assert.deepEqual(base, { ...createRun({ seed: state.seed, registry: state.registry }), lastReceipt: receipt });
@@ -325,10 +358,12 @@ test('invalid commands reject bad types, unaffordable offers, targets and unreac
     [null, /action.type/],
     [{ type: 'UNKNOWN' }, /action.type/],
     [{ type: 'SELECT_NODE' }, /required field/],
-    [{ type: 'SELECT_NODE', nodeId: 'f21-r0-n0' }, /not reachable/],
     [{ type: 'END_TURN' }, /not legal/],
     [{ type: 'RETURN_TO_BASE' }, /not legal/],
-    [{ type: 'PLAY_CARD', cardInstanceId: 'portal', targetId: 'altar' }, /illegal target/],
+    [{ type: 'PLAY_CARD', cardInstanceId: 'embark-warrior', targetId: 'altar' }, /illegal target/],
+    [{ type: 'EMBARK', heroId: 'unknown', nodeId: 'portal-f21' }, /class is not available/],
+    [{ type: 'EMBARK', heroId: 'rogue', nodeId: 'altar' }, /not reachable/],
+    [{ type: 'SELECT_NODE', nodeId: 'portal-f21' }, /not legal in phase base/],
     [{ type: 'PLAY_CARD', cardInstanceId: 'ghost', targetId: 'portal-f21' }, /no such action card/],
   ]) assert.throws(() => dispatch(base, action), err);
   assert.throws(() => createRun({ registry: [] }), /Floor 20/);

@@ -4,7 +4,7 @@ import { createRun, dispatch, getRunCardDefinitions, SHOP_CARD_PRICES } from '..
 import { deserializeState, replayRun, serializeState } from '../../src/engine/serialize.js';
 import { floor22Marsh } from '../../src/worlds/floor22-marsh.js';
 import { floor23Spire } from '../../src/worlds/floor23-spire.js';
-import { attacking, chooseBlessing, fixtures, nodeAt, quickDungeon, quickPack, quickRouteToBoss,
+import { attacking, chooseBlessing, fixtures, nodeAt, play, quickDungeon, quickPack, quickRouteToBoss,
   select, skip, winQuickFight } from '../helpers.js';
 
 function roundTrip(state) {
@@ -44,10 +44,31 @@ test('snapshot round-trips base, altar, map, fight, rewards, every scene, victor
   assert.equal(returned.lastReceipt.outcome, 'victory');
 });
 
+test('a Warrior receipt survives embarking as Rogue and is validated against the Warrior pool', () => {
+  const base = createRun({ registry: fixtures(quickPack(21)) });
+  const altar = play(base, 'embark-warrior', 'portal-f21');
+  const boss = winQuickFight(quickRouteToBoss(altar, 'warm-anvil'));
+  const victory = play(boss, `reward-${boss.scene.cardIds[0]}`, 'reward');
+  const returned = roundTrip(play(victory, 'return-to-base', 'base'));
+  const rogue = roundTrip(play(returned, 'embark-rogue', 'portal-f21'));
+  assert.equal(rogue.heroId, 'rogue');
+  assert.equal(rogue.lastReceipt.heroId, 'warrior');
+  assert.deepEqual(rogue.lastReceipt.deck, victory.deck);
+  assert.equal(rogue.lastReceipt.deck.at(-1).cardId, boss.scene.cardIds[0]);
+  assert.ok(rogue.deck.some(card => card.cardId === 'smoke-step'));
+  roundTrip(select(chooseBlessing(rogue, 'warm-anvil'), 'f21-r1-n0'));
+
+  for (const [heroId, reason] of [['wayfarer', /lastReceipt.heroId.*unregistered/], ['rogue', /lastReceipt.deck.*unknown/]]) {
+    assert.throws(() => deserializeState(serializeState({ ...rogue, lastReceipt: { ...rogue.lastReceipt, heroId } })), reason);
+  }
+  const wrongDeck = { ...rogue, deck: victory.deck };
+  assert.throws(() => deserializeState(serializeState(wrongDeck)), /deck.*unknown card definition/);
+});
+
 test('snapshots require a registered hero, ordered mixed drafts, and evenly split shop offers', () => {
   const base = createRun({ registry: fixtures(quickPack(21), floor22Marsh) });
   const reject = (state, reason) => assert.throws(() => deserializeState(serializeState(state)), reason);
-  assert.equal(roundTrip(base).heroId, 'wayfarer');
+  assert.equal(roundTrip(base).heroId, 'warrior');
   assert.throws(() => createRun({ heroId: 'missing' }), /heroId/);
   assert.throws(() => getRunCardDefinitions(base.registry, 'missing'), /heroId/);
   reject({ ...base, heroId: 'missing' }, /heroId.*unregistered/);
@@ -163,14 +184,14 @@ test('F23 snapshots preserve Ritual, Strength, shield, and multi-hit continuatio
 });
 
 test('bounded hero stats round-trip without a starter-only pin; combat still must match the run', () => {
-  const base = createRun();
-  Object.assign(base.player, { hp: 81, maxHp: 81, maxEnergy: 4, drawPerTurn: 6, maxHandSize: 12 });
-  const battle = select(chooseBlessing(select(roundTrip(base), 'portal-f21'), 'warm-anvil'), 'f21-r1-n0');
+  const altar = select(createRun(), 'portal-f21');
+  Object.assign(altar.player, { hp: 81, maxHp: 81, maxEnergy: 4, drawPerTurn: 6, maxHandSize: 12 });
+  const battle = select(chooseBlessing(roundTrip(altar), 'warm-anvil'), 'f21-r1-n0');
   assert.equal(roundTrip(battle).combat.hand.length, 6);
   assert.equal(battle.combat.player.energy, 4);
   for (const key of ['maxHp', 'maxEnergy', 'drawPerTurn', 'maxHandSize']) {
     for (const value of [0, 1.5, 1000, '7']) {
-      const bad = { ...base, player: { ...base.player, [key]: value } };
+      const bad = { ...altar, player: { ...altar.player, [key]: value } };
       assert.throws(() => deserializeState(serializeState(bad)), new RegExp(key));
     }
     const mismatch = structuredClone(battle);
@@ -193,7 +214,7 @@ test('defeat and previous receipt round-trip', () => {
 test('replay verifies byte-exact equivalence and resumed play across a snapshot', () => {
   const seed = 'replay';
   const actions = [
-    { type: 'PLAY_CARD', cardInstanceId: 'portal', targetId: 'portal-f21' },
+    { type: 'PLAY_CARD', cardInstanceId: 'embark-warrior', targetId: 'portal-f21' },
     { type: 'CHOOSE_BLESSING', blessingId: 'stoked-hearth' },
     { type: 'SELECT_NODE', nodeId: 'f21-r1-n0' },
     { type: 'END_TURN' },
@@ -224,7 +245,7 @@ test('deserialize rejects malformed, incompatible and internally inconsistent sn
   invalid(base, item => item.extra = true, /unknown field/);
   invalid(base, item => item.deck[0].cardId = 'absent', /unknown card/);
   invalid(base, item => item.deck[1].id = item.deck[0].id, /duplicate ID/);
-  invalid(base, item => item.player.hp = 77, /hp/);
+  invalid(base, item => item.player.hp = 81, /hp/);
   invalid(base, item => item.player.gold = -1, /gold/);
   invalid(base, item => item.phase = 'victory', /base\/floor mismatch/);
   invalid(combat, item => item.combat.rng.state = (item.rng.state + 1) >>> 0, /RNG differs/);

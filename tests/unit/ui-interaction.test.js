@@ -222,8 +222,34 @@ test('unplayable card can be inspected but cannot drag or repeat-play', () => {
   assert.equal(ctrl.send('tap-card', { cardId: 'costly' }), null);
 });
 
+test('either embark card supports tap-target, drag and a 56px quick flick', () => {
+  const base = createRun();
+  const vm = buildViewModel(base);
+  const targetId = vm.targets[0].id;
+  const context = { cards: vm.cards, directNodes: [] };
+  for (const heroId of ['warrior', 'rogue']) {
+    const cardId = `embark-${heroId}`;
+    const tap = controller(context);
+    assert.equal(tap.send('tap-target', { targetId }), null);
+    assert.equal(tap.send('tap-card', { cardId }), null);
+    assert.equal(tap.gesture.selectedId, cardId);
+    const actions = [tap.send('tap-target', { targetId })];
+    for (const hit of [targetId, undefined]) {
+      const drag = controller(context);
+      down(drag, cardId);
+      drag.send('move', coords(100, 144, hit));
+      assert.equal(drag.gesture.activeId, targetId);
+      actions.push(drag.send('up', coords(100, 144, hit)));
+    }
+    for (const action of actions) {
+      assert.deepEqual(action, command(cardId, targetId));
+      assert.equal(dispatch(base, action).heroId, heroId);
+    }
+  }
+});
+
 test('reachable map tap and Advance drop send distinct commands to the same engine transition', () => {
-  const blessing = dispatch(createRun(), command('portal', 'portal-f21'));
+  const blessing = dispatch(createRun(), command('embark-warrior', 'portal-f21'));
   const map = dispatch(blessing, command('warm-anvil', 'altar'));
   const vm = buildViewModel(map);
   const context = { cards: vm.cards, directNodes: vm.targets.map(target => target.id) };

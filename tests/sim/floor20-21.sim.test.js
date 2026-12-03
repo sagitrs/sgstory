@@ -55,7 +55,7 @@ function combatAction(state) {
 function chooseAction(state, route) {
   const { player, scene } = state;
   switch (state.phase) {
-    case 'base': return drop('portal', 'portal-f21');
+    case 'base': return drop('embark-warrior', 'portal-f21');
     case 'blessing': return drop('warm-anvil', 'altar');
     case 'map': {
       const candidates = getActionCards(state)[0].legalTargets.map(id => state.graph.nodes.find(node => node.id === id));
@@ -117,7 +117,7 @@ test('real F20–F21 Kiln runs are byte-deterministic across all midpoint branch
     assert.equal(receipt.schemaVersion, '0.1.0');
     assert.equal(receipt.floor, 21);
     assert.equal(receipt.seed, seed);
-    assert.ok(receipt.hp > 0 && receipt.hp <= 75);
+    assert.ok(receipt.hp > 0 && receipt.hp <= 80);
     assert.deepEqual(receipt.clearedFloors, [21]);
     assert.deepEqual(receipt.path.filter(step => step.type !== 'combat' || step.floor === 20).map(step => step.type),
       ['portal', 'blessing', 'event', route, ...(route === 'treasure' ? [] : ['event']), 'rest', 'boss']);

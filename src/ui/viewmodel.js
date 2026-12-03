@@ -63,7 +63,7 @@ export function formatCardMicro(def, locale = 'en') {
   }
 }
 
-function originOf({ pool, heroId, floor }, locale) {
+function originOf({ pool, heroId, floor }, locale, activeHeroId) {
   const t = translator(locale);
   if (pool === 'world') {
     const short = label(locale, 'worldOrigin', floor) ?? t('floorChip', floor);
@@ -71,23 +71,23 @@ function originOf({ pool, heroId, floor }, locale) {
   }
   if (pool === 'starter' || pool === 'class') {
     const short = t('originClass');
-    const name = label(locale, 'heroOrigin', heroId) ?? nameOf(locale, getHeroClass(heroId));
+    const name = nameOf(locale, getHeroClass(heroId ?? activeHeroId));
     return { kind: 'class', short, full: t('cardOrigin', short, name) };
   }
   return null;
 }
 
-export function cardView(resolved, id = resolved.id, definitions, locale = 'en') {
+export function cardView(resolved, id = resolved.id, definitions, locale = 'en', heroId = DEFAULT_HERO_ID) {
   const { type, cost, rarity, targetMode, flags = {} } = resolved;
   const keywords = ['exhaust', 'innate', 'retain', 'ethereal', 'upgraded'].filter(key => flags[key]);
   if (type === 'power') keywords.unshift('power');
   return { id, name: nameOf(locale, resolved), type, cost, rarity, targetMode,
-    origin: originOf(resolved, locale), keywords: keywords.map(key => label(locale, 'keyword', key)),
+    origin: originOf(resolved, locale, heroId), keywords: keywords.map(key => label(locale, 'keyword', key)),
     rules: formatCardRules(resolved, definitions, locale), micro: formatCardMicro(resolved, locale), ...artSlot(type, resolved) };
 }
 
-function cardFromInstance(instance, definitions, locale, upgraded = instance.upgraded) {
-  return cardView(resolveCardDefinition(named(definitions, instance.cardId), upgraded), instance.id, definitions, locale);
+function cardFromInstance(instance, definitions, locale, heroId, upgraded = instance.upgraded) {
+  return cardView(resolveCardDefinition(named(definitions, instance.cardId), upgraded), instance.id, definitions, locale, heroId);
 }
 
 export function enemyIntentView(enemy, player, summons = [], definitions = [], locale = 'en') {
@@ -134,7 +134,10 @@ export function formatPreview(trace, locale = 'en') {
 
 export function getLivePreview(state, card, targetId, locale = 'en') {
   if (!card?.playable) return { summary: card?.disabledReason ?? '', targets: {} };
-  if (state.phase !== 'combat') return { summary: card.rules, targets: { [targetId]: card.rules } };
+  if (state.phase !== 'combat') {
+    const summary = describeConnectionPreview(state, card.id, targetId, locale).lineText;
+    return { summary, targets: { [targetId]: summary } };
+  }
   const engineTarget = ['none', 'all-enemies'].includes(card.targetMode) ? null : targetId;
   return formatPreview(previewCardPlay(state, card.id, engineTarget), locale);
 }
@@ -282,6 +285,11 @@ function describeSceneConnection(state, action, targetId, locale, t) {
   const instance = named(state.deck, cardInstanceId);
   if (price > state.player.gold) return preview([translateReason(locale, 'Not enough gold')], 'cost');
   switch (type) {
+    case 'EMBARK': {
+      const hero = getHeroClass(command.heroId);
+      const floor = named(state.graph.nodes, targetId).toFloor;
+      return preview([t('previewEmbark', nameOf(locale, hero), floor, nameOf(locale, getWorldPack(state.registry, floor)), hero.maxHp)]);
+    }
     case 'SELECT_NODE': {
       const node = named(state.graph.nodes, targetId);
       return preview([node.type === 'portal' ? enter(node.toFloor) :
@@ -410,20 +418,30 @@ function actionViews(state, pack, definitions, event, locale) {
   return getActionCards(state).map(action => {
     const { id, command, legalTargets, price } = action;
     const { type, cardId, cardInstanceId, blessingId, choiceId, relicId } = command;
+    if (type === 'EMBARK') {
+      const hero = getHeroClass(command.heroId);
+      const hp = t('hpDelta', hero.maxHp);
+      const archetype = label(locale, 'archetype', hero.id);
+      const counts = new Map();
+      for (const { cardId } of hero.starterDeck) counts.set(cardId, (counts.get(cardId) ?? 0) + 1);
+      const starter = [...counts].map(([id, n]) => t('starterCount', nameOf(locale, named(hero.starterCards, id)), n)).join(' · ');
+      return { id, type: 'action', name: t('embark', nameOf(locale, hero)), keywords: [], ...artSlot('portal', hero),
+        embark: { hp, archetype }, rules: t('starterSummary', hp, archetype, hero.starterDeck.length, starter),
+        legalTargets, playable: legalTargets.length > 0, repeatable: legalTargets.length === 1 };
+    }
     const choice = named(event?.choices, choiceId);
     const source = choice ?? named(pack.pools?.blessings, blessingId) ?? named(pack.pools?.relics, relicId);
     const instance = named(state.deck, cardInstanceId);
-    const card = cardId ? cardView(resolveCardDefinition(named(definitions, cardId)), id, definitions, locale) : instance ?
-      cardFromInstance(instance, definitions, locale, type === 'SMITH' || instance.upgraded) : null;
+    const card = cardId ? cardView(resolveCardDefinition(named(definitions, cardId)), id, definitions, locale, state.heroId) : instance ?
+      cardFromInstance(instance, definitions, locale, state.heroId, type === 'SMITH' || instance.upgraded) : null;
     const treasureContinue = type === 'SKIP_REWARD' && state.scene.source === 'treasure';
     const name = treasureContinue ? t('continueTreasure') :
       card?.name ?? (source ? nameOf(locale, source) : label(locale, 'action', id) ?? t('unknownName'));
-    const fallbackIcon = state.phase === 'base' ? 'portal' : state.phase === 'map' || treasureContinue ? 'advance' :
+    const fallbackIcon = state.phase === 'map' || treasureContinue ? 'advance' :
       relicId ? 'relic' : type === 'REMOVE_CARD' ? 'pedestal' : state.phase;
     let rules = card?.rules ?? worldCopy(locale, source, 'description');
     if (treasureContinue) rules = t('continueTreasureRules');
     else if (!rules && actionRules[type]) rules = t(actionRules[type]);
-    if (id === 'portal') rules = t('enterPortal');
     if (type === 'REST') rules = t('restHeal', Math.floor(state.player.maxHp * 0.30));
     if (type === 'SMITH') rules = card ? t('upgradeCard', card.name, card.rules) : t('chooseUpgrade');
     if (type === 'REMOVE_CARD') rules = card ? t('removeCard', card.name) : t('chooseRemoval');
@@ -447,7 +465,7 @@ function actionViews(state, pack, definitions, event, locale) {
 function combatViews(state, locale) {
   const { combat } = state;
   return combat.hand.map(instance => {
-    const card = cardFromInstance(instance, combat.cards, locale);
+    const card = cardFromInstance(instance, combat.cards, locale, state.heroId);
     const first = card.targetMode === 'single-enemy' ? combat.enemies.find(enemy => enemy.hp > 0)?.id : null;
     const { legalTargets, reason } = inspectCardPlay(state, card.id, first);
     return { ...card, playable: reason === null, disabledReason: translateReason(locale, reason),
@@ -479,7 +497,7 @@ export function buildViewModel(state, locale = 'en') {
     subtitle: worldCopy(locale, pack, 'subtitle') ?? t('unknownDescription'),
     theme: { ...pack.theme.palette, ...artSlot(pack.theme.icon, pack.theme, pack) },
     hp: player.hp, maxHp: player.maxHp, gold: player.gold,
-    deck: state.deck.map(instance => cardFromInstance(instance, definitions, locale)),
+    deck: state.deck.map(instance => cardFromInstance(instance, definitions, locale, state.heroId)),
     relics: state.relics.map(id => modifierView(named(relics, id))),
     modifiers: getActiveModifiers(state).map(modifierView), cards, map,
   };
@@ -504,7 +522,7 @@ export function buildViewModel(state, locale = 'en') {
       }));
       model.targets = [...model.enemies, model.player];
       model.piles = ['drawPile', 'discardPile', 'exhaustPile'].map(id => ({ id, name: label(locale, 'pile', id),
-        cards: combat[id].map(instance => cardFromInstance(instance, combat.cards, locale)) }));
+        cards: combat[id].map(instance => cardFromInstance(instance, combat.cards, locale, state.heroId)) }));
       break;
     }
     case 'reward':

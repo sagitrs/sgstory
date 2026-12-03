@@ -1,6 +1,6 @@
 import { deepFreeze } from '../engine/types.js';
 import { attack, block, card, draw, energy, status } from './builders.js';
-import { STARTER_CARDS, STARTER_DECK } from './starter.js';
+import { SHARED_STARTER_CARDS, starterDeck } from './starter.js';
 
 const vulnerable = (amount, target = 'target') => status('vulnerable', amount, target);
 const classCards = [
@@ -24,7 +24,7 @@ const classCards = [
   card('riposte', 'Riposte', 'common', 'attack', 1, 'single-enemy',
     [attack(3), block(4), draw(1)], { effects: [attack(5), block(5), draw(1)] }),
   card('heavy-hand', 'Heavy Hand', 'uncommon', 'attack', 2, 'single-enemy',
-    [attack(21)], { effects: [attack(28)] }),
+    [attack(19)], { effects: [attack(26)] }),
   card('sundering-arc', 'Sundering Arc', 'uncommon', 'attack', 2, 'all-enemies',
     [attack(8), vulnerable(1, 'all-enemies')], { effects: [attack(11), vulnerable(2, 'all-enemies')] }),
   card('focus', 'Focus', 'uncommon', 'skill', 1, 'self',
@@ -38,9 +38,9 @@ const classCards = [
   card('hold-fast', 'Hold Fast', 'common', 'skill', 1, 'self',
     [block(6), draw(1)], { effects: [block(9), draw(1)] }, { retain: true }),
   card('shield-bash', 'Shield Bash', 'common', 'attack', 1, 'single-enemy',
-    [attack(5), block(5)], { effects: [attack(7), block(7)] }),
+    [attack(4), block(5)], { effects: [attack(6), block(7)] }),
   card('iron-skin', 'Iron Skin', 'uncommon', 'power', 1, 'self',
-    [status('metallicize', 3)], { effects: [status('metallicize', 4)] }),
+    [status('metallicize', 2)], { effects: [status('metallicize', 4)] }),
   card('barbed-mail', 'Barbed Mail', 'uncommon', 'power', 1, 'self',
     [status('thorns', 2)], { effects: [status('thorns', 4)] }),
   card('shield-wall', 'Shield Wall', 'rare', 'skill', 2, 'all-enemies',
@@ -48,8 +48,15 @@ const classCards = [
     { effects: [block(17), status('weak', 2, 'all-enemies'), status('dexterity', 1)] }, { exhaust: true }),
 ];
 
-export const WAYFARER = deepFreeze({
-  id: 'wayfarer', name: 'The Wayfarer', maxHp: 75, gold: 99, maxEnergy: 3, drawPerTurn: 5, maxHandSize: 10,
-  starterCards: STARTER_CARDS, starterDeck: STARTER_DECK,
-  classCards: classCards.map(def => ({ ...def, pool: 'class', heroId: 'wayfarer' })),
+const id = 'warrior';
+
+export const WARRIOR = deepFreeze({
+  id, name: 'Warrior', defaultUnlocked: true, maxHp: 80, gold: 99, maxEnergy: 3, drawPerTurn: 5, maxHandSize: 10,
+  starterCards: [...SHARED_STARTER_CARDS, {
+    ...card('breaching-blow', 'Breaching Blow', 'starter', 'attack', 2, 'single-enemy',
+      [attack(8), vulnerable(2)], { effects: [attack(10), vulnerable(3)] }),
+    pool: 'starter', heroId: id,
+  }],
+  starterDeck: starterDeck(4, 'breaching-blow'),
+  classCards: classCards.map(def => ({ ...def, pool: 'class', heroId: id })),
 });

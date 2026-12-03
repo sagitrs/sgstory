@@ -3,11 +3,8 @@ import { createRun, dispatch, getActiveModifiers, getRemovalPrice, getRunCardDef
   SCHEMA_VERSION, SHOP_CARD_PRICES } from './run.js';
 import { validateRngState, validateSeed } from './rng.js';
 import { generateTopology, validateTopology } from './topology.js';
-import { array, check, id, integer, member, PHASES, shape, unique, validateStatuses } from './types.js';
+import { array, check, id, integer, member, PHASES, sameData as same, shape, unique, validateStatuses } from './types.js';
 
-const same = (a, b) => a === b || (a && b && typeof a === 'object' && typeof b === 'object' &&
-  Array.isArray(a) === Array.isArray(b) && Object.keys(a).length === Object.keys(b).length &&
-  Object.keys(a).every(key => Object.hasOwn(b, key) && same(a[key], b[key])));
 const bool = (value, p) => check(typeof value === 'boolean', p, 'expected boolean');
 const ids = entries => entries.map(entry => entry.id);
 const slots = pack => ({ combat: pack.pools.enemies.normal, elite: pack.pools.enemies.elite,
@@ -87,7 +84,7 @@ function progress(run, registry, p) {
   });
 }
 
-function receipt(value, registry, heroId) {
+function receipt(value, registry) {
   const p = 'lastReceipt';
   shape(value, ['schemaVersion', 'heroId', 'seed', 'outcome', 'floor', 'hp', 'maxHp', 'gold', 'deck', 'relics',
     'blessings', 'path', 'clearedFloors', 'battlesWon', 'removals'], [], p);
@@ -97,8 +94,8 @@ function receipt(value, registry, heroId) {
   check(value.floor > 20 && (value.hp === 0) === (value.outcome === 'defeat'), p, 'inconsistent outcome');
   progress(value, registry, p);
   if (value.outcome === 'victory') check(value.path.at(-1)?.type === 'boss', p, 'victory requires a boss');
-  check(value.heroId === heroId, `${p}.heroId`, 'differs from run');
-  instanceList(value.deck, getRunCardDefinitions(registry, heroId), 'card', Infinity, `${p}.deck`, 1);
+  check(getHeroClass(value.heroId), `${p}.heroId`, 'unregistered hero class');
+  instanceList(value.deck, getRunCardDefinitions(registry, value.heroId), 'card', Infinity, `${p}.deck`, 1);
 }
 
 function combatSnapshot(state, defs, node, pack) {
@@ -243,7 +240,7 @@ export function validateState(state) {
   const defs = getRunCardDefinitions(registry, hero.id);
   integer(state.nextCardId, 'nextCardId', hero.starterDeck.length + 1);
   instanceList(state.deck, defs, 'card', state.nextCardId, 'deck', 1);
-  if (state.lastReceipt !== null) receipt(state.lastReceipt, registry, hero.id);
+  if (state.lastReceipt !== null) receipt(state.lastReceipt, registry);
 
   validateTopology(state.graph);
   const layout = generateTopology(pack);

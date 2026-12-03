@@ -7,7 +7,8 @@ import { previewCardPlay } from '../src/engine/effects.js';
 import { startCombat } from '../src/engine/combat.js';
 import { createRng } from '../src/engine/rng.js';
 
-export const select = (state, nodeId) => dispatch(state, { type: 'SELECT_NODE', nodeId });
+export const select = (state, nodeId) => dispatch(state, state.phase === 'base' ?
+  { type: 'EMBARK', nodeId, heroId: state.heroId } : { type: 'SELECT_NODE', nodeId });
 export const play = (state, cardInstanceId, targetId) => dispatch(state, { type: 'PLAY_CARD', cardInstanceId, targetId });
 export const chooseBlessing = (state, blessingId) => dispatch(state, { type: 'CHOOSE_BLESSING', blessingId });
 export const skip = state => dispatch(state, { type: 'SKIP_REWARD' });

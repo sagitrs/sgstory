@@ -776,6 +776,7 @@ test('intent badges use exact current Strength, Weak and Vulnerable, and label s
 
 test('optional art passes through cards, packs, foes, targets and events; absent art uses an emblem', () => {
   const base = structuredClone(floor20Base);
+  delete base.theme.art;
   base.art = 'floor.webp';
   base.topology.nodes[0].art = 'portal.png';
   const pack = quickPack(21, pack => {
@@ -796,16 +797,17 @@ test('optional art passes through cards, packs, foes, targets and events; absent
   assert.equal(vm.targets[0].artPath, 'portal.png');
   assert.equal(vm.targets[0].hasArt, true);
   assert.match(art(vm.targets[0]), /<img src="portal.png" alt=""/);
-  assert.doesNotMatch(art(vm.deck[0]), /<img/);
-  assert.equal(vm.deck[0].artPath, null);
-  assert.equal(vm.deck[0].fallbackIcon, 'attack');
+  const unillustrated = cardView({ ...pack.pools.cards[0], art: undefined });
+  assert.doesNotMatch(art(unillustrated), /<img/);
+  assert.equal(unillustrated.artPath, null);
+  assert.equal(unillustrated.fallbackIcon, unillustrated.type);
   const blessing = buildViewModel(altar(state));
   assert.equal(blessing.theme.artPath, 'kiln.webp');
   assert.equal(blessing.targets[0].artPath, 'altar.svg');
   assert.equal(blessing.cards.find(card => card.id === 'warm-anvil').artPath, 'anvil.webp');
   const battle = firstFight(toMap(state));
   const fightView = buildViewModel(battle);
-  assert.equal(fightView.player.artPath, 'hero.webp');
+  assert.equal(fightView.player.artPath, getHeroClass(battle.heroId).art);
   assert.equal(fightView.battle.artPath, 'scene.webp');
   assert.ok(fightView.enemies.every(foe => foe.artPath === 'foe.webp'));
   const event = select(finishWithSkip(battle), 'f21-r2-n1');

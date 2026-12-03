@@ -8,6 +8,7 @@ export const floor20Base = deepFreeze({
   theme: {
     palette: { background: '#1d2028', surface: '#353945', accent: '#e6ac64', text: '#f2e5d4' },
     icon: 'portal',
+    art: './assets/art/worlds/f20-base.webp',
   },
   topology: {
     type: 'full-mesh',

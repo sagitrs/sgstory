@@ -594,7 +594,7 @@ function inspectorModifier(def, floor, category, definitions, locale) {
     name: nameOf(locale, def), typeLabel: t(category), displayRarity: 'none', upgraded: false,
     origin: originOf({ pool: 'world', floor }, locale), costLabel: auto ? t('auto') : null,
     scope: def.scope ?? null, scopeLabel: label(locale, 'scope', def.scope) ?? null,
-    pickup, hooks, ...artSlot(category === 'relic' ? 'pendant' : 'altar-card') };
+    pickup, hooks, ...artSlot(category === 'relic' ? 'pendant' : 'altar-card', def) };
 }
 
 function buildInspectorZones(state, definitions, locale) {

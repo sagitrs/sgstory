@@ -52,10 +52,11 @@ const id = 'warrior';
 
 export const WARRIOR = deepFreeze({
   id, name: 'Warrior', defaultUnlocked: true, maxHp: 80, gold: 99, maxEnergy: 3, drawPerTurn: 5, maxHandSize: 10,
+  art: './assets/art/heroes/warrior.webp',
   starterCards: [...SHARED_STARTER_CARDS, {
     ...card('breaching-blow', 'Breaching Blow', 'starter', 'attack', 2, 'single-enemy',
       [attack(8), vulnerable(2)], { effects: [attack(10), vulnerable(3)] }),
-    pool: 'starter', heroId: id,
+    pool: 'starter', heroId: id, art: './assets/art/cards/breaching-blow.webp',
   }],
   starterDeck: starterDeck(4, 'breaching-blow'),
   classCards: classCards.map(def => ({ ...def, pool: 'class', heroId: id })),

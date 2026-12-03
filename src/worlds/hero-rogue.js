@@ -53,14 +53,15 @@ const classCards = [
 
 const id = 'rogue';
 const starter = [
-  card('neutralize', 'Neutralize', 'starter', 'attack', 0, one,
-    [attack(3), weak(1)], { effects: [attack(4), weak(2)] }),
-  card('smoke-step', 'Smoke Step', 'starter', 'skill', 1, one,
-    [block(7), weak(1)], { effects: [block(10), weak(2)] }),
+  { ...card('neutralize', 'Neutralize', 'starter', 'attack', 0, one,
+    [attack(3), weak(1)], { effects: [attack(4), weak(2)] }), art: './assets/art/cards/neutralize.webp' },
+  { ...card('smoke-step', 'Smoke Step', 'starter', 'skill', 1, one,
+    [block(7), weak(1)], { effects: [block(10), weak(2)] }), art: './assets/art/cards/smoke-step.webp' },
 ];
 
 export const ROGUE = deepFreeze({
   id, name: 'Rogue', defaultUnlocked: true, maxHp: 70, gold: 99, maxEnergy: 3, drawPerTurn: 5, maxHandSize: 10,
+  art: './assets/art/heroes/rogue.webp',
   starterCards: [...SHARED_STARTER_CARDS, ...starter.map(def => ({ ...def, pool: 'starter', heroId: id }))],
   starterDeck: starterDeck(5, 'neutralize', 'smoke-step'),
   classCards: classCards.map(def => ({ ...def, pool: 'class', heroId: id })),

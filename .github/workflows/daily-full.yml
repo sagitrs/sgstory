@@ -1,0 +1,96 @@
+name: daily-full
+
+on:
+  schedule:
+    - cron: '0 12 * * *'
+  workflow_dispatch:
+    inputs:
+      report_issue:
+        description: 'Create/update tracking issue on failure'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-full-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  daily-full:
+    permissions:
+      contents: read
+    runs-on: [self-hosted, Linux, X64, ci13600, sgstory]
+    timeout-minutes: 60
+    steps:
+      - name: Checkout exact revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Run full regression with pinned toolchain
+        shell: bash
+        run: |
+          head=$(git rev-parse HEAD)
+          test "$head" = "$GITHUB_SHA"
+
+          export PATH="/usr/bin:$PATH"
+          node_version=$(node -v)
+          echo "Node.js: $node_version"
+          [[ "$node_version" == v22.* ]]
+
+          export CHROMIUM_BIN=/srv/ci/toolchain/chrome-for-testing-144.0.7559.96/chrome-headless-shell-linux64/chrome-headless-shell
+          export FONTCONFIG_FILE=/srv/ci/toolchain/sgstory-fonts/fonts.conf
+          export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket
+          test -f "$CHROMIUM_BIN" && test -x "$CHROMIUM_BIN" || { echo "Pinned Chromium is unavailable" >&2; exit 1; }
+          test -f "$FONTCONFIG_FILE" && test -r "$FONTCONFIG_FILE" || { echo "Pinned fontconfig is unavailable" >&2; exit 1; }
+
+          node tools/ci/run-daily.mjs --out "${RUNNER_TEMP:?}/sgstory-daily-out-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}"
+
+      - name: Verify final revision and clean worktree
+        if: always()
+        shell: bash
+        run: |
+          head=$(git rev-parse HEAD)
+          test "$head" = "$GITHUB_SHA"
+          status=$(git status --porcelain --untracked-files=all)
+          if [ -n "$status" ]; then
+            printf 'Unexpected dirty worktree after tests:\n%s\n' "$status" >&2
+            exit 1
+          fi
+
+  report-daily-failure:
+    needs: [daily-full]
+    if: always() && (github.event_name == 'schedule' || inputs.report_issue == true)
+    permissions:
+      contents: read
+      issues: write
+    runs-on: [self-hosted, Linux, X64, ci13600, sgstory]
+    timeout-minutes: 5
+    # Serialize issue lookup and creation across refs.
+    concurrency:
+      group: sgstory-daily-full-issue-reporter
+      cancel-in-progress: false
+    steps:
+      - name: Checkout reporter
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Update daily failure tracking issue
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          DAILY_RESULT: ${{ needs.daily-full.result }}
+          REPORT_ISSUE: ${{ inputs.report_issue }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -I -B tools/ci/report-daily-failure.py

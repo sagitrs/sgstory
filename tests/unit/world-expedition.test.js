@@ -7,7 +7,10 @@ import {
   createCampaign, dispatchWorld, hasWorldAid, previewAidImpact, quoteEndpoint, resolveWorldVerb, roomTargets, worldAid,
 } from '../../src/engine/world-expedition.js';
 import { deserializeWorlds, serializeWorlds, validateWorlds } from '../../src/engine/world-expedition-serialize.js';
+import { worldsTranslator } from '../../src/ui/worlds-copy.js';
+import { arrival, echo, endpointConfirm, framing, STORY_COPY, storyText } from '../../src/ui/worlds-story.js';
 import { openWorldsSlot, WORLDS_SAVE_KEY, worldsCodec } from '../../src/ui/worlds-storage.js';
+import { nextStarterAction } from '../fixtures/kiln.js';
 import { STATUS_CARDS } from '../../src/worlds/affliction-cards.js';
 import { EXPEDITION_LORE, EXPEDITION_WORLDS } from '../../src/worlds/expedition-defs.js';
 import { floor22Marsh } from '../../src/worlds/floor22-marsh.js';
@@ -478,6 +481,7 @@ test('All 24 reachable lore tuples have one English and one Chinese string and n
           assert.match(copy.en, /[A-Za-z]/);
           assert.match(copy['zh-CN'], /\p{Script=Han}/u);
           assert.doesNotMatch(copy['zh-CN'], /\p{Script=Latin}/u);
+          for (const value of Object.values(copy)) assert.doesNotMatch(value, /Shattered Marsh|碎晶宫廷/);
         });
         assert.equal(serializeWorlds(s), bytes);
         if (s.scene.kind === 'room') s = use(s, 'pass');
@@ -486,6 +490,155 @@ test('All 24 reachable lore tuples have one English and one Chinese string and n
   }
   assert.equal(keys.length, 24);
   assert.deepEqual(Object.keys(EXPEDITION_LORE).sort(), keys.sort());
+});
+
+test('Story selectors cover every bilingual beat with frozen inputs and resolver-only legality', () => {
+  const keys = new Set();
+  const check = (key, expected) => {
+    assert.equal(key, expected);
+    if (expected === null) return;
+    keys.add(key);
+    assert.deepEqual(Object.keys(STORY_COPY[key]).sort(), ['en', 'zh-CN']);
+    assert.match(storyText(key, 'en'), /[A-Za-z]/);
+    assert.match(storyText(key, 'zh-CN'), /\p{Script=Han}/u);
+    assert.doesNotMatch(storyText(key, 'zh-CN'), /\p{Script=Latin}/u);
+    for (const locale of ['en', 'zh-CN']) assert.doesNotMatch(storyText(key, locale), /Shattered Marsh|碎晶宫廷/);
+  };
+  const at = (state, key) => check(arrival(deepFreeze(state)), key && `arrival.${key}`);
+  const aim = (state, verb, target, key, selection) => {
+    deepFreeze(state);
+    const resolved = deepFreeze(resolveWorldVerb(state, verb, target, selection));
+    check(framing(state, verb, target, resolved), key && `frame.${key}`);
+    return resolved;
+  };
+  const react = (before, action, after, key) => check(echo(deepFreeze(before), deepFreeze(action), deepFreeze(after)), key && `echo.${key}`);
+  const step = (s, verb, target, key, selection) => {
+    const resolved = resolveWorldVerb(deepFreeze(s), verb, target, selection);
+    const action = deepFreeze(confirmed(resolved));
+    const next = dispatchWorld(s, action);
+    react(s, action, next, key);
+    return next;
+  };
+  const deny = (state, verb, target, reason) => assert.equal(aim(state, verb, target, null).reasonKey, reason);
+  const base = deepFreeze(createCampaign());
+  at(null, null);
+  at(base, 'base');
+  aim(base, 'enter', null, null);
+  const first = step(base, 'enter', null, null);
+  const kilnEndpoint = approach(base, kiln, ['order', 'order']);
+  const kilnVictory = winKiln(kilnEndpoint);
+  react(kilnVictory.before, kilnVictory.action, kilnVictory.after, 'kiln.victory.order');
+  const marshStart = step(kilnVictory.after, 'advance', null, 'advance.marsh.room.0');
+  for (const [world, entry] of [[kiln, first], [marsh, marshStart]]) {
+    let state = entry;
+    for (const [index, room] of world.rooms.entries()) {
+      const where = `${world.id}.room.${index}`;
+      at(state, where);
+      const [person, fixture] = room.targets.map(({ id }) => id);
+      aim(state, 'talk', person, 'talk');
+      aim(state, 'observe', fixture, 'observe');
+      deny(state, 'talk', fixture, 'useObserve');
+      deny(state, 'observe', person, 'useTalk');
+      if (room.kind === 'aid') {
+        for (const [target, side] of [[person, 'order'], [fixture, 'chaos']]) {
+          aim(state, 'aid', target, `${where}.aid.${side}`);
+          step(state, 'aid', target, `${where}.aid.${side}`);
+        }
+      } else {
+        aim(state, 'buy', person, `${world.id}.buy`);
+        deny(state, 'buy', fixture, 'wrongTarget');
+        deny({ ...state, gold: 0 }, 'buy', person, 'notEnoughGold');
+        const bought = step(state, 'buy', person, `${where}.buy`);
+        deny(bought, 'buy', person, 'alreadyOwned');
+      }
+      state = step(state, 'pass', null, `${where}.pass`);
+    }
+    at(state, `${world.id}.endpoint`);
+    const [champion, altar] = world.endpoint.targets.map(({ id }) => id);
+    const funded = approach(entry, world, ['chaos', 'chaos'], { buy: true });
+    aim(state, 'duel', champion, `${world.id}.duel.order`);
+    aim(funded, 'deliver', altar, `${world.id}.deliver.chaos`);
+    deny(state, 'deliver', altar, 'missingItem');
+    deny({ ...funded, gold: 0 }, 'deliver', altar, 'notEnoughGold');
+    const delivery = step(funded, 'deliver', altar, `${world.id}.deliver.chaos`);
+    const duelEntry = world === marsh ? use(cheapestKilnDelivery({ seed: '0' }), 'advance') : entry;
+    const prepared = approach(duelEntry, world, ['order', 'order']);
+    const duel = step(prepared, 'duel', champion, null);
+    at(duel, null);
+    aim(duel, 'extract', null, null);
+    step(duel, 'extract', null, 'extract');
+    react(duel, command(duel, 'END_TURN'), nextTurn(duel), null);
+    let fight = duel;
+    for (let turns = 0; fight.scene.kind === 'duel' && turns < 30; turns++) {
+      const action = command(fight, 'END_TURN');
+      const after = nextTurn(fight);
+      react(fight, action, after, after.scene.kind === 'base' ? 'defeat' : null);
+      fight = after;
+    }
+    assert.equal(fight.scene.kind, 'base');
+    let victory = kilnVictory.after;
+    if (world === marsh) {
+      let active = duel;
+      for (let turns = 0; active.scene.kind === 'duel' && turns < 60; turns++) {
+        const skill = active.scene.combat.hand.find(card => card.id.startsWith('bound-'));
+        const action = deepFreeze({ ...command(active, 'END_TURN'), ...(skill ?
+          { type: 'PLAY_CARD', cardInstanceId: skill.id, targetId: 'player' } : nextStarterAction(active.scene)) });
+        const after = dispatchWorld(deepFreeze(active), action);
+        react(active, action, after, after.scene.kind === 'stop' ? 'marsh.victory.order' : null);
+        active = after;
+      }
+      assert.equal(active.scene.kind, 'stop');
+      victory = active;
+    }
+    for (const [side, stop] of [['chaos', delivery], ['order', victory]]) {
+      at(stop, `${world.id}.stop.${side}`);
+      check(endpointConfirm(world.id, side), `confirm.${world.id}.${side}`);
+      const { service, targets } = world.settled[side];
+      const s = { ...stop, hp: Math.min(75, stop.hp) };
+      const [{ id: target }] = targets;
+      const key = `${world.id}.${service.kind}.${side}`;
+      aim(s, service.kind, target, key);
+      deny({ ...s, gold: 0 }, service.kind, target, 'notEnoughGold');
+      step(s, service.kind, target, key, service.kind === 'upgrade' ? 'card-1' : undefined);
+      if (world === marsh) {
+        const threshold = step(stop, 'advance', null, 'advance.previewBoundary');
+        at(threshold, 'previewBoundary');
+        const revisit = step(step(threshold, 'extract', null, 'extract'), 'enter', null, null);
+        step(revisit, 'advance', null, `advance.marsh.stop.${side}`);
+      }
+    }
+  }
+  react(first, null, createCampaign({ campaignId: 'new-campaign' }), null);
+  react(first, forged(first, 'pass'), { ...first, revision: first.revision + 1, campaignId: 'new-campaign' }, null);
+  react(first, forged(first, 'pass'), first, null);
+  check(endpointConfirm('marsh', 'contested'), null);
+  assert.equal(storyText('missing', 'zh-CN'), '');
+  assert.equal(storyText('arrival.base', 'zh'), '');
+  assert.deepEqual([...keys].sort(), Object.keys(STORY_COPY).sort());
+});
+
+test('The opening brief, ratings, faction names and endpoint consequences use the calibrated copy', () => {
+  const en = worldsTranslator('en'), zh = worldsTranslator('zh');
+  assert.equal(en('brief'), 'When the bell missed a stroke, the pumps kept running. This dial measures whether they still answer the bell.');
+  assert.equal(zh('brief'), '钟漏响了一拍，水泵却没停。这只表测的是它们还听不听钟声。');
+  for (const [value, english, chinese] of [[3, 'Contested', '争夺中'], [0, 'Old Bell Order', '旧钟秩序'], [6, 'Automaton New Order', '智械新序']]) {
+    assert.equal(en('rating', value), `Chaos ${value}/6 ★ · ${english}`);
+    assert.equal(zh('rating', value), `混乱度 ${value}/6 ★ · ${chinese}`);
+  }
+  for (const [key, english, chinese] of [['marsh', 'Glass Marsh', '碎晶沼泽'], ['court', 'Shard Court', '碎晶议庭'],
+    ['reedkeepers', 'Reedkeepers', '守苇人'], ['forgehold', 'Forgehold', '铸炉堡'], ['boilerCrews', 'Boiler Crews', '炉班']]) {
+    assert.equal(en(key), english);
+    assert.equal(zh(key), chinese);
+  }
+  for (const [world, side, english, chinese] of [
+    ['kiln', 'order', 'Win, and the wards get heat by the bell. The pumps cannot refuse a shift.', '若你取胜，街坊就能按钟取暖。水泵却不能拒绝值班。'],
+    ['kiln', 'chaos', "Fund the crews' charter. They set their shifts; the wards must petition for heat.", '出资让炉班立约。炉班自排轮值，街坊用暖须递申请。'],
+    ['marsh', 'order', 'Win, and the paper ferry schedule stands. A reflection still cannot book its own berth.', '若你取胜，渡船仍按纸班表开航。倒影仍不能单独订位。'],
+    ['marsh', 'chaos', "Light the Court's route. Reflections gain standing; flesh passengers must register a light-sign.", '点亮议庭航线，倒影便有了席位；血肉乘客也须登记光纹。'],
+  ]) {
+    assert.equal(storyText(endpointConfirm(world, side), 'en'), english);
+    assert.equal(storyText(endpointConfirm(world, side), 'zh-CN'), chinese);
+  }
 });
 
 test('Worlds storage roundtrips through its real slot binding without reading or writing legacy slots', async t => {

@@ -9,7 +9,8 @@ import { bindInteraction, dropStates, idleGesture } from './interaction.js';
 import { mountTargetingArrow } from './overlay-arrow.js';
 import { describeConnectionPreview } from './viewmodel.js';
 import { worldsTranslator } from './worlds-copy.js';
-import { boundCount, button, campaignLinks, combatContext, forecast, idleForecast, travelerChoices, worldsMarkup, worldsModel } from './worlds-view.js';
+import { echo, endpointConfirm, framing, storyText } from './worlds-story.js';
+import { boundCount, button, campaignLinks, combatContext, forecast, idleForecast, storyLocale, travelerChoices, worldsMarkup, worldsModel } from './worlds-view.js';
 import { openWorldsSlot } from './worlds-storage.js';
 
 const root = document.querySelector('#game');
@@ -21,15 +22,18 @@ let locale = loadLocale(storage, navigator);
 let t = worldsTranslator(locale);
 let vm, page = 0, seed = '', saving = false, failed = slot.unavailable;
 let offer, opener, selectedCard, message, departure;
+let lastEchoKey, announced, described;
 const previews = new Map();
 
 root.innerHTML = `<div class="bands"></div>
-  <p class="notice" role="status" hidden></p>
+  <p class="notice" hidden></p>
+  <p class="sr-only" data-testid="story-live" role="status" aria-live="polite" aria-atomic="true"></p>
   <dialog class="drawer worlds-sheet" aria-labelledby="worlds-sheet-title"></dialog>
   <dialog class="inspector" aria-labelledby="inspector-title"></dialog>
   <dialog class="drawer save-conflict" aria-labelledby="save-conflict-title"></dialog>`;
 const bands = root.querySelector('.bands');
 const notice = root.querySelector('.notice');
+const storyLive = root.querySelector('[data-testid="story-live"]');
 const modal = root.querySelector('.worlds-sheet');
 const conflict = root.querySelector('.save-conflict');
 const impacts = mountCombatImpact(root);
@@ -48,7 +52,9 @@ function render(verbPage) {
   root.dataset.phase = bands.dataset.phase = vm.phase;
   root.dataset.world = vm.palette;
   bands.dataset.band = vm.band;
-  bands.innerHTML = worldsMarkup(state, vm, { seed, page, recovery });
+  bands.innerHTML = worldsMarkup(state, vm, { seed, page, recovery, echoKey: lastEchoKey });
+  // The shared combat tray also has a live preview; Worlds reserves live output for saved story beats.
+  bands.querySelector('[data-testid="card-detail"]')?.removeAttribute('aria-live');
   renderNotice();
 }
 
@@ -76,6 +82,7 @@ for (const type of ['pointerdown', 'click', 'keydown', 'cancel']) root.addEventL
 
 async function persist(next, { replacing = false, action, facts = [] } = {}) {
   if (saving || conflict.open) return;
+  const before = state;
   saving = true;
   root.setAttribute('data-save-pending', '');
   try {
@@ -104,6 +111,7 @@ async function persist(next, { replacing = false, action, facts = [] } = {}) {
     recovery = false;
     message = null;
     page = 0;
+    if (result === 'saved') lastEchoKey = replacing ? null : echo(before, action, next);
     state = next;
     render();
     const same = [...bands.querySelectorAll('[data-control], [data-target-id], [data-card-id]')].find(node =>
@@ -111,11 +119,24 @@ async function persist(next, { replacing = false, action, facts = [] } = {}) {
     const heading = bands.querySelector('h1');
     heading.tabIndex = -1;
     (same ?? heading).focus({ preventScroll: true });
+    if (result === 'saved') announceEcho();
     if (impact) impacts.play(impact, old, t);
   } finally {
     saving = false;
     root.removeAttribute('data-save-pending');
   }
+}
+
+function announceEcho() {
+  if (!lastEchoKey) {
+    storyLive.textContent = '';
+    return;
+  }
+  const { campaignId, revision } = state;
+  if (announced?.campaignId === campaignId && announced.revision === revision) return;
+  announced = { campaignId, revision };
+  storyLive.lang = storyLocale(locale);
+  storyLive.textContent = storyText(lastEchoKey, storyLive.lang);
 }
 
 function commit(action) {
@@ -144,6 +165,7 @@ modal.addEventListener('close', () => {
   if (!conflict.open) {
     if (opener?.isConnected) opener.focus({ preventScroll: true });
     else if (opener?.dataset.control) control(opener.dataset.control)?.focus({ preventScroll: true });
+    input.clear();
   }
   opener = offer = null;
 });
@@ -163,6 +185,11 @@ function resultFor(card, entityId = card.target) {
   return card.verb === 'aid' ? { allowed: false, reasonKey: 'wrongTarget' } : resolveWorldVerb(state, card.verb, entityId);
 }
 
+function confirmation(verb, entityId, result) {
+  const preface = storyText(endpointConfirm(state.scene.world, result.params.side), storyLocale(locale));
+  return (preface ? paragraph(preface) : '') + paragraph(forecast(state, verb, entityId, result, t));
+}
+
 function connect(verb, entityId, origin) {
   const result = resolveWorldVerb(state, verb, entityId);
   if (!result.allowed) return;
@@ -171,7 +198,7 @@ function connect(verb, entityId, origin) {
     sheet('lore', t(entityId), paragraph(lore), closeButton(), origin);
   } else if (result.requiresConfirm) {
     offer = { command: result.command };
-    sheet(verb, t(verb), paragraph(forecast(state, verb, entityId, result, t)), closeButton('cancel') + confirmButton(), origin);
+    sheet(verb, t(verb), confirmation(verb, entityId, result), closeButton('cancel') + confirmButton(), origin);
   } else if (result.command) {
     commit(result.command);
   } else if (verb === 'upgrade') {
@@ -231,11 +258,11 @@ function paintArrow(gesture, origin, active, preview, combat) {
   const thumb = { left: x - 26, right: x + 26, top: y - 26, bottom: y + 26 };
   const labels = [...bands.querySelectorAll(combat ?
     '.actor :is(.intent, .actor-name, .vitals, .hp-bar, .hp-ghost, .preview, .chip), .energy, .piles, .armed-prompt, .worlds-duel-rating' :
-    '.worlds-target :is(strong, small), .worlds-kicker, .scene-heading, .worlds-rating, .worlds-forecast, .stage-content > p'
+    '.worlds-target :is(strong, small), .worlds-kicker, .scene-heading, .worlds-rating, .worlds-arrival, .worlds-forecast [data-forecast-lane]'
   )].filter(node => !node.hidden);
   const rects = labels.map(node => node.getBoundingClientRect());
   const ink = labels.flatMap((node, i) => {
-    if (!node.matches('.preview, .worlds-forecast, .stage-content > p')) return rects[i];
+    if (!node.matches('.preview, .worlds-arrival, .worlds-forecast [data-forecast-lane]')) return rects[i];
     const range = document.createRange();
     range.selectNodeContents(node);
     return [...range.getClientRects()];
@@ -305,10 +332,30 @@ function paint(gesture = idleGesture()) {
   if (combat) paintToolbar(card, dragging, gesture.armed, preview, placement);
 }
 
-function paintRoomForecast(card, entityId) {
-  const dock = bands.querySelector('.worlds-forecast');
-  const text = card ? forecast(state, card.verb, entityId, resultFor(card, entityId), t) : idleForecast(vm, t);
-  if (dock.textContent !== text) dock.textContent = text;
+function paintRoomForecast(card, entityId, origin) {
+  const result = card && resultFor(card, entityId);
+  const key = card ? framing(state, card.verb, entityId, result) : lastEchoKey;
+  const narrative = storyText(key, storyLocale(locale));
+  const mechanics = card ? forecast(state, card.verb, entityId, result, t) : idleForecast(vm, t);
+  for (const [lane, text] of [['narrative', narrative], ['mechanics', mechanics]]) {
+    const node = bands.querySelector(`[data-forecast-lane="${lane}"]`);
+    if (node.textContent !== text) node.textContent = text;
+  }
+  const focused = bands.contains(document.activeElement) &&
+    document.activeElement.closest('[data-card-id], [data-target-id]');
+  const node = card && (focused || origin || verbNode(card.id));
+  if (described && described.node !== node) {
+    const { node, prior } = described;
+    if (prior === null) node.removeAttribute('aria-description');
+    else node.setAttribute('aria-description', prior);
+    described = null;
+  }
+  if (node) {
+    const description = [narrative, mechanics].filter(Boolean).join(' ');
+    const prior = node.getAttribute('aria-description');
+    described ??= { node, prior };
+    if (prior !== description) node.setAttribute('aria-description', description);
+  }
 }
 
 const input = bindInteraction(root, {
@@ -341,7 +388,7 @@ for (const type of ['pointerover', 'pointerout', 'focusin', 'focusout']) bands.a
   if (!node || node.contains(event.relatedTarget)) return;
   const entering = type === 'pointerover' || type === 'focusin';
   const card = entering && vm.cards.find(card => card.id === node.dataset.cardId) || selectedCard;
-  paintRoomForecast(card, entering && node.dataset.targetId || card?.target);
+  paintRoomForecast(card, entering && node.dataset.targetId || card?.target, entering ? node : undefined);
 });
 
 function details() {
@@ -389,7 +436,7 @@ root.addEventListener('click', event => {
     if (result.allowed && result.command) {
       offer.command = result.command;
       if (verb === 'upgrade') upgradeSheet(result, null, selection);
-      else sheet(verb, t(verb), paragraph(forecast(state, verb, entityId, result, t)), closeButton('cancel') + confirmButton());
+      else sheet(verb, t(verb), confirmation(verb, entityId, result), closeButton('cancel') + confirmButton());
     } else {
       sheet(verb, t(verb), paragraph(t(result.reasonKey)), closeButton());
     }

@@ -21,13 +21,18 @@
   content: ''; position: absolute; inset: 0;
   background: linear-gradient(180deg, #09080888, transparent 58%, var(--bg));
 }
+.worlds .stage-content > .worlds-arrival {
+  flex: 0 0 32px; height: 32px; width: 100%; max-width: 370px; font-size: .8125rem; line-height: 16px;
+}
+.worlds [data-band="worlds-brief"] .worlds-arrival { font-size: .75rem; }
 .worlds-kicker { font-size: .75rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
 .worlds-rating {
   display: inline-block; color: var(--target); background: var(--panel); border: 1px solid var(--line);
   border-radius: 99px; padding: 4px 10px; font-size: .81rem; font-weight: 800; font-variant-numeric: tabular-nums;
 }
-.worlds-rating[data-chaos="0"] { color: #bff3cc; }
-.worlds-rating[data-chaos="6"] { color: #ffc2ce; }
+.worlds-rating:is([data-chaos="0"], [data-chaos="6"]) {
+  color: #f2e8d2; background: #292821; border: 1px solid #a99b7f; font-weight: 700; font-variant-numeric: tabular-nums;
+}
 .worlds-route { width: min(100%, 340px); display: grid; gap: 7px; }
 .worlds-route > div {
   display: grid; gap: 5px; justify-items: start; text-align: start; border-radius: 9px;
@@ -81,8 +86,15 @@
   outline: 1px solid var(--target); box-shadow: 0 0 11px #ffdb8559;
 }
 .worlds-forecast {
-  flex: 0 0 92px; display: grid; align-content: center; padding: 8px 12px; overflow: auto;
-  border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--target); font-size: .89rem;
+  box-sizing: border-box; flex: 0 0 92px; height: 92px; padding: 5px 10px; border: 1px solid var(--line);
+  display: grid; grid-template-rows: 30px 48px; row-gap: 2px; overflow: hidden;
+  border-radius: 9px; background: var(--panel);
+}
+.worlds-forecast [data-forecast-lane="narrative"] { line-height: 15px; min-width: 0; font-size: .8125rem; color: var(--text); }
+.worlds-forecast [data-forecast-lane="mechanics"] { line-height: 16px; min-width: 0; font-size: .75rem; color: var(--target); }
+.worlds .sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
 }
 .worlds-fixed { grid-auto-flow: column; grid-auto-columns: 1fr; flex: 0 0 44px; }
 .worlds-fixed button { font-size: .84rem; font-weight: 750; }

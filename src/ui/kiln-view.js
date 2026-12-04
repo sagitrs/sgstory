@@ -1,7 +1,7 @@
 import {
-  BASE, CARGO, COLOSSUS, ENCOUNTERS, ENTITIES, KEEPER, KILN_ART, LOCKER, RELIEF_GUARD, ROBBERY, SUPPLIES, VERBS,
+  BASE, CARGO, COLOSSUS, DISCOVERY_VERBS, ENCOUNTERS, ENTITIES, KILN_ART, LOCKER, RELIEF_GUARD, ROBBERY, SUPPLIES, VERBS,
 } from '../worlds/kiln-contract-data.js';
-import { barredExchange, fixedExit, isTrial, kilnCardDefinitions, kilnRelicDefinitions, reliefPost, resolveVerb, supplyEntity } from '../engine/kiln-contract.js';
+import { barredExchange, fixedExit, isTrial, kilnCardDefinitions, kilnRelicDefinitions, reliefPost, resolveVerb, roomTargets, supplyEntity } from '../engine/kiln-contract.js';
 import { resolveCardDefinition } from '../engine/effects.js';
 import { listHeroClasses, getHeroClass } from '../worlds/heroes.js';
 import { artSlot, cardView, combatViews, enemyIntentView, inspectorCards, inspectorModifier, statusesOf } from './viewmodel.js';
@@ -24,24 +24,22 @@ function cargoItem(state, t) {
 }
 const worldOutcome = state => state.side === 'kiln' ? 'pledged' : state.colossus === 'destroyed' ? 'liberated' : 'occupied';
 
-function stageChoices(state) {
+function roomActions(state) {
   switch (state.phase) {
-    case 'landing': return [['slag-runner'], ['landingFight']];
+    case 'landing': return ['landingFight'];
     case 'exchange':
-      if (state.visit === 1) return [['merchant', 'runesmith'], ['trade', 'rob', 'commission']];
-      if (barredExchange(state)) return [[], []];
-      if (state.forgeOutlaw) return [reliefPost(state) ? [RELIEF_GUARD, 'runesmith'] : ['runesmith'],
-        [...(reliefPost(state) ? ['reliefFight'] : []), state.side === 'forgehold' ? 'freeUpgrade' : 'commission']];
-      return [['merchant', 'runesmith'], state.side === 'forgehold' ? ['freeUpgrade', 'commission'] : ['commission']];
-    case 'gate':
-      if (state.side === 'kiln') return [[supplyEntity(state)], SUPPLIES];
-      return [state.valveKeeper === 'present' ? [KEEPER] : [], state.gatePassed ? [] : ['gateFight', 'pay']];
-    case 'foundry': return [['piston-colossus'], ['slay', 'pledge']];
-    default: return [[], []];
+      if (state.visit === 1) return ['trade', 'rob', 'commission'];
+      if (barredExchange(state)) return [];
+      if (state.forgeOutlaw) return [...(reliefPost(state) ? ['reliefFight'] : []),
+        state.side === 'forgehold' ? 'freeUpgrade' : 'commission'];
+      return state.side === 'forgehold' ? ['freeUpgrade', 'commission'] : ['commission'];
+    case 'gate': return state.side === 'kiln' ? SUPPLIES : state.gatePassed ? [] : ['gateFight', 'pay'];
+    case 'foundry': return ['slay', 'pledge'];
+    default: return [];
   }
 }
 
-export function kilnModel(state, locale) {
+export function kilnModel(state, locale, requestedPage) {
   const t = kilnTranslator(locale);
   if (!state) return { phase: 'brief', band: 'kiln-brief', cards: [], locale };
   const { phase, combat, heroId } = state;
@@ -75,22 +73,30 @@ export function kilnModel(state, locale) {
       }),
       piles: pileZones.map(zone => ({ ...zone, name: label(locale, 'pile', zone.id) })) };
   }
-  const [targets, verbs] = stageChoices(state);
-  return { ...base, targets, draft: state.pendingReward?.offers?.map(id => cardDisplay(id)),
-    cards: verbs.map(id => {
+  const targets = roomTargets(state);
+  const actions = roomActions(state);
+  const verbPage = !isTrial(state) && targets.length ? requestedPage ?? (actions.length ? 'verbs' : 'discovery') : null;
+  const cards = verbPage === 'discovery' ?
+    Object.entries(DISCOVERY_VERBS).map(([id, { icon }]) => ({
+      id, name: t(id), icon, explicitTarget: true, repeatable: false, playable: true,
+      legalTargets: targets.filter(target => resolveVerb(state, id, target).allowed),
+      result: { forecastKey: `${id}Forecast`, params: { cost: 0 } },
+    })) :
+    actions.map(id => {
       const { target, icon } = VERBS[id];
       const entity = target === 'supply' ? supplyEntity(state) : target;
       const result = resolveVerb(state, id, entity);
       return { id, name: target === 'supply' ? cardDisplay(id).name : t(id), icon, explicitTarget: true, repeatable: false,
         rules: target === 'supply' ? cardDisplay(id).rules : null,
         playable: result.allowed, legalTargets: result.allowed ? [entity] : [], result };
-    }) };
+    });
+  return { ...base, targets, verbPage, cards, draft: state.pendingReward?.offers?.map(id => cardDisplay(id)) };
 }
 
 const backdrop = location => art(artSlot('portal', { art: KILN_ART[location] }), 'backdrop');
 export const forecast = (t, result) => t(result.reasonKey ?? result.forecastKey, result.params.cost);
 export function verbConnectionPreview(t, card, entityId) {
-  const verb = VERBS[card.id];
+  const verb = VERBS[card.id] ?? DISCOVERY_VERBS[card.id];
   const { cost } = card.result.params;
   const name = card.id === 'pay' ? t('payVerb') : card.name;
   const price = cost > 0 && card.result.forecastKey !== 'coreSold' ? ` · ${t('connectionCost', cost)}` : '';
@@ -98,21 +104,30 @@ export function verbConnectionPreview(t, card, entityId) {
     verb.target === 'supply' || ['commission', 'freeUpgrade'].includes(card.id) ? 'positive' : 'neutral';
   return { lineText: `${name} → ${t(ENTITIES[entityId].nameKey)}${price}`, tone };
 }
+export const idleVerbForecast = vm => vm.verbPage === 'discovery' ? 'discoveryGesture' :
+  vm.cards.length ? 'gesture' : 'noRoomActions';
+
 export function entityAttitude(state, id, t) {
+  const fixture = {
+    'boundary-stele': 'steleAttitude', 'ancestor-hearth': 'hearthAttitude', 'pressure-gauge': 'gaugeAttitude',
+    'crown-anvil': 'anvilAttitude', [LOCKER]: 'lockerAttitude',
+  }[id];
+  if (fixture) return t(fixture);
   if (id === 'merchant') {
-    if (state.visit === 2) return t('noShipment');
-    if (state.entities[id] === 'withdrawn') return t('withdrawn');
+    if (state.visit === 2) return t('merchantNoStock');
+    if (state.entities[id] === 'withdrawn') return t(isTrial(state) ? 'withdrawn' : 'merchantAway');
     return t(state.cargo.status === 'stock' ? 'stocked' : 'coreSold');
   }
   if (id === 'runesmith') {
     const verb = state.visit === 2 && state.side === 'forgehold' && !state.freeUpgradeUsed ? 'freeUpgrade' : 'commission';
     const result = resolveVerb(state, verb, id);
-    return t(result.allowed ? verb === 'freeUpgrade' ? 'freeUpgrade' : 'offered' : result.reasonKey);
+    if (result.allowed) return t(verb === 'freeUpgrade' ? 'freeUpgrade' : 'offered');
+    return t(isTrial(state) ? result.reasonKey : result.reasonKey === 'outlawRefusal' ? 'smithRefusal' : 'smithClosed');
   }
   if (id === RELIEF_GUARD) return t('encounterHp', 28);
   if (id === 'slag-runner') return t('encounterHp', 30);
   if (id === 'piston-colossus') return t('encounterHp', 78);
-  if (state.side === 'kiln') return t(state.supplyClaimed ? 'supplyUsed' : 'sealPassage');
+  if (state.side === 'kiln') return t(state.supplyClaimed ? 'keeperClaimed' : 'sealPassage');
   return t(state.gatePassed ? 'keeperPresent' : 'encounterHp', 33);
 }
 
@@ -137,7 +152,8 @@ function scene(state, vm, t) {
   if (['landing', 'exchange', 'gate', 'foundry'].includes(vm.phase)) {
     const notes = {
       landing: ['landingBody'], foundry: ['foundryBody'],
-      gate: [state.side === 'kiln' ? supplyEntity(state) === LOCKER ? 'lockerSupply' : 'keeperSupply' : state.gatePassed ? 'priorPassage' : 'gateBody'],
+      gate: [state.supplyClaimed ? 'supplyUsed' : state.side === 'kiln' ?
+        supplyEntity(state) === LOCKER ? 'lockerSupply' : 'keeperSupply' : state.gatePassed ? 'priorPassage' : 'gateBody'],
     };
     const text = vm.phase === 'exchange' ? exchangeReport(state, t) : notes[vm.phase].map(key => t(key));
     const entities = vm.targets.map(id => {
@@ -198,10 +214,12 @@ function actionArea(state, vm, t, { seed, cannotReplace, page }) {
     ...(state.cargo.status === 'carried' ? ['unload', 'forfeit'] : []), 'rest', 'returnKiln',
   ].map(id => fixedButton(state, id, t(id), t, true)).join('')}</div>`;
   const exit = fixedExit(state);
-  if (exit) return `${vm.cards.length ? `
-    <div class="kiln-forecast" data-testid="kiln-forecast" aria-live="polite">${esc(t('gesture'))}</div>
-    <h2>${esc(t('verbs'))}</h2>
-    <div class="kiln-verbs" data-testid="hand">${vm.cards.map(card =>
+  if (exit) return `${vm.cards.length || vm.verbPage ? `
+    <div class="kiln-forecast" data-testid="kiln-forecast" aria-live="polite">${esc(t(idleVerbForecast(vm)))}</div>
+    ${vm.verbPage ? `<div class="kiln-verb-pages" role="group" aria-label="${esc(t('verbPages'))}">
+      ${['verbs', 'discovery'].map(id => button(`page-${id}`, esc(t(id)), `data-verb-page="${id}" aria-pressed="${vm.verbPage === id}"`)).join('')}</div>`
+      : `<h2>${esc(t('verbs'))}</h2>`}
+    <div class="kiln-verbs" data-testid="hand" ${vm.verbPage ? `data-verb-set="${vm.verbPage}"` : ''}>${vm.cards.map(card =>
       `<button type="button" data-card-id="${card.id}" data-testid="verb-${card.id}" aria-pressed="false"
         ${card.playable ? '' : `aria-disabled="true" aria-description="${esc(forecast(t, card.result))}"`}>
         ${icon(card.icon)}<strong>${esc(card.name)}</strong>${card.rules ? `<small>${esc(card.rules)}</small>` : ''}</button>`).join('')}</div>` : ''}

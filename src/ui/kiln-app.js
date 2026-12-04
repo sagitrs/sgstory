@@ -1,7 +1,7 @@
 import { createKiln, dispatchKiln, kilnCardDefinitions, resolveVerb } from '../engine/kiln-contract.js';
 import { CARGO, ENTITIES } from '../worlds/kiln-contract-data.js';
 import { openKilnSlot } from './kiln-storage.js';
-import { button, entityAttitude, forecast, kilnMarkup, kilnModel, verbConnectionPreview } from './kiln-view.js';
+import { button, entityAttitude, forecast, idleVerbForecast, kilnMarkup, kilnModel, verbConnectionPreview } from './kiln-view.js';
 import { kilnTranslator } from './kiln-copy.js';
 import { cardDetail, esc, icon } from './components/primitives.js';
 import { mountInspector } from './components/inspector.js';
@@ -22,7 +22,7 @@ let { state, recovery = false } = slot.run;
 let locale = loadLocale(storage, navigator);
 let t = kilnTranslator(locale);
 let vm, page = 0, seed = '', newTrial = false, saving = false, failed = slot.unavailable;
-let offer = null, message = '', selectedCard;
+let offer = null, message = '', selectedCard, readingOrigin;
 const previews = new Map();
 const bands = document.createElement('div');
 bands.className = 'bands';
@@ -43,17 +43,18 @@ const impacts = mountCombatImpact(root);
 const arrow = mountTargetingArrow(root);
 const inspector = mountInspector(inspection, () => vm, id => bands.querySelector(`[data-control="${id}"]`)?.focus());
 
-function render() {
+function render(verbPage) {
   if (vm) input.clear();
   arrow.hide();
   impacts.clear();
   previews.clear();
   const visibleState = newTrial ? null : state;
-  vm = kilnModel(visibleState, locale);
+  vm = kilnModel(visibleState, locale, vm?.phase === visibleState?.phase ? verbPage ?? vm?.verbPage : undefined);
   page = Math.max(0, Math.min(page, vm.cards.length - 1));
   document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
   document.title = t('kilnContract');
   bands.dataset.band = vm.band;
+  bands.toggleAttribute('data-discovery-room', !!vm.verbPage);
   bands.dataset.phase = root.dataset.phase = vm.phase;
   bands.innerHTML = kilnMarkup(visibleState, vm, { page, seed, cannotReplace: failed && (!!state || recovery) });
   paint();
@@ -133,6 +134,10 @@ function sheet(id, title, content, footer) {
     <div class="drawer-content">${content}</div><footer>${footer}</footer>`;
   if (!modal.open) modal.showModal();
 }
+modal.addEventListener('close', () => {
+  readingOrigin?.focus({ preventScroll: true });
+  readingOrigin = null;
+});
 const closeButton = (key = 'back') => button('close-kiln-sheet', esc(t(key)), 'autofocus');
 const confirmButton = (key, disabled = false) => button('confirm-verb', esc(t(key)), disabled ? 'disabled' : '');
 function settings() {
@@ -144,7 +149,11 @@ function settings() {
 function connect(verbId, entityId) {
   const result = resolveVerb(state, verbId, entityId);
   if (!result.allowed) return;
-  if (result.requiresConfirm) {
+  if (result.loreKey) {
+    offer = null;
+    readingOrigin = bands.querySelector(`[data-card-id="${verbId}"]`);
+    sheet('lore', t(ENTITIES[entityId].nameKey), `<p>${esc(t(result.loreKey))}</p>`, closeButton('close'));
+  } else if (result.requiresConfirm) {
     const title = { rob: 'confirmRob', pledge: 'confirmPledge', forfeit: 'confirmForfeit' }[verbId];
     offer = { verbId, entityId, command: result.command };
     sheet(verbId, t(title), `<p>${esc(forecast(t, result))}</p>`, closeButton('cancel') + confirmButton('confirm'));
@@ -283,7 +292,7 @@ function paint(gesture = idleGesture()) {
   const dock = bands.querySelector('.kiln-forecast');
   if (dock) {
     const hit = gesture.hoveredId;
-    const text = card ? forecast(t, hit ? resolveVerb(state, card.id, hit) : card.result) : t('gesture');
+    const text = card ? forecast(t, hit ? resolveVerb(state, card.id, hit) : card.result) : t(idleVerbForecast(vm));
     if (dock.textContent !== text) dock.textContent = text;
   }
   const toolbar = combat ? bands.querySelector('.tray-toolbar') : null;
@@ -326,6 +335,13 @@ root.addEventListener('click', event => {
     const contractId = crypto.getRandomValues(new Uint32Array(4)).join('-');
     void persist(createKiln({ heroId: id.slice(7), seed: seed.trim() || crypto.getRandomValues(new Uint32Array(1))[0], contractId }),
       { replacing: !!state || recovery });
+  } else if (clicked.dataset.verbPage) {
+    const verbPage = clicked.dataset.verbPage;
+    input.clear();
+    if (vm.verbPage !== verbPage) {
+      render(verbPage);
+      bands.querySelector(`[data-verb-page="${verbPage}"]`).focus({ preventScroll: true });
+    }
   } else if (clicked.dataset.kilnFixed) {
     connect(clicked.dataset.kilnFixed, null);
   } else if (id.startsWith('draft-') || id === 'skip-draft') {

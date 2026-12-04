@@ -35,15 +35,20 @@ export const ENCOUNTERS = deepFreeze(Object.fromEntries([
   [VALVE, GATE, 'valveKeeper'], [COLOSSUS, FOUNDRY, 'pistonColossus'],
 ].map(([def, location, nameKey]) => [def.id, { def, location, nameKey }])));
 export const ENTITIES = deepFreeze({
-  merchant: { nameKey: 'forgeMerchant', icon: 'shop' },
-  runesmith: { nameKey: 'runesmith', icon: 'anvil' },
-  'hearth-guard': { nameKey: 'hearthGuard', icon: 'block' },
-  [RELIEF_GUARD]: { nameKey: 'reliefGuard', icon: 'block' },
-  'slag-runner': { nameKey: 'slagRunner', icon: 'combat', art: SLAG.enemies[0].art },
-  [KEEPER]: { nameKey: 'valveKeeper', icon: 'block', art: VALVE.enemies[0].art },
-  'piston-colossus': { nameKey: 'pistonColossus', icon: 'combat', art: COLOSSUS.enemies[0].art },
-  [LOCKER]: { nameKey: 'supplyLocker', icon: 'treasure' },
+  merchant: { entityKind: 'character', nameKey: 'forgeMerchant', icon: 'shop' },
+  runesmith: { entityKind: 'character', nameKey: 'runesmith', icon: 'anvil' },
+  'hearth-guard': { entityKind: 'character', nameKey: 'hearthGuard', icon: 'block' },
+  [RELIEF_GUARD]: { entityKind: 'character', nameKey: 'reliefGuard', icon: 'block' },
+  'slag-runner': { entityKind: 'character', nameKey: 'slagRunner', icon: 'combat', art: SLAG.enemies[0].art },
+  [KEEPER]: { entityKind: 'character', nameKey: 'valveKeeper', icon: 'block', art: VALVE.enemies[0].art },
+  'piston-colossus': { entityKind: 'character', nameKey: 'pistonColossus', icon: 'combat', art: COLOSSUS.enemies[0].art },
+  [LOCKER]: { entityKind: 'object', nameKey: 'supplyLocker', icon: 'treasure' },
+  'boundary-stele': { entityKind: 'object', nameKey: 'boundaryStele', icon: 'pedestal' },
+  'ancestor-hearth': { entityKind: 'object', nameKey: 'ancestorHearth', icon: 'rest' },
+  'pressure-gauge': { entityKind: 'object', nameKey: 'pressureGauge', icon: 'settings' },
+  'crown-anvil': { entityKind: 'object', nameKey: 'crownAnvil', icon: 'anvil' },
 });
+export const DISCOVERY_VERBS = deepFreeze({ talk: { icon: 'talk' }, observe: { icon: 'observe' } });
 // Negative cost is a credit. Fixed controls resolve like targeted verbs, but
 // bind to the scene itself (null target) instead of a portrait.
 export const VERBS = deepFreeze({

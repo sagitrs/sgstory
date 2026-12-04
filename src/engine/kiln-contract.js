@@ -3,7 +3,7 @@ import { createRng, restoreRng, validateSeed } from './rng.js';
 import { check, COMBAT_PHASES } from './types.js';
 import { getHeroClass } from '../worlds/heroes.js';
 import {
-  BASE, CARGO, COLOSSUS, ENCOUNTERS, EXCHANGE, FOUNDRY, GATE, KEEPER, KILN_CARDS, KILN_RELICS,
+  BASE, CARGO, COLOSSUS, DISCOVERY_VERBS, ENCOUNTERS, ENTITIES, EXCHANGE, FOUNDRY, GATE, KEEPER, KILN_CARDS, KILN_RELICS,
   LANDING, LOCKER, RELIEF, RELIEF_GUARD, REST_HP, ROBBERY, ROUTE_REVISION, SLAG, SUPPLIES, TRIAL_REVISION, VALVE, VERBS,
 } from '../worlds/kiln-contract-data.js';
 
@@ -51,15 +51,65 @@ export const supplyEntity = state => state.valveKeeper === 'defeated' ? LOCKER :
 export const fixedExit = state => ({ landing: 'landingPass', exchange: reliefPost(state) ? 'withdraw' : 'leave',
   gate: state.visit === 1 ? 'retreat' : 'gateExit', foundry: 'extract', interlude: 'returnKiln' })[state.phase];
 
+export function roomTargets(state) {
+  if (isTrial(state)) return state.phase === 'exchange' ? ['merchant', 'runesmith'] : [];
+  switch (state.phase) {
+    case 'landing': return ['slag-runner', 'boundary-stele'];
+    case 'exchange':
+      if (barredExchange(state)) return ['ancestor-hearth'];
+      if (state.visit === 2 && state.forgeOutlaw) {
+        return [...(reliefPost(state) ? [RELIEF_GUARD] : []), 'runesmith', 'ancestor-hearth'];
+      }
+      return ['merchant', 'runesmith', 'ancestor-hearth'];
+    case 'gate': return [supplyEntity(state), 'pressure-gauge'];
+    case 'foundry': return ['piston-colossus', 'crown-anvil'];
+    default: return [];
+  }
+}
+
+function discoveryLore(state, entityId) {
+  switch (entityId) {
+    case 'merchant': return state.visit === 1 ? 'merchantFirstLore' : 'merchantReturnLore';
+    case 'runesmith':
+      if (state.forgeOutlaw) return 'runesmithOutlawLore';
+      return state.side === 'forgehold' && state.colossus === 'destroyed' ? 'runesmithLiberatedLore' : 'runesmithLore';
+    case 'ancestor-hearth': return barredExchange(state) ? 'hearthBarredLore' : 'ancestorHearthLore';
+    case KEEPER:
+      if (state.visit === 1) return 'keeperFirstLore';
+      return state.side === 'kiln' ? 'keeperPledgedLore' : 'keeperReturnLore';
+    case 'pressure-gauge': return state.colossus === 'destroyed' ? 'gaugeLiberatedLore' : 'pressureGaugeLore';
+    case RELIEF_GUARD: return state.colossus === 'destroyed' ? 'reliefLiberatedLore' : 'reliefGuardLore';
+    case 'piston-colossus': return state.cargo.status === 'carried' ? 'colossusCoreLore' : 'pistonColossusLore';
+    default: return `${ENTITIES[entityId].nameKey}Lore`;
+  }
+}
+
+function resolveDiscovery(state, verbId, entityId, selection) {
+  if (isTrial(state)) return denied('wrongTarget');
+  const targets = roomTargets(state);
+  if (!targets.length) return denied('wrongScene');
+  if (selection !== undefined) return denied('invalidSelection');
+  const talk = verbId === 'talk';
+  if (!targets.includes(entityId) || (state.entities[entityId] ?? 'present') !== 'present') {
+    return denied(talk ? 'noAnswer' : 'wrongTarget');
+  }
+  const character = ENTITIES[entityId].entityKind === 'character';
+  if (talk !== character) return denied(talk ? 'useObserve' : 'useTalk');
+  return { allowed: true, reasonKey: null, forecastKey: `${verbId}Forecast`, loreKey: discoveryLore(state, entityId),
+    params: { cost: 0 }, requiresConfirm: false, command: null };
+}
+
 export function resolveVerb(state, verbId, entityId, selection) {
+  if (Object.hasOwn(DISCOVERY_VERBS, verbId)) return resolveDiscovery(state, verbId, entityId, selection);
   if (!Object.hasOwn(VERBS, verbId)) return denied('wrongTarget');
   const { target, phase, cost, confirm = false } = VERBS[verbId];
   if ((target === 'supply' ? supplyEntity(state) : target) !== entityId) return denied('wrongTarget');
   if (state.phase !== phase) return denied('wrongScene');
-  const allow = (forecastKey = `${verbId}Forecast`, { ready = true, requiresConfirm = confirm, ...extra } = {}) => ({
-    allowed: true, reasonKey: null, forecastKey, params: { cost, ...extra }, requiresConfirm,
-    command: ready ? bind(state, { type: 'VERB', verbId, entityId, ...(selection !== undefined && { selection }) }) : null,
-  });
+  const allow = (forecastKey = `${verbId}Forecast`, { ready = true, requiresConfirm = confirm, ...extra } = {}) => {
+    if (!isTrial(state) && target !== null && !roomTargets(state).includes(entityId)) return denied('wrongTarget');
+    return { allowed: true, reasonKey: null, forecastKey, params: { cost, ...extra }, requiresConfirm,
+      command: ready ? bind(state, { type: 'VERB', verbId, entityId, ...(selection !== undefined && { selection }) }) : null };
+  };
   if (!['trade', 'commission', 'freeUpgrade'].includes(verbId) && selection !== undefined) return denied('invalidSelection');
   if (state.player.gold < cost && !['trade', 'commission', 'freeUpgrade', 'pledge'].includes(verbId)) return denied('notEnoughGold');
   switch (verbId) {
@@ -248,7 +298,7 @@ export function dispatchKiln(state, command, record) {
     case 'VERB': {
       const { verbId, entityId, selection } = command.type === 'LEAVE' ? { verbId: 'leave', entityId: null } : command;
       const resolved = resolveVerb(state, verbId, entityId, selection);
-      check(resolved.command, 'kiln', resolved.reasonKey ?? 'selection required');
+      check(resolved.command, 'kiln', resolved.reasonKey ?? (resolved.loreKey ? 'discovery is read-only' : 'selection required'));
       commitVerb(next, verbId, selection, resolved.params, record);
       break;
     }

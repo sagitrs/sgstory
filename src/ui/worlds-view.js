@@ -1,9 +1,10 @@
 import { resolveCardDefinition } from '../engine/effects.js';
-import { activeExpedition, currentRoom, floorSkill, legacyDealIds, permanentCardDefs, resolveWorldVerb, roomOffers, roomTargets } from '../engine/world-pool.js';
+import { activeExpedition, currentRoom, dealRoom, floorSkill, legacyDealIds, permanentCardDefs,
+  resolveWorldVerb, roomOffers, roomTargets, seededOffer } from '../engine/world-v3.js';
 import { EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
-import { EXPEDITION_EVENT_POOLS } from '../worlds/expedition-event-pools.js';
+import { SCENE_EVENT_POOLS } from '../worlds/expedition-event-pools.js';
 import { getHeroClass, listHeroClasses } from '../worlds/heroes.js';
-import { art, esc, icon } from './components/primitives.js';
+import { art, cardTile, esc, icon } from './components/primitives.js';
 import { stage, tray } from './components/screens.js';
 import { label, worldCopy } from './i18n.js';
 import { artSlot, cardView, combatViews, enemyIntentView, inspectorCards, inspectorModifier, statusesOf } from './viewmodel.js';
@@ -15,9 +16,9 @@ const backdrops = {
 };
 const places = {
   kiln: { floor: 21, rooms: ['refuge', 'exchange', 'gate'], endpoint: 'foundry', champion: 'colossusQuote', tribute: 'coreQuote',
-    factions: { order: 'dwarfGuard', chaos: 'furnaceRebels' }, aid: [['braceDrill', 'pressureCut'], [], ['bleed', 'pistons']] },
+    factions: { order: 'dwarfGuard', chaos: 'furnaceRebels' } },
   marsh: { floor: 22, rooms: ['reeds', 'mirrorPool', 'toll'], endpoint: 'shoal', champion: 'sovereignQuote', tribute: 'prismQuote',
-    factions: { order: 'reedkeepers', chaos: 'court' }, aid: [['reedStance', 'shardGlint'], [], ['braceFerry', 'flashMirrors']] },
+    factions: { order: 'reedkeepers', chaos: 'court' } },
 };
 const figures = {
   runner: ['combat', 'slag-runner'], keeper: ['combat', 'valve-keeper'], colossus: ['combat', 'piston-colossus'],
@@ -29,7 +30,7 @@ const figures = {
   'guard-tutor': ['block'], 'cracked-horn': ['talk'], 'sunken-case': ['treasure'],
   'reed-tutor': ['player'], 'practice-mirror': ['relic'],
 };
-const relicFloors = new Map(Object.entries(EXPEDITION_EVENT_POOLS).flatMap(([world, pool]) =>
+const relicFloors = new Map(Object.entries(SCENE_EVENT_POOLS).flatMap(([world, pool]) =>
   pool.relic.map(({ def }) => [def.id, { def, floor: places[world].floor }])));
 const goods = {
   'sealed-forge-core': ['kiln', 'treasure', 'coreDescription'], 'cut-prism': ['marsh', 'relic', 'prismDescription'],
@@ -37,7 +38,7 @@ const goods = {
 };
 const sides = ['order', 'chaos'];
 const piles = ['drawPile', 'discardPile', 'exhaustPile'];
-const verbIcon = { talk: 'talk', observe: 'observe', decrypt: 'observe', buy: 'shop', duel: 'combat', deliver: 'treasure',
+const verbIcon = { talk: 'talk', observe: 'observe', decrypt: 'observe', buy: 'shop', attack: 'combat', aid: 'blessing', deliver: 'treasure',
   heal: 'rest', upgrade: 'anvil', train: 'skill', 'buy-relic': 'relic', 'sealed-tin': 'treasure' };
 const starsOf = (state, world) => state?.chaosByWorld[world] ?? 3;
 const winningSide = stars => stars === 0 ? 'order' : 'chaos';
@@ -50,6 +51,7 @@ export const button = (id, content, attrs = '') =>
   `<button type="button" data-control="${id}" data-testid="${id}" ${attrs}>${content}</button>`;
 export const campaignLinks = t => `<nav class="world-contracts" aria-label="${esc(t('worldContracts'))}">
   <a href="./index.html">${esc(t('classicClimb'))}</a><a href="./kiln.html">${esc(t('kilnContract'))}</a></nav>`;
+export const isCombat = kind => kind === 'duel' || kind === 'sceneCombat';
 export const combatContext = ({ scene, heroId }) => ({ phase: 'combat', combat: scene.combat, heroId });
 export const boundCount = state => state?.deck.filter(card => floorSkill(card.cardId)).length ?? 0;
 
@@ -58,7 +60,13 @@ function origin(t, world, name = t(world)) {
   return { kind: 'world', floor, short: name, full: t('cardOrigin', t('floorChip', floor), name) };
 }
 
-function decorateCard(view, cardId, t, tile) {
+function decorateCard(view, cardId, t, tile, ally, locale) {
+  if (ally && ally.assistDef.id === cardId) {
+    const badge = t('allyBattle');
+    return { ...view, ...artSlot(ally.icon, ally.assistDef), name: ally.assistName[storyLocale(locale)],
+      origin: { kind: 'ally', short: badge, full: badge }, rarityLabel: badge,
+      micro: [badge, ...view.keywords].join(' · ') };
+  }
   const skill = floorSkill(cardId);
   if (!skill) return view;
   const { ownerWorld, aid } = skill;
@@ -91,93 +99,123 @@ function inspectorZone(id, views, name) {
   return { id, name, count: views.length, stacks: [...stacks.values()] };
 }
 
-export const targetName = (state, id, t) => t(id === 'hearth' && state.scene.kind === 'room' ? 'ancestorHearth' : id);
-
-function figureView({ id, entityKind }, state, t) {
-  return { id, entityKind, name: targetName(state, id, t), ...enemyArt(...figures[id]) };
+const characterName = (person, locale) => person.name[storyLocale(locale)];
+export function targetName(state, id, t, locale) {
+  const person = currentRoom(state)?.targets.find(target => target.id === id && target.name);
+  return person ? characterName(person, locale) : t(id === 'hearth' && state.scene.kind === 'room' ? 'ancestorHearth' : id);
 }
 
-function roomCards(state, entities, { t, locale, verbPage, room, poolCopy }) {
-  const { kind, index, world: worldId } = state.scene;
+function figureView(target, state, t, locale) {
+  const { id, entityKind } = target;
+  return { id, entityKind, name: targetName(state, id, t, locale),
+    ...(target.icon ? artSlot(target.icon, target) : enemyArt(...figures[id])) };
+}
+
+function roomCards(state, entities, { t, locale, room }) {
+  const { kind, world: worldId } = state.scene;
   const world = EXPEDITION_WORLDS[worldId];
   const idsOf = kind => entities.filter(entity => entity.entityKind === kind).map(entity => entity.id);
   const characters = idsOf('character'), fixtures = idsOf('object');
   const [character] = characters, [fixture] = fixtures;
-  const make = (verb, targets, { id = verb, name = t(verb), glyph = verbIcon[verb] } = {}) => {
-    const candidates = Array.isArray(targets) ? targets : [targets];
-    const results = candidates.map(target => resolveWorldVerb(state, verb, target));
-    const legalTargets = candidates.filter((_, i) => results[i].allowed);
-    const target = legalTargets[0] ?? candidates[0];
-    return { id, verb, name, glyph, target, result: results[candidates.indexOf(target)], explicitTarget: true, repeatable: false,
-      playable: legalTargets.length > 0, legalTargets };
+  const make = (verb, targetIds, { name = t(verb), price, micro, glyph = verbIcon[verb] } = {}) => {
+    const results = new Map(targetIds.map(id => [id, resolveWorldVerb(state, verb, id)]));
+    const legalTargets = targetIds.filter(id => results.get(id).allowed);
+    return { id: verb, verb, name, type: 'command', cost: undefined, price, micro, rules: micro, keywords: [], ...artSlot(glyph),
+      targetIds, explicitTarget: true, repeatable: false, playable: legalTargets.length > 0, legalTargets,
+      disabledReason: !legalTargets.length ? actionError(verb, results.values().next().value?.reasonKey ?? 'wrongTarget', t) : null };
   };
-  const aids = names => sides.map((side, i) => make('aid', i === 0 ? character : fixture, { id: `aid-${side}`,
-    name: t(names[i]), glyph: i === 0 ? 'block' : 'attack' }));
-  let actions = [];
+  const discovery = [make('talk', characters), make('observe', fixtures)];
+  const attack = () => make('attack', characters);
   if (room?.choices) {
     const { specialty, relic } = roomOffers(state);
-    actions = Object.entries(room.choices).flatMap(([verb, choice]) => {
-      if (verb === 'aid') return aids(poolCopy.aid);
-      const offer = verb === 'train' ? specialty : verb === 'buy-relic' ? relic : null;
-      const name = offer ? `${worldCopy(locale, offer.def)} · ${t('goldCost', offer.cost)}` : t(verb);
-      return [{ ...make(verb, choice.targetId, { name }), ...(offer && { spokenName: `${t(verb)} · ${name}` }) }];
+    const local = Object.entries(room.choices).map(([verb, choice]) => {
+      if (verb === 'aid') return make(verb, room.targets.filter(person => person.aidSide).map(person => person.id));
+      const offer = verb === 'train' ? specialty : verb === 'buy-relic' ? relic : choice;
+      return make(verb, [choice.targetId], { price: offer.cost, micro: offer.def && worldCopy(locale, offer.def) });
     });
-  } else if (room) {
-    actions = room.kind === 'market' ? [make('buy', room.sellerId),
-      ...(room.research ? [make('decrypt', room.research.targetId)] : [])] : aids(places[worldId].aid[index]);
-  } else if (kind === 'endpoint') {
-    actions = [...new Set(sides.map(side => world.endpoint[side].kind))].map(verb => make(verb, verb === 'duel' ? character : fixture));
-  } else if (kind === 'stop') {
-    const service = world.settled[winningSide(starsOf(state, worldId))].service;
-    if (service) actions = [make(service.kind, character, { name: `${t(service.kind)} · ${t('goldCost', service.cost)}` })];
+    return [...local, ...discovery, attack()];
   }
-  const page = verbPage ?? (actions.length ? 'actions' : 'discovery');
-  return { verbPage: page, hasActions: actions.length > 0,
-    cards: page === 'discovery' ? [make('talk', characters), make('observe', fixtures)] : actions };
+  if (room) {
+    const local = room.kind === 'market' ? [make('buy', [room.sellerId], { price: room.cost }),
+      ...(room.research ? [make('decrypt', [room.research.targetId])] : [])] : [make('aid', [character, fixture])];
+    return [...local, ...discovery];
+  }
+  if (kind === 'endpoint') return [attack(), make('deliver', [fixture]), ...discovery];
+  const service = world.settled[winningSide(starsOf(state, worldId))].service;
+  return [make(service.kind, [character], { name: t('service'), price: service.cost }), ...discovery];
 }
 
-export function worldsModel(state, locale, verbPage) {
+export function worldsModel(state, locale, legacyProjection) {
   const t = worldsTranslator(locale);
   const vm = { locale, phase: 'brief', band: 'worlds-brief', palette: 'base', floor: 20, cards: [], entities: [] };
   if (!state) return vm;
   const { scene: { kind, world, index, combat }, heroId } = state;
-  // Pure presenter callers can also pass unmigrated v1 states.
-  if (state.deal === undefined && activeExpedition(state.scene)) {
+  // Preserve the pure presenter API for old, unmigrated v1 callers only.
+  // The live app always presents a unified hand, including migrated rooms.
+  const unmigrated = state.deal === undefined;
+  if (unmigrated && kind !== 'sceneCombat' && activeExpedition(state.scene)) {
     state = { ...state, deal: { world, layout: 'legacy1', ids: legacyDealIds(world) } };
   }
-  const phase = combat ? 'combat' : kind;
+  const phase = isCombat(kind) ? 'combat' : kind;
   const hero = getHeroClass(heroId);
   const defs = combat?.cards ?? [...permanentCardDefs(state), ...Object.values(EXPEDITION_WORLDS).flatMap(w => w.boundSkills.map(skill => skill.card))];
+  const battleRoom = kind === 'sceneCombat' ? dealRoom(state.deal, index) : null;
+  const ally = battleRoom?.targets.find(person => person.assistDef && defs.some(def => def.id === person.assistDef.id));
   const print = ({ id, cardId, upgraded }) => decorateCard(cardView(
-    resolveCardDefinition(defs.find(def => def.id === cardId), upgraded), id, defs, locale, heroId), cardId, t, false);
+    resolveCardDefinition(defs.find(def => def.id === cardId), upgraded), id, defs, locale, heroId), cardId, t, false, ally, locale);
   const cardZone = (id, instances) => inspectorZone(id, inspectorCards(instances, defs, locale, heroId)
-    .map(view => decorateCard(view, view.definitionId, t, true)), label(locale, 'inspectorZone', id));
+    .map(view => decorateCard(view, view.definitionId, t, true, ally, locale)), label(locale, 'inspectorZone', id));
   const items = state.items.map(id => inventoryItem(id, t, defs, locale));
   const pileZones = combat ? piles.map(id => cardZone(id, combat[id])) : [];
   const inspectorZones = [cardZone('run', state.deck), inspectorZone('items', items, t('items')), ...pileZones];
   const stars = world && starsOf(state, world);
-  Object.assign(vm, { phase, band: combat ? phase : `worlds-${kind}`, palette: world ?? kind,
+  Object.assign(vm, { phase, band: isCombat(kind) ? phase : `worlds-${kind}`, palette: world ?? kind,
     world, floor: places[world]?.floor ?? (kind === 'previewBoundary' ? 23 : 20), stars, maxHp: hero.maxHp, inspectorZones, print });
-  if (combat) {
+  if (isCombat(kind)) {
     const actor = (raw, name, image) => ({ ...raw, name, ...image, statuses: statusesOf(raw, locale) });
     return { ...vm, cards: combatViews(combatContext(state), locale, print), handDensity: 'normal',
-      battle: { type: 'combat', name: t(places[world].endpoint), turn: combat.turn, ...backdrop(world) },
+      battle: { type: 'combat', name: t(battleRoom ? poolRoomCopy[world][battleRoom.id].title : places[world].endpoint),
+        turn: combat.turn, ...backdrop(world) },
       player: actor(combat.player, worldCopy(locale, hero), artSlot('player', hero)),
-      enemies: combat.enemies.filter(e => e.hp > 0).map(e => ({
-        ...actor(e, e.definition.id === 'piston-colossus' ? t('colossus') : e.definition.id === 'sovereign-of-shards' ?
-          t('sovereign') : worldCopy(locale, e.definition), enemyArt('combat', e.definition.id)),
-        intent: enemyIntentView(e, combat.player, combat.summons, defs, locale),
-      })), piles: pileZones.map(zone => ({ ...zone, name: label(locale, 'pile', zone.id) })) };
+      enemies: combat.enemies.filter(e => e.hp > 0).map(e => {
+        const person = battleRoom?.targets.find(target => target.id === e.definition.id);
+        const name = person ? characterName(person, locale) : e.definition.id === 'piston-colossus' ? t('colossus') :
+          e.definition.id === 'sovereign-of-shards' ? t('sovereign') : worldCopy(locale, e.definition);
+        return { ...actor(e, name, person ? artSlot(person.icon, person) : enemyArt('combat', e.definition.id)),
+          intent: enemyIntentView(e, combat.player, combat.summons, defs, locale) };
+      }), piles: pileZones.map(zone => ({ ...zone, name: label(locale, 'pile', zone.id) })) };
   }
-  const entities = roomTargets(state).map(target => figureView(target, state, t));
+  const entities = roomTargets(state).map(target => figureView(target, state, t, locale));
   const place = places[world];
   const room = currentRoom(state);
   const poolCopy = state.deal?.layout === 'pool' && room ? poolRoomCopy[world][room.id] : null;
   const titleKey = kind === 'room' ? poolCopy?.title ?? place.rooms[index] : kind === 'endpoint' ? place.endpoint : kind === 'stop' ? 'stop' :
     kind === 'previewBoundary' ? 'threshold' : 'base';
-  return { ...vm, entities, title: t(titleKey), fragment: kind === 'room' ? t('fragment', index + 1, state.deal.ids.length) : null,
-    supply: room?.supply || room?.kind === 'market',
-    ...(entities.length && roomCards(state, entities, { t, locale, verbPage, room, poolCopy })) };
+  let cards = entities.length ? roomCards(state, entities, { t, locale, room }) : [];
+  if (unmigrated && ['discovery', 'actions'].includes(legacyProjection)) {
+    cards = cards.filter(card => (['talk', 'observe'].includes(card.verb)) === (legacyProjection === 'discovery'));
+  }
+  return { ...vm, entities, cards, title: t(titleKey), fragment: kind === 'room' ? t('fragment', index + 1, state.deal.ids.length) : null,
+    supply: room?.supply || room?.kind === 'market' };
+}
+
+export function attackDetails(state, plan, t, locale) {
+  if (!plan || plan.kind !== 'sceneCombat') return null;
+  const roster = plan.enemies.map(({ id, maxHp }) => `${targetName(state, id, t, locale)} ${maxHp}`).join(' + ');
+  const total = plan.enemies.reduce((sum, enemy) => sum + enemy.maxHp, 0);
+  const { ally, reward } = plan;
+  const assistEffect = ally?.assistDef.effects[0];
+  const assistance = assistEffect ? t('allyPreview', ally.assistName[storyLocale(locale)],
+    t(assistEffect.type === 'block' ? 'allyBlock' : 'allyDamage', assistEffect.amount)) : t('noAlly');
+  let prize;
+  if (!reward) prize = t(ally ? 'noExtraSkill' : 'noLoot');
+  else if (reward.kind === 'aid') prize = t('victoryAid');
+  else {
+    const name = reward.kind === 'good' ? t(reward.itemId) : worldCopy(locale, seededOffer(state, plan.world, reward.kind).def);
+    prize = t('victoryPrize', name);
+  }
+  return { roster: t('rosterHp', plan.enemies.length > 1 ? `${roster} = ${total}` : roster),
+    mechanics: [assistance, prize, t('carryCap', plan.entryHP)] };
 }
 
 const actionError = (verb, reason, t) => t(verb === 'heal' && reason === 'missingItem' ? 'needsStrip' :
@@ -186,14 +224,14 @@ const actionError = (verb, reason, t) => t(verb === 'heal' && reason === 'missin
 export function forecast(state, verb, entityId, result, t, locale) {
   if (!result.allowed) return actionError(verb, result.reasonKey, t);
   const { world } = state.scene;
-  const { impact, itemId, cost, amount, quote, chaos, hpCost, travelPay, def, clue, outcomes } = result.params;
+  const { impact, itemId, cost, amount, quote, chaos, hpCost, travelPay, def, clue, outcomes, side } = result.params;
   if (verb === 'aid') {
     const { champion, tribute } = places[world];
     const lines = sides.map(id => {
       const before = impact.before[id], after = impact.after[id];
       return before.kind === 'duel' ? t('aidDuel', t(champion), before.hp, after.hp) : t('aidTribute', t(tribute), before.gold, after.gold);
     });
-    return (hpCost ? t('aidHp', hpCost) : '') + lines.join(' · ') + t('stays', t('rating', starsOf(state, world)));
+    return `${t(side)} · ${hpCost ? t('aidHp', hpCost) : ''}${lines.join(' · ')}`;
   }
   if (quote) {
     const outcome = t('outcome', t('rating', starsOf(state, world)), t('rating', chaos));
@@ -227,8 +265,7 @@ export function forecast(state, verb, entityId, result, t, locale) {
 const heading = title => `<div class="scene-heading"><h1>${esc(title)}</h1></div>`;
 const caption = text => `<p class="worlds-arrival" data-testid="worlds-arrival">${esc(text)}</p>`;
 const rating = (t, stars) => `<span class="worlds-rating" data-chaos="${stars}">${esc(t('rating', stars))}</span>`;
-export const idleForecast = (vm, t) => t(vm.verbPage === 'discovery' ? 'discoveryGesture' :
-  vm.hasActions ? 'gesture' : vm.verbPage ? 'noActions' : 'travelForecast');
+export const idleForecast = (vm, t) => t(vm.entities.length ? 'gesture' : 'travelForecast');
 
 function forecastDock(vm, t, narrative) {
   return `<div class="worlds-forecast" data-testid="worlds-forecast">
@@ -249,8 +286,7 @@ function sceneMarkup(state, vm, t) {
   return `<p class="worlds-kicker">${esc([t(vm.world), vm.fragment].filter(Boolean).join(' · '))}</p>${heading(vm.title)}${rating(t, vm.stars)}
     <div class="worlds-targets" style="--targets:${vm.entities.length}">${vm.entities.map(entity =>
       `<button type="button" class="actor worlds-target" data-target-id="${entity.id}" data-testid="target-${entity.id}">
-        ${art(entity)}<strong>${esc(entity.name)}</strong><small>${esc(t(entity.entityKind))}</small></button>`).join('')}</div>
-    ${arrivalCaption}`;
+        ${art(entity)}<strong>${esc(entity.name)}</strong><small>${esc(t(entity.entityKind))}</small></button>`).join('')}</div>`;
 }
 
 export function travelerChoices(t, locale, { seed, replacing = false } = {}) {
@@ -278,13 +314,10 @@ function actionMarkup(state, vm, t, { seed, page, recovery, narrative }) {
   if (vm.phase === 'previewBoundary') return `${dock}<div class="worlds-fixed">${extract}</div>`;
   const forward = vm.phase === 'stop' ? fixed('advance') : vm.phase === 'room' ?
     fixed('pass', vm.supply ? 'passMarket' : 'pass') : '';
-  return `${dock}
-    <div class="worlds-pages" role="group" aria-label="${esc(t('verbPages'))}">${['actions', 'discovery'].map(id =>
-      button(`page-${id}`, esc(t(id)), `data-verb-page="${id}" aria-pressed="${vm.verbPage === id}" ${id === 'actions' && !vm.hasActions ? 'disabled' : ''}`)).join('')}</div>
-    <div class="worlds-verbs" data-testid="hand" style="--verbs:${Math.max(1, vm.cards.length)}">${vm.cards.map(card =>
-      `<button type="button" data-card-id="${card.id}" data-testid="verb-${card.id}" aria-pressed="false"
-        ${card.spokenName ? `aria-label="${esc(card.spokenName)}"` : ''} ${card.playable ? '' : `aria-disabled="true" aria-description="${esc(actionError(card.verb, card.result.reasonKey, t))}"`}>
-        ${icon(card.glyph)}<strong>${esc(card.name)}</strong></button>`).join('')}</div>
+  return `${caption(storyText(arrival(state), storyLocale(vm.locale)))}${dock}
+    <div class="hand worlds-hand" data-testid="hand" data-count="${vm.cards.length}" style="--wide-columns:${vm.cards.length}">
+      <div class="card-row">${vm.cards.map(card => cardTile(card, { locale: vm.locale, microOnly: true })).join('')}</div>
+    </div>
     <div class="worlds-fixed">${forward}${extract}</div>`;
 }
 

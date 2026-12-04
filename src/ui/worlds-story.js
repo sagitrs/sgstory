@@ -1,4 +1,6 @@
-import { currentRoom, hasKilnSenateSeat } from '../engine/world-pool.js';
+import { resolveWorldVerb as resolvePoolVerb } from '../engine/world-pool.js';
+import { currentRoom, hasKilnSenateSeat, planAttack } from '../engine/world-v3.js';
+import { SCENE_EVENT_POOLS } from '../worlds/expedition-event-pools.js';
 import { worldsTranslator } from './worlds-copy.js';
 
 const pair = (en, zh) => Object.freeze({ en, 'zh-CN': zh });
@@ -153,7 +155,18 @@ const poolBeats = {
   },
 };
 
-export const POOL_STORY_COPY = Object.freeze(Object.fromEntries(Object.entries(poolBeats).flatMap(([world, events]) =>
+const combatBeats = [
+  ['echo.sceneCombat.good.kiln', pair('Core seized.', '夺得封印炉芯。')],
+  ['echo.sceneCombat.good.marsh', pair('Prism seized.', '夺得切面棱晶。')],
+  ['echo.sceneCombat.relic', pair('Relic seized.', '夺得遗物。')],
+  ['echo.sceneCombat.specialty', pair('Specialty seized.', '夺得专长。')],
+  ['echo.sceneCombat.clear', pair('Path cleared.', '清出通路。')],
+  ...Object.values(SCENE_EVENT_POOLS).flatMap(({ events }) => events.flatMap(room =>
+    room.targets.filter(person => person.aidSide).map(({ id, name }) =>
+      [`echo.sceneCombat.join.${id}`, pair(`${name.en} joined you.`, `${name['zh-CN']}与你同行。`)]))),
+];
+
+export const POOL_STORY_COPY = Object.freeze(Object.fromEntries([...combatBeats, ...Object.entries(poolBeats).flatMap(([world, events]) =>
   Object.entries(events).flatMap(([event, { arrival, frame, echo }]) => {
     const room = `${world}.event.${event}`;
     return [[`arrival.${room}`, arrival],
@@ -161,7 +174,7 @@ export const POOL_STORY_COPY = Object.freeze(Object.fromEntries(Object.entries(p
       [`frame.${room}.talk`, STORY_COPY['frame.talk']], [`frame.${room}.observe`, STORY_COPY['frame.observe']],
       ...Object.entries(frame).map(([verb, copy]) => [`frame.${room}.${verb}`, copy]),
       ...Object.entries(echo).map(([verb, copy]) => [`echo.${room}.${verb}`, copy])];
-  }))));
+  }))]));
 
 const entryFor = key => Object.hasOwn(STORY_COPY, key) ? STORY_COPY[key] :
   Object.hasOwn(POOL_STORY_COPY, key) ? POOL_STORY_COPY[key] : null;
@@ -201,6 +214,7 @@ export function framing(state, verb, _target, resolved) {
   const { world, index } = state.scene;
   const room = poolRoom(state);
   if (room) return knownKey(`frame.${eventKey(world, room)}.${verb}${verb === 'aid' ? `.${resolved.params.side}` : ''}`);
+  if (verb === 'attack' && resolved.params.plan?.kind === 'duel') verb = 'duel';
   switch (verb) {
     case 'talk': case 'observe': return knownKey(`frame.${verb}`);
     case 'aid': return knownKey(`frame.${world}.room.${index}.aid.${resolved.params.side}`);
@@ -221,8 +235,15 @@ export function echo(before, action, after) {
   if (!before || !action || !after || before.campaignId !== after.campaignId || before.revision + 1 !== after.revision) return null;
   const { kind, world, index, side } = before.scene;
   if (action.type === 'PLAY_CARD' || action.type === 'END_TURN') {
-    if (kind !== 'duel') return null;
+    if (kind !== 'duel' && kind !== 'sceneCombat') return null;
     if (after.scene.kind === 'base') return 'echo.defeat';
+    if (kind === 'sceneCombat') {
+      if (!['room', 'endpoint'].includes(after.scene.kind)) return null;
+      const { targetId, entryHP } = before.scene;
+      const { ally, reward } = planAttack({ ...before, hp: entryHP, scene: { kind: 'room', world, index } }, targetId);
+      const outcome = ally ? `join.${ally.id}` : reward?.kind === 'good' ? `good.${world}` : reward?.kind ?? 'clear';
+      return knownKey(`echo.sceneCombat.${outcome}`);
+    }
     if (after.scene.kind === 'stop') return knownKey(`echo.${world}.victory.${side}${seatSuffix(after)}`);
     return null;
   }
@@ -230,8 +251,9 @@ export function echo(before, action, after) {
   const { verbId, entityId } = action;
   const room = poolRoom(before);
   if (room && verbId !== 'extract') {
-    const side = room.targets.find(target => target.id === entityId)?.entityKind === 'character' ? 'order' : 'chaos';
-    return knownKey(`echo.${eventKey(world, room)}.${verbId}${verbId === 'aid' ? `.${side}` : ''}`);
+    const aidSide = verbId === 'aid' && (before.schema === 'worlds/2' ? resolvePoolVerb(before, verbId, entityId).params.side :
+      room.targets.find(target => target.id === entityId)?.aidSide);
+    return knownKey(`echo.${eventKey(world, room)}.${verbId}${aidSide ? `.${aidSide}` : ''}`);
   }
   switch (verbId) {
     case 'aid': return knownKey(`echo.${world}.room.${index}.aid.${aidSides[entityId]}`);

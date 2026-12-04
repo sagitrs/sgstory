@@ -7,13 +7,14 @@ import { stage, tray } from './components/screens.js';
 import { label, worldCopy } from './i18n.js';
 import { artSlot, cardView, combatViews, enemyIntentView, inspectorCards, statusesOf } from './viewmodel.js';
 import { worldsTranslator } from './worlds-copy.js';
+import { arrival, storyText } from './worlds-story.js';
 
 const backdrops = {
   base: 'f20-base', kiln: 'f21-kiln', marsh: 'f22-marsh', previewBoundary: 'f23-spire',
 };
 const places = {
   kiln: { floor: 21, rooms: ['refuge', 'exchange', 'gate'], endpoint: 'foundry', champion: 'colossusQuote', tribute: 'coreQuote',
-    factions: { order: 'forgehold', chaos: 'occupation' }, aid: [['braceDrill', 'pressureCut'], [], ['bleed', 'pistons']] },
+    factions: { order: 'forgehold', chaos: 'boilerCrews' }, aid: [['braceDrill', 'pressureCut'], [], ['bleed', 'pistons']] },
   marsh: { floor: 22, rooms: ['reeds', 'mirrorPool', 'toll'], endpoint: 'shoal', champion: 'sovereignQuote', tribute: 'prismQuote',
     factions: { order: 'reedkeepers', chaos: 'court' }, aid: [['reedStance', 'shardGlint'], [], ['braceFerry', 'flashMirrors']] },
 };
@@ -143,17 +144,17 @@ export function worldsModel(state, locale, verbPage) {
 export function forecast(state, verb, entityId, result, t) {
   if (!result.allowed) return t(result.reasonKey);
   const { world } = state.scene;
-  const { impact, itemId, cost, amount, side, quote, chaos } = result.params;
+  const { impact, itemId, cost, amount, quote, chaos } = result.params;
   if (verb === 'aid') {
     const { champion, tribute } = places[world];
     const lines = sides.map(id => {
       const before = impact.before[id], after = impact.after[id];
       return before.kind === 'duel' ? t('aidDuel', t(champion), before.hp, after.hp) : t('aidTribute', t(tribute), before.gold, after.gold);
     });
-    return lines.join(' · ') + t('stays', starsOf(state, world));
+    return lines.join(' · ') + t('stays', t('rating', starsOf(state, world)));
   }
   if (quote) {
-    const outcome = t('outcome', alignment(t, world, side), starsOf(state, world), chaos);
+    const outcome = t('outcome', t('rating', starsOf(state, world)), t('rating', chaos));
     return quote.kind === 'duel' ? t('duelForecast', t(entityId), quote.hp, outcome) :
       t('deliverForecast', t(entityId), t(quote.itemId), t('goldCost', quote.gold), outcome);
   }
@@ -164,21 +165,32 @@ export function forecast(state, verb, entityId, result, t) {
 }
 
 const heading = title => `<div class="scene-heading"><h1>${esc(title)}</h1></div>`;
-const paragraph = text => `<p>${esc(text)}</p>`;
+const caption = text => `<p class="worlds-arrival" data-testid="worlds-arrival">${esc(text)}</p>`;
 const rating = (t, stars) => `<span class="worlds-rating" data-chaos="${stars}">${esc(t('rating', stars))}</span>`;
-export const idleForecast = (vm, t) => t(vm.verbPage === 'discovery' ? 'discoveryGesture' : vm.hasActions ? 'gesture' : 'noActions');
+export const idleForecast = (vm, t) => t(vm.verbPage === 'discovery' ? 'discoveryGesture' :
+  vm.hasActions ? 'gesture' : vm.verbPage ? 'noActions' : 'travelForecast');
+
+function forecastDock(vm, t, echoKey) {
+  return `<div class="worlds-forecast" data-testid="worlds-forecast">
+    <div data-forecast-lane="narrative" data-testid="forecast-narrative">${esc(storyText(echoKey, storyLocale(vm.locale)))}</div>
+    <div data-forecast-lane="mechanics" data-testid="forecast-mechanics">${esc(idleForecast(vm, t))}</div>
+  </div>`;
+}
+
+export const storyLocale = locale => locale === 'zh' ? 'zh-CN' : 'en';
 
 function sceneMarkup(state, vm, t) {
   if (vm.phase === 'combat') return `<div class="worlds-duel-rating">${rating(t, vm.stars)}</div>${stage(vm)}`;
-  if (!state) return `<p class="worlds-kicker">${esc(t('floorChip', 20))} — ${esc(t('base'))}</p>${heading(t('campaign'))}${paragraph(t('brief'))}`;
-  if (vm.phase === 'base') return `${heading(vm.title)}<div class="worlds-route" data-testid="campaign-summary">${Object.keys(places).map(world =>
+  if (!state) return `<p class="worlds-kicker">${esc(t('floorChip', 20))} — ${esc(t('base'))}</p>${heading(t('campaign'))}${caption(t('brief'))}`;
+  const arrivalCaption = caption(storyText(arrival(state), storyLocale(vm.locale)));
+  if (vm.phase === 'base') return `${heading(vm.title)}${arrivalCaption}<div class="worlds-route" data-testid="campaign-summary">${Object.keys(places).map(world =>
     `<div><strong>${esc(t('floorChip', places[world].floor))} · ${esc(t(world))}</strong>${rating(t, starsOf(state, world))}</div>`).join('')}</div>`;
-  if (vm.phase === 'previewBoundary') return `${icon('portal')}${heading(vm.title)}${paragraph(t('thresholdNote'))}`;
+  if (vm.phase === 'previewBoundary') return `${icon('portal')}${heading(vm.title)}${arrivalCaption}`;
   return `<p class="worlds-kicker">${esc(t(vm.world))}</p>${heading(vm.title)}${rating(t, vm.stars)}
     <div class="worlds-targets" style="--targets:${vm.entities.length}">${vm.entities.map(entity =>
       `<button type="button" class="actor worlds-target" data-target-id="${entity.id}" data-testid="target-${entity.id}">
         ${art(entity)}<strong>${esc(entity.name)}</strong><small>${esc(t(entity.entityKind))}</small></button>`).join('')}</div>
-    ${vm.phase === 'stop' ? paragraph(t('settledBy', faction(t, vm.world, winningSide(vm.stars)))) : ''}`;
+    ${arrivalCaption}`;
 }
 
 export function travelerChoices(t, locale, { seed, replacing = false } = {}) {
@@ -195,17 +207,18 @@ export function travelerChoices(t, locale, { seed, replacing = false } = {}) {
     }).join('')}</div>`;
 }
 
-function actionMarkup(state, vm, t, { seed, page, recovery }) {
+function actionMarkup(state, vm, t, { seed, page, recovery, echoKey }) {
   if (vm.phase === 'combat') return tray(vm, page);
   if (!state) return `<h2>${esc(t('chooseHero'))}</h2>${recovery ? button('new-campaign', esc(t('newCampaign'))) :
     travelerChoices(t, vm.locale, { seed })}${campaignLinks(t)}`;
   const fixed = (id, key = id) => button(id, esc(t(key)), `data-world-fixed="${id}"`);
   const extract = fixed('extract', vm.phase === 'previewBoundary' ? 'returnBoundary' : 'extract');
-  if (vm.phase === 'base') return `<div class="worlds-fixed">${fixed('enter')}</div>`;
-  if (vm.phase === 'previewBoundary') return `<div class="worlds-fixed">${extract}</div>`;
+  const dock = forecastDock(vm, t, echoKey);
+  if (vm.phase === 'base') return `${dock}<div class="worlds-fixed">${fixed('enter')}</div>`;
+  if (vm.phase === 'previewBoundary') return `${dock}<div class="worlds-fixed">${extract}</div>`;
   const forward = vm.phase === 'stop' ? fixed('advance') : vm.phase === 'room' ?
     fixed('pass', state.scene.index === 1 ? 'passMarket' : 'pass') : '';
-  return `<div class="worlds-forecast" data-testid="worlds-forecast" aria-live="polite">${esc(idleForecast(vm, t))}</div>
+  return `${dock}
     <div class="worlds-pages" role="group" aria-label="${esc(t('verbPages'))}">${['actions', 'discovery'].map(id =>
       button(`page-${id}`, esc(t(id)), `data-verb-page="${id}" aria-pressed="${vm.verbPage === id}" ${id === 'actions' && !vm.hasActions ? 'disabled' : ''}`)).join('')}</div>
     <div class="worlds-verbs" data-testid="hand" style="--verbs:${Math.max(1, vm.cards.length)}">${vm.cards.map(card =>

@@ -1,0 +1,101 @@
+#game.worlds {
+  --bg: #22221e; --surface: #38352b; --accent: #e7bc77; --text: #fff2dd;
+}
+#game.worlds[data-world="kiln"] { --bg: #2c1b18; --surface: #513127; --accent: #ffb27e; }
+#game.worlds[data-world="marsh"] { --bg: #13292c; --surface: #234443; --accent: #a5e0cd; --text: #edf8ed; }
+#game.worlds[data-world="previewBoundary"] { --bg: #20233b; --surface: #363755; --accent: #c6beff; }
+.worlds .bands { --hud-h: 54px; grid-template-columns: minmax(0, 1fr); }
+.worlds [data-band="worlds-brief"] { --stage-h: clamp(158px, calc(var(--remaining) * .31), 240px); }
+.worlds :is([data-band="worlds-base"], [data-band="worlds-previewBoundary"]) { --stage-h: clamp(250px, 58cqh, 480px); }
+.worlds :is([data-band="worlds-room"], [data-band="worlds-endpoint"], [data-band="worlds-stop"]) {
+  --stage-h: clamp(232px, calc(var(--remaining) - 362px), 425px);
+}
+.worlds [data-band="combat"] { --stage-h: clamp(287px, calc(var(--remaining) * .43), 337px); }
+.worlds .hud nav button { min-width: 44px; min-height: 44px; padding-inline: 5px; }
+.worlds .hud [data-control="items"] { color: var(--target); font-variant-numeric: tabular-nums; }
+.worlds .stage-content { gap: 8px; padding-inline: 12px; }
+.worlds .scene-heading h1 { font-size: clamp(23px, 7cqw, 29px); text-shadow: 0 2px 8px #000; }
+.worlds .stage-content > p { max-width: 34ch; color: var(--text); text-shadow: 0 1px 6px #000, 0 1px 3px #000; }
+.worlds :is(.backdrop, .battle-art) img { opacity: .58; }
+.worlds .backdrop::after, .worlds .battle-art::after {
+  content: ''; position: absolute; inset: 0;
+  background: linear-gradient(180deg, #09080888, transparent 58%, var(--bg));
+}
+.worlds-kicker { font-size: .75rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.worlds-rating {
+  display: inline-block; color: var(--target); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 99px; padding: 4px 10px; font-size: .81rem; font-weight: 800; font-variant-numeric: tabular-nums;
+}
+.worlds-rating[data-chaos="0"] { color: #bff3cc; }
+.worlds-rating[data-chaos="6"] { color: #ffc2ce; }
+.worlds-route { width: min(100%, 340px); display: grid; gap: 7px; }
+.worlds-route > div {
+  display: grid; gap: 5px; justify-items: start; text-align: start; border-radius: 9px;
+  padding: 8px 12px; border: 1px solid var(--line); background: var(--panel);
+}
+[data-band="worlds-previewBoundary"] .stage-content > .icon { font-size: 42px; color: var(--accent); }
+.worlds-targets { display: grid; grid-template-columns: repeat(var(--targets), minmax(0, 1fr)); gap: 8px; width: min(100%, 370px); }
+.worlds-targets .worlds-target {
+  text-align: center; touch-action: none; align-content: start;
+  grid-template-rows: clamp(56px, 11cqh, 93px) 2.2em auto; padding: 5px; gap: 3px;
+}
+.worlds-target .art { height: 100%; border-radius: 6px; border: 1px solid var(--line);
+  background: radial-gradient(ellipse, var(--surface), var(--panel)); }
+.worlds-target .art img { object-position: 50% 34%; }
+.worlds-target .emblem { font-size: 32px; }
+.worlds-target strong { align-self: center; font-size: .92rem; line-height: 1.14; overflow-wrap: anywhere; }
+.worlds-target small { font-size: .75rem; color: var(--muted); }
+.worlds-duel-rating { flex: none; }
+.worlds [data-band="combat"] .stage-content { gap: 4px; padding-inline: 8px; }
+.worlds [data-band="combat"] .card[data-origin-floor][data-rarity="special"] .card-micro {
+  color: #f0dafd; background: #281f38; border: 1px solid #a591ba;
+}
+.worlds-tray { gap: 8px; padding: 8px 12px 26px; }
+.worlds-tray:not([data-band="combat"] *) { overflow: auto; }
+.worlds [data-band="combat"] .worlds-tray { gap: 4px; padding: 0 8px 16px; }
+.worlds-tray > h2 { font-size: 1rem; }
+.worlds-heroes, .worlds-pages, .worlds-verbs, .worlds-fixed, .worlds-picks { display: grid; gap: 7px; }
+.worlds-heroes, .worlds-pages, .worlds-picks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.worlds :is(.worlds-heroes, .worlds-pages, .worlds-verbs, .worlds-fixed) button,
+.worlds-tray > button {
+  min-height: 44px; border: 1px solid var(--line); border-radius: 8px; padding: 5px;
+  background: linear-gradient(155deg, var(--surface), var(--panel)); color: var(--text);
+}
+.worlds-heroes button { display: grid; gap: 4px; }
+.worlds-heroes .art { height: clamp(70px, 14cqh, 130px); border-radius: 6px; }
+.worlds-heroes .art img { object-position: 50% 29%; }
+.worlds-heroes small { color: var(--muted); }
+.worlds-confirm-traveler { color: var(--target); font-size: .83rem; font-weight: 750; }
+.worlds-pages { flex: 0 0 44px; }
+.worlds .worlds-pages button { color: var(--muted); font-weight: 750; font-size: .86rem; }
+.worlds .worlds-pages button[aria-pressed="true"] { color: var(--target); border-color: var(--accent); }
+.worlds .worlds-pages button:disabled { opacity: .55; }
+.worlds-verbs { grid-template-columns: repeat(var(--verbs), minmax(0, 1fr)); flex: 0 0 88px; user-select: none; }
+.worlds .worlds-verbs button {
+  display: grid; place-content: center; justify-items: center; gap: 4px; height: 88px;
+  touch-action: none; font-size: .88rem; line-height: 1.2; overflow-wrap: anywhere;
+}
+.worlds-verbs button .icon { font-size: 22px; color: var(--accent); }
+.worlds .worlds-verbs button[aria-disabled="true"] { color: var(--muted); background: var(--panel); }
+.worlds-verbs button:is([data-card-state="selected"], [data-card-state="dragging"], [data-card-state="armed"]) {
+  outline: 1px solid var(--target); box-shadow: 0 0 11px #ffdb8559;
+}
+.worlds-forecast {
+  flex: 0 0 92px; display: grid; align-content: center; padding: 8px 12px; overflow: auto;
+  border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--target); font-size: .89rem;
+}
+.worlds-fixed { grid-auto-flow: column; grid-auto-columns: 1fr; flex: 0 0 44px; }
+.worlds-fixed button { font-size: .84rem; font-weight: 750; }
+.worlds-fixed button:not([data-world-fixed="extract"]),
+[data-band="worlds-previewBoundary"] .worlds-fixed button { border-color: var(--accent); color: var(--target); }
+.worlds .notice:not(:empty) { bottom: max(5px, env(safe-area-inset-bottom)); border-color: var(--accent); color: var(--target); }
+.worlds .worlds-sheet { max-height: min(89dvh, 680px); }
+.worlds-sheet .drawer-content { display: grid; gap: 9px; line-height: 1.5; overflow-wrap: anywhere; }
+.worlds-sheet footer { display: flex; gap: 8px; justify-content: flex-end; padding: 0 9px 9px; }
+.worlds-sheet button { min-height: 44px; }
+.worlds-sheet [data-control="confirm-verb"]:enabled,
+.worlds-picks [aria-pressed="true"] { color: #251818; background: var(--target); }
+.worlds-sheet button:disabled { opacity: .6; }
+.worlds [data-card-category="cargo"] .inspector-detail-art { position: relative; min-height: 145px; }
+.worlds .inspector-item-description { line-height: 1.5; }
+.worlds .inspector-tile[data-origin-floor][data-rarity="special"] .inspector-micro { line-height: 1.25; white-space: normal; }

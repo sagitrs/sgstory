@@ -143,7 +143,10 @@ const confirmButton = (key, disabled = false) => button('confirm-verb', esc(t(ke
 function settings() {
   sheet('kiln-settings', t('settings'), `<div class="settings-languages">${button('lang-zh', '中文', `lang="zh-CN" aria-pressed="${locale === 'zh'}"`)}
     ${button('lang-en', 'English', `lang="en" aria-pressed="${locale === 'en'}"`)}</div>
-    ${state ? `<p>${esc(t('seedLabel', state.seed))}</p>` : ''}<a href="./index.html">${esc(t('classicClimb'))}</a>`, closeButton('close'));
+    ${state ? `<p>${esc(t('seedLabel', state.seed))}</p>` : ''}<a href="./index.html">${esc(t('classicClimb'))}</a>
+    <nav class="world-contracts" aria-label="${esc(t('worldContracts'))}">
+      <a href="./worlds.html" data-testid="worlds-link">${esc(t('worldCampaign'))}</a>
+    </nav>`, closeButton('close'));
 }
 
 function connect(verbId, entityId) {

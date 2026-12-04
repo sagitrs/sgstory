@@ -147,7 +147,10 @@ function exchangeReport(state, t) {
 
 function scene(state, vm, t) {
   if (vm.phase === 'combat') return stage(vm);
-  if (vm.phase === 'brief') return `${kicker(t('twoVisits'))}${title(t('base'))}${paragraph(t('routeBrief'))}`;
+  if (vm.phase === 'brief') return `${kicker(t('twoVisits'))}${title(t('base'))}${paragraph(t('routeBrief'))}
+    <nav class="world-contracts" aria-label="${esc(t('worldContracts'))}">
+      <a href="./worlds.html" data-testid="worlds-link">${esc(t('worldCampaign'))}</a>
+    </nav>`;
   const visit = kicker(isTrial(state) ? t('trial') : t('visitNumber', state.visit));
   if (['landing', 'exchange', 'gate', 'foundry'].includes(vm.phase)) {
     const notes = {

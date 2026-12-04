@@ -123,7 +123,12 @@ export function stage(vm, result = {}) {
   const t = translator(vm.locale);
   const first = (extra = '') => `<div class="scene-targets">${targetButton(vm.targets[0], extra)}</div>`;
   switch (vm.phase) {
-    case 'base': return `${heading(vm.title)}${first()}`;
+    case 'base': return `${heading(vm.title)}${first()}
+      <nav class="world-contracts" aria-label="${esc(t('worldContracts'))}">
+        <strong>${esc(t('worldContracts'))}</strong>
+        <span aria-current="page">${esc(t('classicClimb'))}</span>
+        <a href="./kiln.html">${esc(t('kilnContract'))}</a>
+      </nav>`;
     case 'blessing': return `${heading(t('startingBlessing'))}${first(result.arrival?.length ?
       `<span class="arrival-result">${result.arrival.map(({ text, tone }) => `<span data-tone="${tone}">${esc(text)}</span>`).join('')}</span>` : '')}`;
     case 'map': return `${heading(t('chooseRoute'))}${mapGraph(vm.map, true, vm.locale)}`;

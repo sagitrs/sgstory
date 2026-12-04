@@ -28,7 +28,7 @@ export async function installFixture(page, raw, locale) {
 // Hold a real readwrite transaction on the production store. Both UI commands
 // queue their own native transactions behind it. A single release admits both;
 // the requested queue order chooses the first writer, not elapsed wall time.
-async function holdAdmission(page) {
+export async function holdAdmission(page) {
   await page.evaluate(() => new Promise((resolve, reject) => {
     const open = indexedDB.open('sgstory.save-coordinator', 1);
     open.onerror = () => reject(open.error);
@@ -49,7 +49,7 @@ async function holdAdmission(page) {
   }));
 }
 
-async function observeTurns(page, pauseAfterWrite) {
+export async function observeTurns(page, pauseAfterWrite, slotKey = SAVE_KEY) {
   await page.evaluate((key, pauseAfterWrite) => {
     const transaction = IDBDatabase.prototype.transaction;
     const get = IDBObjectStore.prototype.get;
@@ -85,7 +85,7 @@ async function observeTurns(page, pauseAfterWrite) {
       }
       return result;
     };
-  }, SAVE_KEY, pauseAfterWrite);
+  }, slotKey, pauseAfterWrite);
 }
 
 const locales = ['zh', 'en'];

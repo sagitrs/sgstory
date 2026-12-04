@@ -26,6 +26,8 @@ const copy = {
   documentTitle: ['sgstory — Floors 20–23', 'sgstory — 20–23层'],
   documentDescription: ['A portrait deckbuilding climb from Ashen Crossroads to Starlit Spire (Floors 20–23).',
     '从灰烬十字路口登上星蚀尖塔（20–23层）的竖屏牌组构筑游戏。'],
+  worldContracts: ['World contracts', '世界契约'], classicClimb: ['Classic Climb', '经典爬塔'],
+  kilnContract: ['Kiln Contract', '熔炉契约'],
   localeButton: ['中文', 'EN'], switchLocale: ['Switch to Simplified Chinese', '切换到英语'],
   floorChip: [n => `F${n}`, n => `${n}层`], floor: ['Floor', '楼层'],
   outcome: ['Outcome', '结算结果'], recentResults: ['Recent results', '最近结果'],

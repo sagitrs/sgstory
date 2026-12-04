@@ -13,7 +13,7 @@ const bound = (ownerWorld, aid, id, name) => {
     effects: [order ? block(3) : attack(3), draw(1)], flags: { exhaust: true } } };
 };
 const aidRoom = (name, roomTargets, order, chaos) => ({ kind: 'aid', name, targets: roomTargets, aid: { order, chaos } });
-const market = (name, roomTargets, itemId, cost) => ({ kind: 'market', name, targets: roomTargets, itemId, cost, max: 1 });
+const market = (name, roomTargets, sellerId, itemId, cost) => ({ kind: 'market', name, targets: roomTargets, sellerId, itemId, cost, max: 1 });
 const duel = (pack, base) => ({ kind: 'duel', encounter: pack.pools.enemies.boss[0], base, step: 6 });
 const delivery = (itemId, base) => ({ kind: 'deliver', itemId, base, step: 5 });
 const upgrade = roomTargets => ({ targets: roomTargets, service: { kind: 'upgrade', cost: 20 } });
@@ -22,10 +22,14 @@ const heal = roomTargets => ({ targets: roomTargets, service: { kind: 'heal', co
 // Registries are keyed by WorldDef.id and form a single route via nextId.
 export const EXPEDITION_WORLDS = deepFreeze({
   kiln: {
-    id: 'kiln', nextId: 'marsh', factions: { order: 'Forgehold', chaos: 'Occupation' },
+    id: 'kiln', nextId: 'marsh', factions: { order: 'Dwarves and Guards', chaos: 'Furnace Rebels' },
     rooms: [
       aidRoom('Refuge', targets('runner', 'stele'), 'Learn the brace drill', 'Trace the pressure cut'),
-      market('Exchange', targets('merchant', 'hearth'), 'sealed-forge-core', 30),
+      {
+        ...market('Exchange', [...targets('merchant', 'hearth'), { id: 'researcher', entityKind: 'character' }],
+          'merchant', 'sealed-forge-core', 30),
+        research: { targetId: 'researcher', itemId: 'furnace-cipher-log', solution: 'short-short-long' },
+      },
       aidRoom('Gate', targets('keeper', 'gauge'), 'Bleed the pressure', 'Feed the pistons'),
     ],
     boundSkills: [bound('kiln', 'order', 'kiln-brace-drill', 'Brace Drill'),
@@ -38,7 +42,7 @@ export const EXPEDITION_WORLDS = deepFreeze({
     id: 'marsh', nextId: null, factions: { order: 'Reedkeepers', chaos: 'Shard Court' },
     rooms: [
       aidRoom('Reed Beds', targets('reedkeeper', 'reed-marker'), 'Practice the reed stance', 'Follow the shard glint'),
-      market('Mirror Pool', targets('tinker', 'pool'), 'cut-prism', 20),
+      market('Mirror Pool', targets('tinker', 'pool'), 'tinker', 'cut-prism', 20),
       aidRoom("Tinker's Toll", targets('ferryman', 'sluice'), 'Brace the ferry', 'Flash the sluice mirrors'),
     ],
     boundSkills: [bound('marsh', 'order', 'marsh-reed-stance', 'Reed Stance'),
@@ -51,30 +55,36 @@ export const EXPEDITION_WORLDS = deepFreeze({
 
 const lore = (en, zh) => ({ en, 'zh-CN': zh });
 export const EXPEDITION_LORE = deepFreeze({
-  'lore.kiln.runner.contested': lore('Forgehold taught me to count by the bell. I counted one stroke after it went quiet.',
-    '铸炉堡教我跟着钟声数。钟停以后，我又数了一拍。'),
-  'lore.kiln.stele.contested': lore('Beside the bell tally, a fresh notch marks one extra piston stroke.',
-    '钟声的计数刻痕旁，多了一道新痕，记着活塞多打的一拍。'),
-  'lore.kiln.merchant.contested': lore('The Boiler Crews pooled their wages to buy this core. If you pay for it, their pay packet fills again.',
-    '这枚炉芯是炉班凑工钱买的。你付的钱，会补回他们的工钱袋。'),
-  'lore.kiln.hearth.contested': lore('The pipe to the core rack is warm. The one marked for the ward bunks is cold.',
-    '通往炉芯货架的管子发烫，标着街坊铺位的那根却是凉的。'),
-  'lore.kiln.keeper.contested': lore('I send steam to the ward bunks when I can. The crews tell me that drops the pressure below their mark.',
-    '有余力我就给街坊的铺位送汽。炉班说，这会让管压低过他们的刻线。'),
-  'lore.kiln.gauge.contested': lore('The crews’ calibration line sits above the pressure that opens the bunk valve.',
-    '炉班的校准刻线高过铺位阀门的开启压力。'),
-  'lore.kiln.colossus.contested': lore('Forgehold’s notice calls the crews an Occupation. I stand for the bell charter: heat on schedule, every pump on duty.',
-    '铸炉堡的告示称炉班为占领军。我守的是旧钟章程：按时供暖，每台水泵都得值班。'),
-  'lore.kiln.crown-anvil.contested': lore('Bolted beside the core recess: the Boiler Crews’ charter, with self-set shifts and a slot for heat petitions.',
-    '炉芯凹槽旁钉着炉班章程：轮值自排，下方留了个投递用暖申请的口子。'),
-  'lore.kiln.runesmith.order': lore('My hands are warm enough to work again. I can reforge a skill for the road.',
-    '手总算暖得能干活了。我可以替你重锻一门带上路的技艺。'),
-  'lore.kiln.hearth.order': lore('A pump’s request for shift relief hangs unsigned above the warm hearth.',
-    '暖炉上方挂着一台水泵的换班申请，还没人签字。'),
-  'lore.kiln.keeper.chaos': lore('Hold still till the piston strikes. That’s when I change the burn dressing.',
-    '别动，等活塞响。我踩着那一拍给烫伤换药。'),
-  'lore.kiln.gauge.chaos': lore('The gauge bears the crews’ calibration seal and a heat-petition number.',
-    '压力表上盖着炉班的校准章，还写着一个用暖申请编号。'),
+  'lore.kiln.runner.contested': lore("If they stay, I stay. Someone has to light the way home. That's what a Furnace Guard does.",
+    '「他们不走，我就不走。总得有人照亮回家的路。」熔炉守卫说。'),
+  'lore.kiln.stele.contested': lore('Dwarves and Furnace-kin dig the first tunnels together in the carving. Beneath it: two short taps, one long.',
+    '石碑刻着矮人与熔炉族合挖第一批隧道的情景。刻画下面传来两短一长的敲击声。'),
+  'lore.kiln.merchant.contested': lore("Grandma could fix that joint. I can sell you a spare. I can't fit it.",
+    '我奶奶会修那个接头。我只能卖你备件，自己装不上。'),
+  'lore.kiln.hearth.contested': lore('Fifty years of family height marks crowd the same warm pipe.',
+    '五十年来，一家人量身高的刻痕挤满了同一根暖管。'),
+  'lore.kiln.researcher.contested': lore("If they're broken, why do they always knock in the same order?",
+    '要是真坏了，怎么每次都敲得一模一样？'),
+  'lore.kiln.keeper.contested': lore("I built the rebels' valves. I sent the warning. The needle kept climbing.",
+    '我是叛军的阀门工程师。警告我发过了。指针还在往上爬。'),
+  'lore.kiln.gauge.contested': lore('The needle has climbed past a red line labeled “Safe supply limit.”',
+    '指针越过了标着「资源安全上限」的红线。'),
+  'lore.kiln.colossus.contested': lore("I lead the rebels now. I won't stand here and watch their last lamp go out.",
+    '叛军现在由我指挥。我不能站在这里，眼睁睁看着他们最后一盏灯熄灭。'),
+  'lore.kiln.crown-anvil.contested': lore('Cables run from the core socket to the control room. The rebels have their hands on the switches.',
+    '线缆从炉芯插槽一路伸进控制室。叛军的手已搭上开关。'),
+  'lore.kiln.runesmith.order': lore('Thank the Furnace Guards who stayed. We could not have rebuilt the gate without them.',
+    '多亏熔炉守卫留了下来。没有他们，我们就重建不了大门。'),
+  'lore.kiln.hearth.order': lore('A dwarf notice still calls the rebels “broken.”',
+    '炉火旁的矮人告示仍把叛军叫作「出了故障的熔炉族」。'),
+  'lore.kiln.runesmith.order.seat': lore('The Dwarven Senate set aside a permanent seat for the Furnace-kin. The Guards helped set it up.',
+    '矮人元老院给熔炉族永久留了一席。熔炉守卫也帮忙安好了座位。'),
+  'lore.kiln.hearth.order.seat': lore('A brass nameplate for the Senate seat cools by the hearth: “Furnace-kin”.',
+    '炉火旁，一块给元老院席位做的铜牌正在冷却，上面刻着「熔炉族」。'),
+  'lore.kiln.keeper.chaos': lore('Even if the towns shrank, supplies would run out first. The Furnace-kin now run the whole underground administration, not just the furnaces.',
+    '就算城镇慢慢变小，物资也会先耗光。现在，整个地下的事务都由熔炉族管理，不只是熔炉。'),
+  'lore.kiln.gauge.chaos': lore('The gauge displays the original warning sent to the Dwarves: the towns have outgrown their supplies.',
+    '表盘显示着当初发给矮人的警告：城镇太大，物资撑不住了。'),
   'lore.marsh.reedkeeper.contested': lore('I count the passengers as they board. The Reedkeepers taught me to count the feet on the planks.',
     '乘客一上船我就点数。守苇人教我只数踏上木板的脚。'),
   'lore.marsh.reed-marker.contested': lore('The marker has one knot per body. No second knot is tied for a reflection.',

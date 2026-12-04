@@ -1,6 +1,6 @@
 // CHROMIUM_BIN=/path/to/chromium FONTCONFIG_FILE=/path/to/fonts.conf node tests/browser/worlds.mjs [/external/screenshots]
 import assert from 'node:assert/strict';
-import { mkdir, realpath } from 'node:fs/promises';
+import { mkdir, readdir, realpath, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openChromium } from './chromium.mjs';
@@ -18,6 +18,9 @@ import { endpointConfirm, storyText } from '../../src/ui/worlds-story.js';
 import { WORLDS_SAVE_KEY as KEY, worldsCodec } from '../../src/ui/worlds-storage.js';
 
 const start = performance.now();
+const strip = 'furnace-cipher-log';
+const solution = 'short-short-long';
+const screenshots = [];
 const out = process.argv[2] && resolve(process.argv[2]);
 if (out) {
   const outside = path => {
@@ -190,7 +193,9 @@ const screenshot = async (p, name) => {
     await Promise.all([...document.images].map(image => image.decode()));
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   });
-  await p.shot(join(out, `${name}.png`));
+  const path = join(out, `${name}.png`);
+  await p.shot(path);
+  screenshots.push(path);
 };
 const io = (p, keys) => p.evaluate(keys => window.attempts.filter(([, id]) => keys.includes(id)), keys);
 const metadata = p => p.evaluate(key => new Promise((resolve, reject) => {
@@ -297,7 +302,9 @@ async function drag(p, id, to, { line, quote, framing, picture, combat, cancel =
   await p.until(() => document.querySelector('[data-line-preview]').hidden);
 }
 
-const use = (state, id, entity = null) => dispatchWorld(state, { ...resolveWorldVerb(state, id, entity).command, confirmed: true });
+const use = (state, id, entity = null, selection) => dispatchWorld(state, {
+  ...resolveWorldVerb(state, id, entity, selection).command, confirmed: true,
+});
 const bound = s => s.deck.filter(instance => floorSkill(instance.cardId));
 const advance = async (p, kind) => { await tap(p, 'advance'); await ready(p, kind); };
 async function buy(p, targetId, t, item, price) {
@@ -431,6 +438,100 @@ async function discovery(p, locale, prefix) {
   assert.deepEqual(await announcements(p), []);
 }
 
+const vernacular = locale => locale === 'zh' ? 'zh-CN' : 'en';
+
+async function loreSheet(p, verb, id, key, locale, { title, picture } = {}) {
+  await select(p, verb, id);
+  await sheet(p, 'lore');
+  assert.equal(await text(p, paragraphs), EXPEDITION_LORE[key][vernacular(locale)]);
+  if (title) assert.equal(await text(p, `${modal} h2`), title);
+  if (picture) await screenshot(p, picture);
+  await p.key('Escape');
+  await p.until(id => !document.querySelector('.worlds-sheet[open]') && document.activeElement?.dataset.cardId === id, verb);
+}
+
+async function noWrites(p, run) {
+  const before = await raw(p);
+  const meta = await metadata(p);
+  const index = await p.evaluate(() => attempts.length);
+  const heard = await announcements(p);
+  await run();
+  assert.equal(await raw(p), before);
+  assert.deepEqual(await metadata(p), meta);
+  assert.deepEqual(await announcements(p), heard);
+  assert.deepEqual(await p.evaluate(i => attempts.slice(i).filter(([op]) => !['storage:getItem', 'idb:get'].includes(op)), index), []);
+}
+
+async function reload(p, kind) {
+  const before = await raw(p);
+  await isolated(p);
+  await p.evaluate(() => { window.reloading = true; });
+  await p.command('Page.reload');
+  await ready(p, kind);
+  assert.equal(await raw(p), before);
+  assert.deepEqual(await announcements(p), []);
+  assert.equal(await text(p, narrative), '');
+  assert.equal(await text(p, live), '');
+}
+
+async function settledLore(p, locale, side, seat, picture) {
+  const suffix = seat ? '.seat' : '';
+  const key = `arrival.kiln.stop.${side}${suffix}`;
+  await reload(p, 'stop');
+  await expectBeat(p, arrival, locale, key);
+  await layout(p);
+  assert.equal(await p.evaluate(() => !!document.querySelector('[data-card-id="decrypt"]')), false);
+  await noWrites(p, async () => {
+    await tap(p, 'page-discovery');
+    for (const [verb, id] of side === 'order' ? [['talk', 'runesmith'], ['observe', 'hearth']] : [['talk', 'keeper'], ['observe', 'gauge']]) {
+      await loreSheet(p, verb, id, `lore.kiln.${id}.${side}${suffix}`, locale, {
+        picture: picture && `${picture}-${id}`,
+      });
+    }
+  });
+  await tap(p, 'extract');
+  await ready(p, 'base');
+  const t = worldsTranslator(locale);
+  assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.worlds-route .worlds-rating')].map(el => el.textContent)),
+    [t('rating', side === 'order' ? 0 : 6), t('rating', 3)]);
+  await tap(p, 'enter');
+  await ready(p, 'stop');
+  await expectBeat(p, arrival, locale, key);
+  assert.equal(await text(p, narrative), '');
+}
+
+const pattern = id => control(`pattern-${id}`);
+const focusControl = (p, id) => p.evaluate(id => document.activeElement?.dataset.control === id, id);
+const space = async p => {
+  for (const type of ['rawKeyDown', 'keyUp']) {
+    await p.command('Input.dispatchKeyEvent', { type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+  }
+};
+
+async function stripDetails(p, t, locale, name) {
+  await tap(p, 'items');
+  await p.tap(`[data-inspector-stack="cargo:${strip}"]`);
+  const detail = '.inspector-item-description';
+  assert.equal(await text(p, '.inspector-detail h3'), t(strip));
+  const passages = (await text(p, detail)).split('\n\n');
+  assert.deepEqual(passages, t('stripDescription').split('\n\n'));
+  assert.equal(passages.length, 3);
+  assert.ok(await p.evaluate(sel => {
+    const node = document.querySelector(sel);
+    const content = node.closest('.inspector-body').getBoundingClientRect();
+    // Inspectors can scroll. On short screens, bring the full text into view for the capture.
+    if (node.getBoundingClientRect().bottom > content.bottom) node.scrollIntoView({ block: 'end' });
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return getComputedStyle(node).whiteSpace === 'pre-line' &&
+      [...range.getClientRects()].every(r => r.top >= content.top && r.bottom <= content.bottom &&
+        r.left >= content.left && r.right <= content.right);
+  }, detail), 'all three passages fit in the visible detail');
+  if (locale === 'zh') assert.doesNotMatch(passages.join(''), /\p{Script=Latin}/u);
+  await screenshot(p, `${name}-f21-decoded-strip`);
+  await p.tap('[data-testid="close-drawer"]');
+}
+
 const badgeByViewport = new Map();
 async function journey(p, width, height, locale, side) {
   const t = worldsTranslator(locale);
@@ -500,7 +601,7 @@ async function journey(p, width, height, locale, side) {
   await p.until((sel, echo) => document.querySelector(sel).textContent === echo, narrative, beat(aidEcho, locale));
   assert.deepEqual(await announcements(p), heard);
   await buy(p, 'merchant', t, 'sealed-forge-core', 30);
-  await deck(p, t, locale, order ? 'kiln-brace-drill' : 'kiln-pressure-cut', side, order ? 'forgehold' : 'boilerCrews',
+  await deck(p, t, locale, order ? 'kiln-brace-drill' : 'kiln-pressure-cut', side, order ? 'dwarfGuard' : 'furnaceRebels',
     order && width === 390 ? name : null);
   await tap(p, 'items');
   const cargo = '.inspector-tile[data-card-category="cargo"]';
@@ -548,6 +649,7 @@ async function journey(p, width, height, locale, side) {
   await tap(p, 'deck');
   assert.equal(await p.evaluate(() => document.querySelectorAll('.inspector-tile[data-origin-floor][data-rarity="special"]').length), 0);
   await p.tap('[data-testid="close-drawer"]');
+  await settledLore(p, locale, side, false, `${prefix}-f21-settled`);
   if (order && width === 390) {
     await select(p, 'upgrade', 'runesmith');
     await sheet(p, 'upgrade');
@@ -566,6 +668,7 @@ async function journey(p, width, height, locale, side) {
   await expectChaos(p, t, 3);
   await expectBeat(p, arrival, locale, 'arrival.marsh.room.0');
   await expectBeat(p, narrative, locale, 'echo.advance.marsh.room.0');
+  await screenshot(p, `${prefix}-f22-arrival`);
   await isolated(p); // Also verify before reload resets the I/O log.
   await discovery(p, locale, order && width === 390 ? name : null);
   await expectChaos(p, t, 3);
@@ -599,6 +702,9 @@ async function journey(p, width, height, locale, side) {
     await expectChaos(p, t, 0);
     await expectBeat(p, arrival, locale, 'arrival.marsh.stop.order');
     await expectBeat(p, narrative, locale, 'echo.marsh.victory.order');
+    await layout(p);
+    if (out) await p.until(() => !document.querySelector('.impact-fx').childElementCount);
+    await screenshot(p, `${name}-f22-stop-order`);
     await advance(p, 'previewBoundary');
     assert.equal(await text(p, '.scene-heading h1'), t('threshold'));
     await expectBeat(p, arrival, locale, 'arrival.previewBoundary');
@@ -640,6 +746,104 @@ async function journey(p, width, height, locale, side) {
   assert.equal((await snapshot(p)).campaignId, campaign.campaignId);
   await isolated(p);
   console.log(`${prefix}: settlement, passage and isolation passed; 0.00px pre-release shift.`);
+}
+
+async function senateJourney(p, width, height, locale) {
+  const t = worldsTranslator(locale);
+  const name = `${locale}-${width}x${height}`;
+  const initial = use(use(createCampaign({ seed: '0', campaignId: 'senate-journey' }), 'enter'), 'aid', 'runner');
+  await setup(p, locale, width, height, { initial });
+  await layout(p);
+  const labels = await p.evaluate(() => [...document.querySelectorAll('.worlds-target strong')].map(el => el.textContent));
+  assert.deepEqual(labels, ['merchant', 'ancestorHearth', 'researcher'].map(key => t(key)));
+  await noWrites(p, async () => {
+    await select(p, 'buy', 'researcher');
+    assert.equal(await text(p, mechanics), t('wrongTarget'));
+    await tap(p, 'page-discovery');
+    for (const [verb, id, title] of [['talk', 'merchant', 'merchant'], ['talk', 'researcher', 'researcherTitle'],
+      ['observe', 'hearth', 'ancestorHearth']]) {
+      await loreSheet(p, verb, id, `lore.kiln.${id}.contested`, locale, { title: t(title) });
+    }
+    await tap(p, 'page-actions');
+    await drag(p, 'decrypt', 'researcher', { line: `${t('decrypt')} → ${t('researcher')}`, quote: t('decryptForecast'),
+      framing: beat('frame.kiln.decrypt', locale), picture: `${name}-f21-decrypt-drag` });
+    await sheet(p, 'decrypt');
+    assert.equal(await text(p, `${modal} h2`), t('researcherTitle'));
+    assert.equal(await text(p, '#strip-prompt'), t('decryptPrompt'));
+    assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.strip-marks')].map(el => el.textContent)), ['··—', '—··']);
+    assert.ok((await text(p, pattern(solution))).includes(t(solution)));
+    assert.ok((await text(p, pattern('long-short-short'))).includes(t('long-short-short')));
+    await verifyLang(p, locale, modal);
+    const printDisabled = () => p.evaluate(() => document.querySelector('[data-control="print-strip"]').disabled);
+    assert.ok(await printDisabled());
+    await screenshot(p, `${name}-f21-puzzle`);
+    await tap(p, 'pattern-long-short-short');
+    assert.equal(await text(p, '#strip-hint'), t('wrongPattern'));
+    assert.ok(await printDisabled());
+    await tap(p, 'pattern-short-short-long');
+    assert.equal(await text(p, '#strip-hint'), undefined);
+    assert.equal(await text(p, control('items')), '◈ 0');
+    assert.equal(await printDisabled(), false);
+    await tap(p, 'close-sheet');
+    await p.until(() => document.activeElement?.dataset.cardId === 'decrypt' && !document.querySelector('dialog[open]'));
+    // Open again using real keyboard activation on the verb and target.
+    await p.key('Enter', 13);
+    await p.evaluate(sel => document.querySelector(sel).focus(), target('researcher'));
+    await p.key('Enter', 13);
+    await sheet(p, 'decrypt');
+    assert.ok(await focusControl(p, 'pattern-short-short-long'));
+    await p.key('Tab');
+    assert.ok(await focusControl(p, 'pattern-long-short-short'));
+    await space(p);
+    assert.equal(await text(p, '#strip-hint'), t('wrongPattern'));
+    await p.key('Escape');
+    await p.until(() => document.activeElement?.dataset.cardId === 'decrypt' && !document.querySelector('dialog[open]'));
+    assert.equal(await text(p, control('items')), '◈ 0');
+    await select(p, 'decrypt', 'researcher');
+    await sheet(p, 'decrypt');
+    await p.key('Enter', 13);
+    assert.equal(await printDisabled(), false);
+    assert.equal(await text(p, control('items')), '◈ 0');
+  });
+  if (width === 350) {
+    await p.key('Tab'); // Other pattern, Cancel, then Print.
+    await p.key('Tab');
+    await p.key('Tab');
+    assert.ok(await focusControl(p, 'print-strip'));
+    await space(p);
+  } else await tap(p, 'print-strip');
+  await ready(p, 'room');
+  assert.equal(await text(p, control('items')), '◈ 1');
+  const printed = use(initial, 'decrypt', 'researcher', solution);
+  assert.deepEqual(await snapshot(p), printed);
+  await expectBeat(p, narrative, locale, 'echo.kiln.room.1.decrypt');
+  assert.deepEqual(await announcements(p), [beat('echo.kiln.room.1.decrypt', locale)]);
+  await reload(p, 'room');
+  assert.equal(await p.evaluate(sel => document.querySelector(sel).getAttribute('aria-disabled'), card('decrypt')), 'true');
+  await stripDetails(p, t, locale, name);
+  await tap(p, 'pass');
+  await p.settled();
+  await select(p, 'aid-order', 'keeper');
+  await ready(p, 'endpoint');
+  await endpointOffer(p, t, locale, 'kiln', 'order', 'duel', 'colossus', 66);
+  await tap(p, 'confirm-verb');
+  await ready(p, 'combat');
+  await finishFight(p, t, locale);
+  await ready(p, 'stop');
+  await expectChaos(p, t, 0);
+  await expectBeat(p, arrival, locale, 'arrival.kiln.stop.order.seat');
+  await expectBeat(p, narrative, locale, 'echo.kiln.victory.order.seat');
+  assert.equal((await announcements(p)).at(-1), beat('echo.kiln.victory.order.seat', locale));
+  assert.deepEqual((await snapshot(p)).items, [strip]);
+  await layout(p);
+  if (out) await p.until(() => !document.querySelector('.impact-fx').childElementCount);
+  await screenshot(p, `${name}-seat-f21-stop`);
+  await settledLore(p, locale, 'order', true, `${name}-seat-f21-settled`);
+  await advance(p, 'room');
+  await expectBeat(p, arrival, locale, 'arrival.marsh.room.0');
+  assert.deepEqual((await snapshot(p)).items, [strip]);
+  await isolated(p);
+  console.log(`${name}-seat: three Exchange targets, 0 discovery/puzzle writes before Print, touch and keyboard, strip on reload, Senate victory and revisit passed; 0.00px pre-release shift.`);
 }
 
 async function kilnNavigation(p, locale, resumed) {
@@ -741,6 +945,7 @@ try {
   for (const locale of ['zh', 'en']) for (const resumed of [false, true]) await withPage(p => kilnNavigation(p, locale, resumed));
   for (const [width, height] of [[390, 844], [350, 740]]) for (const locale of ['zh', 'en']) {
     for (const side of ['order', 'chaos']) await withPage(p => journey(p, width, height, locale, side));
+    await withPage(p => senateJourney(p, width, height, locale));
   }
   await withPage(departures);
   await withPage(async a => withPage(async b => {
@@ -795,5 +1000,52 @@ try {
     assert.deepEqual(await announcements(stale), []);
     await isolated(stale);
   }));
-  console.log(`Worlds: 8 journeys, 4 Kiln navigation checks, 1 real two-tab delivery race, ${requests} allowed requests; zero unexpected requests or Chromium errors (${((performance.now() - start) / 1000).toFixed(2)}s).`);
+  await withPage(async a => withPage(async b => {
+    const shop = use(use(createCampaign({ campaignId: 'print-race' }), 'enter'), 'pass');
+    await setup(a, 'en', 350, 740, { initial: shop });
+    await setup(b, 'en', 350, 740, { initial: shop, keep: true });
+    const before = await raw(a);
+    const meta = await metadata(a);
+    for (const p of [a, b]) {
+      assert.equal(await raw(p), before);
+      await select(p, 'decrypt', 'researcher');
+      await sheet(p, 'decrypt');
+      await tap(p, 'pattern-short-short-long');
+      await observeTurns(p, false, KEY);
+    }
+    await holdAdmission(a);
+    try {
+      await Promise.all([a, b].map(p => click(p, control('print-strip'))));
+      await Promise.all([a, b].map(p => p.until(() => race.queued === 1 && document.querySelector('[data-save-pending]'))));
+      assert.equal(await raw(a), before, 'both native transactions queued before either Print');
+    } finally { await a.evaluate(() => { window.releaseAdmission = true; }); }
+    await Promise.all([a.settled(), b.settled()]);
+    const counts = await Promise.all([a, b].map(p => text(p, control('items'))));
+    assert.deepEqual([...counts].sort(), ['◈ 0', '◈ 1']);
+    const winner = counts[0] === '◈ 1' ? a : b;
+    const stale = winner === a ? b : a;
+    const printed = use(shop, 'decrypt', 'researcher', solution);
+    assert.equal(await text(stale, '.save-conflict[open] h2'), worldsTranslator('en')('saveConflictTitle'));
+    assert.deepEqual(await stale.evaluate(() => race.writes), []);
+    assert.deepEqual(await winner.evaluate(() => race.writes), [await raw(winner)]);
+    assert.deepEqual(await snapshot(winner), printed);
+    assert.equal((await metadata(winner)).generation, meta.generation + 1);
+    assert.deepEqual(await announcements(winner), [beat('echo.kiln.room.1.decrypt', 'en')]);
+    assert.deepEqual(await announcements(stale), []);
+    await isolated(winner);
+    await isolated(stale);
+    await stale.evaluate(() => { window.reloading = true; });
+    await tap(stale, 'reload-save');
+    await ready(stale, 'room');
+    assert.deepEqual(await snapshot(stale), printed);
+    assert.equal(await text(stale, control('items')), '◈ 1');
+    assert.equal(await text(stale, live), '');
+    assert.deepEqual(await announcements(stale), []);
+    await isolated(stale);
+    console.log('Two-tab Print race: 1 grant, 1 stale loser, 1 durable write.');
+  }));
+  const webps = (await readdir(new URL('../../assets/', import.meta.url), { recursive: true })).filter(p => p.endsWith('.webp'));
+  assert.equal(webps.length, 107);
+  if (out) await writeFile(join(out, 'paths.txt'), [...new Set(screenshots)].sort().join('\n') + '\n');
+  console.log(`Worlds: 12 journeys, 4 Kiln navigation checks, 1 lifecycle check, 2 real two-tab races, ${requests} allowed requests; 107 WebPs, zero unexpected requests or Chromium errors (${((performance.now() - start) / 1000).toFixed(2)}s).`);
 } finally { await browser.close(); }

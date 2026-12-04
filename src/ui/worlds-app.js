@@ -10,7 +10,7 @@ import { mountTargetingArrow } from './overlay-arrow.js';
 import { describeConnectionPreview } from './viewmodel.js';
 import { worldsTranslator } from './worlds-copy.js';
 import { echo, endpointConfirm, framing, storyText } from './worlds-story.js';
-import { boundCount, button, campaignLinks, combatContext, forecast, idleForecast, storyLocale, travelerChoices, worldsMarkup, worldsModel } from './worlds-view.js';
+import { boundCount, button, campaignLinks, combatContext, forecast, idleForecast, storyLocale, targetName, travelerChoices, worldsMarkup, worldsModel } from './worlds-view.js';
 import { openWorldsSlot } from './worlds-storage.js';
 
 const root = document.querySelector('#game');
@@ -179,6 +179,7 @@ function settings() {
 }
 
 const verbNode = id => bands.querySelector(`[data-card-id="${id}"]`);
+const entityTitle = id => id === 'researcher' ? t('researcherTitle') : targetName(state, id, t);
 function resultFor(card, entityId = card.target) {
   if (entityId === card.target) return card.result;
   // The engine infers aid faction from the target; each UI verb names just one act.
@@ -195,12 +196,15 @@ function connect(verb, entityId, origin) {
   if (!result.allowed) return;
   if (result.loreKey) {
     const lore = EXPEDITION_LORE[result.loreKey][locale === 'zh' ? 'zh-CN' : 'en'];
-    sheet('lore', t(entityId), paragraph(lore), closeButton(), origin);
+    sheet('lore', entityTitle(entityId), paragraph(lore), closeButton(), origin);
   } else if (result.requiresConfirm) {
     offer = { command: result.command };
     sheet(verb, t(verb), confirmation(verb, entityId, result), closeButton('cancel') + confirmButton(), origin);
   } else if (result.command) {
     commit(result.command);
+  } else if (verb === 'decrypt') {
+    offer = { verb, entityId };
+    decryptSheet(origin);
   } else if (verb === 'upgrade') {
     offer = { verb, entityId };
     upgradeSheet(result, origin);
@@ -210,6 +214,19 @@ function connect(verb, entityId, origin) {
     sheet('faction', t(verb), `<div class="worlds-picks">${result.params.sides.map(side =>
       button(`faction-${side}`, esc(t(side)))).join('')}</div>`, closeButton('cancel'), origin);
   }
+}
+
+const stripPatterns = Object.freeze({ 'short-short-long': '··—', 'long-short-short': '—··' });
+function decryptSheet(origin, selection, result) {
+  offer.command = result?.command;
+  const hint = result?.reasonKey;
+  const picks = Object.entries(stripPatterns).map(([pattern, marks]) => button(`pattern-${pattern}`,
+    `<span class="strip-marks" aria-hidden="true">${marks}</span>${esc(t(pattern))}`,
+    `aria-pressed="${selection === pattern}" aria-describedby="strip-prompt${hint && selection === pattern ? ' strip-hint' : ''}"
+    ${(selection ?? 'short-short-long') === pattern ? 'autofocus' : ''}`));
+  sheet('decrypt', t('researcherTitle'), `<p id="strip-prompt">${esc(t('decryptPrompt'))}</p>
+    <div class="worlds-picks">${picks.join('')}</div>${hint ? `<p id="strip-hint">${esc(t(hint))}</p>` : ''}`,
+  button('close-sheet', esc(t('cancel'))) + button('print-strip', esc(t('printStrip')), offer.command ? '' : 'disabled'), origin);
 }
 
 function upgradeSheet(result, origin, selection) {
@@ -303,7 +320,7 @@ function paint(gesture = idleGesture()) {
   const single = card?.legalTargets.length === 1 || card?.targetMode === 'all-enemies';
   let preview = combat ? combatPreview(card, dragging ? activeId : single ? card.legalTargets[0] : null) : null;
   if (!combat && activeId) {
-    preview = { lineText: `${card.name} → ${t(activeId)}`, tone: card.verb === 'duel' ? 'danger' : 'neutral' };
+    preview = { lineText: `${card.name} → ${targetName(state, activeId, t)}`, tone: card.verb === 'duel' ? 'danger' : 'neutral' };
   }
   let active;
   for (const node of bands.querySelectorAll('[data-target-id]')) {
@@ -376,7 +393,7 @@ const input = bindInteraction(root, {
         statuses.map(({ label, amount }) => paragraph(`${label} ${amount}`)).join(''), closeButton());
     } else {
       const entity = vm.entities.find(entity => entity.id === id);
-      sheet('entity', entity.name, paragraph(t(entity.entityKind)) + paragraph(t('discoveryGesture')), closeButton());
+      sheet('entity', entityTitle(id), paragraph(t(entity.entityKind)) + paragraph(t('discoveryGesture')), closeButton());
     }
   },
 });
@@ -429,6 +446,13 @@ root.addEventListener('click', event => {
       { replacing: replacing && (!!state || recovery) });
     return;
   }
+  if (modal.open && modal.dataset.sheet === 'decrypt' && offer?.verb === 'decrypt' && id.startsWith('pattern-')) {
+    const selection = id.slice('pattern-'.length);
+    if (Object.hasOwn(stripPatterns, selection)) {
+      decryptSheet(null, selection, resolveWorldVerb(state, offer.verb, offer.entityId, selection));
+    }
+    return;
+  }
   if (modal.open && offer && (id.startsWith('pick-') || id.startsWith('faction-'))) {
     const { verb, entityId } = offer;
     const selection = id.slice(id.indexOf('-') + 1);
@@ -450,7 +474,12 @@ root.addEventListener('click', event => {
         travelerChoices(t, locale, { replacing: true }), closeButton('cancel'), clicked);
       break;
     case 'extract-duel': connect('extract', null, clicked); break;
-    case 'confirm-verb': if (offer?.command && modal.open) commit({ ...offer.command, confirmed: true }); break;
+    case 'confirm-verb':
+      if (offer?.command && modal.open && modal.dataset.sheet !== 'decrypt') commit({ ...offer.command, confirmed: true });
+      break;
+    case 'print-strip':
+      if (offer?.command && modal.open && modal.dataset.sheet === 'decrypt') commit({ ...offer.command, confirmed: true });
+      break;
     case 'reload-save': window.location.reload(); break;
     case 'deck': case 'items': case 'drawPile': case 'discardPile': case 'exhaustPile':
       input.clear(); inspector.open(id); break;

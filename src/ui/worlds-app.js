@@ -1,0 +1,423 @@
+import { createCampaign, dispatchWorld, resolveWorldVerb } from '../engine/world-expedition.js';
+import { EXPEDITION_LORE } from '../worlds/expedition-defs.js';
+import { deriveCombatImpact } from './combat-impact.js';
+import { mountCombatImpact } from './combat-impact-view.js';
+import { mountInspector } from './components/inspector.js';
+import { cardDetail, esc, icon } from './components/primitives.js';
+import { loadLocale, saveLocale } from './i18n.js';
+import { bindInteraction, dropStates, idleGesture } from './interaction.js';
+import { mountTargetingArrow } from './overlay-arrow.js';
+import { describeConnectionPreview } from './viewmodel.js';
+import { worldsTranslator } from './worlds-copy.js';
+import { boundCount, button, campaignLinks, combatContext, forecast, idleForecast, travelerChoices, worldsMarkup, worldsModel } from './worlds-view.js';
+import { openWorldsSlot } from './worlds-storage.js';
+
+const root = document.querySelector('#game');
+let storage;
+try { storage = window.localStorage; } catch { /* Fall back to memory-only play. */ }
+const slot = await openWorldsSlot(storage);
+let { state, recovery = false } = slot.run;
+let locale = loadLocale(storage, navigator);
+let t = worldsTranslator(locale);
+let vm, page = 0, seed = '', saving = false, failed = slot.unavailable;
+let offer, opener, selectedCard, message, departure;
+const previews = new Map();
+
+root.innerHTML = `<div class="bands"></div>
+  <p class="notice" role="status" hidden></p>
+  <dialog class="drawer worlds-sheet" aria-labelledby="worlds-sheet-title"></dialog>
+  <dialog class="inspector" aria-labelledby="inspector-title"></dialog>
+  <dialog class="drawer save-conflict" aria-labelledby="save-conflict-title"></dialog>`;
+const bands = root.querySelector('.bands');
+const notice = root.querySelector('.notice');
+const modal = root.querySelector('.worlds-sheet');
+const conflict = root.querySelector('.save-conflict');
+const impacts = mountCombatImpact(root);
+const arrow = mountTargetingArrow(root);
+const control = id => bands.querySelector(`[data-control="${id}"]`);
+const inspector = mountInspector(root.querySelector('.inspector'), () => vm, id => control(id)?.focus({ preventScroll: true }));
+
+function render(verbPage) {
+  if (vm) input.clear();
+  arrow.hide();
+  impacts.clear();
+  previews.clear();
+  vm = worldsModel(state, locale, verbPage);
+  document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
+  document.title = t('campaign');
+  root.dataset.phase = bands.dataset.phase = vm.phase;
+  root.dataset.world = vm.palette;
+  bands.dataset.band = vm.band;
+  bands.innerHTML = worldsMarkup(state, vm, { seed, page, recovery });
+  renderNotice();
+}
+
+function renderNotice() {
+  notice.textContent = [departure?.count && t('purge', departure.count), departure?.defeat && t('defeatReturn'),
+    message && t(message), failed && t('memory'), recovery && t('recoverReplace')].filter(Boolean).join(' ');
+  notice.hidden = !notice.textContent;
+}
+
+function showConflict() {
+  input.clear();
+  modal.close();
+  conflict.innerHTML = `<header><h2 id="save-conflict-title">${esc(t('saveConflictTitle'))}</h2></header>
+    <p>${esc(t('saveConflictBody'))}</p><footer>${button('reload-save', esc(t('reloadSave')), 'data-reload-save autofocus')}</footer>`;
+  conflict.showModal();
+}
+conflict.addEventListener('cancel', event => event.preventDefault());
+
+// While awaiting durable publication, do not queue input from an older revision.
+for (const type of ['pointerdown', 'click', 'keydown', 'cancel']) root.addEventListener(type, event => {
+  if (!saving && !(type === 'pointerdown' && !event.isPrimary && modal.open)) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}, true);
+
+async function persist(next, { replacing = false, action, facts = [] } = {}) {
+  if (saving || conflict.open) return;
+  saving = true;
+  root.setAttribute('data-save-pending', '');
+  try {
+    const result = await slot.commit(next, undefined, undefined, { replace: replacing });
+    if (result === 'stale') return showConflict();
+    failed = result !== 'saved';
+    if (failed && replacing) {
+      message = 'resetDenied';
+      modal.close();
+      renderNotice();
+      return;
+    }
+    const wasDuel = vm.phase === 'combat';
+    const combatAction = wasDuel && (action?.type === 'PLAY_CARD' || action?.type === 'END_TURN');
+    const old = combatAction ? impacts.capture() : null;
+    const leftDuel = wasDuel && next.scene.kind !== 'duel';
+    const defeat = combatAction && leftDuel && next.scene.kind === 'base';
+    const count = replacing ? 0 : boundCount(state) - boundCount(next);
+    departure = { count: Math.max(0, count), defeat };
+    const impact = old && deriveCombatImpact(combatContext(state), leftDuel ? {
+      phase: defeat ? 'defeat' : next.scene.kind === 'stop' ? 'victory' : 'base', player: { hp: defeat ? 0 : next.hp },
+    } : combatContext(next), { action, facts });
+    const focused = (modal.open ? opener : document.activeElement)?.dataset;
+    opener = null;
+    modal.close();
+    recovery = false;
+    message = null;
+    page = 0;
+    state = next;
+    render();
+    const same = [...bands.querySelectorAll('[data-control], [data-target-id], [data-card-id]')].find(node =>
+      ['control', 'targetId', 'cardId'].some(key => focused?.[key] && focused[key] === node.dataset[key]));
+    const heading = bands.querySelector('h1');
+    heading.tabIndex = -1;
+    (same ?? heading).focus({ preventScroll: true });
+    if (impact) impacts.play(impact, old, t);
+  } finally {
+    saving = false;
+    root.removeAttribute('data-save-pending');
+  }
+}
+
+function commit(action) {
+  if (saving || conflict.open) return;
+  const facts = [];
+  let next;
+  try { next = dispatchWorld(state, action, undefined, fact => facts.push(fact)); }
+  catch { message = 'changed'; renderNotice(); return; }
+  void persist(next, { action, facts });
+}
+
+const closeButton = (key = 'close') => button('close-sheet', esc(t(key)), 'autofocus');
+const confirmButton = (disabled = false) => button('confirm-verb', esc(t('confirm')), disabled ? 'disabled' : '');
+const paragraph = content => `<p>${esc(content)}</p>`;
+function sheet(id, title, content, footer, origin) {
+  if (!modal.open) opener = origin ?? document.activeElement;
+  input.clear();
+  modal.dataset.sheet = id;
+  modal.innerHTML = `<header><h2 id="worlds-sheet-title">${esc(title)}</h2></header>
+    <div class="drawer-content">${content}</div><footer>${footer}</footer>`;
+  if (!modal.open) modal.showModal();
+  else modal.querySelector('[autofocus]')?.focus({ preventScroll: true });
+}
+modal.addEventListener('close', () => {
+  if (modal.open) return;
+  if (!conflict.open) {
+    if (opener?.isConnected) opener.focus({ preventScroll: true });
+    else if (opener?.dataset.control) control(opener.dataset.control)?.focus({ preventScroll: true });
+  }
+  opener = offer = null;
+});
+
+function settings() {
+  sheet('preferences', t('settings'), `<div class="settings-languages">${['zh', 'en'].map(id => button(
+    `lang-${id}`, id === 'zh' ? '中文' : 'English', `lang="${id === 'zh' ? 'zh-CN' : 'en'}" aria-pressed="${locale === id}"`)).join('')}</div>
+    ${paragraph(state ? t('seedLabel', state.seed) : t('noSeed'))}${campaignLinks(t)}
+    ${state || recovery ? button('new-campaign', esc(t('newCampaign')), failed ? 'disabled' : '') : ''}
+    ${vm.phase === 'combat' ? button('extract-duel', esc(t('extract'))) : ''}`, closeButton(), control('settings'));
+}
+
+const verbNode = id => bands.querySelector(`[data-card-id="${id}"]`);
+function resultFor(card, entityId = card.target) {
+  if (entityId === card.target) return card.result;
+  // The engine infers aid faction from the target; each UI verb names just one act.
+  return card.verb === 'aid' ? { allowed: false, reasonKey: 'wrongTarget' } : resolveWorldVerb(state, card.verb, entityId);
+}
+
+function connect(verb, entityId, origin) {
+  const result = resolveWorldVerb(state, verb, entityId);
+  if (!result.allowed) return;
+  if (result.loreKey) {
+    const lore = EXPEDITION_LORE[result.loreKey][locale === 'zh' ? 'zh-CN' : 'en'];
+    sheet('lore', t(entityId), paragraph(lore), closeButton(), origin);
+  } else if (result.requiresConfirm) {
+    offer = { command: result.command };
+    sheet(verb, t(verb), paragraph(forecast(state, verb, entityId, result, t)), closeButton('cancel') + confirmButton(), origin);
+  } else if (result.command) {
+    commit(result.command);
+  } else if (verb === 'upgrade') {
+    offer = { verb, entityId };
+    upgradeSheet(result, origin);
+  } else if (result.params.sides) {
+    // World definitions can offer the same challenge on both sides.
+    offer = { verb, entityId };
+    sheet('faction', t(verb), `<div class="worlds-picks">${result.params.sides.map(side =>
+      button(`faction-${side}`, esc(t(side)))).join('')}</div>`, closeButton('cancel'), origin);
+  }
+}
+
+function upgradeSheet(result, origin, selection) {
+  const { verb, entityId } = offer;
+  const picks = result.params.eligible.map(id => button(`pick-${id}`, esc(vm.print(state.deck.find(card => card.id === id)).name),
+    `aria-pressed="${id === selection}"`));
+  const card = selection && vm.print({ ...state.deck.find(card => card.id === selection), upgraded: true });
+  sheet('upgrade', t(verb), `${paragraph(forecast(state, verb, entityId, result, t))}<div class="worlds-picks">${picks.join('')}</div>
+    ${card ? paragraph(`${card.name} · ${t('energyAmount', card.cost)} · ${card.rules}`) : ''}`,
+  closeButton('cancel') + confirmButton(!selection), origin);
+  if (selection) modal.querySelector(`[data-control="pick-${selection}"]`).focus({ preventScroll: true });
+}
+
+function combatPreview(card, targetId) {
+  if (!card?.playable || targetId == null) return null;
+  const key = `${card.id}:${card.targetMode === 'all-enemies' ? '*' : targetId}`;
+  if (!previews.has(key)) previews.set(key, describeConnectionPreview(combatContext(state), card.id, targetId, locale));
+  return previews.get(key);
+}
+
+function paintDelta(node, delta) {
+  const badge = node.querySelector('[data-preview]');
+  const ghost = node.querySelector('[data-hp-ghost]');
+  badge.hidden = !delta?.badgeText;
+  node.toggleAttribute('data-forecast', !badge.hidden);
+  if (!badge.hidden) {
+    const parts = delta.badgeText.split(' · ');
+    badge.textContent = node.dataset.targetId === 'player' && delta.lethal ? parts.slice(0, 2).join(' ') : parts[0];
+    badge.title = delta.badgeText;
+    badge.dataset.tone = delta.tone;
+  }
+  ghost.hidden = !delta || delta.hpAfter >= delta.hpBefore;
+  if (!ghost.hidden) {
+    const maxHp = Number(ghost.dataset.maxHp);
+    ghost.style.setProperty('--hp-after', `${delta.hpAfter / maxHp * 100}%`);
+    ghost.style.setProperty('--hp-loss', `${(delta.hpBefore - delta.hpAfter) / maxHp * 100}%`);
+    ghost.dataset.tone = delta.tone;
+  }
+}
+
+const center = ({ left, right, top, bottom }) => ({ x: (left + right) / 2, y: (top + bottom) / 2 });
+const overlaps = (a, b) => a.bottom > b.top && a.top < b.bottom && a.right > b.left && a.left < b.right;
+function paintArrow(gesture, origin, active, preview, combat) {
+  if (!origin || gesture.mode !== 'dragging') return arrow.hide();
+  const { x, y } = gesture.point;
+  const thumb = { left: x - 26, right: x + 26, top: y - 26, bottom: y + 26 };
+  const labels = [...bands.querySelectorAll(combat ?
+    '.actor :is(.intent, .actor-name, .vitals, .hp-bar, .hp-ghost, .preview, .chip), .energy, .piles, .armed-prompt, .worlds-duel-rating' :
+    '.worlds-target :is(strong, small), .worlds-kicker, .scene-heading, .worlds-rating, .worlds-forecast, .stage-content > p'
+  )].filter(node => !node.hidden);
+  const rects = labels.map(node => node.getBoundingClientRect());
+  const ink = labels.flatMap((node, i) => {
+    if (!node.matches('.preview, .worlds-forecast, .stage-content > p')) return rects[i];
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return [...range.getClientRects()];
+  });
+  const placed = arrow.show(center(origin.getBoundingClientRect()), active ? center(active.getBoundingClientRect()) : gesture.point,
+    active ? preview : null, bands.querySelector('.stage').getBoundingClientRect(), [thumb, ...rects], ink);
+  return { placed, thumb };
+}
+
+function paintToolbar(card, dragging, armed, preview, arrowPlacement) {
+  const toolbar = bands.querySelector('.tray-toolbar');
+  const summary = toolbar.querySelector('.toolbar-summary');
+  toolbar.querySelector('.toolbar-idle').hidden = !!card;
+  toolbar.querySelector('.armed-prompt').hidden = !armed;
+  toolbar.querySelector('[data-control="details"]').hidden = summary.hidden = !card || dragging;
+  if (!summary.hidden) summary.innerHTML = `<span>${esc(card.disabledReason || card.rules)}</span>${preview?.lineText ?
+    `<span class="forecast-text" data-tone="${esc(preview.tone)}">${esc(preview.compactText || preview.lineText)}</span>` : ''}`;
+  const trayDock = toolbar.querySelector('[data-forecast-dock="toolbar"]');
+  const hudDock = bands.querySelector('[data-forecast-dock="hud"]');
+  const { placed, thumb } = arrowPlacement ?? {};
+  const dock = !placed && dragging && preview?.lineText && (thumb && overlaps(thumb, toolbar.getBoundingClientRect()) ? hudDock : trayDock);
+  for (const slot of [trayDock, hudDock]) {
+    slot.hidden = slot !== dock;
+    if (!slot.hidden) {
+      slot.textContent = preview.compactText || preview.lineText;
+      slot.dataset.tone = preview.tone;
+    }
+  }
+}
+
+function paint(gesture = idleGesture()) {
+  const combat = vm.phase === 'combat';
+  const dragging = gesture.mode === 'dragging';
+  const card = vm.cards.find(card => card.id === (dragging ? gesture.cardId : gesture.selectedId));
+  selectedCard = dragging ? null : card;
+  const drops = dropStates(gesture, vm);
+  const activeId = dragging ? gesture.activeId : null;
+  const single = card?.legalTargets.length === 1 || card?.targetMode === 'all-enemies';
+  let preview = combat ? combatPreview(card, dragging ? activeId : single ? card.legalTargets[0] : null) : null;
+  if (!combat && activeId) {
+    preview = { lineText: `${card.name} → ${t(activeId)}`, tone: card.verb === 'duel' ? 'danger' : 'neutral' };
+  }
+  let active;
+  for (const node of bands.querySelectorAll('[data-target-id]')) {
+    const id = node.dataset.targetId;
+    node.dataset.dropState = drops[id] ?? 'idle';
+    if (id === activeId) active = node;
+    if (combat) paintDelta(node, preview?.targetDeltas[id]);
+  }
+  let origin;
+  for (const node of bands.querySelectorAll('[data-card-id]')) {
+    const selected = node.dataset.cardId === card?.id;
+    if (selected) origin = node;
+    const armed = selected && dragging && gesture.armed;
+    node.dataset.cardState = !selected ? 'idle' : armed ? 'armed' : dragging ? 'dragging' : 'selected';
+    if (armed) node.dataset.armed = 'true';
+    else delete node.dataset.armed;
+    node.setAttribute('aria-pressed', String(selected));
+  }
+  if (!combat && vm.verbPage) {
+    const aimedCard = card ?? (gesture.mode === 'pressed' && vm.cards.find(card => card.id === gesture.cardId));
+    paintRoomForecast(aimedCard, gesture.hoveredId || aimedCard?.target);
+  }
+  // Show the prompt before measuring protected ink; neither forecast dock affects layout.
+  if (combat) bands.querySelector('.armed-prompt').hidden = !gesture.armed;
+  const placement = paintArrow(gesture, origin, active, preview, combat);
+  if (combat) paintToolbar(card, dragging, gesture.armed, preview, placement);
+}
+
+function paintRoomForecast(card, entityId) {
+  const dock = bands.querySelector('.worlds-forecast');
+  const text = card ? forecast(state, card.verb, entityId, resultFor(card, entityId), t) : idleForecast(vm, t);
+  if (dock.textContent !== text) dock.textContent = text;
+}
+
+const input = bindInteraction(root, {
+  getContext: () => vm, onChange: paint, inputBlocked: () => saving, cancelOnSecondContact: true,
+  onAction(action) {
+    if (vm.phase === 'combat') commit({ ...action, campaignId: state.campaignId, revision: state.revision });
+    else {
+      const card = vm.cards.find(card => card.id === action.cardInstanceId);
+      connect(card.verb, action.targetId, verbNode(card.id));
+    }
+  },
+  onUnavailableTarget(id, entityId) { paintRoomForecast(vm.cards.find(card => card.id === id), entityId); },
+  onInspectActor(id) {
+    if (vm.phase === 'combat') {
+      const { name, hp, maxHp, block, intent, statuses } = [vm.player, ...vm.enemies].find(actor => actor.id === id);
+      sheet('entity', name, paragraph(`${t('healthLabel', hp, maxHp)} · ${t('blockAmount', block)}`) +
+        (intent ? `<p>${icon(intent.icon)} ${esc(intent.compact)}</p>` : '') +
+        statuses.map(({ label, amount }) => paragraph(`${label} ${amount}`)).join(''), closeButton());
+    } else {
+      const entity = vm.entities.find(entity => entity.id === id);
+      sheet('entity', entity.name, paragraph(t(entity.entityKind)) + paragraph(t('discoveryGesture')), closeButton());
+    }
+  },
+});
+
+// Hover and keyboard focus preview room actions without selecting or committing them.
+for (const type of ['pointerover', 'pointerout', 'focusin', 'focusout']) bands.addEventListener(type, event => {
+  if (!vm.verbPage || saving || modal.open || (event.pointerType && event.pointerType !== 'mouse') || event.buttons) return;
+  const node = event.target.closest('[data-card-id], [data-target-id]');
+  if (!node || node.contains(event.relatedTarget)) return;
+  const entering = type === 'pointerover' || type === 'focusin';
+  const card = entering && vm.cards.find(card => card.id === node.dataset.cardId) || selectedCard;
+  paintRoomForecast(card, entering && node.dataset.targetId || card?.target);
+});
+
+function details() {
+  const card = selectedCard;
+  if (!card || vm.phase !== 'combat') return;
+  const targets = card.targetMode === 'all-enemies' ? card.legalTargets.slice(0, 1) : card.legalTargets;
+  const lines = targets.map(id => {
+    const preview = combatPreview(card, id);
+    const name = targets.length > 1 ? vm.enemies.find(enemy => enemy.id === id)?.name : null;
+    return `<p class="forecast-text" data-tone="${esc(preview.tone)}">${name ? `${esc(name)} — ` : ''}${esc(preview.lineText)}</p>`;
+  });
+  sheet('details', t('cardDetails'), `<div class="selected-card-detail">${cardDetail(card)}${paragraph(card.unplayable ?? t('energyAmount', card.cost))}
+    <dl>${card.keywordDetails.map(({ name, text }) => `<dt>${esc(name)}</dt><dd>${esc(text)}</dd>`).join('')}</dl>
+    ${lines.join('')}</div>`, closeButton(), verbNode(card.id));
+}
+
+root.addEventListener('input', event => { if (event.target.id === 'worlds-seed') seed = event.target.value; });
+root.addEventListener('click', event => {
+  const clicked = event.target.closest('[data-control]');
+  const id = clicked?.dataset.control;
+  if (!id) return;
+  if (clicked.dataset.worldFixed) return connect(clicked.dataset.worldFixed, null, clicked);
+  if (clicked.dataset.verbPage) {
+    input.clear();
+    if (vm.verbPage !== clicked.dataset.verbPage) {
+      render(clicked.dataset.verbPage);
+      control(id).focus({ preventScroll: true });
+    }
+    return;
+  }
+  if (id.startsWith('start-') || id.startsWith('replace-')) {
+    const [kind, heroId] = id.split('-');
+    const replacing = kind === 'replace';
+    if (replacing ? modal.dataset.sheet !== 'new-campaign' || !modal.open || failed : state || recovery) return;
+    const campaignId = crypto.getRandomValues(new Uint32Array(4)).join('-');
+    const inputSeed = replacing ? modal.querySelector('#replacement-seed').value : seed;
+    void persist(createCampaign({ heroId, seed: inputSeed.trim() || crypto.getRandomValues(new Uint32Array(1))[0], campaignId }),
+      { replacing: replacing && (!!state || recovery) });
+    return;
+  }
+  if (modal.open && offer && (id.startsWith('pick-') || id.startsWith('faction-'))) {
+    const { verb, entityId } = offer;
+    const selection = id.slice(id.indexOf('-') + 1);
+    const result = resolveWorldVerb(state, verb, entityId, selection);
+    if (result.allowed && result.command) {
+      offer.command = result.command;
+      if (verb === 'upgrade') upgradeSheet(result, null, selection);
+      else sheet(verb, t(verb), paragraph(forecast(state, verb, entityId, result, t)), closeButton('cancel') + confirmButton());
+    } else {
+      sheet(verb, t(verb), paragraph(t(result.reasonKey)), closeButton());
+    }
+    return;
+  }
+  switch (id) {
+    case 'settings': settings(); break;
+    case 'close-sheet': modal.close(); break;
+    case 'new-campaign':
+      if (!failed) sheet('new-campaign', t('newCampaign'), paragraph(t(recovery ? 'recoverReplace' : 'replace')) +
+        travelerChoices(t, locale, { replacing: true }), closeButton('cancel'), clicked);
+      break;
+    case 'extract-duel': connect('extract', null, clicked); break;
+    case 'confirm-verb': if (offer?.command && modal.open) commit({ ...offer.command, confirmed: true }); break;
+    case 'reload-save': window.location.reload(); break;
+    case 'deck': case 'items': case 'drawPile': case 'discardPile': case 'exhaustPile':
+      input.clear(); inspector.open(id); break;
+    case 'details': details(); break;
+    case 'lang-zh': case 'lang-en': case 'locale':
+      locale = id === 'locale' ? (locale === 'zh' ? 'en' : 'zh') : id.slice(5);
+      saveLocale(storage, locale);
+      t = worldsTranslator(locale);
+      render(vm.verbPage);
+      if (root.querySelector('.inspector').open) inspector.refreshLocale();
+      else settings();
+      break;
+    case 'end-turn': commit({ type: 'END_TURN', campaignId: state.campaignId, revision: state.revision }); break;
+    case 'prev': case 'next': page += id === 'next' ? 1 : -1; render(); break;
+  }
+});
+render();

@@ -1,6 +1,7 @@
 import { translator } from './i18n.js';
 
 const copy = {
+  worldCampaign: ['World Campaign', '世界远征'],
   base: ['Ashen Crossroads', '灰烬十字路口'],
   exchange: ['Forge Exchange', '锻炉集市'],
   trial: ['Room trial · Floor 20', '房间试炼 · 第20层'],

@@ -1,4 +1,4 @@
-import { createCampaign, dispatchWorld, resolveWorldVerb, worldLore } from '../engine/world-pool.js';
+import { createCampaign, dispatchWorld, resolveWorldVerb, worldLore } from '../engine/world-v3.js';
 import { deriveCombatImpact } from './combat-impact.js';
 import { mountCombatImpact } from './combat-impact-view.js';
 import { mountInspector } from './components/inspector.js';
@@ -9,13 +9,14 @@ import { mountTargetingArrow } from './overlay-arrow.js';
 import { describeConnectionPreview } from './viewmodel.js';
 import { worldsTranslator } from './worlds-copy.js';
 import { echo, endpointConfirm, framing, storyText } from './worlds-story.js';
-import { boundCount, button, campaignLinks, combatContext, forecast, idleForecast, storyLocale, targetName, travelerChoices, worldsMarkup, worldsModel } from './worlds-view.js';
-import { openWorldsPoolSlot } from './worlds-pool-storage.js';
+import { attackDetails, boundCount, button, campaignLinks, combatContext, forecast, idleForecast, isCombat,
+  storyLocale, targetName, travelerChoices, worldsMarkup, worldsModel } from './worlds-view.js';
+import { openWorldsV3Slot } from './worlds-pool-storage.js';
 
 const root = document.querySelector('#game');
 let storage;
 try { storage = window.localStorage; } catch { /* Fall back to memory-only play. */ }
-const slot = await openWorldsPoolSlot(storage);
+const slot = await openWorldsV3Slot(storage);
 let { state, recovery = false, migration } = slot.run;
 let locale = loadLocale(storage, navigator);
 let t = worldsTranslator(locale);
@@ -41,12 +42,12 @@ const arrow = mountTargetingArrow(root);
 const control = id => bands.querySelector(`[data-control="${id}"]`);
 const inspector = mountInspector(root.querySelector('.inspector'), () => vm, id => control(id)?.focus({ preventScroll: true }));
 
-function render(verbPage) {
+function render() {
   if (vm) input.clear();
   arrow.hide();
   impacts.clear();
   previews.clear();
-  vm = worldsModel(state, locale, verbPage);
+  vm = worldsModel(state, locale);
   document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
   document.title = t('campaign');
   root.dataset.phase = bands.dataset.phase = vm.phase;
@@ -96,15 +97,17 @@ async function persist(next, { replacing = false, action, facts = [] } = {}) {
       renderNotice();
       return;
     }
-    const wasDuel = vm.phase === 'combat';
-    const combatAction = wasDuel && (action?.type === 'PLAY_CARD' || action?.type === 'END_TURN');
+    const wasCombat = before && isCombat(before.scene.kind);
+    const combatAction = wasCombat && (action?.type === 'PLAY_CARD' || action?.type === 'END_TURN');
     const old = combatAction ? impacts.capture() : null;
-    const leftDuel = wasDuel && next.scene.kind !== 'duel';
-    const defeat = combatAction && leftDuel && next.scene.kind === 'base';
+    const leftCombat = wasCombat && !isCombat(next.scene.kind);
+    const defeat = combatAction && leftCombat && next.scene.kind === 'base';
+    const victory = combatAction && leftCombat && (next.scene.kind === 'stop' ||
+      (before.scene.kind === 'sceneCombat' && ['room', 'endpoint'].includes(next.scene.kind)));
     const count = replacing ? 0 : boundCount(state) - boundCount(next);
     departure = { count: Math.max(0, count), defeat };
-    const impact = old && deriveCombatImpact(combatContext(state), leftDuel ? {
-      phase: defeat ? 'defeat' : next.scene.kind === 'stop' ? 'victory' : 'base', player: { hp: defeat ? 0 : next.hp },
+    const impact = old && deriveCombatImpact(combatContext(state), leftCombat ? {
+      phase: defeat ? 'defeat' : victory ? 'victory' : 'base', player: { hp: defeat ? 0 : next.hp },
     } : combatContext(next), { action, facts });
     const focused = (modal.open ? opener : document.activeElement)?.dataset;
     opener = null;
@@ -180,20 +183,20 @@ function settings() {
     `lang-${id}`, id === 'zh' ? '中文' : 'English', `lang="${id === 'zh' ? 'zh-CN' : 'en'}" aria-pressed="${locale === id}"`)).join('')}</div>
     ${paragraph(state ? t('seedLabel', state.seed) : t('noSeed'))}${campaignLinks(t)}
     ${state || recovery ? button('new-campaign', esc(t('newCampaign')), failed ? 'disabled' : '') : ''}
-    ${vm.phase === 'combat' ? button('extract-duel', esc(t('extract'))) : ''}`, closeButton(), control('settings'));
+    ${state?.scene.kind === 'sceneCombat' ? paragraph(t('allyExtract') + t('carryCap', state.scene.entryHP)) : ''}
+    ${vm.phase === 'combat' ? button('extract-combat', esc(t('extract'))) : ''}`, closeButton(), control('settings'));
 }
 
 const verbNode = id => bands.querySelector(`[data-card-id="${id}"]`);
-const entityTitle = id => id === 'researcher' ? t('researcherTitle') : targetName(state, id, t);
-function resultFor(card, entityId = card.target) {
-  if (entityId === card.target) return card.result;
-  // The engine infers aid faction from the target; each UI verb names just one act.
-  return card.verb === 'aid' ? { allowed: false, reasonKey: 'wrongTarget' } : resolveWorldVerb(state, card.verb, entityId);
-}
+const entityTitle = id => id === 'researcher' ? t('researcherTitle') : targetName(state, id, t, locale);
+const forecastTarget = card => card && card.verb !== 'attack' && card.targetIds.length === 1 ? card.targetIds[0] : null;
 
 function confirmation(verb, entityId, result) {
+  const fight = attackDetails(state, result.params.plan, t, locale);
+  if (fight) return [fight.roster, ...fight.mechanics].map(paragraph).join('');
   const preface = state.scene.kind === 'endpoint' && storyText(endpointConfirm(state.scene.world, result.params.side), storyLocale(locale));
-  return (preface ? paragraph(preface) : '') + paragraph(forecast(state, verb, entityId, result, t, locale));
+  return (preface ? paragraph(preface) : '') + paragraph(forecast(state, verb, entityId, result, t, locale)) +
+    (result.params.plan?.kind === 'duel' ? paragraph(t('noAlly')) : '');
 }
 
 function connect(verb, entityId, origin) {
@@ -319,14 +322,14 @@ function paintToolbar(card, dragging, armed, preview, arrowPlacement) {
 function paint(gesture = idleGesture()) {
   const combat = vm.phase === 'combat';
   const dragging = gesture.mode === 'dragging';
-  const card = vm.cards.find(card => card.id === (dragging ? gesture.cardId : gesture.selectedId));
-  selectedCard = dragging ? null : card;
+  const card = vm.cards.find(card => card.id === (dragging || (!combat && gesture.mode === 'pressed') ? gesture.cardId : gesture.selectedId));
+  selectedCard = gesture.mode === 'idle' ? card : null;
   const drops = dropStates(gesture, vm);
   const activeId = dragging ? gesture.activeId : null;
   const single = card?.legalTargets.length === 1 || card?.targetMode === 'all-enemies';
   let preview = combat ? combatPreview(card, dragging ? activeId : single ? card.legalTargets[0] : null) : null;
   if (!combat && activeId) {
-    preview = { lineText: `${card.name} → ${targetName(state, activeId, t)}`, tone: card.verb === 'duel' ? 'danger' : 'neutral' };
+    preview = { lineText: `${card.name} → ${targetName(state, activeId, t, locale)}`, tone: card.verb === 'attack' ? 'danger' : 'neutral' };
   }
   let active;
   for (const node of bands.querySelectorAll('[data-target-id]')) {
@@ -345,10 +348,7 @@ function paint(gesture = idleGesture()) {
     else delete node.dataset.armed;
     node.setAttribute('aria-pressed', String(selected));
   }
-  if (!combat && vm.verbPage) {
-    const aimedCard = card ?? (gesture.mode === 'pressed' && vm.cards.find(card => card.id === gesture.cardId));
-    paintRoomForecast(aimedCard, gesture.hoveredId || aimedCard?.target);
-  }
+  if (vm.entities.length) paintRoomForecast(card, gesture.hoveredId ?? forecastTarget(card));
   // Show the prompt before measuring protected ink; neither forecast dock affects layout.
   if (combat) bands.querySelector('.armed-prompt').hidden = !gesture.armed;
   const placement = paintArrow(gesture, origin, active, preview, combat);
@@ -356,17 +356,28 @@ function paint(gesture = idleGesture()) {
 }
 
 function paintRoomForecast(card, entityId, origin) {
-  const result = card && resultFor(card, entityId);
+  const result = card && entityId != null ? resolveWorldVerb(state, card.verb, entityId) : null;
+  const plan = result?.params.plan;
+  const fight = attackDetails(state, plan, t, locale);
   const lang = storyLocale(locale);
-  const narrative = card ? storyText(framing(state, card.verb, entityId, result), lang) : echoText(lang);
-  const mechanics = card ? forecast(state, card.verb, entityId, result, t, locale) : idleForecast(vm, t);
+  const beat = card ? storyText(framing(state, card.verb, entityId, result), lang) : echoText(lang);
+  const narrative = fight?.roster ?? (plan?.kind === 'duel' ? `${beat} · ${t('noAlly')}` : beat);
+  const mechanics = fight ? fight.mechanics.join('\n') : result ? forecast(state, card.verb, entityId, result, t, locale) :
+    card ? card.disabledReason ?? t('aimTarget') : idleForecast(vm, t);
+  bands.querySelector('.worlds-forecast').toggleAttribute('data-fight', !!fight);
+  for (const node of bands.querySelectorAll('.worlds-target')) {
+    const id = node.dataset.targetId;
+    if (plan?.ally?.id === id) node.dataset.attackRole = 'ally';
+    else if (plan?.enemies?.some(enemy => enemy.id === id) || plan?.kind === 'duel' && plan.targetId === id) node.dataset.attackRole = 'enemy';
+    else delete node.dataset.attackRole;
+  }
   for (const [lane, text] of [['narrative', narrative], ['mechanics', mechanics]]) {
     const node = bands.querySelector(`[data-forecast-lane="${lane}"]`);
     if (node.textContent !== text) node.textContent = text;
   }
   const focused = bands.contains(document.activeElement) &&
     document.activeElement.closest('[data-card-id], [data-target-id]');
-  const node = card && (focused || origin || verbNode(card.id));
+  const node = card && (origin || focused || verbNode(card.id));
   if (described && described.node !== node) {
     const { node, prior } = described;
     if (prior === null) node.removeAttribute('aria-description');
@@ -399,19 +410,19 @@ const input = bindInteraction(root, {
         statuses.map(({ label, amount }) => paragraph(`${label} ${amount}`)).join(''), closeButton());
     } else {
       const entity = vm.entities.find(entity => entity.id === id);
-      sheet('entity', entityTitle(id), paragraph(t(entity.entityKind)) + paragraph(t('discoveryGesture')), closeButton());
+      sheet('entity', entityTitle(id), paragraph(t(entity.entityKind)) + paragraph(t('inspectTarget')), closeButton());
     }
   },
 });
 
 // Hover and keyboard focus preview room actions without selecting or committing them.
 for (const type of ['pointerover', 'pointerout', 'focusin', 'focusout']) bands.addEventListener(type, event => {
-  if (!vm.verbPage || saving || modal.open || (event.pointerType && event.pointerType !== 'mouse') || event.buttons) return;
+  if (!vm.entities.length || saving || modal.open || (event.pointerType && event.pointerType !== 'mouse') || event.buttons) return;
   const node = event.target.closest('[data-card-id], [data-target-id]');
   if (!node || node.contains(event.relatedTarget)) return;
   const entering = type === 'pointerover' || type === 'focusin';
   const card = entering && vm.cards.find(card => card.id === node.dataset.cardId) || selectedCard;
-  paintRoomForecast(card, entering && node.dataset.targetId || card?.target, entering ? node : undefined);
+  paintRoomForecast(card, (entering && node.dataset.targetId) || forecastTarget(card), entering ? node : undefined);
 });
 
 function details() {
@@ -434,14 +445,6 @@ root.addEventListener('click', event => {
   const id = clicked?.dataset.control;
   if (!id) return;
   if (clicked.dataset.worldFixed) return connect(clicked.dataset.worldFixed, null, clicked);
-  if (clicked.dataset.verbPage) {
-    input.clear();
-    if (vm.verbPage !== clicked.dataset.verbPage) {
-      render(clicked.dataset.verbPage);
-      control(id).focus({ preventScroll: true });
-    }
-    return;
-  }
   if (id.startsWith('start-') || id.startsWith('replace-')) {
     const [kind, heroId] = id.split('-');
     const replacing = kind === 'replace';
@@ -479,7 +482,7 @@ root.addEventListener('click', event => {
       if (!failed) sheet('new-campaign', t('newCampaign'), paragraph(t(recovery ? 'recoverReplace' : 'replace')) +
         travelerChoices(t, locale, { replacing: true }), closeButton('cancel'), clicked);
       break;
-    case 'extract-duel': connect('extract', null, clicked); break;
+    case 'extract-combat': connect('extract', null, clicked); break;
     case 'confirm-verb':
       if (offer?.command && modal.open && modal.dataset.sheet !== 'decrypt') commit({ ...offer.command, confirmed: true });
       break;
@@ -494,7 +497,7 @@ root.addEventListener('click', event => {
       locale = id === 'locale' ? (locale === 'zh' ? 'en' : 'zh') : id.slice(5);
       saveLocale(storage, locale);
       t = worldsTranslator(locale);
-      render(vm.verbPage);
+      render();
       if (root.querySelector('.inspector').open) inspector.refreshLocale();
       else settings();
       break;

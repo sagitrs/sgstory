@@ -4,7 +4,9 @@ import test from 'node:test';
 import { createRng, restoreRng } from '../../src/engine/rng.js';
 import * as pool from '../../src/engine/world-pool.js';
 import * as poolSave from '../../src/engine/world-pool-serialize.js';
-import { EXPEDITION_EVENT_POOLS } from '../../src/worlds/expedition-event-pools.js';
+import { EXPEDITION_EVENT_POOLS, SCENE_EVENT_POOLS } from '../../src/worlds/expedition-event-pools.js';
+import * as v3 from '../../src/engine/world-v3.js';
+import * as v3Save from '../../src/engine/world-v3-serialize.js';
 import { openWorldsPoolSlot, worldsPoolCodec } from '../../src/ui/worlds-pool-storage.js';
 import { floor21Kiln } from '../../src/worlds/floor21-kiln.js';
 import { endTurn, playCard } from '../../src/engine/combat.js';
@@ -1467,4 +1469,651 @@ test('worlds/2: exact relic opening, summon and injection budgets, and combat ca
     mutate(corrupt.scene.combat);
     assert.throws(() => poolSave.serializeWorlds(corrupt), reason);
   }
+});
+
+const v3RoundTrip = state => v3Save.deserializeWorlds(v3Save.serializeWorlds(state));
+const v3Act = (state, type, params, record) => v3.dispatchWorld(state, command(state, type, params), record);
+function v3Use(state, verb, target = null, selection, record) {
+  const action = v3.resolveWorldVerb(state, verb, target, selection);
+  assert.ok(action.command, `${verb} @ ${target}: ${action.reasonKey}`);
+  return v3.dispatchWorld(state, confirmed(action), record);
+}
+function v3Approach(state, { buy = false, paidAid, print = false } = {}) {
+  while (v3.currentRoom(state)) {
+    const { choices, targets } = v3.currentRoom(state);
+    if (buy && choices.buy && !state.items.includes(choices.buy.itemId)) state = v3Use(state, 'buy', choices.buy.targetId);
+    if (print && choices.decrypt && !state.items.includes(strip)) state = v3Use(state, 'decrypt', choices.decrypt.targetId, solution);
+    const helper = paidAid && targets.find(target => target.aidSide === paidAid);
+    state = helper ? v3Use(state, 'aid', helper.id) : v3Use(state, 'pass');
+  }
+  assert.equal(state.scene.kind, 'endpoint');
+  return state;
+}
+function v3Entry(world, seed = 0) {
+  const entry = v3Use(v3.createCampaign({ seed }), 'enter');
+  return world === 'kiln' ? entry : v3Use(v3Use(v3Approach(entry, { buy: true }), 'deliver', 'crown-anvil'), 'advance');
+}
+function v3Reenter(state, world) {
+  const landed = v3Use(state, 'enter');
+  return world === 'marsh' ? v3Use(landed, 'advance') : landed;
+}
+function seekV3Room(state, id, index) {
+  const world = state.scene.world;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    while (v3.currentRoom(state)) {
+      if (v3.currentRoom(state).id === id && (index === undefined || state.scene.index === index)) return state;
+      state = v3Use(state, 'pass');
+    }
+    state = v3Reenter(v3Use(state, 'extract'), world);
+  }
+  assert.fail(`Could not find ${world}/${id}`);
+}
+function v3Win(state, { roundTrip = true } = {}) {
+  const kind = state.scene.kind;
+  for (let i = 0; i < 120; i++) {
+    const c = state.scene.combat;
+    const living = c.enemies.filter(enemy => enemy.hp > 0);
+    const enemy = [...living].sort((a, b) => a.hp - b.hp)[0];
+    const attacks = living.some(enemy => getEnemyIntent(enemy).effects.some(effect => effect.type === 'attack'));
+    const playable = c.hand.map(card => ({ card, def: getCardDefinition(c, card) }))
+      .filter(({ def }) => def.cost !== null && def.cost <= c.player.energy);
+    const picked = playable.find(({ def }) => def.cost === 0) || playable.find(({ def }) => def.id === 'breaching-blow') ||
+      playable.find(({ def }) => def.type === 'attack') || (attacks && playable.find(({ def }) => def.type === 'skill'));
+    const params = picked && { cardInstanceId: picked.card.id,
+      targetId: picked.def.targetMode === 'single-enemy' ? enemy.id : picked.def.targetMode === 'self' ? 'player' : null };
+    const type = picked ? 'PLAY_CARD' : 'END_TURN';
+    const after = v3Act(state, type, params);
+    if (roundTrip) assert.deepEqual(v3RoundTrip(after), after);
+    if (after.scene.kind !== kind) {
+      assert.notEqual(after.scene.kind, 'base', 'Expected victory, not defeat');
+      const terminal = picked ? playCard(c, params.cardInstanceId, params.targetId) : endTurn(c);
+      assert.equal(terminal.phase, 'victory');
+      return { after, before: state, terminal, action: command(state, type, params) };
+    }
+    state = after;
+  }
+  assert.fail('Combat did not finish');
+}
+function v3Lose(state, { roundTrip = true } = {}) {
+  const kind = state.scene.kind;
+  for (let turns = 0; turns < 50 && state.scene.kind === kind; turns++) {
+    state = v3Act(state, 'END_TURN');
+    if (roundTrip) assert.deepEqual(v3RoundTrip(state), state);
+  }
+  assert.equal(state.scene.kind, 'base');
+  return state;
+}
+const assertNoAssist = state => assert.doesNotMatch(v3Save.serializeWorlds(state), /assist:/);
+const afterSlot = ({ scene: { world, index } }) => index < 2 ? { kind: 'room', world, index: index + 1 } : { kind: 'endpoint', world };
+const intentAmounts = enemy => enemy.intents.map(({ type, effects }) => [type, effects[0].amount]);
+
+const rivalCasts = [
+  ['kiln', 'guard-post', 'runner', 'rebel-scout', 'stele'], ['kiln', 'pressure-gate', 'shelter-guard', 'keeper', 'gauge'],
+  ['marsh', 'reed-beds', 'reedkeeper', 'shard-scout', 'reed-marker'], ['marsh', 'tinkers-toll', 'ferryman', 'court-pilot', 'sluice'],
+];
+const alliedCasts = [
+  ['kiln', 'exchange', 'merchant', 'hearth-escort', 'hearth', 'good'],
+  ['kiln', 'echo-school', 'guard-tutor', 'apprentice', 'cracked-horn', 'specialty'],
+  ['marsh', 'mirror-pool', 'tinker', 'boat-guard', 'pool', 'good'],
+  ['marsh', 'reed-school', 'reed-tutor', 'pupil', 'practice-mirror', 'specialty'],
+];
+const soloCasts = [
+  ['kiln', 'elder-workshop', 'repair-bot', 'worktable', 'relic'], ['marsh', 'mirror-cache', 'lapidary', 'sunken-case', 'relic'],
+  ['kiln', 'cipher-desk', 'researcher', 'relay', null], ['kiln', 'ration-vault', 'cook', 'ration-tin', null],
+];
+
+test('worlds/3: the independent frozen cast catalog shares v2 offers, fixture lore and choices', () => {
+  const castSpecs = [...rivalCasts.map(([world, event, left, right, fixture]) => [world, event, [left, right], fixture, null]),
+    ...alliedCasts.map(([world, event, left, right, fixture, prize]) => [world, event, [left, right], fixture, prize]),
+    ...soloCasts.map(([world, event, character, fixture, prize]) => [world, event, [character], fixture, prize])];
+  for (const world of v3.POOL_WORLD_IDS) {
+    const scenePool = SCENE_EVENT_POOLS[world];
+    const oldPool = EXPEDITION_EVENT_POOLS[world];
+    assert.equal(scenePool.specialty, oldPool.specialty);
+    assert.equal(scenePool.relic, oldPool.relic);
+    assert.deepEqual(scenePool.events.map(event => event.id), oldPool.events.map(event => event.id));
+    assert.equal(scenePool.events.length, world === 'kiln' ? 7 : 5);
+  }
+  for (const [world, id, cast, fixture, prize] of castSpecs) {
+    const event = SCENE_EVENT_POOLS[world].events.find(event => event.id === id);
+    const old = EXPEDITION_EVENT_POOLS[world].events.find(event => event.id === id);
+    assert.equal(event.choices, old.choices);
+    assert.equal(event.prizeKind, prize);
+    assert.deepEqual(event.targets.map(target => target.id), [...cast, fixture]);
+    assert.equal(event.lore[fixture], old.lore[fixture]);
+    const state = deepFreeze(seekV3Room(v3Entry(world), id));
+    const raw = v3Save.serializeWorlds(state);
+    for (const target of v3.roomTargets(state)) {
+      const isCharacter = cast.includes(target.id);
+      const verb = isCharacter ? 'talk' : 'observe';
+      assert.equal(target.entityKind, isCharacter ? 'character' : 'object');
+      const found = v3.resolveWorldVerb(state, verb, target.id);
+      assert.ok(found.allowed);
+      assert.equal(found.command, null);
+      assert.throws(() => v3.dispatchWorld(state, forged(state, verb, target.id)), /read-only/);
+      const lore = v3.worldLore(state, target.id);
+      assert.match(lore.en, /[A-Za-z]/);
+      assert.match(lore['zh-CN'], /\p{Script=Han}/u);
+      assert.doesNotMatch(lore['zh-CN'], /[A-Za-z]/);
+      assert.ok(Object.isFrozen(lore));
+      if (isCharacter) {
+        assert.ok(Object.isFrozen(target.combatProfile.intents[0].effects));
+        assert.match(target.name['zh-CN'], /\p{Script=Han}/u);
+        assert.doesNotMatch(target.name['zh-CN'], /[A-Za-z]/);
+        if (target.art) assert.ok(readFileSync(new URL(`../../${target.art}`, import.meta.url)).length);
+      } else {
+        assert.equal(v3.planAttack(state, fixture).reasonKey, 'wrongTarget');
+        assert.throws(() => v3.dispatchWorld(state, forged(state, 'attack', fixture)), /wrongTarget/);
+        for (const field of ['group', 'combatProfile', 'aidSide', 'assistDef']) assert.equal(Object.hasOwn(target, field), false);
+      }
+    }
+    assert.equal(v3Save.serializeWorlds(state), raw);
+  }
+});
+
+for (const [world, id, left, right, fixture] of rivalCasts) {
+  test(`worlds/3: ${id} reverses enemies, assist and paid/free aid with the aimed character`, () => {
+    const room = deepFreeze(seekV3Room(v3Entry(world), id));
+    const sideFor = target => target === left ? 'order' : 'chaos';
+    assert.deepEqual(v3.currentRoom(room).hostileEdges, [['order', 'chaos'], ['chaos', 'order']]);
+    assert.equal(v3.resolveWorldVerb(room, 'aid', fixture).reasonKey, 'wrongTarget');
+    assert.throws(() => v3.dispatchWorld(room, forged(room, 'aid', fixture)), /wrongTarget/);
+    for (const [target, ally] of [[left, right], [right, left]]) {
+      const side = sideFor(ally);
+      const aid = v3.resolveWorldVerb(room, 'aid', target);
+      assert.equal(aid.params.side, sideFor(target));
+      assert.equal(aid.params.hpCost, 4);
+      assert.deepEqual(aid.params.impact, v3.previewAidImpact(room, sideFor(target)));
+      const aided = v3Use(room, 'aid', target);
+      assert.equal(aided.hp, room.hp - 4);
+      assert.deepEqual(aided.deck.at(-1), bound(EXPEDITION_WORLDS[world], room.scene.index, sideFor(target)));
+      assert.deepEqual(v3RoundTrip(aided), aided);
+
+      const action = v3.resolveWorldVerb(room, 'attack', target);
+      assert.equal(action.requiresConfirm, true);
+      assert.throws(() => v3.dispatchWorld(room, action.command), /confirmation required/);
+      assert.throws(() => v3.dispatchWorld(room, { ...confirmed(action), enemies: [] }), /unknown field/);
+      const plan = v3.planAttack(room, target);
+      assert.deepEqual(action.params.plan, plan);
+      assert.deepEqual(plan.enemies.map(enemy => [enemy.id, enemy.maxHp, intentAmounts(enemy)]),
+        [[target, 44, [['attack', 10], ['attack', 8], ['block', 6]]]]);
+      assert.equal(plan.ally.id, ally);
+      assert.equal(plan.ally.aidSide, side);
+      const assistId = `assist:${id}:${ally}`;
+      const def = plan.ally.assistDef;
+      assert.deepEqual(def, { id: assistId, name: plan.ally.assistName.en, ...(plan.ally.art && { art: plan.ally.art }),
+        cost: 0, type: side === 'order' ? 'skill' : 'attack', targetMode: side === 'order' ? 'self' : 'single-enemy',
+        effects: [{ type: side === 'order' ? 'block' : 'attack', amount: 10 }],
+        flags: { innate: true, retain: true, exhaust: true }, rarity: 'special' });
+      assert.match(plan.ally.assistName['zh-CN'], /\p{Script=Han}/u);
+      assert.doesNotMatch(plan.ally.assistName['zh-CN'], /[A-Za-z]/);
+      assert.deepEqual(plan.reward, { kind: 'aid', side, hpCost: 0, instance: bound(EXPEDITION_WORLDS[world], room.scene.index, side) });
+      const active = v3.dispatchWorld(room, confirmed(action));
+      const c = active.scene.combat;
+      assert.deepEqual(c.enemies.map(enemy => [enemy.definition, enemy.hp]), [[plan.enemies[0], 44]]);
+      assert.deepEqual(c.hand[0], { id: assistId, cardId: assistId, upgraded: false });
+      assert.equal(c.hand.length, 5);
+      assert.equal(c.nextTempId, 1);
+      assert.deepEqual(active.deck, room.deck);
+      assert.equal(active.nextCardId, room.nextCardId);
+      assert.deepEqual(v3RoundTrip(active), active);
+      const retained = v3Act(active, 'END_TURN');
+      assert.equal(locate(retained.scene.combat, assistId), 'hand');
+      const reloaded = v3RoundTrip(retained);
+      const params = { cardInstanceId: assistId, targetId: side === 'order' ? 'player' : 'enemy-1' };
+      const played = v3Act(reloaded, 'PLAY_CARD', params);
+      assert.deepEqual(played, v3Act(retained, 'PLAY_CARD', params));
+      assert.equal(played.scene.combat.player.energy, reloaded.scene.combat.player.energy);
+      if (side === 'order') assert.equal(played.scene.combat.player.block - reloaded.scene.combat.player.block, 10);
+      else assert.equal(reloaded.scene.combat.enemies[0].hp - played.scene.combat.enemies[0].hp, 10);
+      assert.equal(locate(played.scene.combat, assistId), 'exhaustPile');
+      assert.deepEqual(v3RoundTrip(played), played);
+
+      const { after: won, terminal, before, action: hit } = v3Win(played);
+      assert.deepEqual(won.scene, afterSlot(room));
+      assert.deepEqual(won.deck, [...room.deck, plan.reward.instance]);
+      assert.equal(won.hp, Math.min(room.hp, terminal.player.hp));
+      assert.equal(won.gold, room.gold);
+      assert.deepEqual(won.rng, terminal.rng);
+      assert.deepEqual(won.seizedByWorld, room.seizedByWorld);
+      assert.throws(() => v3.dispatchWorld(won, hit), /stale revision/);
+      assertNoAssist(won);
+      // The real last hit still grants the same card when paid aid would fail.
+      const low = structuredClone(before);
+      low.scene.combat.player.hp = low.hp = 4;
+      assert.equal(v3.resolveWorldVerb({ ...room, hp: 4 }, 'aid', ally).reasonKey, 'notEnoughHp');
+      assert.deepEqual(v3.planAttack({ ...room, hp: 4 }, target).reward, plan.reward);
+      const lowWin = v3.dispatchWorld(low, hit);
+      assert.equal(lowWin.hp, 4);
+      assert.deepEqual(lowWin.deck, won.deck);
+      assertNoAssist(lowWin);
+
+      const extracted = v3Use(played, 'extract');
+      const defeated = v3Lose(played);
+      for (const departure of [extracted, defeated]) {
+        assert.deepEqual(departure.scene, { kind: 'base' });
+        assert.deepEqual(departure.deal, room.deal);
+        assert.deepEqual(departure.deck, permanent(room));
+        assert.equal(departure.nextCardId, room.nextCardId);
+        assert.deepEqual(departure.items, room.items);
+        assert.deepEqual(departure.seizedByWorld, room.seizedByWorld);
+        assert.equal(departure.gold, room.gold);
+        assertNoAssist(departure);
+      }
+      assert.equal(extracted.hp, played.hp);
+      assert.equal(defeated.hp, getHeroClass(defeated.heroId).maxHp);
+    }
+  });
+}
+
+function assertSeizure(room, state, kind) {
+  const world = room.scene.world;
+  assert.deepEqual(state.scene, afterSlot(room));
+  assert.equal(state.gold, room.gold);
+  assert.deepEqual(state.chaosByWorld, room.chaosByWorld);
+  assert.deepEqual(state.seizedByWorld, { ...room.seizedByWorld, [world]: kind });
+  const prize = kind && v3.seizurePrize(room, world, kind);
+  assert.deepEqual(state.items, prize?.itemId ? [...room.items, prize.itemId] : room.items);
+  if (kind === 'specialty') {
+    assert.deepEqual(permanent(state), [...permanent(room), { id: `card-${room.nextCardId}`, cardId: prize.cardId, upgraded: false }]);
+    assert.equal(state.nextCardId, room.nextCardId + 1);
+  } else {
+    assert.deepEqual(state.deck, room.deck);
+    assert.equal(state.nextCardId, room.nextCardId);
+  }
+  assertNoAssist(state);
+}
+
+for (const [world, id, left, right, , prize] of alliedCasts) {
+  test(`worlds/3: either ${id} ally summons the same cast-order pair and ${prize} prize`, () => {
+    const room = deepFreeze(seekV3Room(v3Entry(world), id));
+    for (const target of [left, right]) {
+      const plan = v3.planAttack(room, target);
+      assert.deepEqual(plan.enemies.map(enemy => [enemy.id, enemy.maxHp, intentAmounts(enemy)]), [
+        [left, 26, [['block', 4], ['attack', 7]]], [right, 36, [['attack', 9], ['attack', 7], ['block', 5]]],
+      ]);
+      assert.equal(plan.ally, null);
+      assert.equal(plan.reward.kind, prize);
+      const fight = v3Use(room, 'attack', target);
+      assert.deepEqual(fight.scene.combat.enemies.map(enemy => enemy.definition.id), [left, right]);
+      assertNoAssist(fight);
+      assertSeizure(room, v3Win(fight).after, prize);
+    }
+  });
+}
+
+for (const [world, id, target, , prize] of soloCasts) {
+  test(`worlds/3: ${id} fights alone with ${prize ?? 'no'} loot`, () => {
+    const room = deepFreeze(seekV3Room(v3Entry(world), id));
+    const plan = v3.planAttack(room, target);
+    assert.equal(plan.ally, null);
+    assert.deepEqual(plan.enemies.map(enemy => [enemy.id, enemy.maxHp, intentAmounts(enemy)]), prize ?
+      [[target, 52, [['attack', 11], ['block', 6], ['attack', 12]]]] : [[target, 24, [['block', 4], ['attack', 6]]]]);
+    assert.equal(plan.reward?.kind ?? null, prize);
+    const fight = v3Use(room, 'attack', target);
+    assertNoAssist(fight);
+    assertSeizure(room, v3Win(fight).after, prize);
+  });
+}
+
+test('worlds/3: winning at the defensive bound cap advances without adding another skill', () => {
+  const room = seekV3Room(v3Entry('kiln'), 'guard-post', 2);
+  // The locked pools contain only two standoffs per floor, so a third source
+  // is not reachable today. Exercise the defensive reducer branch in isolation.
+  const capped = { ...room, deck: [...room.deck, bound(kiln, 0, 'order'), bound(kiln, 1, 'chaos')] };
+  assert.equal(v3.planAttack(capped, 'runner').reward, null);
+  const fight = v3Use(capped, 'attack', 'runner');
+  const { after, terminal } = v3Win(fight, { roundTrip: false });
+  assert.deepEqual(after.scene, afterSlot(room));
+  assert.deepEqual(after.deck, capped.deck);
+  assert.equal(after.hp, Math.min(terminal.player.hp, capped.hp));
+  assert.equal(after.gold, capped.gold);
+  for (const departed of [v3Use(fight, 'extract'), v3Lose(fight, { roundTrip: false })]) {
+    assert.deepEqual(departed.deck, permanent(room));
+    assertNoAssist(departed);
+  }
+});
+
+test('worlds/3: Emberspoon and Dew Draught heal in battle but never above entryHP on exit', () => {
+  const workshop = seekV3Room(v3Entry('kiln', 5), 'elder-workshop');
+  const bought = v3Use(workshop, 'buy-relic', 'repair-bot');
+  assert.deepEqual(bought.items, ['emberspoon']);
+  const cipher = { ...seekV3Room(bought, 'cipher-desk'), hp: 65 };
+  const facts = [];
+  const fight = v3Use(cipher, 'attack', 'researcher');
+  const healed = v3Act(fight, 'END_TURN', undefined, fact => facts.push(fact)); // Researcher blocks.
+  assert.equal(healed.hp, 66);
+  assert.ok(facts.some(fact => fact.source?.id === 'emberspoon' && fact.operation === 'heal'));
+  assert.equal(v3Use(v3RoundTrip(healed), 'extract').hp, 65);
+  const result = v3Win(fight);
+  assert.ok(result.terminal.player.hp > cipher.hp);
+  assert.equal(result.after.hp, cipher.hp);
+  assert.equal(result.after.gold, cipher.gold);
+  assert.deepEqual(result.after.items, ['emberspoon']);
+
+  const shop = seekV3Room(v3Entry('marsh', 0), 'mirror-pool');
+  const trained = v3Use(shop, 'train', 'tinker');
+  const draught = trained.deck.find(card => card.cardId === 'dew-draught');
+  assert.ok(draught);
+  let room = seekV3Room(trained, 'reed-beds');
+  let active;
+  for (let attempt = 0; attempt < 16; attempt++) {
+    active = v3Use({ ...room, hp: 55 }, 'attack', 'shard-scout');
+    if (locate(active.scene.combat, draught.id) === 'hand') break;
+    room = seekV3Room(v3Reenter(v3Use(active, 'extract'), 'marsh'), 'reed-beds');
+  }
+  assert.equal(locate(active.scene.combat, draught.id), 'hand');
+  const played = v3RoundTrip(v3Act(active, 'PLAY_CARD', { cardInstanceId: draught.id, targetId: 'player' }));
+  assert.equal(played.hp, 57);
+  assert.throws(() => v3Save.validateWorlds({ ...played, scene: { ...played.scene, entryHP: 57 } }), /Turn 1 entryHP/);
+  assert.equal(v3Use(played, 'extract').hp, 55);
+});
+
+test('worlds/3: paid custody prevents claiming that prize without spending the seizure', () => {
+  for (const [id, verb, player, alternate] of [
+    ['exchange', 'buy', 'merchant', 'elder-workshop'],
+    ['elder-workshop', 'buy-relic', 'repair-bot', 'echo-school'],
+    ['echo-school', 'train', 'guard-tutor', 'elder-workshop'],
+  ]) {
+    const room = seekV3Room(v3Entry('kiln', 1), id);
+    const bought = v3Use(room, verb, player);
+    const rematch = id === 'exchange' ? bought : seekV3Room(bought, id);
+    assert.equal(v3.planAttack(rematch, player).reward, null);
+    const after = v3Win(v3Use(rematch, 'attack', player)).after;
+    assertSeizure(rematch, after, null);
+    const newRoom = seekV3Room(after, alternate);
+    const nextTarget = v3.roomTargets(newRoom)[0].id;
+    const kind = v3.planAttack(newRoom, nextTarget).reward.kind;
+    assertSeizure(newRoom, v3Win(v3Use(newRoom, 'attack', nextTarget)).after, kind);
+  }
+});
+
+test('worlds/3: an already spent seizure survives loss and re-entry, but aid and passage still work', () => {
+  const shop = seekV3Room(v3Entry('kiln', 1), 'exchange');
+  const won = v3Win(v3Use(shop, 'attack', 'hearth-escort')).after;
+  assertSeizure(shop, won, 'good');
+  const rival = seekV3Room(won, 'guard-post');
+  assert.equal(v3.planAttack(rival, 'rebel-scout').reward.kind, 'aid');
+  const fight = v3Use(rival, 'attack', 'rebel-scout');
+  const lost = v3Lose(fight);
+  assert.deepEqual(lost, { ...lost, seizedByWorld: won.seizedByWorld, items: won.items, gold: won.gold, deal: rival.deal, hp: 80 });
+  const returned = v3Reenter(lost, 'kiln');
+  assert.notEqual(subsetKey(returned.deal.ids), subsetKey(lost.deal.ids));
+  assert.ok(!returned.deal.ids.includes('exchange'));
+  const relic = seekV3Room(returned, 'elder-workshop');
+  assert.equal(v3.planAttack(relic, 'repair-bot').reward, null);
+  const noLoot = v3Win(v3Use(relic, 'attack', 'repair-bot')).after;
+  assert.deepEqual(noLoot.scene, afterSlot(relic));
+  assert.deepEqual(noLoot.seizedByWorld, { kiln: 'good', marsh: null });
+  assert.deepEqual(noLoot.items, [core]);
+  assert.equal(noLoot.gold, shop.gold);
+  assert.ok(v3.resolveWorldVerb(relic, 'buy-relic', 'repair-bot').allowed);
+});
+
+test('worlds/3: consumed stolen good waives the good price, never tribute or upgrades', () => {
+  let state = v3Entry('kiln', 219);
+  assert.deepEqual(state.deal.ids, ['pressure-gate', 'exchange', 'guard-post']);
+  state = v3Use(state, 'aid', 'keeper');
+  state = v3Win(v3Use(state, 'attack', 'merchant')).after;
+  assert.equal(state.gold, 99);
+  const boughtBeforeSupply = { ...state, scene: { ...state.scene, index: 1 } };
+  assert.throws(() => v3Save.validateWorlds(boughtBeforeSupply), /good before supply completion/);
+  assert.throws(() => v3Save.validateWorlds({ ...state, seizedByWorld: v3.emptySeizures() }), /gold/);
+  state = v3Use(state, 'aid', 'rebel-scout');
+  assert.equal(v3.resolveWorldVerb(state, 'deliver', 'crown-anvil').params.quote.gold, 40);
+  assert.equal(v3.resolveWorldVerb({ ...state, gold: 39 }, 'deliver', 'crown-anvil').reasonKey, 'notEnoughGold');
+  const stop = v3Use(state, 'deliver', 'crown-anvil');
+  assert.equal(stop.chaosByWorld.kiln, 6);
+  assert.equal(stop.gold, 99 + 60 - 40);
+  assert.deepEqual(stop.items, []);
+  assert.deepEqual(stop.seizedByWorld, { kiln: 'good', marsh: null });
+  assert.deepEqual(v3RoundTrip(stop), stop);
+  assert.throws(() => v3Save.validateWorlds({ ...stop, gold: stop.gold + 1 }), /gold/);
+  const cache = seekV3Room(v3Use(stop, 'advance'), 'mirror-cache');
+  const upgraded = v3Use(cache, 'upgrade', 'lapidary', 'card-1');
+  assert.equal(upgraded.gold, stop.gold - 20);
+  assert.deepEqual(v3RoundTrip(upgraded), upgraded);
+  assert.throws(() => v3Save.validateWorlds({ ...upgraded, gold: upgraded.gold + 1 }), /gold/);
+  const marshShop = seekV3Room(upgraded, 'mirror-pool');
+  const seized = v3Win(v3Use(marshShop, 'attack', 'boat-guard')).after;
+  assert.equal(seized.gold, upgraded.gold);
+  assert.deepEqual(seized.seizedByWorld, { kiln: 'good', marsh: 'good' });
+  assert.deepEqual(seized.items, [prism]);
+  assert.deepEqual(v3RoundTrip(seized), seized);
+  assert.throws(() => v3Save.validateWorlds({ ...seized, gold: seized.gold + 1 }), /gold/);
+});
+
+test('worlds/3: the cipher and ration peaceful services stay gated and seeded', () => {
+  const cipher = { ...seekV3Room(v3Entry('kiln'), 'cipher-desk'), hp: 60 };
+  assert.equal(v3.resolveWorldVerb(cipher, 'heal', 'researcher').reasonKey, 'missingItem');
+  assert.equal(v3.resolveWorldVerb(cipher, 'decrypt', 'researcher').command, null);
+  assert.throws(() => v3.dispatchWorld(cipher, v3.resolveWorldVerb(cipher, 'decrypt', 'researcher', solution).command), /confirmation required/);
+  const printed = v3Use(cipher, 'decrypt', 'researcher', solution);
+  assert.equal(printed.gold, cipher.gold);
+  assert.deepEqual(printed.scene, cipher.scene);
+  assert.deepEqual(printed.items, [strip]);
+  const healed = v3Use(printed, 'heal', 'researcher');
+  assert.equal(healed.hp, 72);
+  assert.equal(healed.gold, cipher.gold - 15);
+  assert.deepEqual(v3RoundTrip(healed), healed);
+  const vault = { ...seekV3Room(v3Entry('kiln', 2), 'ration-vault'), hp: 60 };
+  const rng = restoreRng(vault.rng);
+  const amount = rng.pick([8, 16]);
+  const opened = v3Use(vault, 'sealed-tin', 'ration-tin');
+  assert.equal(opened.hp, vault.hp + amount);
+  assert.equal(opened.gold, vault.gold - 15);
+  assert.deepEqual(opened.rng, rng.serialize());
+  assert.deepEqual(v3RoundTrip(opened), opened);
+});
+
+test('worlds/3: Endpoint Attack delegates unchanged; all endings, settled stops and legacy rooms are preserved', () => {
+  for (const print of [false, true]) {
+    const endpoint = v3Approach(v3Entry('kiln'), { paidAid: 'order', print });
+    const action = v3.resolveWorldVerb(endpoint, 'attack', 'colossus');
+    assert.equal(action.params.travelPay, 60);
+    assert.equal(action.requiresConfirm, true);
+    assert.equal(v3.planAttack(endpoint, 'crown-anvil').reasonKey, 'wrongTarget');
+    assert.throws(() => v3.dispatchWorld(endpoint, action.command), /confirmation required/);
+    assert.throws(() => v3.dispatchWorld(endpoint, forged(endpoint, 'attack', 'colossus', { selection: 'order' })), /invalidSelection/);
+    const duel = v3.dispatchWorld(endpoint, confirmed(action));
+    assert.deepEqual(duel, v3Use(endpoint, 'duel', 'colossus'));
+    assertNoAssist(duel);
+    const won = v3Win(duel).after;
+    assert.equal(won.gold, endpoint.gold + 60);
+    assert.deepEqual(won.scene, { kind: 'stop', world: 'kiln' });
+    assert.equal(won.deal, null);
+    assert.deepEqual([v3.kilnEnding(won).stars, v3.kilnEnding(won).senateSeat], [0, print]);
+    assert.equal(v3Reenter(v3Use(won, 'extract'), 'kiln').gold, won.gold);
+    assert.equal(v3.planAttack(won, 'runesmith').reasonKey, 'peacefulStop');
+    assert.throws(() => v3.dispatchWorld(won, forged(won, 'attack', 'runesmith')), /peacefulStop/);
+  }
+  const delivered = v3Use(v3Approach(v3Entry('kiln'), { buy: true }), 'deliver', 'crown-anvil');
+  assert.equal(v3.kilnEnding(delivered).stars, 6);
+  assert.equal(v3.kilnEnding(delivered).publicDisclosure, true);
+  assert.throws(() => v3.dispatchWorld(delivered, forged(delivered, 'attack', 'keeper')), /peacefulStop/);
+  const marshEnd = v3Approach(v3Use(delivered, 'advance'));
+  assert.equal(v3.resolveWorldVerb(marshEnd, 'attack', 'sovereign').params.travelPay, 0);
+  assert.deepEqual(v3Use(marshEnd, 'attack', 'sovereign'), v3Use(marshEnd, 'duel', 'sovereign'));
+  const legacy = v3Save.decodeWorldsSnapshot(frozenV1('exchange-strip')).state;
+  assert.equal(legacy.deal.layout, 'legacy1');
+  assert.ok(!v3.planAttack(legacy, 'merchant').allowed);
+  assert.throws(() => v3.dispatchWorld(legacy, forged(legacy, 'attack', 'merchant')), /wrongScene/);
+  const gate = v3Use(legacy, 'pass');
+  assert.equal(v3Use(gate, 'aid', 'gauge').hp, gate.hp); // Original legacy1 rules, not a pool standoff.
+  const base = v3.createCampaign();
+  assert.throws(() => v3.dispatchWorld(base, forged(base, 'attack', 'runner')), /wrongScene/);
+});
+
+test('worlds/3: validator derives the scene origin, exact catalog and roster, opening, and local piles', () => {
+  const room = seekV3Room(v3Entry('kiln'), 'guard-post');
+  const fight = v3Use(room, 'attack', 'runner');
+  const assistId = 'assist:guard-post:rebel-scout';
+  const advanced = v3Act(fight, 'END_TURN');
+  const corruptions = [
+    [s => { s.scene.targetId = 'rebel-scout'; }, /enemy definition|catalog/],
+    [s => { s.scene.targetId = 'stele'; }, /attack origin/],
+    [s => { s.scene.index = 3; }, /room index/],
+    [s => { s.scene.entryHP = 0; }, /entryHP/],
+    [s => { s.scene.entryHP = 81; }, /entryHP/],
+    [s => { s.scene.entryHP--; }, /opening state/],
+    [s => { s.scene.reward = 'good'; }, /unknown field reward/],
+    [(_s, c) => { c.enemies.push({ ...c.enemies[0], id: 'enemy-2' }); c.nextEnemyId++; }, /enemies/],
+    [(_s, c) => { c.enemies[0].definition.maxHp++; c.enemies[0].maxHp++; }, /enemy definition/],
+    [(_s, c) => { c.enemies[0].hp++; }, /enemy definition/],
+    [(_s, c) => { c.enemies[0].hp--; }, /opening state/],
+    [(_s, c) => { c.enemies[0].definition.intents[0].effects[0].amount--; }, /enemy definition/],
+    [(_s, c) => { c.enemies[0].intentIndex++; }, /enemy intent/],
+    [(_s, c) => { c.modifiers = [v3.seededOffer(fight, 'kiln', 'relic').def]; }, /catalog/],
+    [(_s, c) => { c.cards.find(card => card.id === assistId).effects[0].amount++; }, /catalog/],
+    [(_s, c) => { c.hand[0].upgraded = true; }, /assist card instance/],
+    [(_s, c) => { c.hand[0].id += '-second'; }, /temporary card instance/],
+    [(_s, c) => { c.powers.push(c.hand.shift()); }, /power pile/],
+    [(_s, c) => { c.drawPile.unshift(c.hand.shift()); c.hand.push(c.drawPile.pop()); }, /Turn 1 assist placement/],
+    [(_s, c) => { c.hand.shift(); }, /pile conservation/],
+    [(_s, c) => { c.drawPile[0] = c.hand[0]; }, /duplicate card/],
+    [(_s, c) => { c.nextTempId++; c.discardPile.push({ id: 'temp-1', cardId: assistId, upgraded: false }); }, /temporary card instance/],
+    [(s, c) => { const card = bound(kiln, s.scene.index, 'order'); s.deck.push(card); c.drawPile.push(card); }, /aid count|floor-bound/],
+    [s => { s.deal.layout = 'legacy1'; s.deal.ids = v3.legacyDealIds('kiln'); }, /pool layout/],
+  ];
+  for (const [mutate, why] of corruptions) {
+    const bad = structuredClone(fight);
+    mutate(bad, bad.scene.combat);
+    assert.throws(() => v3Save.deserializeWorlds(JSON.stringify(bad)), why, mutate.toString());
+  }
+  const wrongCycle = structuredClone(advanced);
+  wrongCycle.scene.combat.enemies[0].intentIndex = 0;
+  assert.throws(() => v3Save.validateWorlds(wrongCycle), /enemy intent/);
+  const noAssist = v3Use(seekV3Room(v3Entry('kiln'), 'elder-workshop'), 'attack', 'repair-bot');
+  const forgedAssist = structuredClone(noAssist);
+  forgedAssist.scene.combat.hand[0] = fight.scene.combat.hand[0];
+  assert.throws(() => v3Save.validateWorlds(forgedAssist), /temporary card instance/);
+});
+
+test('worlds/3: relic hooks and the innate assist are validated together in the opening hand', () => {
+  for (const [world, seed, workshop, rival, target, hook] of [
+    ['kiln', 1, 'elder-workshop', 'guard-post', 'runner', c => { delete c.player.statuses.dexterity; }],
+    ['kiln', 3, 'elder-workshop', 'guard-post', 'runner', c => { c.player.block = 0; }],
+    ['marsh', 0, 'mirror-cache', 'reed-beds', 'reedkeeper', c => { c.enemies[0].statuses.poison--; }],
+    ['marsh', 5, 'mirror-cache', 'reed-beds', 'reedkeeper', c => { c.drawPile.push(c.hand.pop()); }],
+  ]) {
+    const shop = seekV3Room(v3Entry(world, seed), workshop);
+    const gifted = v3Use(shop, 'buy-relic', v3.currentRoom(shop).choices['buy-relic'].targetId);
+    const room = seekV3Room(gifted, rival);
+    const plan = v3.planAttack(room, target);
+    const active = v3Use(room, 'attack', target);
+    const c = active.scene.combat;
+    assert.deepEqual(c.modifiers, v3.ownedRelicDefs(room));
+    assert.equal(c.hand[0].id, plan.ally.assistDef.id);
+    assert.equal(c.hand.length, c.modifiers[0].id === 'mirror-bead' ? 6 : 5);
+    assert.deepEqual(v3RoundTrip(active), active);
+    const bad = structuredClone(active);
+    hook(bad.scene.combat);
+    assert.throws(() => v3Save.validateWorlds(bad), /opening state/);
+  }
+});
+
+test('worlds/3: forged seizure flags do not grant an unearned spend discount', () => {
+  const room = seekV3Room(v3Entry('kiln'), 'cipher-desk');
+  for (const flags of [{}, { kiln: null, marsh: null, spire: null }, { kiln: 0, marsh: null }, { kiln: 'gold', marsh: null }]) {
+    assert.throws(() => v3Save.validateWorlds({ ...room, seizedByWorld: flags }), /seizedByWorld|seizure kind/);
+  }
+  for (const kiln of ['good', 'relic', 'specialty']) {
+    assert.throws(() => v3Save.validateWorlds({ ...room, seizedByWorld: { kiln, marsh: null }, revision: 100 }), /seizure custody/);
+  }
+  assert.throws(() => v3Save.validateWorlds({ ...room, seizedByWorld: { kiln: null, marsh: 'good' }, revision: 100 }), /seizure reachability/);
+  const legacy = v3Save.decodeWorldsSnapshot(frozenV1('mid-duel')).state;
+  assert.throws(() => v3Save.validateWorlds({ ...legacy, seizedByWorld: { kiln: 'good', marsh: null } }), /seizure reachability/);
+
+  const school = seekV3Room(v3Entry('kiln'), 'echo-school');
+  const claimed = v3Win(v3Use(school, 'attack', 'guard-tutor')).after;
+  assert.equal(claimed.gold, 99);
+  assert.throws(() => v3Save.validateWorlds({ ...claimed, seizedByWorld: v3.emptySeizures() }), /gold/);
+  const workshop = seekV3Room(claimed, 'elder-workshop');
+  const upgraded = v3Use(workshop, 'upgrade', 'repair-bot', `card-${school.nextCardId}`);
+  assert.equal(upgraded.gold, 79);
+  assert.deepEqual(v3RoundTrip(upgraded), upgraded);
+  assert.throws(() => v3Save.validateWorlds({ ...upgraded, gold: 80 }), /gold/);
+});
+
+const liftV2 = state => ({ ...state, schema: v3.WORLDS_SCHEMA, seizedByWorld: { kiln: null, marsh: null } });
+
+test('worlds/3: 200 seeds preserve the v2 deal and economy protocol in both worlds and strata', { timeout: 3000 }, () => {
+  const started = performance.now();
+  function sample(entry) {
+    const { world } = entry.scene;
+    const { seizedByWorld, ...rest } = entry;
+    let old = { ...rest, schema: pool.WORLDS_SCHEMA };
+    let live = entry;
+    function step(verb, target) {
+      old = poolUse(old, verb, target);
+      live = v3Use(live, verb, target);
+      assert.deepEqual(live, liftV2(old));
+    }
+    const supply = SCENE_EVENT_POOLS[world].events.find(event => event.supply);
+    assert.ok(live.deal.ids.includes(supply.id));
+    step('extract'); step('enter');
+    if (world === 'marsh') step('advance');
+    assert.notEqual(subsetKey(live.deal.ids), subsetKey(entry.deal.ids));
+    for (const kind of ['specialty', 'relic']) assert.equal(v3.seededOffer(live, world, kind), pool.seededOffer(old, world, kind));
+    while (v3.currentRoom(live).id !== supply.id) step('pass');
+    step('buy', supply.choices.buy.targetId);
+    step('extract'); step('enter');
+    if (world === 'marsh') step('advance');
+    assert.ok(!live.deal.ids.includes(supply.id));
+    const carrying = live;
+    step('extract'); step('enter');
+    if (world === 'marsh') step('advance');
+    assert.notEqual(subsetKey(live.deal.ids), subsetKey(carrying.deal.ids));
+    while (v3.currentRoom(live)) step('pass');
+    step('deliver', worldFixture(world));
+    assert.deepEqual(v3RoundTrip(live), live);
+    assert.deepEqual(live.seizedByWorld, seizedByWorld);
+    return live;
+  }
+  for (let seed = 0; seed < 200; seed++) {
+    const kilnStop = sample(v3Entry('kiln', seed));
+    assert.equal(kilnStop.gold, 79);
+    const marshStop = sample(v3Use(kilnStop, 'advance'));
+    assert.equal(marshStop.gold, 29);
+  }
+  assert.ok(performance.now() - started < 3000);
+});
+
+test('worlds/3: every frozen v1 and 641a84e5 v2 fixture migrates without changing raw bytes or duel continuation', () => {
+  for (const [version, cases] of [
+    [1, [['base', 0], ['exchange-strip', 0], ['mid-duel', 60], ['marsh-contested', 60], ['kiln-senate-seat', 60]]],
+    [2, [['base', 0], ['pool-room', 0], ['mid-duel-relic-specialty', 0], ['marsh-pool', 0]]],
+  ]) {
+    for (const [name, pay] of cases) {
+      const file = new URL(`../fixtures/worlds-v${version}/${name}.json`, import.meta.url);
+      const bytes = readFileSync(file, 'utf8');
+      const pinned = poolSave.decodeWorldsSnapshot(bytes).state;
+      const { state, migration } = v3Save.decodeWorldsSnapshot(bytes);
+      assert.deepEqual(migration, { from: `worlds/${version}`, onwardTravelPay: pay });
+      assert.deepEqual(state, liftV2(pinned));
+      assert.deepEqual(v3Save.decodeWorldsSnapshot(v3Save.serializeWorlds(state)), { state });
+      if (version === 2) assert.equal(`${poolSave.serializeWorlds(pinned)}\n`, bytes);
+      if (state.scene.kind === 'duel') {
+        if (version === 2) {
+          assert.deepEqual(state.items, ['lodged-rivet']);
+          assert.equal(state.deck.at(-1).cardId, 'steam-vent');
+          assert.ok(state.scene.combat.turn > 1);
+        } else {
+          assert.equal(state.deal.layout, 'legacy1');
+        }
+        const act = nextStarterAction(state.scene);
+        const expected = poolAct(pinned, act.type, act);
+        assert.deepEqual(v3Act(v3RoundTrip(state), act.type, act), liftV2(expected));
+        assert.deepEqual(v3Act(state, 'END_TURN'), liftV2(poolAct(pinned, 'END_TURN')));
+      }
+      const invalid = { ...JSON.parse(bytes), seizedByWorld: v3.emptySeizures() };
+      assert.throws(() => v3Save.decodeWorldsSnapshot(JSON.stringify(invalid)), /unknown field/);
+      assert.equal(readFileSync(file, 'utf8'), bytes);
+    }
+  }
+  const oldMarsh = JSON.parse(frozenV1('marsh-contested'));
+  assert.throws(() => v3Save.decodeWorldsSnapshot(JSON.stringify({ ...oldMarsh, gold: 100 })), /gold/);
+  const invalidV2 = JSON.parse(readFileSync(new URL('../fixtures/worlds-v2/base.json', import.meta.url), 'utf8'));
+  assert.throws(() => v3Save.decodeWorldsSnapshot(JSON.stringify({ ...invalidV2, gold: 100 })), /gold/);
+  for (const bytes of [null, 'null', 'bad JSON', '{}', ' '.repeat(131073)]) assert.throws(() => v3Save.decodeWorldsSnapshot(bytes));
 });

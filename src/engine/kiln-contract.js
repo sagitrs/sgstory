@@ -1,20 +1,15 @@
 import { startCombat, playCard, endTurn } from './combat.js';
 import { createRng, restoreRng, validateSeed } from './rng.js';
-import { check, COMBAT_PHASES, deepFreeze } from './types.js';
+import { check, COMBAT_PHASES } from './types.js';
 import { getHeroClass } from '../worlds/heroes.js';
 import {
   BASE, CARGO, COLOSSUS, ENCOUNTERS, EXCHANGE, FOUNDRY, GATE, KEEPER, KILN_CARDS, KILN_RELICS,
   LANDING, LOCKER, RELIEF, RELIEF_GUARD, REST_HP, ROBBERY, ROUTE_REVISION, SLAG, SUPPLIES, TRIAL_REVISION, VALVE, VERBS,
 } from '../worlds/kiln-contract-data.js';
 
-export const KILN_SCHEMA = 'kiln/1';
+export const KILN_SCHEMA = 'kiln/2';
 export const validContractId = id => typeof id === 'string' && /^[a-z0-9-]{1,80}$/.test(id);
 export const validKilnSeed = seed => Number.isSafeInteger(seed) || (typeof seed === 'string' && seed.length <= 128);
-
-// Only the combat adapter sees a status definition. The cargo stays an
-// ordinary permanent deck instance; no classic catalog includes it.
-const cargoProjection = deepFreeze({ id: CARGO.id, name: 'Sealed Forge Core',
-  type: 'status', rarity: 'special', cost: null, targetMode: 'none', effects: [], flags: {} });
 
 export const isTrial = state => state.routeRevision === TRIAL_REVISION;
 export const kilnRelicDefinitions = state => state.relics.map(id => KILN_RELICS.find(def => def.id === id));
@@ -23,8 +18,7 @@ export const draftPool = (heroId, origin) => [...getHeroClass(heroId).classCards
 
 export function kilnCardDefinitions(state) {
   const { starterCards } = getHeroClass(state.heroId);
-  return [...starterCards, ...(!isTrial(state) ? draftPool(state.heroId, SLAG.id) : []),
-    ...(state.cargo.status === 'carried' ? [cargoProjection] : [])];
+  return [...starterCards, ...(!isTrial(state) ? draftPool(state.heroId, SLAG.id) : [])];
 }
 
 export function createKiln({ seed = 0, heroId = 'warrior', contractId = 'contract', routeRevision = ROUTE_REVISION } = {}) {
@@ -40,7 +34,7 @@ export function createKiln({ seed = 0, heroId = 'warrior', contractId = 'contrac
     deck: structuredClone(hero.starterDeck), nextCardId: hero.starterDeck.length + 1, relics: [],
     side: 'visitor', forgeOutlaw: false, colossus: 'active',
     entities: { merchant: 'present', runesmith: 'present', 'hearth-guard': 'present', ...(!trial && { [RELIEF_GUARD]: 'present' }) },
-    commissionUsed: false, cargo: { status: 'stock' }, battles: 0,
+    commissionUsed: false, cargo: { status: 'stock' }, legacyCoreSlot: null, battles: 0,
     combat: null, encounterOrigin: null, pendingReward: null, receipt: null,
     ...(!trial && { gatePassed: false, valveKeeper: 'present', tollPaid: false, freeUpgradeUsed: false,
       restUsed: false, supplyClaimed: false, landingPick: null, bossPick: null }),
@@ -99,7 +93,7 @@ export function resolveVerb(state, verbId, entityId, selection) {
     case 'pledge':
       if (state.cargo.status !== 'carried') return denied('needCore');
       if (state.player.gold < cost) return denied('notEnoughGold');
-      return allow(undefined, { instanceId: state.cargo.instanceId });
+      return allow();
     case 'brass-brace': case 'forge-tonic':
       if (state.visit !== 2 || state.side !== 'kiln') return denied('sealRequired');
       return state.supplyClaimed ? denied('supplyUsed') : allow('supplyForecast');
@@ -121,18 +115,13 @@ function addCard(state, cardId) {
 }
 
 function takeCore(state) {
-  check(state.cargo.status === 'stock' && !state.deck.some(card => card.cardId === CARGO.id), 'cargo', 'not in stock');
-  state.cargo = { status: 'carried', instanceId: addCard(state, CARGO.id) };
+  check(state.cargo.status === 'stock', 'cargo', 'not in stock');
+  state.cargo = { status: 'carried' };
 }
 
-// Custody settlement never credits gold or chooses an allegiance.
-export function settleCargo(state, instanceId, status) {
-  const matches = state.deck.filter(card => card.cardId === CARGO.id);
-  check(['sold', 'surrendered', 'forfeited'].includes(status) && state.cargo.status === 'carried' &&
-    state.cargo.instanceId === instanceId && matches.length === 1 && matches[0].id === instanceId &&
-    !matches[0].upgraded && state.deck.filter(card => card.id === instanceId).length === 1 && !state.combat,
-  'cargo', 'invalid custody settlement');
-  return { ...state, deck: state.deck.filter(card => card.id !== instanceId), cargo: { status } };
+function settleCargo(state, status) {
+  check(state.cargo.status === 'carried', 'cargo', 'not carried');
+  state.cargo = { status };
 }
 
 export function kilnReceipt(state, outcome) {
@@ -211,7 +200,7 @@ function claimReward(state, selection) {
   if (!isTrial(state)) state.encounterOrigin = null;
 }
 
-function commitVerb(state, verbId, selection, { cost, instanceId }, record) {
+function commitVerb(state, verbId, selection, { cost }, record) {
   state.player.gold -= cost;
   const encounter = VERBS[verbId].encounter;
   if (encounter) return engage(state, ENCOUNTERS[encounter].def, record);
@@ -229,17 +218,17 @@ function commitVerb(state, verbId, selection, { cost, instanceId }, record) {
       break;
     case 'pay': state.tollPaid = true; passGate(state); break;
     case 'retreat':
-      if (state.cargo.status === 'carried') Object.assign(state, settleCargo(state, state.cargo.instanceId, 'forfeited'));
+      if (state.cargo.status === 'carried') settleCargo(state, 'forfeited');
       move(state, BASE, 'interlude');
       break;
     case 'gateExit': finish(state, 'success'); break;
     case 'pledge':
-      Object.assign(state, settleCargo(state, instanceId, 'surrendered'));
+      settleCargo(state, 'surrendered');
       state.side = 'kiln';
       // Fall through to the same departure as Extract.
     case 'extract': move(state, BASE, 'interlude'); break;
     case 'unload': case 'forfeit':
-      Object.assign(state, settleCargo(state, state.cargo.instanceId, verbId === 'unload' ? 'sold' : 'forfeited'));
+      settleCargo(state, verbId === 'unload' ? 'sold' : 'forfeited');
       break;
     case 'rest': state.restUsed = true; state.player.hp = Math.min(state.player.maxHp, state.player.hp + REST_HP); break;
     case 'returnKiln': state.visit = 2; move(state, EXCHANGE, 'exchange'); break;

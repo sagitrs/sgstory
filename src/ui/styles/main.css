@@ -639,23 +639,25 @@ h1:focus { outline: none; }
 .inspector-rarity { display: flex; align-items: center; gap: 4px; font-weight: 750; font-size: .75rem; color: var(--rarity-ink, var(--type-ink)); }
 .inspector-micro { margin-block: 2px 5px; }
 
-[data-card-type="relic"] {
+:is([data-card-type="relic"], [data-card-category="cargo"]) {
   --type-light: #394451; --type-dark: #202832; --type-ink: #d1e1ee; --rarity-edge: #798595; --shape: 0;
+  --notch: polygon(0 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 10px 100%, 0 calc(100% - 10px));
 }
 [data-card-type="blessing"] {
   --type-light: #364a48; --type-dark: #1c2a2a; --type-ink: #bde5d5; --rarity-edge: #718983; --shape: 8px;
 }
 /* The tablet's inset surface follows its notched edge. Origin still owns the separate left bar. */
-.inspector-tile[data-card-type="relic"] {
-  --notch: polygon(0 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 10px 100%, 0 calc(100% - 10px));
+.inspector-tile:is([data-card-type="relic"], [data-card-category="cargo"]),
+[data-card-category="cargo"] .inspector-detail-art {
   isolation: isolate; clip-path: var(--notch); background: var(--rarity-edge); border: 0;
 }
-.inspector-tile[data-card-type="relic"]::before {
+.inspector-tile:is([data-card-type="relic"], [data-card-category="cargo"])::before,
+[data-card-category="cargo"] .inspector-detail-art::before {
   content: ''; position: absolute; inset: 1px; z-index: -1; clip-path: var(--notch);
   background: linear-gradient(155deg, var(--type-light), var(--type-dark) 82%);
 }
-.inspector-tile[data-card-type="relic"]:focus-visible { --rarity-edge: #fff2b8; }
-.inspector-tile[data-card-type="relic"]:focus-visible::before { inset: 3px; }
+.inspector-tile:is([data-card-type="relic"], [data-card-category="cargo"]):focus-visible { --rarity-edge: #fff2b8; }
+.inspector-tile:is([data-card-type="relic"], [data-card-category="cargo"]):focus-visible::before { inset: 3px; }
 .auto-badge {
   display: inline-block; border: 1px solid #71869b; border-radius: 3px; padding: 2px 7px;
   background: #202936; color: #dbeeff; font-size: .75rem; font-weight: 800;

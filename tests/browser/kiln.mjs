@@ -6,8 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns, ready, reload } from './r3-races.mjs';
 import { historicalCombat, historicSaves } from '../fixtures/compat.js';
-import { legacyKilnExchange, nextStarterAction } from '../fixtures/kiln.js';
+import { legacyKilnExchange, legacyKilnSave, nextStarterAction } from '../fixtures/kiln.js';
 import { createKiln, dispatchKiln, resolveVerb } from '../../src/engine/kiln-contract.js';
+import { CARGO } from '../../src/worlds/kiln-contract-data.js';
 import { KILN_SAVE_KEY, kilnCodec } from '../../src/ui/kiln-storage.js';
 import { SAVE_KEY } from '../../src/ui/storage.js';
 import { LOCALE_KEY } from '../../src/ui/i18n.js';
@@ -425,15 +426,17 @@ async function matrix(page, width, height, locale, heroId) {
   await reload(page, 'exchange');
   const claimed = await load(page);
   assert.deepEqual([claimed.player.gold, claimed.cargo.status, claimed.relics.length, claimed.pendingReward], [111, 'carried', 0, null]);
-  assert.equal(claimed.deck.length, combat.deck.length + 1);
+  assert.deepEqual(claimed.deck, combat.deck);
   assert.match((await firstFrame(page, 'exchange', locale)).text, new RegExp(t('outlawRefusal').slice(0, -1)));
   await select(page, 'commission', 'runesmith');
   assert.ok(await noModal(page));
   assert.equal(await content(page, '.kiln-forecast'), t('outlawRefusal'));
   await noEnglish(page, locale);
-  await action(page, 'deck');
-  assert.equal(await page.evaluate(() => document.querySelector('[data-card-type="cargo"] .inspector-rarity')?.textContent.trim()), t('cargo'));
-  await page.tap('.inspector [data-testid="close-drawer"]');
+  await assertItemsCount(page, locale, 1);
+  await assertCardsOnly(page, 'deck', locale);
+  await action(page, 'items');
+  assert.equal(await content(page, `${cargoTile} .type-pill`), t('cargo'));
+  await closeInspector(page);
   await action(page, 'leave');
   await ready(page, 'gate');
   await action(page, 'retreat');
@@ -712,8 +715,8 @@ async function inspectDrafts(p, locale) {
   await action(p, `draft-${pick}`);
   await ready(p, 'interlude');
   assert.equal((await load(p)).deck.at(-1).cardId, pick);
-  await action(p, 'relics');
-  assert.equal(await p.evaluate(() => document.querySelectorAll('.inspector [data-card-type="relic"]').length), 1);
+  await action(p, 'items');
+  assert.equal(await p.evaluate(() => document.querySelectorAll('.inspector [data-card-category="relic"]').length), 1);
   await noEnglish(p, locale);
   await p.tap('.inspector [data-testid="close-drawer"]');
   await action(p, 'returnKiln');
@@ -727,9 +730,226 @@ async function inspectDrafts(p, locale) {
   assert.equal((await load(p)).player.gold, boss.player.gold);
 }
 
-try {
-  watchNetwork(browser);
-  await instrumentation(browser);
+const cargoTile = '.inspector[open] .inspector-tile[data-card-category="cargo"]';
+const closeInspector = p => p.tap('.inspector [data-testid="close-drawer"]');
+async function assertItemsCount(p, locale, n) {
+  assert.equal(await content(p, control('items')), `◈ ${n}`);
+  assert.equal(await p.evaluate(sel => document.querySelector(sel).getAttribute('aria-label'), control('items')),
+    locale === 'zh' ? `器物（${n} 件）` : `Tangible items (${n})`);
+}
+
+async function assertCardsOnly(p, zone, locale) {
+  await action(p, zone);
+  assert.equal(await p.evaluate(zone => document.querySelector('.inspector[open] [data-inspector-action="zone"][aria-pressed="true"]')?.dataset.value,
+    zone), zone === 'deck' ? 'run' : zone);
+  assert.ok(await p.evaluate(core => [...document.querySelectorAll('.inspector[open] .inspector-tile')].every(
+    tile => !tile.hasAttribute('data-card-category') && !tile.textContent.includes(core)), kilnTranslator(locale)('core')));
+  await noEnglish(p, locale);
+  await closeInspector(p);
+}
+
+async function inspectCargo(p, locale, { trial = false, withRelic = false, snap = async () => {} } = {}) {
+  const t = kilnTranslator(locale);
+  await action(p, 'items');
+  const items = '.inspector[open]';
+  assert.equal(await content(p, `${items} h2`), t('items'));
+  assert.equal(await content(p, `${items} [data-inspector-action="primary"][data-value="items"][aria-pressed="true"]`),
+    `${t('items')} ${withRelic ? 2 : 1}`);
+  const count = withRelic ? 2 : 1;
+  assert.equal(await content(p, `${items} .inspector-summary > span`), t('inspectorItemResults', count, count));
+  const tiles = await p.evaluate(() => [...document.querySelectorAll('.inspector[open] .inspector-tile')].map(tile => {
+    const { x, y, width } = tile.getBoundingClientRect();
+    const style = getComputedStyle(tile);
+    return { category: tile.dataset.cardCategory, x, y, width, clip: style.clipPath,
+      inset: getComputedStyle(tile, '::before').inset, palette: style.backgroundColor };
+  }));
+  assert.deepEqual(tiles.map(tile => tile.category).sort(), withRelic ? ['cargo', 'relic'] : ['cargo']);
+  for (const tile of tiles) {
+    assert.match(tile.clip, /^polygon/);
+    assert.equal(tile.inset, '1px');
+  }
+  if (withRelic) {
+    assert.equal(tiles[0].y, tiles[1].y);
+    assert.ok(tiles[0].x + tiles[0].width < tiles[1].x);
+    assert.equal(tiles[0].palette, tiles[1].palette);
+  }
+  const checkCargo = selector => p.evaluate(sel => {
+    const tile = document.querySelector(sel);
+    return {
+      rarity: tile.hasAttribute('data-rarity'), upgraded: tile.hasAttribute('data-upgraded'),
+      extras: !!tile.querySelector('.rarity-gem, .inspector-rarity, .cost, .auto-badge, .inspector-facts, .inspector-hook, .inspector-timings'),
+      origin: tile.dataset.originFloor, images: tile.querySelectorAll('img').length,
+      treasure: tile.querySelector('svg path')?.getAttribute('d')?.startsWith('M3 10a4 4'),
+    };
+  }, selector);
+  const expectedCargo = { rarity: false, upgraded: false, extras: false, origin: '21', images: 0, treasure: true };
+  assert.deepEqual(await checkCargo(cargoTile), expectedCargo);
+  assert.equal(await content(p, `${cargoTile} .type-pill`), t('cargo'));
+  await noEnglish(p, locale);
+  if (withRelic) await snap('inspector-items-2');
+  await p.tap(cargoTile);
+  const detail = `${items} .inspector-detail[data-card-category="cargo"]`;
+  assert.deepEqual(await checkCargo(detail), expectedCargo);
+  assert.equal(await content(p, `${detail} .type-pill`), t('cargo'));
+  assert.match(await content(p, `${detail} .origin-pill`), locale === 'zh' ? /灰烬熔炉/ : /Cinder Kiln/);
+  const description = await content(p, `${detail} .inspector-item-description`);
+  if (trial) {
+    assert.equal(description, locale === 'zh' ? '本次试炼中随身携带，此处不可出售。' : 'Carried for this trial; not for sale here.');
+  } else {
+    assert.equal(description, t('cargoDescription'));
+    assert.match(description, /60.*50/);
+  }
+  assert.match(await p.evaluate(sel => getComputedStyle(document.querySelector(sel)).clipPath, `${detail} .inspector-detail-art`), /^polygon/);
+  await noEnglish(p, locale);
+  if (!withRelic && !trial) await snap('cargo-detail');
+  await closeInspector(p);
+}
+
+// Use real dispatch-produced battle checkpoints for speed; the default matrix
+// still drives combat through the UI. Acquisition and settlement are UI commits.
+function smokeCheckpoints() {
+  const win = state => {
+    for (let i = 0; state.combat && i < 100; i++) state = apply(state, nextStarterAction(state));
+    assert.equal(state.phase, 'reward');
+    return state;
+  };
+  const options = { seed: '73' };
+  const spoils = win(use(exchangeStart(options), 'rob', 'merchant'));
+  const landing = win(use(createKiln(options), 'landingFight', 'slag-runner'));
+  let boss = apply(landing, { type: 'CLAIM_REWARD', selection: 'grit' });
+  boss = use(boss, 'trade', 'merchant', CARGO.id);
+  boss = use(boss, 'commission', 'runesmith', 'card-1');
+  boss = win(use(use(use(boss, 'leave'), 'pay', 'valve-keeper'), 'slay', 'piston-colossus'));
+  assert.deepEqual(boss.relics, ['safety-valve']);
+  return { spoils, boss: apply(boss, { type: 'CLAIM_REWARD', selection: null }) };
+}
+
+async function smokeK3(p, width, height, locale, { spoils, boss }) {
+  const t = kilnTranslator(locale);
+  const prefix = `${locale}-${width}x${height}`;
+  const snap = name => width === 390 ? shot(p, `${prefix}-${name}`) : undefined;
+  await p.command('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
+  await go(p, '/index.html');
+  await p.until(() => !!window.firstFrame);
+  await p.evaluate((classic, kiln, lang, bytes, locale) => {
+    localStorage.setItem(classic, bytes);
+    localStorage.removeItem(kiln);
+    localStorage.setItem(lang, locale);
+  }, SAVE_KEY, KILN_SAVE_KEY, LOCALE_KEY, base.raw, locale);
+  await reload(p, 'base');
+  const classic = await raw(p, SAVE_KEY);
+  const classicMeta = await meta(p, SAVE_KEY);
+  assert.ok(classicMeta.generation);
+  await tapLink(p, 'kiln.html');
+  await ready(p, 'brief');
+  await embark(p, 'warrior');
+  await action(p, 'landingPass');
+  await ready(p, 'exchange');
+  await assertItemsCount(p, locale, 0);
+  const stock = await raw(p);
+  await drag(p, 'trade', await point(p, target('merchant')), {
+    entity: 'merchant', line: `${t('trade')} → ${t('forgeMerchant')} · ${t('connectionCost', 30)}`,
+    preview: t('tradeForecast', 30), tone: 'neutral',
+  });
+  await waitSheet(p, 'trade');
+  await noEnglish(p, locale);
+  await unchanged(p, stock);
+  await action(p, 'confirm-verb');
+  await assertItemsCount(p, locale, 1);
+  await snap('hud-items-1');
+  await inspectCargo(p, locale, { snap });
+  await assertCardsOnly(p, 'deck', locale);
+  await reload(p, 'exchange');
+  await assertItemsCount(p, locale, 1);
+  await action(p, 'leave');
+  await ready(p, 'gate');
+  await select(p, 'pay', 'valve-keeper');
+  await ready(p, 'foundry');
+  await action(p, 'extract');
+  await ready(p, 'interlude');
+  await action(p, 'unload');
+  await assertItemsCount(p, locale, 0);
+  assert.equal((await load(p)).player.gold, 117);
+  await noEnglish(p, locale);
+  await isolated(p, SAVE_KEY, classic, classicMeta);
+
+  await installKilnSave(p, kilnCodec.encode(spoils), locale);
+  await reload(p, 'reward');
+  await assertItemsCount(p, locale, 0);
+  await noEnglish(p, locale);
+  await action(p, 'claim');
+  await ready(p, 'exchange');
+  await assertItemsCount(p, locale, 1);
+  await inspectCargo(p, locale);
+  await assertCardsOnly(p, 'deck', locale);
+  await reload(p, 'exchange');
+  await assertItemsCount(p, locale, 1);
+  await action(p, 'leave');
+  await ready(p, 'gate');
+  await action(p, 'retreat');
+  await ready(p, 'interlude');
+  await assertItemsCount(p, locale, 0);
+  assert.equal((await load(p)).cargo.status, 'forfeited');
+
+  await installKilnSave(p, kilnCodec.encode(boss), locale);
+  await reload(p, 'interlude');
+  await assertItemsCount(p, locale, 2);
+  await inspectCargo(p, locale, { withRelic: true, snap });
+  await action(p, 'unload');
+  await assertItemsCount(p, locale, 1);
+  await noEnglish(p, locale);
+
+  const legacy = legacyKilnSave('combat-hand');
+  await installKilnSave(p, legacy, locale);
+  await reload(p, 'combat');
+  await firstFrame(p, 'combat', locale);
+  await assertItemsCount(p, locale, 1);
+  const old = JSON.parse(JSON.parse(legacy).snapshot);
+  const hand = await p.evaluate(() => [...document.querySelectorAll('.hand [data-card-id]')].map(btn => btn.dataset.cardId));
+  assert.deepEqual(hand, old.combat.hand.filter(card => card.id !== old.cargo.instanceId).map(card => card.id));
+  await snap('combat-clean-hand');
+  for (const zone of ['deck', 'drawPile', 'discardPile', 'exhaustPile']) await assertCardsOnly(p, zone, locale);
+  await inspectCargo(p, locale);
+  await unchanged(p, legacy);
+  assert.deepEqual(await p.evaluate(key => slotAttempts.filter(([op, id]) => op === 'storage:setItem' && id === key), KILN_SAVE_KEY), []);
+  const migrated = await load(p);
+  const defend = migrated.combat.hand.find(card => card.cardId === 'defend');
+  const preview = describeConnectionPreview(migrated, defend.id, 'player', locale);
+  await drag(p, defend.id, await point(p, target('player')), {
+    entity: 'player', line: preview.lineText, tone: preview.tone, delta: preview.targetDeltas.player, cancel: true,
+  });
+  await unchanged(p, legacy);
+  await action(p, 'end-turn');
+  await ready(p, 'combat');
+  assert.equal(JSON.parse(JSON.parse(await raw(p)).snapshot).schema, 'kiln/2');
+  const committed = await load(p);
+  assert.deepEqual(committed, apply(migrated, { type: 'END_TURN' }));
+  assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.hand [data-card-id]')].map(btn => btn.dataset.cardId)),
+    committed.combat.hand.map(card => card.id));
+  await assertItemsCount(p, locale, 1);
+  await noEnglish(p, locale);
+
+  const trial = legacyKilnSave('trial-carried');
+  await installKilnSave(p, trial, locale);
+  await reload(p, 'exchange');
+  await assertItemsCount(p, locale, 1);
+  await inspectCargo(p, locale, { trial: true });
+  await unchanged(p, trial);
+  await isolated(p, SAVE_KEY, classic, classicMeta);
+  const kilnMeta = await meta(p, KILN_SAVE_KEY);
+  await tapLink(p, 'index.html');
+  await ready(p, 'base');
+  await isolated(p, KILN_SAVE_KEY, trial, kilnMeta);
+  await p.evaluate((key, value) => localStorage.setItem(key, value), SAVE_KEY, historicalCombat.raw);
+  await reload(p, 'combat');
+  await action(p, 'end-turn');
+  assert.notEqual(await raw(p, SAVE_KEY), historicalCombat.raw);
+  await isolated(p, KILN_SAVE_KEY, trial, kilnMeta);
+  assert.deepEqual(p.errors, []);
+  console.log(`${prefix}: buy/claim/settle, two items, legacy combat and trial resume, 0.00px pre-release shift, save isolation passed.`);
+}
+
+async function fullMatrix() {
   for (const [width, height] of [[390, 844], [350, 740]]) for (const locale of ['zh', 'en']) {
     for (const hero of ['warrior', 'rogue']) await matrix(browser, width, height, locale, hero);
     await resumeK1(browser, locale);
@@ -744,4 +964,16 @@ try {
     console.log(`${locale}-${width}x${height}: 6 two-tab races (competing commits, abort after reward write, tab close after receipt write) and 2 fail-closed cases passed.`);
   }
   console.log(`Kiln: 8 paired journeys, 4 K1 resumes, 2 draft/relic/smith audits, 24 real two-tab races, 8 fail-closed cases, ${requests} allowed requests; zero unexpected requests and zero Chromium console/page/network errors.`);
+}
+
+try {
+  watchNetwork(browser);
+  await instrumentation(browser);
+  if (process.env.KILN_K3_SMOKE === '1') {
+    const checkpoints = smokeCheckpoints();
+    for (const [width, height] of [[390, 844], [350, 740]]) for (const locale of ['zh', 'en']) {
+      await smokeK3(browser, width, height, locale, checkpoints);
+    }
+    console.log(`Kiln K3: 4 locale × phone cases, ${requests} allowed requests; zero unexpected requests and zero Chromium console/page/network errors.`);
+  } else await fullMatrix();
 } finally { await browser.close(); }

@@ -1,4 +1,4 @@
-import { createKiln, draftPool, kilnCardDefinitions, kilnReceipt, kilnRelicDefinitions, validContractId, validKilnSeed } from './kiln-contract.js';
+import { KILN_SCHEMA, createKiln, draftPool, kilnCardDefinitions, kilnReceipt, kilnRelicDefinitions, validContractId, validKilnSeed } from './kiln-contract.js';
 import { getCardDefinition } from './effects.js';
 import { startCombat } from './combat.js';
 import { createRng, validateRngState } from './rng.js';
@@ -18,8 +18,23 @@ const exact = (a, b) => a === b || (b !== null && typeof b === 'object' &&
 const fieldsOrArray = (a, b) => Array.isArray(b)
   ? Array.isArray(a) && a.length === b.length && Object.keys(a).length === b.length && b.every((_, i) => Object.hasOwn(a, i))
   : fields(a, Object.keys(b));
-const require = (ok, why) => check(ok, 'kiln/1 snapshot', why);
+const require = (ok, why) => check(ok, 'kiln snapshot', why);
 const rngMatches = (a, b) => validateRngState(a).state === validateRngState(b).state;
+
+const LEGACY_SCHEMA = 'kiln/1';
+// Decode-only definition: never available to the live combat adapter.
+const legacyCoreCard = { id: CARGO.id, name: 'Sealed Forge Core', type: 'status',
+  rarity: 'special', cost: null, targetMode: 'none', effects: [], flags: {} };
+const snapshotCards = state => [...kilnCardDefinitions(state),
+  ...(state.schema === LEGACY_SCHEMA && state.cargo.status === 'carried' ? [legacyCoreCard] : [])];
+
+function allocatedCore(state, slot, acquired, carried) {
+  const { cargo, legacyCoreSlot } = state;
+  const legacy = state.schema === LEGACY_SCHEMA;
+  require(exact(cargo, { status: cargo?.status, ...(legacy && carried && { instanceId: `card-${slot}` }) }) &&
+    (legacy || legacyCoreSlot === null || (acquired && legacyCoreSlot === slot)), 'cargo custody');
+  return legacy ? acquired : legacyCoreSlot !== null;
+}
 
 function validateCombat(state, hero, entryRevision) {
   const c = state.combat;
@@ -27,7 +42,7 @@ function validateCombat(state, hero, entryRevision) {
     'discardPile', 'exhaustPile', 'powers', 'cards', 'modifiers', 'summons']), 'combat fields');
   require(c.phase === 'player' && rngMatches(c.rng, state.rng) && c.nextEnemyId === 3 && c.nextTempId === 1 &&
     ['exhaustPile', 'powers', 'modifiers', 'summons'].every(key => empty(c[key])) &&
-    exact(c.cards, kilnCardDefinitions(state)), 'combat catalog');
+    exact(c.cards, snapshotCards(state)), 'combat catalog');
   const { hp, maxHp } = state.player;
   const { maxEnergy, maxHandSize, drawPerTurn } = hero;
   const player = { hp, maxHp, maxEnergy, maxHandSize, drawPerTurn };
@@ -60,7 +75,7 @@ function validateCombat(state, hero, entryRevision) {
     encounter: ROBBERY, rng: createRng(state.seed).serialize() })), 'initial combat');
 }
 
-// Do not migrate K1 snapshots or apply K2's world/reward rules to them.
+// Trial routes retain their own world and reward rules in both schemas.
 function validateTrial(state, hero, initial) {
   require(state.visit === 1 && state.side === 'visitor' && state.colossus === 'active' && empty(state.relics) &&
     typeof state.forgeOutlaw === 'boolean' && typeof state.commissionUsed === 'boolean' &&
@@ -83,19 +98,20 @@ function validateTrial(state, hero, initial) {
   const presence = won ? 'withdrawn' : 'present';
   require(exact(state.entities, { merchant: presence, runesmith: 'present', 'hearth-guard': presence }), 'entity transition');
   const carried = state.cargo?.status === 'carried';
-  const cargoId = `card-${initial.nextCardId}`;
-  require(exact(state.cargo, carried ? { status: 'carried', instanceId: cargoId } : { status: 'stock' }) &&
-    (!outlaw || carried === (won && !rewarding)) && state.nextCardId === initial.nextCardId + Number(carried), 'cargo custody');
+  const allocated = allocatedCore(state, initial.nextCardId, carried, carried);
+  const hasCoreCard = state.schema === LEGACY_SCHEMA && carried;
+  require((carried || state.cargo.status === 'stock') && (!outlaw || carried === (won && !rewarding)) &&
+    state.nextCardId === initial.nextCardId + Number(allocated), 'trial custody');
   const last = initial.deck.length;
-  require(Array.isArray(state.deck) && state.deck.length === last + Number(carried), 'deck size');
+  require(Array.isArray(state.deck) && state.deck.length === last + Number(hasCoreCard), 'deck size');
   let upgrades = 0;
   for (const [i, instance] of initial.deck.entries()) {
     const upgraded = state.deck[i]?.upgraded;
     require(typeof upgraded === 'boolean' && exact(state.deck[i], { ...instance, upgraded }), 'starter instances');
     upgrades += Number(upgraded);
   }
-  require(upgrades === Number(state.commissionUsed) && (!carried ||
-    exact(state.deck[last], { id: cargoId, cardId: CARGO.id, upgraded: false })), 'commission and cargo instances');
+  require(upgrades === Number(state.commissionUsed) && (!hasCoreCard ||
+    exact(state.deck[last], { id: `card-${initial.nextCardId}`, cardId: CARGO.id, upgraded: false })), 'commission and cargo instances');
 
   const commission = Number(state.commissionUsed);
   const expectedGold = 99 - commission * VERBS.commission.cost +
@@ -125,7 +141,7 @@ function validateRouteCombat(state, hero, encounter, initial) {
   require(fields(c, ['phase', 'turn', 'rng', 'player', 'enemies', 'nextEnemyId', 'nextTempId', 'hand', 'drawPile',
     'discardPile', 'exhaustPile', 'powers', 'cards', 'modifiers', 'summons']) && c.phase === 'player' &&
     rngMatches(c.rng, state.rng) && between(c.turn, 1, state.revision) && c.nextEnemyId === enemies.length + 1 &&
-    c.nextTempId === 1 && empty(c.summons) && exact(c.cards, kilnCardDefinitions(state)) &&
+    c.nextTempId === 1 && empty(c.summons) && exact(c.cards, snapshotCards(state)) &&
     exact(c.modifiers, kilnRelicDefinitions(state)), 'combat catalog');
   const p = c.player;
   const effectBound = 32 * state.revision;
@@ -225,23 +241,23 @@ function validateRoute(state, hero, initial) {
     (!carried || !second) && surrendered === pledged && (!sold || gatePassed) &&
     (!(sold || forfeited) || onBaseOrReturn) && (phase !== 'interlude' || gatePassed || !carried), 'cargo transition');
 
-  // Reconstruct permanent additions in route order, including the ID spent on
-  // a settled core. The exact cargo instance cannot be replaced by another card.
+  // Reconstruct allocations in route order. A migrated run reserves the
+  // historical core slot even after later drafts and supplies allocate IDs.
   let nextId = initial.nextCardId;
   const deck = [...initial.deck];
   const add = cardId => deck.push({ id: `card-${nextId++}`, cardId, upgraded: false });
   if (state.landingPick && state.landingPick !== 'skipped') add(state.landingPick);
-  const coreId = `card-${nextId}`;
-  if (carried) add(CARGO.id);
-  else if (acquired) nextId++;
+  if (allocatedCore(state, nextId, acquired, carried)) {
+    if (state.schema === LEGACY_SCHEMA && carried) add(CARGO.id);
+    else nextId++;
+  }
   if (state.bossPick && state.bossPick !== 'skipped') add(state.bossPick);
   if (state.supplyClaimed) {
     const id = state.deck?.[deck.length]?.cardId;
     require(SUPPLIES.includes(id), 'supplies');
     add(id);
   }
-  require(exact(cargo, carried ? { status: 'carried', instanceId: coreId } : { status: cargo?.status }) &&
-    state.nextCardId === nextId && Array.isArray(state.deck) && state.deck.length === deck.length, 'cargo and deck size');
+  require(state.nextCardId === nextId && Array.isArray(state.deck) && state.deck.length === deck.length, 'deck size');
   let upgrades = 0;
   const defs = kilnCardDefinitions(state);
   deck.forEach((instance, i) => {
@@ -274,20 +290,44 @@ function validateRoute(state, hero, initial) {
   else if (!battles) require(player.hp === hero.maxHp && rngMatches(state.rng, initial.rng), 'peaceful route');
 }
 
-export function validateKiln(state) {
+function validateSnapshot(state, schema) {
   require(validKilnSeed(state?.seed) && validContractId(state?.contractId) && getHeroClass(state.heroId) &&
     [TRIAL_REVISION, ROUTE_REVISION].includes(state.routeRevision), 'identity');
   const hero = getHeroClass(state.heroId);
   const initial = createKiln(state);
-  require(fields(state, Object.keys(initial)) && state.schema === initial.schema && between(state.revision, 0, 0xffffffff), 'schema');
+  const keys = Object.keys(initial).filter(key => schema !== LEGACY_SCHEMA || key !== 'legacyCoreSlot');
+  require(fields(state, keys) && state.schema === schema && between(state.revision, 0, 0xffffffff), 'schema');
   validateRngState(state.rng);
   if (state.routeRevision === TRIAL_REVISION) validateTrial(state, hero, initial);
   else validateRoute(state, hero, initial);
   return state;
 }
 
+function migrateLegacy(state) {
+  const { cargo: { status, instanceId }, combat } = state;
+  let legacyCoreSlot = null;
+  if (status === 'carried') {
+    legacyCoreSlot = Number(instanceId.slice('card-'.length));
+    const withoutCore = pile => pile.filter(card => card.id !== instanceId);
+    state.deck = withoutCore(state.deck);
+    if (combat) {
+      const pile = ['hand', 'drawPile', 'discardPile'].find(id => combat[id].some(card => card.id === instanceId));
+      combat[pile] = withoutCore(combat[pile]);
+      combat.cards = combat.cards.filter(def => def.id !== CARGO.id);
+    }
+  } else if (status !== 'stock') {
+    // Legacy validation proved exactly one gap in the ordered allocations.
+    const gap = state.deck.findIndex(({ id }, i) => id !== `card-${i + 1}`);
+    legacyCoreSlot = gap < 0 ? state.nextCardId - 1 : gap + 1;
+  }
+  return Object.assign(state, { schema: KILN_SCHEMA, legacyCoreSlot, cargo: { status } });
+}
+
+export const validateKiln = state => validateSnapshot(state, KILN_SCHEMA);
 export const serializeKiln = state => JSON.stringify(validateKiln(state));
 export function deserializeKiln(snapshot) {
   require(typeof snapshot === 'string' && snapshot.length <= 32768, 'snapshot bytes');
-  return validateKiln(JSON.parse(snapshot));
+  const state = JSON.parse(snapshot);
+  if (state?.schema === LEGACY_SCHEMA) return validateKiln(migrateLegacy(validateSnapshot(state, LEGACY_SCHEMA)));
+  return validateKiln(state);
 }

@@ -154,7 +154,7 @@ function connect(verbId, entityId) {
     const buy = resolveVerb(state, verbId, entityId, CARGO.id);
     offer = { verbId, entityId, command: buy.command };
     sheet('trade', t('trade'), `<p>${icon(CARGO.icon)} <strong>${esc(t(CARGO.nameKey))} · ${esc(t('cargo'))}</strong></p>
-      <p>${esc(forecast(t, buy))}</p><p>${esc(t('cargoRules'))}</p>`, closeButton() + confirmButton('buy', !buy.allowed));
+      <p>${esc(forecast(t, buy))}</p>`, closeButton() + confirmButton('buy', !buy.allowed));
   } else {
     offer = { verbId, entityId, revision: state.revision, contractId: state.contractId, command: null };
     commission(result);
@@ -362,7 +362,7 @@ root.addEventListener('click', event => {
       break;
     case 'close-kiln-sheet': modal.close(); break;
     case 'confirm-verb': if (modal.open && offer?.command) command(offer.command); break;
-    case 'deck': case 'relics': case 'drawPile': case 'discardPile': case 'exhaustPile':
+    case 'deck': case 'items': case 'drawPile': case 'discardPile': case 'exhaustPile':
       input.clear();
       inspector.open(id);
       break;

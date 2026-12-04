@@ -1,17 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createKiln, dispatchKiln, kilnCardDefinitions, resolveVerb, settleCargo } from '../../src/engine/kiln-contract.js';
+import { createKiln, dispatchKiln, kilnCardDefinitions, resolveVerb } from '../../src/engine/kiln-contract.js';
 import { deserializeKiln, serializeKiln } from '../../src/engine/kiln-serialize.js';
 import { createRng } from '../../src/engine/rng.js';
-import { startCombat, endTurn } from '../../src/engine/combat.js';
-import { inspectCardPlay } from '../../src/engine/effects.js';
 import { deepFreeze } from '../../src/engine/types.js';
 import { getHeroClass } from '../../src/worlds/heroes.js';
 import { CARGO, COLOSSUS, KEEPER, KILN_RELICS, LOCKER, RELIEF_GUARD, ROBBERY, SLAG } from '../../src/worlds/kiln-contract-data.js';
-import { kilnModel } from '../../src/ui/kiln-view.js';
+import { kilnModel, kilnMarkup } from '../../src/ui/kiln-view.js';
+import { inspectorEntry, queryInspector } from '../../src/ui/viewmodel.js';
 import { KILN_SAVE_KEY, kilnCodec } from '../../src/ui/kiln-storage.js';
 import { openKeyedCoordinatedSlot } from '../../src/ui/storage.js';
-import { legacyKilnExchange, nextStarterAction } from '../fixtures/kiln.js';
+import { legacyKilnExchange, legacyKilnSnapshot, nextStarterAction } from '../fixtures/kiln.js';
 
 const issue = (state, action) => dispatchKiln(state, { revision: state.revision, contractId: state.contractId, ...action });
 const verb = (state, id, target, selection) => resolveVerb(state, id, target, selection).command;
@@ -62,8 +61,10 @@ for (const heroId of ['warrior', 'rogue']) {
     assert.deepEqual(claimed.relics, []);
     assert.equal(claimed.side, 'visitor');
     assert.equal(claimed.pendingReward, null);
-    assert.deepEqual(claimed.deck.slice(0, -1), state.deck);
-    assert.deepEqual(claimed.deck.at(-1), { id: claimed.cargo.instanceId, cardId: CARGO.id, upgraded: false });
+    assert.deepEqual(claimed.cargo, { status: 'carried' });
+    assertCargoOnly(reward, claimed);
+    assert.equal(kilnModel(reward, 'en').items.length, 0);
+    assert.equal(kilnModel(claimed, 'en').items.length, 1);
     assert.equal(resolveVerb(claimed, 'trade', 'merchant').reasonKey, 'withdrawn');
     assert.equal(claimed.entities['hearth-guard'], 'withdrawn');
     assert.equal(resolveVerb(claimed, 'commission', 'runesmith').reasonKey, 'outlawRefusal');
@@ -94,37 +95,43 @@ test('Kiln forecasts and Back are pure; dispatch revalidates pair, selection, pr
   const purchase = roundTrip(buy(state));
   assert.equal(purchase.player.gold, 69);
   assert.equal(resolveVerb(purchase, 'rob', 'merchant').reasonKey, 'coreSold');
-  assert.equal(resolveVerb(purchase, 'commission', 'runesmith', purchase.cargo.instanceId).reasonKey, 'invalidSelection');
-  assert.throws(() => issue(purchase, { type: 'REMOVE', cardInstanceId: purchase.cargo.instanceId }));
+  assertCargoOnly(state, purchase);
+  assert.equal(resolveVerb(purchase, 'commission', 'runesmith', CARGO.id).reasonKey, 'invalidSelection');
+  assert.throws(() => issue(purchase, { type: 'REMOVE', cardInstanceId: CARGO.id }));
   assert.throws(() => dispatchKiln(purchase, verb(state, 'rob', 'merchant')), /stale revision/);
   assert.equal(roundTrip(issue(purchase, { type: 'LEAVE' })).cargo.status, 'carried');
 });
 
-test('Kiln cargo projects to an ordinary inert draw/discard and settles only by exact custody ID', () => {
-  const state = buy(createTrial());
-  const { instanceId } = state.cargo;
-  const cards = kilnCardDefinitions(state);
-  assert.deepEqual(cards.at(-1), { id: CARGO.id, name: 'Sealed Forge Core', type: 'status', rarity: 'special',
-    cost: null, targetMode: 'none', flags: {}, effects: [] });
-  let combat;
-  for (let seed = 0; seed < 20; seed++) {
-    combat = startCombat({ deck: state.deck, cards, encounter: ROBBERY, rng: createRng(seed).serialize(),
-      player: { hp: 80, maxHp: 80, maxEnergy: 3, drawPerTurn: 5, maxHandSize: 10 } });
-    if (combat.hand.some(card => card.id === instanceId)) break;
+const combatPiles = ['hand', 'drawPile', 'discardPile', 'exhaustPile', 'powers'];
+function assertCargoOnly(before, after) {
+  for (const key of ['deck', 'nextCardId', 'rng', 'combat', 'legacyCoreSlot']) {
+    assert.deepEqual(after[key], before[key], `${key} unchanged by ${before.cargo.status} → ${after.cargo.status}`);
   }
-  assert.equal(combat.hand.length, 5);
-  assert.equal(inspectCardPlay(combat, instanceId).reason, 'Card is unplayable');
-  const after = endTurn(combat);
-  assert.equal(after.player.hp, 73, 'only the escort attack affects HP');
-  assert.deepEqual(after.player.statuses, {});
-  assert.deepEqual(after.discardPile.find(card => card.id === instanceId), state.deck.at(-1));
-  for (const disposition of ['sold', 'surrendered', 'forfeited']) {
-    assert.throws(() => settleCargo(state, 'card-1', disposition), /custody/);
-    assert.throws(() => settleCargo({ ...state, deck: [...state.deck, state.deck.at(-1)] }, instanceId, disposition));
-    const settled = settleCargo(state, instanceId, disposition);
-    assert.deepEqual(settled.cargo, { status: disposition });
-    assert.deepEqual(settled.deck, state.deck.slice(0, -1));
-    assert.throws(() => settleCargo(settled, instanceId, disposition));
+}
+
+test('kiln/2 rejects core instances, catalog definitions, custody IDs and invalid legacy slots', () => {
+  const stock = createKiln();
+  const r = route();
+  r.use('landingPass');
+  const carried = r.use('trade', 'merchant', CARGO.id);
+  r.use('leave');
+  const fighting = r.use('gateFight', KEEPER);
+  assert.deepEqual([stock.schema, carried.legacyCoreSlot, fighting.combat.hand.length], ['kiln/2', null, 5]);
+  const core = { id: `card-${fighting.nextCardId}`, cardId: CARGO.id, upgraded: false };
+  const legacyCore = JSON.parse(legacyKilnSnapshot('combat-hand')).combat.cards.at(-1);
+  assert.equal(legacyCore.id, CARGO.id);
+  const variants = [
+    { ...stock, legacyCoreSlot: stock.nextCardId, nextCardId: stock.nextCardId + 1 },
+    { ...carried, cargo: { status: 'carried', instanceId: core.id } },
+    { ...carried, deck: [...carried.deck, core], nextCardId: carried.nextCardId + 1 },
+    { ...fighting, combat: { ...fighting.combat, cards: [...fighting.combat.cards, legacyCore] } },
+    ...combatPiles.map(pile => ({ ...fighting, combat: { ...fighting.combat, [pile]: [...fighting.combat[pile], core] } })),
+    ...[undefined, -1, 0, 1, 1.5, String(carried.nextCardId), carried.nextCardId, carried.nextCardId + 1]
+      .map(legacyCoreSlot => ({ ...carried, legacyCoreSlot })),
+  ];
+  for (const bad of variants) {
+    assert.throws(() => serializeKiln(bad), /kiln snapshot/);
+    assert.throws(() => deserializeKiln(JSON.stringify(bad)), /kiln snapshot/);
   }
 });
 
@@ -193,6 +200,13 @@ function route(options = {}) {
   const act = action => {
     const command = { contractId: state.contractId, revision: state.revision, ...action };
     const next = issue(state, command);
+    if (state.cargo.status !== next.cargo.status) assertCargoOnly(state, next);
+    assert.equal(next.legacyCoreSlot, null);
+    assert.ok(next.deck.every(card => card.cardId !== CARGO.id));
+    if (next.combat) {
+      assert.ok(next.combat.cards.every(def => def.id !== CARGO.id));
+      assert.ok(combatPiles.flatMap(pile => next.combat[pile]).every(card => card.cardId !== CARGO.id));
+    }
     assert.deepEqual(roundTrip(next), next);
     state = roundTrip(next);
     journal.push([command, serializeKiln(next)]);
@@ -233,7 +247,7 @@ function assertReturnCarriesTraveler(run) {
 test('K2 hauler: sell one cleared core for 117g, keep the boss active, file one successful receipt', () => {
   const r = route({ heroId: 'rogue' });
   r.use('landingPass');
-  const { cargo } = r.use('trade', 'merchant', CARGO.id);
+  r.use('trade', 'merchant', CARGO.id);
   r.use('leave');
   r.use('pay', KEEPER);
   r.use('extract');
@@ -241,7 +255,6 @@ test('K2 hauler: sell one cleared core for 117g, keep the boss active, file one 
   assert.throws(() => reissue(r.state, 'rest'), /fullHealth/);
   const unloaded = r.use('unload');
   assert.equal(unloaded.player.gold, 117);
-  assert.equal(unloaded.deck.some(c => c.id === cargo.instanceId), false);
   assert.throws(() => reissue(r.state, 'unload'), /noCargoToSettle/);
   assertReturnCarriesTraveler(r);
   assert.equal(resolveVerb(r.state, 'trade', 'merchant').reasonKey, 'noShipment');
@@ -264,21 +277,20 @@ test('K2 hauler: sell one cleared core for 117g, keep the boss active, file one 
 test('K2 collaborator: confirm exact 50g + core, return with 7g, claim one real supply from the living Keeper', () => {
   const r = route();
   r.use('landingPass');
-  const { cargo } = r.use('trade', 'merchant', CARGO.id);
+  r.use('trade', 'merchant', CARGO.id);
   r.use('leave');
   r.use('pay', KEEPER);
   const before = deepFreeze(r.state);
   const pledge = resolveVerb(before, 'pledge', 'piston-colossus');
   assert.equal(pledge.requiresConfirm, true);
-  assert.deepEqual(pledge.params, { cost: 50, instanceId: cargo.instanceId });
+  assert.deepEqual(pledge.params, { cost: 50 });
   assert.equal(pledge.forecastKey, 'pledgeForecast');
   assert.throws(() => dispatchKiln(before, { ...pledge.command, entityId: KEEPER }), /wrongTarget/);
   assert.equal(before.side, 'visitor');
-  const pledged = r.act({ ...pledge.command, cost: 0, instanceId: 'card-1' });
+  const pledged = r.act({ ...pledge.command, cost: 0 });
   assert.equal(pledged.player.gold, 7);
   assert.equal(pledged.side, 'kiln');
   assert.equal(pledged.cargo.status, 'surrendered');
-  assert.deepEqual(pledged.deck, before.deck.filter(c => c.id !== cargo.instanceId));
   assert.equal(pledged.battles, 0);
   assert.deepEqual(pledged.relics, []);
   assert.throws(() => dispatchKiln(pledged, pledge.command), /stale revision/);
@@ -335,7 +347,7 @@ test('K2 honest liberator: real patrol draft and Colossus rare draft, one relic,
   assert.throws(() => reissue(free, 'freeUpgrade', 'runesmith', 'card-2'), /freeUpgradeUsed/);
   assert.equal(resolveVerb(free, 'trade', 'merchant', CARGO.id).reasonKey, 'noShipment', 'untouched core is not offered on Visit 2');
   const view = kilnModel(free, 'zh');
-  const relic = view.inspectorZones[0].stacks.find(v => v.category === 'relic');
+  const relic = view.items.find(v => v.category === 'relic');
   assert.equal(relic.definitionId, 'safety-valve');
   assert.equal(relic.name, '安全阀');
   assert.equal(relic.hooks[0].id, 'onTurnStart');
@@ -506,7 +518,7 @@ test('A drafted Forge Tonic uses the original block, heal and exhaust rules in a
   r.replay();
 });
 
-for (const [seed, relicId, timing] of [[0, 'safety-valve', 'onTurnStart'], [1, 'emberspoon', 'onTurnEnd'], [2, 'lodged-rivet', 'onCombatStart']]) {
+for (const [seed, relicId, timing] of [[14, 'safety-valve', 'onTurnStart'], [3, 'emberspoon', 'onTurnEnd'], [2, 'lodged-rivet', 'onCombatStart']]) {
   test(`Seeded ${relicId} applies at ${timing} during a real Visit 2 relief fight`, () => {
     const r = route({ seed });
     r.use('landingPass');
@@ -540,10 +552,148 @@ for (const [seed, relicId, timing] of [[0, 'safety-valve', 'onTurnStart'], [1, '
   });
 }
 
+for (const [file, slot, pile] of [
+  ['stock', null], ['trial-carried', 11], ['sold', 12], ['surrendered', 11], ['forfeited', 11],
+  ['combat-hand', 12, 'hand'], ['combat-drawPile', 12, 'drawPile'], ['combat-discardPile', 12, 'discardPile'],
+]) {
+  test(`Frozen kiln/1 ${file} migrates only custody and the spent card allocation`, () => {
+    const bytes = legacyKilnSnapshot(file);
+    const before = JSON.parse(bytes);
+    assert.equal(before.schema, 'kiln/1');
+    assert.throws(() => serializeKiln(before), /schema/, 'the old schema is decode-only');
+    const after = deserializeKiln(bytes);
+    const expected = { ...before, schema: 'kiln/2', legacyCoreSlot: slot, cargo: { status: before.cargo.status } };
+    if (before.cargo.status === 'carried') {
+      const coreId = `card-${slot}`;
+      assert.equal(before.cargo.instanceId, coreId);
+      assert.equal(before.deck.find(card => card.id === coreId).cardId, CARGO.id);
+      const withoutCore = cards => cards.filter(card => card.id !== coreId);
+      expected.deck = withoutCore(before.deck);
+      if (pile) {
+        assert.deepEqual(combatPiles.filter(id => before.combat[id].some(card => card.id === coreId)), [pile]);
+        expected.combat = { ...before.combat, [pile]: withoutCore(before.combat[pile]),
+          cards: before.combat.cards.filter(def => def.id !== CARGO.id) };
+      }
+    } else if (slot) {
+      const spent = Array.from({ length: before.nextCardId - 1 }, (_, i) => i + 1)
+        .filter(id => !before.deck.some(card => card.id === `card-${id}`));
+      assert.deepEqual(spent, [slot]);
+    }
+    // Deep equality covers exact order, revisions, RNG, turn, hands and resources.
+    assert.deepEqual(after, expected);
+    assert.deepEqual(roundTrip(after), after);
+    assert.equal(JSON.parse(serializeKiln(after)).schema, 'kiln/2');
+    if (pile) {
+      const next = roundTrip(issue(after, { type: 'END_TURN' }));
+      assert.equal(next.nextCardId, before.nextCardId);
+      assert.equal(next.legacyCoreSlot, slot);
+    }
+  });
+}
+
+test('Legacy corruption must be rejected before migration can hide it', () => {
+  const corrupt = (file, change) => {
+    const state = JSON.parse(legacyKilnSnapshot(file));
+    change(state);
+    assert.throws(() => deserializeKiln(JSON.stringify(state)), /kiln snapshot/);
+  };
+  for (const change of [
+    s => { s.cargo.instanceId = 'card-1'; },
+    s => { s.deck.at(-1).upgraded = true; },
+    s => { s.combat.cards.at(-1).cost = 0; },
+    s => { s.combat.cards.pop(); },
+    s => { s.combat.hand = s.combat.hand.filter(card => card.id !== s.cargo.instanceId); },
+    s => { s.combat.discardPile.push(s.combat.hand.find(card => card.id === s.cargo.instanceId)); },
+    s => { s.combat.exhaustPile.push(s.combat.hand.splice(s.combat.hand.findIndex(card => card.id === s.cargo.instanceId), 1)[0]); },
+    s => { s.combat.player.energy = -1; },
+    s => { s.player.gold++; },
+    s => { s.combat.rng.state++; },
+    s => { s.phase = 'interlude'; },
+    s => { s.legacyCoreSlot = 12; },
+  ]) corrupt('combat-hand', change);
+  corrupt('sold', s => { s.nextCardId--; });
+  corrupt('surrendered', s => { s.deck.at(-1).id = 'card-11'; });
+  corrupt('forfeited', s => { s.cargo.instanceId = 'card-11'; });
+  corrupt('trial-carried', s => { s.cargo.instanceId = 'card-3'; });
+
+  const after = deserializeKiln(legacyKilnSnapshot('sold'));
+  for (const bad of [
+    { ...after, legacyCoreSlot: null },
+    { ...after, legacyCoreSlot: 11 },
+    { ...after, deck: after.deck.map(card => card.id === 'card-13' ? { ...card, id: 'card-12' } : card) },
+  ]) assert.throws(() => serializeKiln(bad), /kiln snapshot/);
+});
+
+test('Migrated allocator skips the spent slot on a future supply claim', () => {
+  // The historical forfeited run proceeds to its own Visit 2 (not a replay).
+  const retreat = deserializeKiln(legacyKilnSnapshot('forfeited'));
+  assert.deepEqual(roundTrip(reissue(retreat, 'returnKiln')).deck, retreat.deck);
+
+  // Re-enter the exact already-pledged checkpoint before its recorded supply claim.
+  const legacy = JSON.parse(legacyKilnSnapshot('surrendered'));
+  const { cardId } = legacy.deck.pop();
+  legacy.nextCardId--;
+  legacy.supplyClaimed = false;
+  legacy.revision--;
+  const before = deserializeKiln(JSON.stringify(legacy));
+  const after = roundTrip(reissue(before, cardId, KEEPER));
+  assert.equal(after.deck.at(-1).id, 'card-12');
+  assert.equal(after.nextCardId, 13);
+  assert.equal(after.legacyCoreSlot, 11);
+  assert.deepEqual(after, deserializeKiln(legacyKilnSnapshot('surrendered')));
+});
+
+test('HUD and Inspector derive the same Tangible Items: 0 → 1 → 2 → 1 → 0', () => {
+  const r = route();
+  const states = [r.state];
+  r.fight('landingFight', 'slag-runner');
+  claim(r, 'grit');
+  states.push(r.use('trade', 'merchant', CARGO.id));
+  r.use('commission', 'runesmith', 'card-1');
+  r.use('leave');
+  r.use('pay', KEEPER);
+  r.fight('slay', 'piston-colossus');
+  states.push(claim(r, null));
+  states.push(r.use('unload'));
+  // The relic is not sellable. Only a new contract resets it.
+  states.push(createKiln({ contractId: 'next' }));
+  for (const locale of ['en', 'zh']) {
+    for (const [i, state] of states.entries()) {
+      const expected = [[], ['cargo'], ['cargo', 'relic'], ['relic'], []][i];
+      const vm = kilnModel(state, locale);
+      assert.deepEqual(vm.items.map(item => item.category).sort(), expected);
+      const { inspectorZones: zones } = vm;
+      const entry = inspectorEntry(zones, 'items');
+      assert.deepEqual(entry, { zone: 'items', primary: 'items' });
+      const items = queryInspector(zones, entry, locale);
+      assert.deepEqual(items.stacks.map(item => item.category).sort(), expected);
+      assert.equal(items.count, vm.items.length);
+      assert.equal(items.deckCards, false);
+      assert.deepEqual(items.chips.map(chip => chip.name), locale === 'en' ?
+        ['Tangible Items', 'Cargo', 'Relics'] : ['器物', '货物', '遗物']);
+      const deck = queryInspector(zones, inspectorEntry(zones, 'deck'), locale);
+      assert.equal(deck.count, state.deck.length);
+      assert.ok(deck.stacks.every(stack => stack.category === 'card' && stack.definitionId !== CARGO.id));
+      const markup = kilnMarkup(state, vm, { page: 0 });
+      const name = locale === 'en' ? `Tangible items (${items.count})` : `器物（${items.count} 件）`;
+      assert.ok(markup.includes(`aria-label="${name}"><span aria-hidden="true">◈</span> ${items.count}`));
+    }
+    const legacy = deserializeKiln(legacyKilnSnapshot('trial-carried'));
+    const [item] = kilnModel(legacy, locale).items;
+    assert.equal(item.stackKey, 'cargo:sealed-forge-core');
+    assert.deepEqual([item.cost, item.costLabel, item.displayRarity, item.upgraded, item.hooks, item.pickup],
+      [undefined, null, 'none', undefined, [], null]);
+    assert.equal(item.origin.floor, 21);
+    assert.equal(item.description, locale === 'en' ? 'Carried for this trial; not for sale here.' : '本次试炼中随身携带，此处不可出售。');
+  }
+});
+
 test('Original K1 save resumes after claimed spoils and ends under revision 1 without replay', () => {
   const { state, recovery } = kilnCodec.decode(legacyKilnExchange).run;
   assert.equal(recovery, undefined);
-  assert.equal(serializeKiln(state), JSON.parse(legacyKilnExchange).snapshot);
+  assert.equal(state.schema, 'kiln/2');
+  assert.equal(state.legacyCoreSlot, 11);
+  assert.deepEqual(roundTrip(state), state);
   assert.deepEqual([state.routeRevision, state.phase, state.location, state.player.gold, state.cargo.status],
     [1, 'exchange', 'forge-exchange', 111, 'carried']);
   assert.throws(() => issue(state, { type: 'CLAIM_REWARD' }), /no pending reward/);

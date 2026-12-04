@@ -614,6 +614,7 @@ function buildInspectorZones(state, definitions, locale) {
 }
 
 export function inspectorEntry(zones, control) {
+  if (control === 'items' && named(zones, 'items')) return { zone: 'items', primary: 'items' };
   if (control === 'deck' || control === 'relics') return { zone: 'run', primary: control };
   if (pileIds.includes(control) && named(zones, control)) return { zone: control, primary: 'all' };
   return null;
@@ -623,11 +624,15 @@ export function queryInspector(zones, query = {}, locale = 'en') {
   const t = translator(locale);
   const zone = named(zones, query.zone) ?? zones[0];
   const run = zone.id === 'run';
-  const groups = run ? ['deck', 'relics', 'blessings', ...cardTypes] : ['all', ...cardTypes];
+  const items = zone.id === 'items';
+  // A separate Items zone opts out of Classic's mixed run zone.
+  const runGroups = named(zones, 'items') ? ['deck'] : ['deck', 'relics', 'blessings'];
+  const groups = items ? ['items', 'cargo', 'relics'] : [...(run ? runGroups : ['all']), ...cardTypes];
   const primary = groups.includes(query.primary) ? query.primary : groups[0];
-  const deckCards = !Object.hasOwn(modifierCategories, primary);
-  const group = id => zone.stacks.filter(stack => id === 'all' || (id === 'deck' ? stack.category === 'card' :
-    (modifierCategories[id] ?? id) === stack.type));
+  const deckCards = !items && !Object.hasOwn(modifierCategories, primary);
+  const group = id => zone.stacks.filter(stack => id === 'all' ||
+    (id === 'items' ? ['relic', 'cargo'].includes(stack.category) : id === 'deck' ? stack.category === 'card' :
+      (modifierCategories[id] ?? id) === stack.type));
   const chips = groups.map(id => ({ id, name: cardTypes.includes(id) ? label(locale, 'cardType', id) : t(id === 'all' ? 'allCards' : id),
     count: copyCount(group(id)) }));
   const origin = originIds.includes(query.origin) ? query.origin : 'any';
@@ -650,8 +655,9 @@ export function queryInspector(zones, query = {}, locale = 'en') {
   const cost = card => card.cost ?? Infinity;
   stacks.sort((a, b) => (sort === 'copies' ? b.count - a.count : sort === 'energy' ? cost(a) - cost(b) : 0) ||
     collator.compare(a.name, b.name) || compareKey(a, b));
-  const emptyKey = !zone.count && !run ? { drawPile: 'emptyDrawPile', discardPile: 'emptyDiscardPile', exhaustPile: 'emptyExhaustPile' }[zone.id] :
-    ({ deck: 'emptyDeck', relics: 'noRelics', blessings: 'noBlessings' }[primary] ?? 'noCardsOfType');
+  const emptyKey = !zone.count && !run && !items ?
+    { drawPile: 'emptyDrawPile', discardPile: 'emptyDiscardPile', exhaustPile: 'emptyExhaustPile' }[zone.id] :
+    ({ deck: 'emptyDeck', relics: 'noRelics', blessings: 'noBlessings', items: 'noItems', cargo: 'noCargo' }[primary] ?? 'noCardsOfType');
   return { query: { zone: zone.id, primary, origin, rarity, upgraded, sort }, zones: zones.map(({ id, name }) => ({ id, name })),
     deckCards, chips, options, filters, stacks, count: copyCount(stacks), total: copyCount(selected), orderHidden: zone.id === 'drawPile',
     empty: !selected.length ? { text: t(emptyKey), filtered: false } : !stacks.length ? { text: t('noMatches'), filtered: true } : null };

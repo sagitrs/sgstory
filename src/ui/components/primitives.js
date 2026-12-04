@@ -59,9 +59,10 @@ export function originAttributes({ origin }) {
   return ` data-origin="${esc(origin.kind)}"${origin.floor === undefined ? '' : ` data-origin-floor="${esc(origin.floor)}"`}`;
 }
 
-export function cardAttributes(card, lod) {
+export function cardAttributes(card, lod, tangible = false) {
   return ` data-card-lod="${lod}" data-card-type="${esc(card.type)}"${originAttributes(card)}` +
-    (card.displayRarity ? ` data-rarity="${esc(card.displayRarity)}" data-upgraded="${card.upgraded}"` : '');
+    (tangible ? ` data-card-category="${esc(card.category)}"` :
+      card.displayRarity ? ` data-rarity="${esc(card.displayRarity)}" data-upgraded="${card.upgraded}"` : '');
 }
 
 const gemPaths = {

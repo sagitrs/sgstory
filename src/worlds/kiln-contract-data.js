@@ -12,7 +12,7 @@ export const FOUNDRY = 'crown-foundry';
 export const KEEPER = 'valve-keeper';
 export const LOCKER = 'supply-locker';
 export const RELIEF_GUARD = 'relief-hearth-guard';
-export const CARGO = deepFreeze({ id: 'sealed-forge-core', kind: 'cargo', nameKey: 'core', icon: 'treasure' });
+export const CARGO = deepFreeze({ id: 'sealed-forge-core', kind: 'cargo', nameKey: 'core', icon: 'treasure', floor: floor21Kiln.floor });
 export const SUPPLIES = deepFreeze(['brass-brace', 'forge-tonic']);
 export const REST_HP = 12;
 

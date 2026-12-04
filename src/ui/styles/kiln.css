@@ -79,3 +79,8 @@
 .kiln-sheet .kiln-picks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
 .kiln-sheet .kiln-picks [aria-pressed="true"] { border-color: var(--target); color: var(--target); }
 .kiln .notice { z-index: 5; }
+.kiln .hud [data-control="items"] { color: var(--target); padding-inline: 6px; font-variant-numeric: tabular-nums; }
+.kiln .inspector-tile[data-card-category] .art { background: none; }
+.kiln .inspector-tile[data-card-category="cargo"] .type-pill { color: var(--type-ink); }
+.kiln [data-card-category="cargo"] .inspector-detail-art { position: relative; min-height: 145px; }
+.kiln .inspector-item-description { max-width: 44ch; line-height: 1.5; }

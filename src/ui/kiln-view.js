@@ -14,9 +14,14 @@ export const button = (id, content, attrs = '') =>
   `<button type="button" data-control="${id}" data-testid="${id}" ${attrs}>${content}</button>`;
 const title = text => `<div class="scene-heading"><h1>${esc(text)}</h1></div>`;
 const piles = ['drawPile', 'discardPile', 'exhaustPile'];
-const asCargo = (card, t) => ({ ...card, ...artSlot(CARGO.icon), type: CARGO.kind, typeLabel: t('cargo'),
-  name: t(CARGO.nameKey), rarityType: t('cargo'), rarityLabel: null, displayRarity: 'none',
-  origin: null, rules: t('cargoRules'), micro: t('cargo'), upgraded: false });
+function cargoItem(state, t) {
+  const { id, kind, icon, nameKey, floor } = CARGO;
+  const origin = t('cargoOrigin');
+  return { ...artSlot(icon), category: kind, type: kind, definitionId: id, stackKey: `${kind}:${id}`,
+    name: t(nameKey), typeLabel: t('cargo'), displayRarity: 'none', costLabel: null,
+    origin: { kind: 'world', floor, short: origin, full: t('cardOrigin', t('floorChip', floor), origin) },
+    description: t(isTrial(state) ? 'trialCargoDescription' : 'cargoDescription'), hooks: [], pickup: null };
+}
 const worldOutcome = state => state.side === 'kiln' ? 'pledged' : state.colossus === 'destroyed' ? 'liberated' : 'occupied';
 
 function stageChoices(state) {
@@ -41,27 +46,25 @@ export function kilnModel(state, locale) {
   if (!state) return { phase: 'brief', band: 'kiln-brief', cards: [], locale };
   const { phase, combat, heroId } = state;
   const defs = kilnCardDefinitions(state);
-  const relics = kilnRelicDefinitions(state);
+  const items = kilnRelicDefinitions(state).map(def => inspectorModifier(def, 21, 'relic', defs, locale));
+  if (state.cargo.status === 'carried') items.push(cargoItem(state, t));
   const cardDisplay = (id, instanceId = id, upgraded = false) => cardView(
     resolveCardDefinition(defs.find(def => def.id === id), upgraded), instanceId, defs, locale, heroId);
-  const inspectorZone = (id, list) => {
+  const inspectorZone = (id, views, name = label(locale, 'inspectorZone', id)) => {
     const stacks = new Map();
-    const views = inspectorCards(list, defs, locale, heroId).map(raw => raw.definitionId === CARGO.id ? asCargo(raw, t) : raw);
-    if (id === 'run') views.push(...relics.map(def => inspectorModifier(def, 21, 'relic', defs, locale)));
     for (const view of views) {
       if (stacks.has(view.stackKey)) stacks.get(view.stackKey).count++;
       else stacks.set(view.stackKey, { ...view, count: 1 });
     }
-    return { id, name: label(locale, 'inspectorZone', id), count: views.length, stacks: [...stacks.values()] };
+    return { id, name, count: views.length, stacks: [...stacks.values()] };
   };
-  const inspectorZones = [inspectorZone('run', state.deck), ...(combat ? piles.map(id => inspectorZone(id, combat[id])) : [])];
-  const base = { phase, band: phase === 'combat' ? phase : `kiln-${phase}`, locale, cards: [], targets: [], inspectorZones };
+  const cardZone = (id, list) => inspectorZone(id, inspectorCards(list, defs, locale, heroId));
+  const pileZones = combat ? piles.map(id => cardZone(id, combat[id])) : [];
+  const inspectorZones = [cardZone('run', state.deck), inspectorZone('items', items, t('items')), ...pileZones];
+  const base = { phase, band: phase === 'combat' ? phase : `kiln-${phase}`, locale, cards: [], targets: [], inspectorZones, items };
   if (phase === 'combat') {
     const actor = (raw, name, glyph, def) => ({ ...raw, name, ...artSlot(glyph, def), statuses: statusesOf(raw, locale) });
-    const cards = combatViews(state, locale, instance => {
-      const card = cardDisplay(instance.cardId, instance.id, instance.upgraded);
-      return instance.cardId === CARGO.id ? asCargo(card, t) : card;
-    });
+    const cards = combatViews(state, locale);
     return { ...base, cards, handDensity: 'normal',
       battle: { type: 'combat', name: t(ENCOUNTERS[state.encounterOrigin].nameKey), turn: combat.turn,
         ...artSlot('combat', { art: KILN_ART[state.location] }) },
@@ -70,7 +73,7 @@ export function kilnModel(state, locale) {
         const def = ENTITIES[e.definition.id];
         return { ...actor(e, t(def.nameKey), def.icon, def), intent: enemyIntentView(e, combat.player, [], defs, locale) };
       }),
-      piles: inspectorZones.slice(1).map(zone => ({ ...zone, name: label(locale, 'pile', zone.id) })) };
+      piles: pileZones.map(zone => ({ ...zone, name: label(locale, 'pile', zone.id) })) };
   }
   const [targets, verbs] = stageChoices(state);
   return { ...base, targets, draft: state.pendingReward?.offers?.map(id => cardDisplay(id)),
@@ -154,9 +157,9 @@ function scene(state, vm, t) {
   if (vm.phase === 'reward') {
     if (!vm.draft) return `${title(t('spoils'))}${art(artSlot(CARGO.icon), 'kiln-cargo')}${paragraph(t('exactSpoils', state.pendingReward.gold))}`;
     const boss = state.pendingReward.origin === COLOSSUS.id;
-    const [relic] = kilnRelicDefinitions(state);
+    const relic = vm.items.find(item => item.category === 'relic');
     return `${visit}${title(t(boss ? 'bossDraft' : 'landingDraft'))}
-      ${boss ? `${art(artSlot('relic', relic), 'kiln-cargo')}${paragraph(t('bossRelic', worldCopy(vm.locale, relic)))}` : ''}
+      ${boss ? `${art(relic, 'kiln-cargo')}${paragraph(t('bossRelic', relic.name))}` : ''}
       ${paragraph(t(boss ? 'rewardBoss' : 'rewardNormal'))}`;
   }
   const r = state.receipt;
@@ -215,8 +218,8 @@ export function kilnMarkup(state, vm, options) {
     ${state ? `<span class="health" aria-label="${esc(t('healthLabel', state.player.hp, state.player.maxHp))}">♥ ${state.player.hp}/${state.player.maxHp}</span>
     <span class="gold">${esc(t('goldShort', state.player.gold))}</span>` : esc(t('kilnContract'))}</div>
     <nav aria-label="${esc(t('worldContracts'))}"><a href="./index.html">${esc(t('classicClimb'))}</a>
-    ${state ? `${button('deck', esc(t('deck')))}${button('relics', `${icon('relic')} ${state.relics.length}`,
-      `aria-label="${esc(t('inspectRelics', state.relics.length))}"`)}` : ''}
+    ${state ? `${button('deck', esc(t('deck')))}${button('items', `<span aria-hidden="true">◈</span> ${vm.items.length}`,
+      `aria-haspopup="dialog" aria-label="${esc(t('inspectItems', vm.items.length))}"`)}` : ''}
     ${button('settings', icon('settings'), `aria-haspopup="dialog" aria-label="${esc(t('settings'))}"`)}</nav>
     ${vm.phase === 'combat' ? '<div class="forecast-dock" data-forecast-dock="hud" hidden></div>' : ''}</header>
     <main class="stage" data-testid="stage">${vm.phase === 'combat' ? '' : backdrop(state?.location ?? BASE)}

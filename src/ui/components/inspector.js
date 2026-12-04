@@ -8,18 +8,19 @@ const button = (action, content, { value = '', pressed, className = '' } = {}) =
     pressed === undefined ? '' : ` aria-pressed="${pressed}"`}>${content}</button>`;
 const timings = stack => [stack.pickup, ...stack.hooks].filter(Boolean);
 
-function tile(stack, t) {
+function tile(stack, t, tangible) {
   const passive = stack.category !== 'card';
+  const cargo = tangible && stack.category === 'cargo';
   const count = stack.count > 1 ? `<span class="inspector-count">×${stack.count}</span>` : '';
-  const cost = passive ? (stack.costLabel ? `<span class="auto-badge">${esc(stack.costLabel)}</span>` :
+  const cost = cargo ? tag(stack.typeLabel, 'type-pill') : passive ? (stack.costLabel ? `<span class="auto-badge">${esc(stack.costLabel)}</span>` :
     stack.scopeLabel && tag(stack.scopeLabel, 'scope-pill')) :
     `<span class="cost"${stack.unplayable ? ' data-unplayable' : ''}>${stack.cost ?? '×'}</span>`;
-  return `<button type="button" class="card inspector-tile" data-inspector-stack="${esc(stack.stackKey)}"${cardAttributes(stack, 'inspector')}
-    aria-label="${esc([stack.name, stack.rarityType ?? stack.typeLabel, t('inspectorCopies', stack.count)].join(' · '))}">
+  return `<button type="button" class="card inspector-tile" data-inspector-stack="${esc(stack.stackKey)}"${cardAttributes(stack, 'inspector', tangible)}
+    aria-label="${esc([stack.name, stack.rarityType ?? stack.typeLabel, t(tangible ? 'inspectorItemCount' : 'inspectorCopies', stack.count)].join(' · '))}">
     <span class="card-head">${cost || ''}${count}</span>
     ${art(stack)}
     <span class="card-name">${printedName(stack)}</span>
-    ${passive ? `<span class="inspector-timings">${timings(stack).map(({ label, effects }) =>
+    ${cargo ? tag(stack.origin.full, 'origin-pill') : passive ? `<span class="inspector-timings">${timings(stack).map(({ label, effects }) =>
       `<span><strong>${esc(label)}</strong><span>${esc(effects.join(' · '))}</span></span>`).join('')}</span>
       ${stack.scopeLabel && stack.costLabel ? tag(stack.scopeLabel, 'scope-pill') : ''}` :
     `<span class="inspector-rarity">${rarityGem(stack)}${esc(stack.rarityType)}</span>
@@ -30,22 +31,23 @@ function tile(stack, t) {
 function grid(model, t) {
   if (model.empty) return `<div class="inspector-empty"><p>${esc(model.empty.text)}</p>
     ${model.empty.filtered ? button('clear', esc(t('clearFilters')), { className: 'inspector-emphasis' }) : ''}</div>`;
-  return `<div class="inspector-grid">${model.stacks.map(stack => tile(stack, t)).join('')}</div>`;
+  return `<div class="inspector-grid">${model.stacks.map(stack => tile(stack, t, model.query.zone === 'items')).join('')}</div>`;
 }
 
-function detail(stack, t) {
+function detail(stack, t, tangible) {
   const card = stack.category === 'card';
+  const cargo = tangible && stack.category === 'cargo';
   const cost = card ? stack.unplayable ?? t('energyAmount', stack.cost) : stack.costLabel;
-  return `<article class="inspector-detail"${cardAttributes(stack, 'detail')}>
+  return `<article class="inspector-detail"${cardAttributes(stack, 'detail', tangible)}>
     <div class="inspector-detail-art">${art(stack)}</div>
     <h3 class="card-title" data-inspector-heading tabindex="-1">${printedName(stack)}</h3>
-    <p class="inspector-detail-count">${esc(t('inspectorCopies', stack.count))}</p>
+    <p class="inspector-detail-count">${esc(t(tangible ? 'inspectorItemCount' : 'inspectorCopies', stack.count))}</p>
     <div class="inspector-pills">${[
       card && tag(stack.rarityLabel ?? t('noRarity'), 'rarity-pill'), tag(stack.typeLabel, 'type-pill'),
       !card && (stack.scopeLabel ? tag(stack.scopeLabel, 'scope-pill') : cost && tag(cost, 'auto-badge')),
       tag(stack.origin?.full ?? t('noOrigin'), 'origin-pill'),
     ].filter(Boolean).join('')}</div>
-    ${card ? `<dl class="inspector-facts"><div><dt>${esc(t('inspectorCost'))}</dt><dd>${esc(cost)}</dd></div>
+    ${cargo ? `<p class="inspector-item-description">${esc(stack.description)}</p>` : card ? `<dl class="inspector-facts"><div><dt>${esc(t('inspectorCost'))}</dt><dd>${esc(cost)}</dd></div>
       <div><dt>${esc(t('upgradeState'))}</dt><dd>${esc(t(stack.upgraded ? 'upgraded' : 'notUpgraded'))}</dd></div></dl>
       <section><h4>${esc(t('inspectorRules'))}</h4><p>${esc(stack.rules)}</p></section>
       ${stack.keywordDetails.length ? `<section><h4>${esc(t('inspectorKeywords'))}</h4><dl class="inspector-keywords">${
@@ -74,20 +76,21 @@ function sortPanel(model, t) {
 export function inspectorMarkup(model, locale, panel = 'grid', stackKey) {
   const t = translator(locale);
   const { query } = model;
+  const tangible = query.zone === 'items';
   const sortName = model.options.sort.find(({ id }) => id === query.sort).name;
   const stack = panel === 'detail' && model.stacks.find(stack => stack.stackKey === stackKey);
   return `<div class="inspector-shell">
-    <header class="inspector-header"><h2 id="inspector-title">${esc(t('inspectorTitle'))}</h2>
+    <header class="inspector-header"><h2 id="inspector-title">${esc(t(tangible ? 'items' : 'inspectorTitle'))}</h2>
       <div class="inspector-actions">${localeToggle(locale)}<form method="dialog"><button data-testid="close-drawer"
         aria-label="${esc(t('closeInspection'))}">${esc(t('close'))}</button></form></div></header>
     <div class="inspector-zones" role="group" aria-label="${esc(t('inspectorZone'))}">${model.zones.map(({ id, name }) =>
       button('zone', esc(name), { value: id, pressed: query.zone === id })).join('')}</div>
     <div class="inspector-chips" role="group" aria-label="${esc(t('inspectorCategory'))}">${model.chips.map(({ id, name, count }) =>
       button('primary', `${esc(name)} <b>${count}</b>`, { value: id, pressed: query.primary === id })).join('')}</div>
-    <div class="inspector-summary"><span>${esc(t('inspectorResults', model.count, model.total))}</span>
+    <div class="inspector-summary"><span>${esc(t(tangible ? 'inspectorItemResults' : 'inspectorResults', model.count, model.total))}</span>
       ${model.orderHidden ? tag(t('orderHidden'), 'order-hidden') : ''}
       ${model.filters.length ? `<span class="inspector-active">${model.filters.map(text => tag(text)).join('')}</span>` : ''}</div>
-    <div class="inspector-body" data-panel="${panel}">${stack ? detail(stack, t) : panel === 'filters' ? filters(model, t) :
+    <div class="inspector-body" data-panel="${panel}">${stack ? detail(stack, t, tangible) : panel === 'filters' ? filters(model, t) :
       panel === 'sort' ? sortPanel(model, t) : grid(model, t)}</div>
     <footer class="inspector-footer">${panel === 'grid' ? `${button('filters', `${esc(t('filters'))}${model.filters.length ?
       ` <b>${model.filters.length}</b>` : ''}`)}${button('sort', `${esc(t('sort'))} <span>${esc(sortName)}</span>`)}` :

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createKiln, dispatchKiln, kilnCardDefinitions, resolveVerb } from '../../src/engine/kiln-contract.js';
+import { createKiln, dispatchKiln, kilnCardDefinitions, resolveVerb, roomTargets } from '../../src/engine/kiln-contract.js';
 import { deserializeKiln, serializeKiln } from '../../src/engine/kiln-serialize.js';
 import { createRng } from '../../src/engine/rng.js';
 import { deepFreeze } from '../../src/engine/types.js';
 import { getHeroClass } from '../../src/worlds/heroes.js';
-import { CARGO, COLOSSUS, KEEPER, KILN_RELICS, LOCKER, RELIEF_GUARD, ROBBERY, SLAG } from '../../src/worlds/kiln-contract-data.js';
+import { CARGO, COLOSSUS, ENTITIES, KEEPER, KILN_RELICS, LOCKER, RELIEF_GUARD, ROBBERY, SLAG } from '../../src/worlds/kiln-contract-data.js';
 import { kilnModel, kilnMarkup } from '../../src/ui/kiln-view.js';
+import { kilnTranslator } from '../../src/ui/kiln-copy.js';
 import { inspectorEntry, queryInspector } from '../../src/ui/viewmodel.js';
 import { KILN_SAVE_KEY, kilnCodec } from '../../src/ui/kiln-storage.js';
 import { openKeyedCoordinatedSlot } from '../../src/ui/storage.js';
@@ -436,7 +437,7 @@ test('K2 defeated Keeper cannot offer supplies; the keyed locker recognizes the 
   r.use('pledge', 'piston-colossus');
   r.use('returnKiln');
   r.use('leave');
-  assert.deepEqual(kilnModel(r.state, 'en').targets, [LOCKER]);
+  assert.deepEqual(kilnModel(r.state, 'en').targets, [LOCKER, 'pressure-gauge']);
   assert.throws(() => reissue(r.state, 'forge-tonic', KEEPER), /wrongTarget/);
   const supply = r.use('forge-tonic', LOCKER);
   assert.equal(supply.deck.at(-1).cardId, 'forge-tonic');
@@ -474,10 +475,157 @@ test('K2 pledged outlaw sees barred doors first but never loses outlaw status', 
   r.use('pledge', 'piston-colossus');
   r.use('returnKiln');
   assert.equal(r.state.forgeOutlaw, true);
-  assert.deepEqual(kilnModel(r.state, 'en').targets, []);
+  assert.deepEqual(kilnModel(r.state, 'en').targets, ['ancestor-hearth']);
   assert.throws(() => reissue(r.state, 'reliefFight', RELIEF_GUARD), /noReliefGuard/);
   r.use('leave');
   assert.equal(r.use('gateExit').receipt.forgeOutlaw, true);
+});
+
+// Each checkpoint names its visible targets in order, the verb they accept,
+// and the expected passage. A withdrawn (but visible) portrait has no passage.
+function auditDiscovery(state, entries) {
+  const before = serializeKiln(state);
+  const { revision, rng } = structuredClone(state);
+  deepFreeze(state);
+  const targets = entries.map(([id]) => id);
+  assert.deepEqual(roomTargets(state), targets);
+  const model = kilnModel(state, 'en', 'discovery');
+  assert.deepEqual(model.targets, targets);
+  for (const id of ['talk', 'observe']) {
+    if (targets.length) assert.deepEqual(model.cards.find(card => card.id === id).legalTargets,
+      entries.filter(([, read]) => read === id).map(([entity]) => entity));
+    for (const entity of [...Object.keys(ENTITIES), 'not-here', null]) {
+      const entry = entries.find(([key]) => key === entity);
+      const result = resolveVerb(state, id, entity);
+      if (entry?.[1] === id) {
+        const loreKey = entry[2];
+        assert.deepEqual(result, { allowed: true, reasonKey: null, forecastKey: `${id}Forecast`, loreKey,
+          params: { cost: 0 }, requiresConfirm: false, command: null });
+        assert.match(kilnTranslator('en')(loreKey), /[.!?]$/);
+        assert.match(kilnTranslator('zh-CN')(loreKey), /^[^a-z]+[。！？]$/i);
+        assert.throws(() => reissue(state, id, entity), /discovery is read-only/);
+        for (const selection of [null, false, 'anything']) {
+          assert.equal(resolveVerb(state, id, entity, selection).reasonKey, 'invalidSelection');
+          assert.throws(() => reissue(state, id, entity, selection), /invalidSelection/);
+        }
+      } else {
+        assert.equal(result.allowed, false);
+        assert.equal(result.command, null);
+        assert.equal(result.loreKey, undefined);
+        assert.equal(result.reasonKey, !targets.length ? 'wrongScene' :
+          entry?.[1] ? id === 'talk' ? 'useObserve' : 'useTalk' : id === 'talk' ? 'noAnswer' : 'wrongTarget');
+      }
+    }
+  }
+  assert.equal(serializeKiln(state), before);
+  assert.equal(state.revision, revision);
+  assert.deepEqual(state.rng, rng);
+}
+
+const runnerLore = ['slag-runner', 'talk', 'slagRunnerLore'];
+const steleLore = ['boundary-stele', 'observe', 'boundarySteleLore'];
+const smithLore = key => ['runesmith', 'talk', key];
+const openHearthLore = ['ancestor-hearth', 'observe', 'ancestorHearthLore'];
+const occupiedGaugeLore = ['pressure-gauge', 'observe', 'pressureGaugeLore'];
+const liberatedGaugeLore = ['pressure-gauge', 'observe', 'gaugeLiberatedLore'];
+const lockerLore = [LOCKER, 'observe', 'supplyLockerLore'];
+const anvilLore = ['crown-anvil', 'observe', 'crownAnvilLore'];
+
+test('K4 discovery: Landing, open Exchange, Gate and Foundry offer distinct targets and react to cargo and visit', () => {
+  const r = route();
+  assert.deepEqual(Object.fromEntries(Object.entries(ENTITIES).map(([id, { entityKind }]) => [id, entityKind])), {
+    merchant: 'character', runesmith: 'character', 'hearth-guard': 'character', [RELIEF_GUARD]: 'character',
+    'slag-runner': 'character', [KEEPER]: 'character', 'piston-colossus': 'character', [LOCKER]: 'object',
+    'boundary-stele': 'object', 'ancestor-hearth': 'object', 'pressure-gauge': 'object', 'crown-anvil': 'object',
+  });
+  for (const [key, en, zh] of [
+    ['noAnswer', 'No one here answers.', '这里无人应答。'],
+    ['useObserve', 'It cannot answer. Use Observe.', '无法与无机物对话，请使用「观察」。'],
+    ['useTalk', 'Use Talk, or tap to inspect.', '请使用「对话」，或轻点查看。'],
+  ]) assert.deepEqual([kilnTranslator('en')(key), kilnTranslator('zh-CN')(key)], [en, zh]);
+  auditDiscovery(r.state, [runnerLore, steleLore]);
+  auditDiscovery(r.use('landingFight', 'slag-runner'), []);
+  while (r.state.combat) r.act(nextStarterAction(r.state));
+  auditDiscovery(r.state, []);
+  auditDiscovery(claim(r, null), [['merchant', 'talk', 'merchantFirstLore'], smithLore('runesmithLore'), openHearthLore]);
+  auditDiscovery(r.use('leave'), [[KEEPER, 'talk', 'keeperFirstLore'], occupiedGaugeLore]);
+  auditDiscovery(r.use('pay', KEEPER), [['piston-colossus', 'talk', 'pistonColossusLore'], anvilLore]);
+  auditDiscovery(r.use('extract'), []);
+  auditDiscovery(r.use('returnKiln'), [['merchant', 'talk', 'merchantReturnLore'], smithLore('runesmithLore'), openHearthLore]);
+  auditDiscovery(r.use('leave'), [[KEEPER, 'talk', 'keeperReturnLore'], occupiedGaugeLore]);
+  assert.equal(kilnModel(r.state, 'en').verbPage, 'discovery');
+  auditDiscovery(r.use('gateExit'), []);
+});
+
+test('K4 discovery: a pledge bars all speakers at Exchange and changes the living Keeper dialogue', () => {
+  const r = route();
+  r.use('landingPass');
+  r.use('trade', 'merchant', CARGO.id);
+  r.use('leave');
+  auditDiscovery(r.use('pay', KEEPER), [['piston-colossus', 'talk', 'colossusCoreLore'], anvilLore]);
+  r.use('pledge', 'piston-colossus');
+  auditDiscovery(r.use('returnKiln'), [['ancestor-hearth', 'observe', 'hearthBarredLore']]);
+  assert.equal(kilnModel(r.state, 'en').verbPage, 'discovery');
+  auditDiscovery(r.use('leave'), [[KEEPER, 'talk', 'keeperPledgedLore'], occupiedGaugeLore]);
+  auditDiscovery(r.use('brass-brace', KEEPER), [[KEEPER, 'talk', 'keeperPledgedLore'], occupiedGaugeLore]);
+});
+
+test('K4 discovery: the defeated Keeper’s locker is observable without granting or regranting supplies', () => {
+  for (const pledge of [false, true]) {
+    const r = route({ heroId: 'rogue' });
+    r.use('landingPass');
+    if (pledge) r.use('trade', 'merchant', CARGO.id);
+    r.use('leave');
+    r.fight('gateFight', KEEPER);
+    if (pledge) r.use('pledge', 'piston-colossus');
+    else r.use('extract');
+    r.use('returnKiln');
+    auditDiscovery(r.use('leave'), [lockerLore, occupiedGaugeLore]);
+    if (pledge) {
+      auditDiscovery(r.use('forge-tonic', LOCKER), [lockerLore, occupiedGaugeLore]);
+      assert.throws(() => reissue(r.state, 'brass-brace', LOCKER), /supplyUsed/);
+    } else {
+      assert.throws(() => reissue(r.state, 'brass-brace', LOCKER), /sealRequired/);
+    }
+  }
+});
+
+test('K4 discovery: outlaw precedence survives liberation, and withdrawn and defeated speakers do not answer', () => {
+  for (const [outlaw, liberated] of [[true, false], [true, true], [false, true]]) {
+    const r = route();
+    r.use('landingPass');
+    if (outlaw) {
+      r.fight('rob', 'merchant');
+      auditDiscovery(claim(r), [['merchant'], smithLore('runesmithOutlawLore'), openHearthLore]);
+    }
+    r.use('leave');
+    r.use('pay', KEEPER);
+    if (liberated) {
+      r.fight('slay', 'piston-colossus');
+      claim(r, null);
+    } else r.use('extract');
+    if (outlaw) r.use('unload');
+    const smith = smithLore(outlaw ? 'runesmithOutlawLore' : 'runesmithLiberatedLore');
+    auditDiscovery(r.use('returnKiln'), [outlaw ?
+      [RELIEF_GUARD, 'talk', liberated ? 'reliefLiberatedLore' : 'reliefGuardLore'] :
+      ['merchant', 'talk', 'merchantReturnLore'], smith, openHearthLore]);
+    if (outlaw) auditDiscovery(r.fight('reliefFight', RELIEF_GUARD), [smith, openHearthLore]);
+    auditDiscovery(r.use('leave'), [[KEEPER, 'talk', 'keeperReturnLore'], liberated ? liberatedGaugeLore : occupiedGaugeLore]);
+  }
+});
+
+test('K4 discovery: K1 trial retains its targets and action cards and rejects both reading verbs', () => {
+  const state = deepFreeze(createTrial());
+  const before = serializeKiln(state);
+  assert.deepEqual(roomTargets(state), ['merchant', 'runesmith']);
+  const model = kilnModel(state, 'en', 'discovery');
+  assert.equal(model.verbPage, null);
+  assert.deepEqual(model.cards.map(card => card.id), ['trade', 'rob', 'commission']);
+  for (const id of ['talk', 'observe']) {
+    assert.equal(resolveVerb(state, id, 'merchant').reasonKey, 'wrongTarget');
+    assert.throws(() => reissue(state, id, 'merchant'), /wrongTarget/);
+  }
+  assert.equal(serializeKiln(state), before);
 });
 
 test('K2 defeat closes the contract at F20, and the codec rejects fabricated visits, rewards, and receipts', () => {

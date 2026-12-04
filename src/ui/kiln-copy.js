@@ -15,6 +15,47 @@ const copy = {
   trialCargoDescription: ['Carried for this trial; not for sale here.', '本次试炼中随身携带，此处不可出售。'],
   trade: ['Trade', '交易'], rob: ['Rob', '抢劫'], commission: ['Commission', '委托强化'],
   leave: ['Leave', '离开'], verbs: ['Actions', '行动'],
+  discovery: ['Discovery', '见闻'], verbPages: ['Verb pages', '指令分页'],
+  talk: ['Talk', '对话'], observe: ['Observe', '观察'],
+  discoveryGesture: ['Choose Talk or Observe, then point it at a target.', '选择「对话」或「观察」，再指向目标。'],
+  talkForecast: ['Hear what a nearby character has to say.', '听听在场角色怎么说。'],
+  observeForecast: ['Look more closely at a nearby object.', '仔细观察附近的物件。'],
+  noRoomActions: ['There are no actions here. You can still look around.', '此处没有可执行的行动，仍可四处看看。'],
+  noAnswer: ['No one here answers.', '这里无人应答。'],
+  useObserve: ['It cannot answer. Use Observe.', '无法与无机物对话，请使用「观察」。'],
+  useTalk: ['Use Talk, or tap to inspect.', '请使用「对话」，或轻点查看。'],
+  boundaryStele: ['Boundary Stele', '矮人界碑'], steleAttitude: ['Portal marker', '传送门标记'],
+  ancestorHearth: ['Ancestor Hearth', '祖炉'], hearthAttitude: ['Cold embers', '冷却的余烬'],
+  pressureGauge: ['Pressure Gauge', '压力表'], gaugeAttitude: ['Brass dial', '黄铜表盘'],
+  crownAnvil: ['Crown Anvil', '王冠铁砧'], anvilAttitude: ['Crown-shaped hollow', '冠形凹槽'],
+  lockerAttitude: ['Seal-locked', '印记锁'],
+  merchantNoStock: ['No shipment', '本次无货'],
+  merchantAway: ['Withdrawn', '已离开'],
+  smithRefusal: ['Refuses outlaws', '拒绝为叛徒服务'],
+  smithClosed: ['No upgrade available', '暂无可用强化'],
+  keeperClaimed: ['Supply claimed', '补给已领取'],
+  boundarySteleLore: ['Administrator’s mark: this portal returns to the Ashen Crossroads, Floor 20. Below it, the dwarves carved home.',
+    '管理员印记：此门通往第20层灰烬十字路口。印记下方，矮人刻了个‘家’字。'],
+  slagRunnerLore: ['The road home is quiet. Down here even the pipes march.', '回家的路很安静。到了这儿，连管道都踏着军步。'],
+  merchantFirstLore: ['I seal the cores so they travel cold. Clear the Gate and the Crossroads pays sixty; the Colossus wants one for its pact.',
+    '炉芯封好才不会一路发烫。过闸后十字路口出六十金币；巨像也要一枚订立盟约。'],
+  merchantReturnLore: ['Same scales. No second shipment.', '秤还是那杆秤。第二批货没来。'],
+  runesmithOutlawLore: ['I remember whose till you emptied.', '你掏空了谁的钱匣，我记得。'],
+  runesmithLiberatedLore: ['Hear that hammer? Ours again.', '听见锤声了吗？又是我们自己在打铁了。'],
+  runesmithLore: ['We used to stamp our names into every blade.', '从前，每把刀上都打着我们自己的名字。'],
+  hearthBarredLore: ['The bolt falls inside. Someone has swept the ash off those names.', '门闩从里面落下。有人扫净了那些姓氏上的灰。'],
+  ancestorHearthLore: ['A family name circles each cold coal.', '每块冷炭旁都刻着一个姓氏。'],
+  keeperFirstLore: ['Twelve gold. The wheel turns when the till does.', '十二金币。钱匣一响，阀轮才转。'],
+  keeperPledgedLore: ['That seal used to be my order to stop you. Now it orders me aside.', '从前那枚印叫我拦人。现在它叫我让路。'],
+  keeperReturnLore: ['I know that face. Show me your pass if you have one.', '我认得你。有通行凭证就亮出来。'],
+  gaugeLiberatedLore: ['Someone scratched the safe limit back into the brass.', '有人在黄铜上重新刻出了安全线。'],
+  pressureGaugeLore: ['A red line marked quota covers the old safe limit.', '一道写着‘定额’的红线盖住了旧安全刻度。'],
+  supplyLockerLore: ['The Keeper is gone. The lock still reads seals.', '看守不在了。锁还认印记。'],
+  reliefLiberatedLore: ['You broke the Colossus. That doesn’t settle the merchant’s account.', '你砸了巨像。商人的账可没因此结清。'],
+  reliefGuardLore: ['My first shift starts with your name.', '我接班看见的第一个名字就是你。'],
+  colossusCoreLore: ['I hear the core in your pack. Fifty gold beside it buys my seal.', '我听见了你包里的炉芯。再添五十金币，就换我的印。'],
+  pistonColossusLore: ['My terms are a sealed core and fifty gold.', '我的条件是一枚封印炉芯，外加五十金币。'],
+  crownAnvilLore: ['A crown once fit that hollow. A piston strikes it now.', '那道凹槽曾托起一顶王冠。如今落下的是活塞。'],
   gesture: ['Drag to a portrait, or select an action and tap its target.', '拖向头像，或先选择行动再点按目标。'],
   pickTarget: ['Choose a highlighted target.', '请选择高亮目标。'],
   wrongScene: ['That action is not available here.', '这里无法执行该行动。'],
@@ -126,7 +167,8 @@ const copy = {
 };
 
 export const kilnTranslator = locale => (key, ...args) => {
-  if (!Object.hasOwn(copy, key)) return translator(locale)(key, ...args);
-  const value = copy[key][locale === 'zh' ? 1 : 0];
+  const language = locale === 'zh-CN' ? 'zh' : locale;
+  if (!Object.hasOwn(copy, key)) return translator(language)(key, ...args);
+  const value = copy[key][language === 'zh' ? 1 : 0];
   return typeof value === 'function' ? value(...args) : value;
 };

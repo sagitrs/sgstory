@@ -174,12 +174,12 @@ const point = (p, selector, id = 0) => p.evaluate((sel, id) => {
   return { x: r.x + r.width / 2, y: r.y + r.height / 2, id };
 }, selector, id);
 const touch = (p, type, ...touchPoints) => p.command('Input.dispatchTouchEvent', { type, touchPoints });
-const rects = p => p.evaluate(() => [...document.querySelectorAll('.bands [data-card-id], .bands [data-target-id], .bands .hand, .bands [data-testid="hand"]')]
+const rects = p => p.evaluate(() => [...document.querySelectorAll(
+  '.bands [data-card-id], .bands [data-target-id], .bands .hand, .bands [data-testid="hand"], .kiln-verb-pages, .kiln-forecast, [data-kiln-fixed]')]
   .map(el => { const { x, y, width, height } = el.getBoundingClientRect(); return [x, y, width, height]; }));
-const arrowHidden = async p => assert.deepEqual(await p.evaluate(() => [
-  getComputedStyle(document.querySelector('.targeting-arrow')).visibility,
-  document.querySelector('[data-line-preview]').hidden,
-]), ['hidden', true]);
+const arrowHidden = p => p.until(() =>
+  getComputedStyle(document.querySelector('.targeting-arrow')).visibility === 'hidden' &&
+  document.querySelector('[data-line-preview]').hidden);
 
 async function assertDragging(p, id, dest, { entity, line, tone, delta } = {}) {
   const visual = await p.evaluate((cardSel, targetSel, { x, y }) => {
@@ -199,6 +199,7 @@ async function assertDragging(p, id, dest, { entity, line, tone, delta } = {}) {
     return {
       visibility: getComputedStyle(svg).visibility, lock: lock.style.visibility,
       path: svg.querySelector('.arrow-curve').getAttribute('d'),
+      stroke: getComputedStyle(svg.querySelector('.arrow-curve')).stroke,
       from: [ox - bounds.left, oy - bounds.top],
       to: [tx - bounds.left, ty - bounds.top],
       overlay: [svg, pill].every(node => node.getAttribute('aria-hidden') === 'true' && getComputedStyle(node).pointerEvents === 'none'),
@@ -217,6 +218,7 @@ async function assertDragging(p, id, dest, { entity, line, tone, delta } = {}) {
   assert.equal(visual.visibility, 'visible');
   assert.ok(visual.overlay);
   assert.match(visual.path, /^M .+ C .+/);
+  assert.equal(visual.stroke, 'rgb(255, 219, 133)');
   assert.ok(visual.path.startsWith(`M ${visual.from.join(' ')} C `));
   // Chrome reports fractional touch samples with device-coordinate rounding.
   const end = visual.path.split(', ').at(-1).split(' ').map(Number);
@@ -427,7 +429,7 @@ async function matrix(page, width, height, locale, heroId) {
   const claimed = await load(page);
   assert.deepEqual([claimed.player.gold, claimed.cargo.status, claimed.relics.length, claimed.pendingReward], [111, 'carried', 0, null]);
   assert.deepEqual(claimed.deck, combat.deck);
-  assert.match((await firstFrame(page, 'exchange', locale)).text, new RegExp(t('outlawRefusal').slice(0, -1)));
+  assert.ok((await firstFrame(page, 'exchange', locale)).text.includes(t('smithRefusal')));
   await select(page, 'commission', 'runesmith');
   assert.ok(await noModal(page));
   assert.equal(await content(page, '.kiln-forecast'), t('outlawRefusal'));
@@ -949,6 +951,194 @@ async function smokeK3(p, width, height, locale, { spoils, boss }) {
   console.log(`${prefix}: buy/claim/settle, two items, legacy combat and trial resume, 0.00px pre-release shift, save isolation passed.`);
 }
 
+async function assertRoomLayout(p, ids) {
+  const layout = await p.evaluate(() => {
+    const one = selector => document.querySelector(selector);
+    const rect = el => el.getBoundingClientRect();
+    const row = one('.kiln-entities');
+    const tiles = [...row.children];
+    const slots = ['.kiln-verb-pages', '.kiln-verbs', '.kiln-forecast', '[data-kiln-fixed]'].map(one);
+    const inside = (a, b) => a.left >= b.left && a.top >= b.top && a.right <= b.right && a.bottom <= b.bottom;
+    const viewport = { left: 0, right: innerWidth, top: 0, bottom: innerHeight };
+    return {
+      ids: tiles.map(tile => tile.dataset.targetId), count: Number(row.dataset.count),
+      slots: slots.map(el => rect(el).height),
+      pageIsNotTargetable: !slots[0].querySelector('[data-target-id], [data-card-id]'),
+      tilesFit: tiles.every((tile, i) => {
+        const bounds = rect(tile);
+        const prev = tiles[i - 1];
+        const lines = [...tile.children].map(rect);
+        return inside(bounds, rect(row)) && (!prev || bounds.left - rect(prev).right >= 6 && bounds.top === rect(prev).top) &&
+          lines.every((line, j) => inside(line, bounds) && (!j || line.top >= lines[j - 1].bottom));
+      }),
+      centered: tiles.length !== 1 || Math.abs((rect(row).left + rect(row).right) - (rect(tiles[0]).left + rect(tiles[0]).right)) < .05,
+      overflow: ['#game', '.stage-content', '.kiln-tray', '.kiln-entities', '.kiln-forecast', '.kiln-verbs'].map(selector => {
+        const el = one(selector);
+        return [el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight];
+      }),
+      withinViewport: [...slots, row, ...tiles].every(el => inside(rect(el), viewport)),
+      verbsFit: [...slots[1].children].every(el => inside(rect(el), rect(slots[1])) &&
+        [...el.children].every(child => inside(rect(child), rect(el)))),
+    };
+  });
+  assert.deepEqual(layout, { ids, count: ids.length, slots: [44, 88, 92, 44], pageIsNotTargetable: true,
+    tilesFit: true, centered: true, overflow: Array.from({ length: 6 }, () => [0, 0]), withinViewport: true, verbsFit: true });
+}
+
+const assertVerbPage = async (p, id) => assert.deepEqual(await p.evaluate(() =>
+  [...document.querySelectorAll('[data-verb-page]')].map(b => [b.dataset.verbPage, b.getAttribute('aria-pressed') === 'true'])),
+[['verbs', id === 'verbs'], ['discovery', id === 'discovery']]);
+
+async function readOnly(p, read) {
+  const storage = () => p.evaluate(() => Object.keys(localStorage).sort().map(key => [key, window.nativeGetItem.call(localStorage, key)]));
+  const payloads = await storage();
+  const generation = await meta(p, KILN_SAVE_KEY);
+  assert.ok(generation.generation);
+  const start = await p.evaluate(() => slotAttempts.length);
+  await read();
+  await p.settled();
+  assert.deepEqual(await storage(), payloads, 'reads do not change any localStorage payload');
+  assert.deepEqual(await meta(p, KILN_SAVE_KEY), generation, 'reads do not change the coordinator generation');
+  assert.deepEqual(await p.evaluate(start => slotAttempts.slice(start).filter(([op]) =>
+    ['storage:setItem', 'storage:removeItem', 'idb:put', 'idb:delete'].includes(op)), start), []);
+}
+
+async function smokeK4(p, width, height, locale) {
+  const t = kilnTranslator(locale);
+  const prefix = `${locale}-${width}x${height}`;
+  const snap = name => shot(p, `${prefix}-${name}`);
+  const merchant = locale === 'zh' ? '炉芯封好才不会一路发烫。过闸后十字路口出六十金币；巨像也要一枚订立盟约。' :
+    'I seal the cores so they travel cold. Clear the Gate and the Crossroads pays sixty; the Colossus wants one for its pact.';
+  const keeper = locale === 'zh' ? '从前那枚印叫我拦人。现在它叫我让路。' :
+    'That seal used to be my order to stop you. Now it orders me aside.';
+  const barred = locale === 'zh' ? '门闩从里面落下。有人扫净了那些姓氏上的灰。' :
+    'The bolt falls inside. Someone has swept the ash off those names.';
+  const lore = async (entityName, passage) => {
+    await waitSheet(p, 'lore');
+    assert.deepEqual(await p.evaluate(sel => [...document.querySelectorAll(`${sel} h2, ${sel} .drawer-content > p, ${sel} footer button`)]
+      .map(node => node.textContent.trim()), modal), [t(entityName), passage, t('close')]);
+    await noEnglish(p, locale);
+  };
+  const focus = sel => p.evaluate(sel => document.querySelector(sel).focus(), sel);
+  const returned = async verb => {
+    await p.until(id => document.activeElement?.dataset.cardId === id && !document.querySelector('.kiln-sheet[open]'), verb);
+    await assertVerbPage(p, 'discovery');
+  };
+  const connect = async (verb, id, name, screenshot) => drag(p, verb, await point(p, target(id)), {
+    entity: id, line: `${t(verb)} → ${t(name)}`, tone: 'neutral', preview: t(`${verb}Forecast`), screenshot,
+  });
+  await p.command('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
+  await go(p, '/kiln.html');
+  await p.until(() => !!window.firstFrame);
+  await installKilnSave(p, kilnCodec.encode(createKiln({ seed: '73' })), locale);
+  await reload(p, 'landing');
+  await firstFrame(p, 'landing', locale);
+  const landing = ['slag-runner', 'boundary-stele'];
+  await assertVerbPage(p, 'verbs');
+  await assertRoomLayout(p, landing);
+  await action(p, 'page-discovery');
+  await assertRoomLayout(p, landing);
+  await action(p, 'landingPass');
+  await ready(p, 'exchange');
+  const exchange = ['merchant', 'runesmith', 'ancestor-hearth'];
+  await assertVerbPage(p, 'verbs');
+  await assertRoomLayout(p, exchange);
+  await readOnly(p, async () => {
+    await p.tap(card('trade'));
+    assert.equal(await p.evaluate(sel => document.querySelector(sel).getAttribute('aria-pressed'), card('trade')), 'true');
+    await action(p, 'page-discovery');
+    await assertVerbPage(p, 'discovery');
+    assert.equal(await content(p, '.kiln-forecast'), t('discoveryGesture'));
+    await assertRoomLayout(p, exchange);
+    await noEnglish(p, locale);
+    const start = await point(p, card('talk'));
+    await drag(p, 'talk', { ...start, y: start.y - 56 });
+    assert.ok(await noModal(p), '56px alone cannot read');
+    await drag(p, 'talk', await point(p, target('ancestor-hearth')), { preview: t('useObserve'), cancel: true });
+    await select(p, 'talk', 'ancestor-hearth');
+    assert.equal(await content(p, '.kiln-forecast'), t('useObserve'));
+    assert.ok(await noModal(p));
+    await select(p, 'observe', 'runesmith');
+    assert.equal(await content(p, '.kiln-forecast'), t('useTalk'));
+    assert.ok(await noModal(p));
+
+    await p.evaluate(() => { window.dragTiles = [...document.querySelectorAll('.kiln-entity, .kiln-verbs button')]; });
+    // Hold the explicit drop for the screenshot and verify the nodes survived the preview.
+    const dest = await point(p, target('ancestor-hearth'));
+    const before = await rects(p);
+    await touch(p, 'touchStart', await point(p, card('observe')));
+    await touch(p, 'touchMove', dest);
+    await assertDragging(p, 'observe', dest, { entity: 'ancestor-hearth', line: `${t('observe')} → ${t('ancestorHearth')}`, tone: 'neutral' });
+    assert.deepEqual(await rects(p), before, 'literal 0.00px unrounded pre-release shift');
+    assert.ok(await p.evaluate(() => [...document.querySelectorAll('.kiln-entity, .kiln-verbs button')]
+      .every((tile, i) => tile === window.dragTiles[i])));
+    await snap('exchange-observe-ancestor-hearth-drag');
+    await touch(p, 'touchEnd');
+    await lore('ancestorHearth', t('ancestorHearthLore'));
+    await p.key('Escape');
+    await returned('observe');
+
+    await connect('talk', 'runesmith', 'runesmith');
+    await lore('runesmith', t('runesmithLore'));
+    await close(p);
+    await returned('talk');
+    await p.key('Enter', 13);
+    await focus(target('merchant'));
+    await p.key('Enter', 13);
+    await lore('forgeMerchant', merchant);
+    if (width === 390) await snap('exchange-talk-merchant');
+    await p.key('Escape');
+    await returned('talk');
+    await p.tap(target('merchant'));
+    await waitSheet(p, 'entity');
+    await close(p);
+  });
+
+  await action(p, 'page-verbs');
+  await select(p, 'trade', 'merchant');
+  await waitSheet(p, 'trade');
+  await action(p, 'confirm-verb');
+  await assertRoomLayout(p, exchange);
+  await action(p, 'leave');
+  await ready(p, 'gate');
+  const gate = ['valve-keeper', 'pressure-gauge'];
+  await assertRoomLayout(p, gate);
+  await select(p, 'pay', 'valve-keeper');
+  await ready(p, 'foundry');
+  await assertRoomLayout(p, ['piston-colossus', 'crown-anvil']);
+  await select(p, 'pledge', 'piston-colossus');
+  await waitSheet(p, 'pledge');
+  await action(p, 'confirm-verb');
+  await ready(p, 'interlude');
+  await action(p, 'returnKiln');
+  await ready(p, 'exchange');
+  await assertVerbPage(p, 'discovery');
+  await assertRoomLayout(p, ['ancestor-hearth']);
+  await noEnglish(p, locale);
+  await snap('barred-exchange-discovery');
+  await readOnly(p, async () => {
+    await select(p, 'observe', 'ancestor-hearth');
+    await lore('ancestorHearth', barred);
+    await close(p);
+    await returned('observe');
+  });
+  await action(p, 'leave');
+  await ready(p, 'gate');
+  await assertVerbPage(p, 'verbs');
+  await assertRoomLayout(p, gate);
+  await readOnly(p, async () => {
+    await action(p, 'page-discovery');
+    await assertRoomLayout(p, gate);
+    await select(p, 'talk', 'valve-keeper');
+    await lore('valveKeeper', keeper);
+    if (width === 390) await snap('pledged-gate-talk-valve-keeper');
+    await close(p);
+    await returned('talk');
+  });
+  assert.deepEqual(p.errors, []);
+  console.log(`${prefix}: 1/2/3-slot bounds, Talk/Observe arrows and denial, lore and focus return, 0.00px pre-release shift, zero storage/IDB writes passed.`);
+}
+
 async function fullMatrix() {
   for (const [width, height] of [[390, 844], [350, 740]]) for (const locale of ['zh', 'en']) {
     for (const hero of ['warrior', 'rogue']) await matrix(browser, width, height, locale, hero);
@@ -969,7 +1159,12 @@ async function fullMatrix() {
 try {
   watchNetwork(browser);
   await instrumentation(browser);
-  if (process.env.KILN_K3_SMOKE === '1') {
+  if (process.env.KILN_K4_SMOKE === '1') {
+    for (const [width, height] of [[390, 844], [350, 740]]) for (const locale of ['zh', 'en']) {
+      await smokeK4(browser, width, height, locale);
+    }
+    console.log(`Kiln K4: 4 locale × phone cases, ${requests} allowed requests; zero unexpected requests and zero Chromium console/page/network errors.`);
+  } else if (process.env.KILN_K3_SMOKE === '1') {
     const checkpoints = smokeCheckpoints();
     for (const [width, height] of [[390, 844], [350, 740]]) for (const locale of ['zh', 'en']) {
       await smokeK3(browser, width, height, locale, checkpoints);

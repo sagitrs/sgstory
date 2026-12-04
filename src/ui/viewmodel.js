@@ -504,10 +504,10 @@ function actionViews(state, pack, definitions, event, locale) {
   });
 }
 
-function combatViews(state, locale) {
+export function combatViews(state, locale, print = instance => cardFromInstance(instance, state.combat.cards, locale, state.heroId)) {
   const { combat } = state;
   return combat.hand.map(instance => {
-    const card = cardFromInstance(instance, combat.cards, locale, state.heroId);
+    const card = print(instance);
     const first = card.targetMode === 'single-enemy' ? combat.enemies.find(enemy => enemy.hp > 0)?.id : null;
     const { legalTargets, reason } = inspectCardPlay(state, card.id, first);
     return { ...card, playable: reason === null, disabledReason: card.unplayable ?? translateReason(locale, reason),
@@ -516,7 +516,7 @@ function combatViews(state, locale) {
   });
 }
 
-const statusesOf = (actor, locale) => Object.entries(actor.statuses ?? {}).filter(([, amount]) => amount !== 0)
+export const statusesOf = (actor, locale) => Object.entries(actor.statuses ?? {}).filter(([, amount]) => amount !== 0)
   .map(([id, amount]) => ({ id, amount, label: label(locale, 'status', id), short: label(locale, 'shortStatus', id) }));
 
 const priorityStatuses = ['weak', 'vulnerable', 'strength', 'frail', 'poison', 'thorns'];
@@ -557,7 +557,7 @@ function aggregate(views) {
   return [...stacks.values()].sort(compareKey);
 }
 
-function inspectorCards(instances, definitions, locale, heroId) {
+export function inspectorCards(instances, definitions, locale, heroId) {
   const effectKeys = effects => effects?.map(({ type, amount, target, hits, status, cardId, pile }) =>
     [type, amount, target, hits, status, cardId, pile]);
   return instances.map(({ cardId, upgraded }) => {

@@ -5,7 +5,7 @@ export const idleGesture = () => ({ mode: 'idle', selectedId: null });
 const play = (card, hit) => ({ type: 'PLAY_CARD', cardInstanceId: card.id,
   targetId: ['none', 'all-enemies'].includes(card.targetMode) ? null : hit });
 const canDrop = (card, id) => card?.playable && card.legalTargets.includes(id);
-const canQuickCommit = card => card?.playable && card.legalTargets.length > 0 &&
+const canQuickCommit = card => card?.playable && !card.explicitTarget && card.legalTargets.length > 0 &&
   (card.legalTargets.length === 1 || card.targetMode === 'all-enemies');
 
 // Pure input reducer. A hit is a target ID, not a DOM element. Only a completed
@@ -39,8 +39,9 @@ export function stepGesture(gesture, input, { cards, directNodes = [] }) {
     const rise = gesture.start.y - y;
     const quick = canQuickCommit(card);
     const legalHit = canDrop(card, hit);
-    const dragging = gesture.mode === 'dragging' || (card?.playable && (rise > DRAG_THRESHOLD || (quick && legalHit)));
     const moved = gesture.moved || Math.hypot(x - gesture.start.x, y - gesture.start.y) > DRAG_THRESHOLD;
+    const dragging = gesture.mode === 'dragging' || (card?.playable &&
+      (card.explicitTarget ? moved : rise > DRAG_THRESHOLD || (quick && legalHit)));
     // Evaluate the final sample too: a release may cross either side of the threshold.
     let activeId = null;
     if (dragging && legalHit) activeId = hit;
@@ -55,7 +56,8 @@ export function stepGesture(gesture, input, { cards, directNodes = [] }) {
       if (dragging) return armed ? commit(play(card, activeId)) : select(null);
       return moved || input.onCard === false ? select(null) : tap(gesture.cardId);
     }
-    return stay({ ...gesture, mode: dragging ? 'dragging' : 'pressed', point: { x, y }, activeId, armed, moved });
+    return stay({ ...gesture, mode: dragging ? 'dragging' : 'pressed', point: { x, y }, activeId, armed, moved,
+      ...(card?.explicitTarget && { hoveredId: hit }) });
   }
   if (input.type === 'tap-card') return tap(input.cardId);
   if (input.type === 'tap-target') {
@@ -74,7 +76,7 @@ export function dropStates(gesture, { cards }) {
     .map(id => [id, allActive || id === gesture.activeId ? 'active' : 'valid']));
 }
 
-export function bindInteraction(root, { getContext, onChange, onAction, onReject, onInspectActor, inputBlocked }) {
+export function bindInteraction(root, { getContext, onChange, onAction, onReject, onInspectActor, onUnavailableTarget, cancelOnSecondContact, inputBlocked }) {
   let gesture = idleGesture();
   let capturedCard = null;
   let suppressClick = false;
@@ -93,11 +95,17 @@ export function bindInteraction(root, { getContext, onChange, onAction, onReject
   };
   const point = event => ({ x: event.clientX, y: event.clientY, pointerId: event.pointerId });
   const tapTarget = target => {
-    if (!gesture.selectedId && target.matches('.actor')) onInspectActor?.(target.dataset.targetId);
-    else run({ type: 'tap-target', targetId: target.dataset.targetId });
+    const id = target.dataset.targetId;
+    if (!gesture.selectedId && target.matches('.actor')) onInspectActor?.(id);
+    else {
+      const selected = getContext().cards.find(card => card.id === gesture.selectedId);
+      if (selected?.explicitTarget && !canDrop(selected, id) && onUnavailableTarget) onUnavailableTarget(selected.id, id);
+      else run({ type: 'tap-target', targetId: id });
+    }
   };
   const doc = root.ownerDocument;
   doc.addEventListener('pointerdown', event => {
+    if (cancelOnSecondContact && !event.isPrimary && (capturedCard || buttonPress)) clear();
     if (event.isPrimary && event.button === 0 && gesture.mode === 'idle') {
       // A press blocked while saving may synthesize its click after the
       // transaction settles. Don't carry that activation into the new UI.

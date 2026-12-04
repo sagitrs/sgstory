@@ -121,6 +121,17 @@ h1:focus { outline: none; }
 .backdrop img { opacity: .35; }
 .battle-art img { opacity: .25; }
 .battle-art .emblem { display: none; }
+.world-contracts {
+  width: 100%; flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 3px 6px;
+  max-width: 360px; font-size: .8rem;
+}
+.world-contracts strong { grid-column: 1 / -1; color: var(--muted); }
+.world-contracts :is(span, a) {
+  display: grid; place-items: center; min-height: 44px; padding: 3px 5px;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--text);
+}
+.world-contracts [aria-current] { background: var(--surface); }
+.world-contracts a { color: var(--target); }
 .scene-targets { flex: none; display: flex; gap: 8px; width: 100%; }
 .scene-target {
   flex: 1; display: flex; align-items: center; gap: 8px; min-height: 56px; padding: 5px 8px;

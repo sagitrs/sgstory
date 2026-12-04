@@ -96,8 +96,8 @@ function validatedFeedback(value, snapshot, state) {
   return { recent, pendingId };
 }
 
-function readSlot(storage) {
-  try { return storage?.getItem(SAVE_KEY); } catch { return undefined; }
+function readSlot(storage, slotKey = SAVE_KEY) {
+  try { return storage?.getItem(slotKey); } catch { return undefined; }
 }
 
 function decodeRun(raw) {
@@ -159,18 +159,18 @@ async function openCoordinator() {
   });
 }
 
-function exclusiveTurn(db, operate) {
+function exclusiveTurn(db, slotKey, operate) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(coordinatorStore, 'readwrite', { durability: 'strict' });
     const slots = tx.objectStore(coordinatorStore);
-    const request = slots.get(SAVE_KEY);
+    const request = slots.get(slotKey);
     let result, error;
     tx.oncomplete = () => resolve(result);
     tx.onabort = () => reject(error ?? tx.error ?? new Error('Save coordinator aborted'));
     request.onsuccess = () => {
       // Keep the comparison, synchronous localStorage write, and metadata
       // update in this active transaction callback. No async work in the turn.
-      try { result = operate(request.result, meta => slots.put(meta, SAVE_KEY)); }
+      try { result = operate(request.result, meta => slots.put(meta, slotKey)); }
       catch (cause) {
         error = cause;
         try { tx.abort(); } catch { /* Already aborted. */ }
@@ -179,10 +179,16 @@ function exclusiveTurn(db, operate) {
   });
 }
 
+const runCodec = { decode: decodeRun, encode: encodeRun };
+
 export async function openRunSlot(storage) {
+  return openKeyedSlot(storage, SAVE_KEY, runCodec);
+}
+
+export async function openKeyedSlot(storage, slotKey, codec) {
   // Always use IndexedDB in the browser, including on insecure LAN origins.
   const db = await openCoordinator().catch(() => null);
-  return openCoordinatedSlot(storage, operate => exclusiveTurn(db, operate));
+  return openKeyedCoordinatedSlot(storage, operate => exclusiveTurn(db, slotKey, operate), slotKey, codec);
 }
 
 const rawDigest = raw => raw === null ? null : snapshotKey(raw);
@@ -191,11 +197,15 @@ const nextMeta = (meta, raw) => ({ generation: (meta?.generation ?? 0) + 1, dige
 // Coordination is injectable for deterministic transaction tests, not as a
 // browser fallback. Only metadata is stored in IDB; localStorage is the truth.
 export async function openCoordinatedSlot(storage, exclusive) {
-  let expected = readSlot(storage);
+  return openKeyedCoordinatedSlot(storage, exclusive, SAVE_KEY, runCodec);
+}
+
+export async function openKeyedCoordinatedSlot(storage, exclusive, slotKey, { decode, encode }) {
+  let expected = readSlot(storage, slotKey);
   let generation;
   try {
     ({ raw: expected, generation } = await exclusive((meta, put) => {
-      const raw = readSlot(storage);
+      const raw = readSlot(storage, slotKey);
       if (raw === undefined) throw new Error('Cannot read save slot');
       if (!meta || meta.digest !== rawDigest(raw)) {
         meta = nextMeta(meta, raw);
@@ -204,12 +214,12 @@ export async function openCoordinatedSlot(storage, exclusive) {
       return { raw, generation: meta.generation };
     }));
   } catch { /* No exclusion: retain the readable baseline for memory-only play. */ }
-  const { run, repair } = decodeRun(expected);
+  const { run, repair } = decode(expected);
   let recovery = !!run.recovery;
   let halted = false;
   let busy = false;
   const failed = () => {
-    const live = readSlot(storage);
+    const live = readSlot(storage, slotKey);
     if (expected !== undefined && live !== expected) {
       halted = true;
       return 'stale';
@@ -230,9 +240,9 @@ export async function openCoordinatedSlot(storage, exclusive) {
       };
       busy = true;
       try {
-        const data = encodeRun(state, history, feedback);
+        const data = encode(state, history, feedback);
         const turn = await exclusive((meta, put) => {
-          const live = readSlot(storage);
+          const live = readSlot(storage, slotKey);
           if (live === undefined) return stale();
           if (!meta || meta.digest !== rawDigest(live)) {
             // Never execute a command during reconciliation, even if its raw
@@ -244,7 +254,7 @@ export async function openCoordinatedSlot(storage, exclusive) {
           if (meta.generation !== generation || live !== expected) return stale();
           if (recovery && !replace) return { result: 'recovery' };
           const next = nextMeta(meta, data);
-          storage.setItem(SAVE_KEY, data);
+          storage.setItem(slotKey, data);
           wrote = true;
           put(next);
           return { result: 'saved', generation: next.generation };

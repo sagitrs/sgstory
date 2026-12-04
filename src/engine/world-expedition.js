@@ -21,6 +21,7 @@ const isSide = side => side === 'order' || side === 'chaos';
 const sides = ['order', 'chaos'];
 const isSettled = chaos => chaos === 0 || chaos === 6;
 const mood = chaos => chaos === 0 ? 'order' : chaos === 6 ? 'chaos' : 'contested';
+export const hasKilnSenateSeat = state => state.chaosByWorld.kiln === 0 && state.items.includes('furnace-cipher-log');
 const settlementChaos = (chaos, side) => Math.max(0, Math.min(6, chaos - 3 * sideSign(side)));
 
 // The caller starts/replaces a campaign only after confirmation, with a fresh campaignId.
@@ -127,7 +128,7 @@ export function resolveWorldVerb(state, verbId, entityId = null, selection, worl
   const world = expeditionWorld(worldDefs, scene.world);
   const chaos = world && state.chaosByWorld[world.id];
   if ((scene.kind === 'stop' || isSettled(chaos)) && !peaceful.has(verbId)) return denied('peacefulStop');
-  if (!['upgrade', 'duel', 'deliver'].includes(verbId) && selection !== undefined) return denied('invalidSelection');
+  if (!['upgrade', 'duel', 'deliver', 'decrypt'].includes(verbId) && selection !== undefined) return denied('invalidSelection');
   const site = siteAt(state, worldDefs);
   const target = roomTargets(state, worldDefs).find(item => item.id === entityId);
   if (untargeted.has(verbId) ? entityId !== null : !target) return denied('wrongTarget');
@@ -137,8 +138,9 @@ export function resolveWorldVerb(state, verbId, entityId = null, selection, worl
       campaignId: state.campaignId, revision: state.revision } : null });
   switch (verbId) {
     case 'talk': case 'observe':
-      if ((verbId === 'talk') !== (target.entityKind === 'character')) return denied(verbId === 'talk' ? 'useObserve' : 'useTalk');
-      return { ...allow({}, false, false), loreKey: `lore.${world.id}.${entityId}.${mood(chaos)}` };
+      if (target.entityKind !== (verbId === 'talk' ? 'character' : 'object')) return denied(verbId === 'talk' ? 'useObserve' : 'useTalk');
+      return { ...allow({}, false, false),
+        loreKey: `lore.${world.id}.${entityId}.${mood(chaos)}${world.id === 'kiln' && hasKilnSenateSeat(state) ? '.seat' : ''}` };
     case 'enter': return scene.kind === 'base' && entryWorld(worldDefs) ? allow() : denied('wrongScene');
     case 'extract': return scene.kind !== 'base' ? allow() : denied('wrongScene');
     case 'advance': return scene.kind === 'stop' && isSettled(chaos) ? allow({ nextId: world.nextId }) : denied('wrongScene');
@@ -150,10 +152,18 @@ export function resolveWorldVerb(state, verbId, entityId = null, selection, worl
       return allow({ side, name: site.aid[side], cardId: aidSkill(worldDefs, world.id, side).card.id, impact });
     }
     case 'buy':
-      if (site?.kind !== 'market' || target.entityKind !== 'character') return denied('wrongTarget');
+      if (site?.kind !== 'market' || entityId !== site.sellerId) return denied('wrongTarget');
       if (state.items.filter(id => id === site.itemId).length >= site.max) return denied('alreadyOwned');
       if (state.gold < site.cost) return denied('notEnoughGold');
       return allow({ itemId: site.itemId, cost: site.cost }, true);
+    case 'decrypt': {
+      const research = scene.kind === 'room' && site?.research;
+      if (!research || entityId !== research.targetId) return denied('wrongTarget');
+      if (state.items.includes(research.itemId)) return denied('alreadyOwned');
+      if (selection === undefined) return allow({}, false, false);
+      if (selection !== research.solution) return denied('wrongPattern');
+      return allow({ itemId: research.itemId }, true);
+    }
     case 'duel': case 'deliver': {
       if (scene.kind !== 'endpoint' || chaos !== 3) return denied('wrongScene');
       if (target.entityKind !== (verbId === 'duel' ? 'character' : 'object')) return denied('wrongTarget');
@@ -223,6 +233,7 @@ function commitVerb(state, { verbId, selection }, params, worldDefs, record) {
       state.scene = nextRoom(state, worldDefs);
       break;
     case 'buy': state.gold -= params.cost; state.items.push(params.itemId); break;
+    case 'decrypt': state.items.push(params.itemId); break;
     case 'heal': state.gold -= params.cost; state.hp += params.amount; break;
     case 'upgrade': state.gold -= params.cost; state.deck.find(card => card.id === selection).upgraded = true; break;
     case 'deliver':

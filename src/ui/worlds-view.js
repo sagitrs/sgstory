@@ -14,23 +14,24 @@ const backdrops = {
 };
 const places = {
   kiln: { floor: 21, rooms: ['refuge', 'exchange', 'gate'], endpoint: 'foundry', champion: 'colossusQuote', tribute: 'coreQuote',
-    factions: { order: 'forgehold', chaos: 'boilerCrews' }, aid: [['braceDrill', 'pressureCut'], [], ['bleed', 'pistons']] },
+    factions: { order: 'dwarfGuard', chaos: 'furnaceRebels' }, aid: [['braceDrill', 'pressureCut'], [], ['bleed', 'pistons']] },
   marsh: { floor: 22, rooms: ['reeds', 'mirrorPool', 'toll'], endpoint: 'shoal', champion: 'sovereignQuote', tribute: 'prismQuote',
     factions: { order: 'reedkeepers', chaos: 'court' }, aid: [['reedStance', 'shardGlint'], [], ['braceFerry', 'flashMirrors']] },
 };
 const figures = {
   runner: ['combat', 'slag-runner'], keeper: ['combat', 'valve-keeper'], colossus: ['combat', 'piston-colossus'],
-  sovereign: ['combat', 'sovereign-of-shards'], stele: ['pedestal'], merchant: ['shop'], hearth: ['rest'],
+  sovereign: ['combat', 'sovereign-of-shards'], stele: ['pedestal'], merchant: ['shop'], hearth: ['rest'], researcher: ['observe'],
   gauge: ['settings'], 'crown-anvil': ['anvil'], runesmith: ['anvil'], reedkeeper: ['glass-reeds'],
   'reed-marker': ['pedestal'], tinker: ['shop'], pool: ['observe'], ferryman: ['player'], sluice: ['settings'],
   'prism-socket': ['pedestal'], lapidary: ['anvil'],
 };
 const goods = {
   'sealed-forge-core': ['kiln', 'treasure', 'coreDescription'], 'cut-prism': ['marsh', 'relic', 'prismDescription'],
+  'furnace-cipher-log': ['kiln', 'observe', 'stripDescription'],
 };
 const sides = ['order', 'chaos'];
 const piles = ['drawPile', 'discardPile', 'exhaustPile'];
-const verbIcon = { talk: 'talk', observe: 'observe', buy: 'shop', duel: 'combat', deliver: 'treasure', heal: 'rest', upgrade: 'anvil' };
+const verbIcon = { talk: 'talk', observe: 'observe', decrypt: 'observe', buy: 'shop', duel: 'combat', deliver: 'treasure', heal: 'rest', upgrade: 'anvil' };
 const starsOf = (state, world) => state?.chaosByWorld[world] ?? 3;
 const winningSide = stars => stars === 0 ? 'order' : 'chaos';
 const faction = (t, world, side) => t(places[world].factions[side]);
@@ -81,28 +82,36 @@ function inspectorZone(id, views, name) {
   return { id, name, count: views.length, stacks: [...stacks.values()] };
 }
 
-function figureView({ id, entityKind }, t) {
-  return { id, entityKind, name: t(id), ...enemyArt(...figures[id]) };
+export const targetName = (state, id, t) => t(id === 'hearth' && state.scene.kind === 'room' ? 'ancestorHearth' : id);
+
+function figureView({ id, entityKind }, state, t) {
+  return { id, entityKind, name: targetName(state, id, t), ...enemyArt(...figures[id]) };
 }
 
 function roomCards(state, entities, t, verbPage, world) {
   const { kind, index, world: worldId } = state.scene;
-  const character = entities.find(entity => entity.entityKind === 'character').id;
-  const fixture = entities.find(entity => entity.entityKind === 'object').id;
-  const make = (verb, target, { id = verb, name = t(verb), glyph = verbIcon[verb] } = {}) => {
-    const result = resolveWorldVerb(state, verb, target);
-    return { id, verb, name, glyph, target, result, explicitTarget: true, repeatable: false,
-      playable: result.allowed, legalTargets: result.allowed ? [target] : [] };
+  const idsOf = kind => entities.filter(entity => entity.entityKind === kind).map(entity => entity.id);
+  const characters = idsOf('character'), fixtures = idsOf('object');
+  const [character] = characters, [fixture] = fixtures;
+  const make = (verb, targets, { id = verb, name = t(verb), glyph = verbIcon[verb] } = {}) => {
+    const candidates = Array.isArray(targets) ? targets : [targets];
+    const results = candidates.map(target => resolveWorldVerb(state, verb, target));
+    const legalTargets = candidates.filter((_, i) => results[i].allowed);
+    const target = legalTargets[0] ?? candidates[0];
+    return { id, verb, name, glyph, target, result: results[candidates.indexOf(target)], explicitTarget: true, repeatable: false,
+      playable: legalTargets.length > 0, legalTargets };
   };
+  const room = kind === 'room' && world.rooms[index];
   const service = kind === 'stop' && world.settled[winningSide(starsOf(state, worldId))].service;
-  const actions = kind === 'room' ? world.rooms[index].kind === 'market' ? [make('buy', character)] :
+  const actions = room ? room.kind === 'market' ? [make('buy', room.sellerId),
+    ...(room.research ? [make('decrypt', room.research.targetId)] : [])] :
     sides.map((side, i) => make('aid', i === 0 ? character : fixture, { id: `aid-${side}`,
       name: t(places[worldId].aid[index][i]), glyph: i === 0 ? 'block' : 'attack' })) : kind === 'endpoint' ?
     [...new Set(sides.map(side => world.endpoint[side].kind))].map(verb => make(verb, verb === 'duel' ? character : fixture)) :
     service ? [make(service.kind, character, { name: `${t(service.kind)} · ${t('goldCost', service.cost)}` })] : [];
   const page = verbPage ?? (actions.length ? 'actions' : 'discovery');
   return { verbPage: page, hasActions: actions.length > 0,
-    cards: page === 'discovery' ? [make('talk', character), make('observe', fixture)] : actions };
+    cards: page === 'discovery' ? [make('talk', characters), make('observe', fixtures)] : actions };
 }
 
 export function worldsModel(state, locale, verbPage) {
@@ -134,7 +143,7 @@ export function worldsModel(state, locale, verbPage) {
         intent: enemyIntentView(e, combat.player, combat.summons, defs, locale),
       })), piles: pileZones.map(zone => ({ ...zone, name: label(locale, 'pile', zone.id) })) };
   }
-  const entities = roomTargets(state).map(target => figureView(target, t));
+  const entities = roomTargets(state).map(target => figureView(target, state, t));
   const place = places[world];
   const titleKey = kind === 'room' ? place.rooms[index] : kind === 'endpoint' ? place.endpoint : kind === 'stop' ? 'stop' :
     kind === 'previewBoundary' ? 'threshold' : 'base';

@@ -30,8 +30,10 @@ const sceneFields = {
 };
 const settled = chaos => chaos === 0 || chaos === 6;
 
-function validateScene(state, worldDefs) {
-  const { scene, chaosByWorld, revision } = state;
+function validateScene(state, worldDefs, research) {
+  const { scene, chaosByWorld } = state;
+  // Each claimed reward used one publication, in addition to navigation.
+  const revision = state.revision - research.size;
   const ids = Object.keys(worldDefs);
   shape(chaosByWorld, ids, [], 'worlds chaos');
   require(typeof scene?.kind === 'string' && Object.hasOwn(sceneFields, scene.kind), 'scene kind');
@@ -46,6 +48,17 @@ function validateScene(state, worldDefs) {
     visited.add(world.id);
     const stars = chaosByWorld[world.id];
     require(stars === 3 || (settled(stars) && reached), 'world chaos or predecessor reachability');
+    for (const [reward, grant] of research) {
+      if (grant.world !== world.id) continue;
+      // Before the research room (or at Base), the traveler must have left
+      // the floor after printing, then re-entered to reach an earlier room.
+      const returnSteps = scene.kind === 'base' ? 1 :
+        scene.kind === 'room' && scene.world === world.id && scene.index < grant.index ? 2 + scene.index : 0;
+      require(reached && revision >= floorOffset + grant.index + 1 + returnSteps, `research reachability: ${reward}`);
+    }
+    if (research.size && scene.kind === 'base' && settled(stars)) {
+      require(revision >= floorOffset + world.rooms.length + 3, 'research return from settled world');
+    }
     if (scene.world === world.id) {
       require(reached && (scene.kind === 'stop' ? settled(stars) : stars === 3), 'scene chaos or predecessor reachability');
       atWorld = world;
@@ -194,6 +207,23 @@ function validateDuel(state, hero, world, worldDefs) {
   }
 }
 
+function validateItems(items, worldDefs) {
+  const goods = new Set();
+  const research = new Map();
+  for (const world of Object.values(worldDefs)) {
+    for (const [index, room] of world.rooms.entries()) {
+      if (room.kind === 'market') goods.add(room.itemId);
+      if (room.research) {
+        goods.add(room.research.itemId);
+        research.set(room.research.itemId, { world: world.id, index });
+      }
+    }
+  }
+  list(items, 'worlds items', 0, goods.size);
+  require(new Set(items).size === items.length && items.every(item => goods.has(item)), 'item custody');
+  return new Map(items.filter(item => research.has(item)).map(item => [item, research.get(item)]));
+}
+
 export function validateWorlds(state, worldDefs = EXPEDITION_WORLDS) {
   shape(state, ['schema', 'campaignId', 'revision', 'seed', 'rng', 'heroId', 'hp', 'gold', 'deck',
     'nextCardId', 'items', 'chaosByWorld', 'scene'], [], 'worlds snapshot');
@@ -204,11 +234,9 @@ export function validateWorlds(state, worldDefs = EXPEDITION_WORLDS) {
   integer(state.gold, 'worlds gold', 0, CAMPAIGN_GOLD);
   shape(state.rng, ['state'], [], 'worlds rng');
   validateRngState(state.rng);
-  const world = validateScene(state, worldDefs);
+  const research = validateItems(state.items, worldDefs);
+  const world = validateScene(state, worldDefs, research);
   validateDeck(state, hero, world, worldDefs);
-  const goods = new Set(Object.values(worldDefs).flatMap(def => def.rooms.filter(room => room.kind === 'market').map(room => room.itemId)));
-  list(state.items, 'worlds items', 0, goods.size);
-  require(new Set(state.items).size === state.items.length && state.items.every(item => goods.has(item)), 'item custody');
   if (state.revision === 0) require(state.scene.kind === 'base' && state.hp === hero.maxHp && state.gold === CAMPAIGN_GOLD &&
     !state.items.length && state.deck.every(card => !card.upgraded) && Object.values(state.chaosByWorld).every(stars => stars === 3) &&
     exact(state.rng, createRng(state.seed).serialize()), 'initial campaign');

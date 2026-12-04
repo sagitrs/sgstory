@@ -7,6 +7,7 @@ import {
   createCampaign, dispatchWorld, hasWorldAid, previewAidImpact, quoteEndpoint, resolveWorldVerb, roomTargets, worldAid,
 } from '../../src/engine/world-expedition.js';
 import { deserializeWorlds, serializeWorlds, validateWorlds } from '../../src/engine/world-expedition-serialize.js';
+import { worldsModel } from '../../src/ui/worlds-view.js';
 import { worldsTranslator } from '../../src/ui/worlds-copy.js';
 import { arrival, echo, endpointConfirm, framing, STORY_COPY, storyText } from '../../src/ui/worlds-story.js';
 import { openWorldsSlot, WORLDS_SAVE_KEY, worldsCodec } from '../../src/ui/worlds-storage.js';
@@ -19,6 +20,8 @@ import { getHeroClass } from '../../src/worlds/heroes.js';
 const { kiln, marsh } = EXPEDITION_WORLDS;
 const core = 'sealed-forge-core';
 const prism = 'cut-prism';
+const strip = 'furnace-cipher-log';
+const solution = 'short-short-long';
 const piles = ['hand', 'drawPile', 'discardPile', 'exhaustPile', 'powers'];
 const command = (state, type, params) => ({ type, campaignId: state.campaignId, revision: state.revision, ...params });
 const forged = (state, verbId, entityId = null, extra) => command(state, 'VERB', { verbId, entityId, confirmed: true, ...extra });
@@ -39,7 +42,7 @@ function approach(state, world, choices = [], { buy = false, defs } = {}) {
   if (state.scene.kind === 'base') state = use(state, 'enter', null, undefined, defs);
   for (const [i, room] of world.rooms.entries()) {
     assert.deepEqual(state.scene, { kind: 'room', world: world.id, index: i });
-    if (room.kind === 'market' && buy) state = use(state, 'buy', room.targets[0].id, undefined, defs);
+    if (room.kind === 'market' && buy) state = use(state, 'buy', room.sellerId, undefined, defs);
     const side = choices[i === 0 ? 0 : 1];
     state = room.kind === 'aid' && side ? use(state, 'aid', room.targets[side === 'order' ? 0 : 1].id, undefined, defs) :
       use(state, 'pass', null, undefined, defs);
@@ -449,10 +452,136 @@ test('The snapshot rejects fake lead HP, summons, catalogs and unaccounted or il
   }
 });
 
-test('All 24 reachable lore tuples have one English and one Chinese string and no discovery command', () => {
+test('Exchange has two speakers, but only the seller can sell and only a confirmed current solution can print', () => {
+  const refuge = use(createCampaign(), 'enter');
+  const shop = deepFreeze(use(refuge, 'pass')); // No Refuge clue or aid pickup.
+  const bytes = serializeWorlds(shop);
+  assert.deepEqual(kiln.rooms[1].research, { targetId: 'researcher', itemId: strip, solution });
+  assert.equal(kiln.rooms[1].sellerId, 'merchant');
+  assert.equal(marsh.rooms[1].sellerId, 'tinker');
+  assert.deepEqual(Object.values(EXPEDITION_WORLDS).flatMap(world => world.rooms.filter(room => room.research)), [kiln.rooms[1]]);
+  const legal = (s, page) => worldsModel(s, 'en', page).cards.map(({ verb, legalTargets }) => [verb, legalTargets]);
+  assert.deepEqual(legal(shop, 'discovery'), [['talk', ['merchant', 'researcher']], ['observe', ['hearth']]]);
+  assert.deepEqual(legal(shop, 'actions'), [['buy', ['merchant']], ['decrypt', ['researcher']]]);
+  assert.throws(() => dispatchWorld(shop, forged(shop, 'buy', 'researcher')), /wrongTarget/);
+  const open = resolveWorldVerb(shop, 'decrypt', 'researcher');
+  assert.deepEqual(open, { allowed: true, reasonKey: null, forecastKey: 'decryptForecast',
+    params: {}, command: null, requiresConfirm: false });
+  const wrong = resolveWorldVerb(shop, 'decrypt', 'researcher', 'long-short-short');
+  assert.equal(wrong.allowed, false);
+  assert.equal(wrong.reasonKey, 'wrongPattern');
+  assert.equal(wrong.command, null);
+  const answer = resolveWorldVerb(shop, 'decrypt', 'researcher', solution);
+  assert.deepEqual(answer.command, command(shop, 'VERB', { verbId: 'decrypt', entityId: 'researcher', selection: solution }));
+  assert.equal(answer.requiresConfirm, true);
+  assert.throws(() => dispatchWorld(shop, open.command), /stale revision/); // Cancel has nothing to dispatch.
+  assert.throws(() => dispatchWorld(shop, forged(shop, 'decrypt', 'researcher')), /selection required/);
+  assert.throws(() => dispatchWorld(shop, answer.command), /confirmation required/);
+  for (const target of ['merchant', 'hearth', null]) {
+    assert.throws(() => dispatchWorld(shop, forged(shop, 'decrypt', target, { selection: solution })), /wrongTarget/);
+  }
+  for (const selection of ['long-short-short', null, strip]) {
+    assert.throws(() => dispatchWorld(shop, forged(shop, 'decrypt', 'researcher', { selection })), /wrongPattern/);
+  }
+  assert.throws(() => dispatchWorld(shop, { ...confirmed(answer), itemId: strip }), /unknown field/);
+  const funded = use(shop, 'buy', 'merchant');
+  assert.throws(() => dispatchWorld(funded, confirmed(answer)), /stale revision/);
+  const marshShop = use(use(cheapestKilnDelivery(), 'advance'), 'pass');
+  for (const [state, id] of [[createCampaign(), 'researcher'], [refuge, 'runner'], [use(shop, 'pass'), 'keeper'],
+    [approach(createCampaign(), kiln), 'colossus'], [marshShop, 'tinker']]) {
+    assert.throws(() => dispatchWorld(state, forged(state, 'decrypt', id, { selection: solution })), /wrongTarget/);
+  }
+  assert.equal(serializeWorlds(shop), bytes);
+  const printed = deepFreeze(dispatchWorld(shop, confirmed(answer)));
+  assert.deepEqual(printed, { ...shop, revision: shop.revision + 1, items: [strip] });
+  assert.throws(() => dispatchWorld(printed, confirmed(answer)), /stale revision/);
+  assert.throws(() => dispatchWorld(printed, forged(printed, 'decrypt', 'researcher', { selection: solution })), /alreadyOwned/);
+  assert.deepEqual(legal(printed, 'actions'), [['buy', ['merchant']], ['decrypt', []]]);
+  assert.deepEqual(use(funded, 'decrypt', 'researcher', solution).items, [core, strip]);
+});
+
+test('Pre-PR worlds/1 bytes round-trip; strip custody survives extraction and defeat and enforces grant reachability', () => {
+  // Captured from the baseline serializer (99 − 30 − 60 = 9 gold).
+  const beforePR = '{"schema":"worlds/1","campaignId":"pre-pr","revision":6,"seed":"pre-pr","rng":{"state":2989537988},"heroId":"warrior","hp":80,"gold":9,"deck":[' +
+    '{"id":"card-1","cardId":"strike","upgraded":false},{"id":"card-2","cardId":"strike","upgraded":false},' +
+    '{"id":"card-3","cardId":"strike","upgraded":false},{"id":"card-4","cardId":"strike","upgraded":false},' +
+    '{"id":"card-5","cardId":"strike","upgraded":false},{"id":"card-6","cardId":"defend","upgraded":false},' +
+    '{"id":"card-7","cardId":"defend","upgraded":false},{"id":"card-8","cardId":"defend","upgraded":false},' +
+    '{"id":"card-9","cardId":"defend","upgraded":false},{"id":"card-10","cardId":"breaching-blow","upgraded":false}],' +
+    '"nextCardId":11,"items":[],"chaosByWorld":{"kiln":6,"marsh":3},"scene":{"kind":"stop","world":"kiln"}}';
+  const oldStop = deserializeWorlds(beforePR);
+  assert.equal(serializeWorlds(oldStop), beforePR);
+  assert.deepEqual(oldStop.items, []);
+  const shop = use(use(createCampaign(), 'enter'), 'aid', 'runner');
+  const printed = use(shop, 'decrypt', 'researcher', solution);
+  const extracted = use(printed, 'extract');
+  const refuge = use(extracted, 'enter');
+  const gate = use(printed, 'pass');
+  const endpoint = use(gate, 'aid', 'keeper');
+  assert.deepEqual(extracted.deck, permanent(printed));
+  for (const [state, minimum] of [[printed, 3], [extracted, 4], [refuge, 5], [gate, 4], [endpoint, 5]]) {
+    assert.equal(state.revision, minimum);
+    assert.deepEqual(roundTrip(state), state);
+    assert.throws(() => serializeWorlds({ ...state, revision: minimum - 1 }), /revision|reachability/);
+  }
+  assert.throws(() => serializeWorlds({ ...oldStop, revision: 5, items: [strip] }), /scene revision/);
+  assert.throws(() => serializeWorlds({ ...printed, items: [strip, strip] }), /item custody/);
+  assert.throws(() => serializeWorlds({ ...printed, scene: { kind: 'room', world: 'marsh', index: 1 } }), /reachability/);
+  let duel = use(endpoint, 'duel', 'colossus');
+  assert.ok(piles.flatMap(pile => duel.scene.combat[pile]).every(card => card.cardId !== strip));
+  for (let i = 0; duel.scene.kind === 'duel' && i < 20; i++) duel = roundTrip(nextTurn(duel));
+  assert.deepEqual(duel.scene, { kind: 'base' });
+  assert.deepEqual(duel.deck, permanent(printed));
+  assert.deepEqual(duel.items, [strip]);
+  for (const start of [duel, extracted]) {
+    assert.equal(resolveWorldVerb(use(use(roundTrip(start), 'enter'), 'pass'), 'decrypt', 'researcher').reasonKey, 'alreadyOwned');
+  }
+  assert.deepEqual(createCampaign({ campaignId: 'reset' }).items, []);
+});
+
+test('All four Kiln outcomes preserve custody and select settled arrival and lore after reload', () => {
+  for (const hasStrip of [false, true]) for (const side of ['order', 'chaos']) {
+    const enter = use(createCampaign(), 'enter');
+    let shop = use(enter, 'aid', side === 'order' ? 'runner' : 'stele');
+    if (hasStrip) shop = use(shop, 'decrypt', 'researcher', solution);
+    shop = use(shop, 'buy', 'merchant');
+    const endpoint = use(use(shop, 'pass'), 'aid', side === 'order' ? 'keeper' : 'gauge');
+    const action = side === 'chaos' && confirmed(resolveWorldVerb(endpoint, 'deliver', 'crown-anvil'));
+    const victory = side === 'order' ? winKiln(endpoint) : { before: endpoint, action, after: dispatchWorld(endpoint, action) };
+    const suffix = side === 'order' && hasStrip ? '.seat' : '';
+    assert.equal(echo(victory.before, victory.action, victory.after), side === 'order' ?
+      `echo.kiln.victory.order${suffix}` : 'echo.kiln.deliver.chaos');
+    const stop = roundTrip(victory.after);
+    const items = [...(hasStrip ? [strip] : []), ...(side === 'order' ? [core] : [])];
+    assert.deepEqual(stop.items, items);
+    assert.equal(stop.chaosByWorld.kiln, side === 'order' ? 0 : 6);
+    assert.deepEqual(stop.deck, permanent(stop));
+    const revisit = roundTrip(use(roundTrip(use(stop, 'extract')), 'enter'));
+    for (const state of [stop, revisit]) {
+      assert.equal(arrival(state), `arrival.kiln.stop.${side}${suffix}`);
+      const person = side === 'order' ? 'runesmith' : 'keeper';
+      const fixture = side === 'order' ? 'hearth' : 'gauge';
+      assert.equal(resolveWorldVerb(state, 'talk', person).loreKey, `lore.kiln.${person}.${side}${suffix}`);
+      assert.equal(resolveWorldVerb(state, 'observe', fixture).loreKey, `lore.kiln.${fixture}.${side}${suffix}`);
+      assert.throws(() => dispatchWorld(state, forged(state, 'decrypt', 'researcher', { selection: solution })), /peacefulStop/);
+      assert.deepEqual(state.items, items);
+    }
+    const marshStart = roundTrip(use(revisit, 'advance'));
+    assert.deepEqual(marshStart.items, items);
+    if (side === 'order') {
+      const marshStop = roundTrip(use(approach(marshStart, marsh, ['chaos', 'chaos'], { buy: true }), 'deliver', 'prism-socket'));
+      assert.deepEqual(marshStop.items, items);
+      assert.deepEqual(roundTrip(use(marshStop, 'advance')).items, items);
+    }
+  }
+});
+
+const obsoleteLore = /\bbells?\b|nine[- ]habitats|boiler crews|钟|九个?栖息地|炉班|Shattered Marsh|碎晶宫廷/i;
+
+test('All 27 reachable lore tuples have one English and one Chinese string and no discovery command', () => {
   const tuples = {
-    kiln: { contested: [['runner', 'stele'], ['merchant', 'hearth'], ['keeper', 'gauge'], ['colossus', 'crown-anvil']],
-      order: [['runesmith', 'hearth']], chaos: [['keeper', 'gauge']] },
+    kiln: { contested: [['runner', 'stele'], ['merchant', 'hearth', 'researcher'], ['keeper', 'gauge'], ['colossus', 'crown-anvil']],
+      order: [['runesmith', 'hearth']], 'order.seat': [['runesmith', 'hearth']], chaos: [['keeper', 'gauge']] },
     marsh: { contested: [['reedkeeper', 'reed-marker'], ['tinker', 'pool'], ['ferryman', 'sluice'], ['sovereign', 'prism-socket']],
       order: [['reedkeeper', 'reed-marker']], chaos: [['lapidary', 'prism-socket']] },
   };
@@ -461,19 +590,20 @@ test('All 24 reachable lore tuples have one English and one Chinese string and n
     const start = world === 'kiln' ? use(createCampaign(), 'enter') : use(cheapestKilnDelivery(), 'advance');
     for (const [mood, locations] of Object.entries(byMood)) {
       let s = mood === 'contested' ? start : { ...start, revision: start.revision + 4, scene: { kind: 'stop', world },
-        chaosByWorld: { ...start.chaosByWorld, [world]: mood === 'order' ? 0 : 6 } };
+        chaosByWorld: { ...start.chaosByWorld, [world]: mood === 'chaos' ? 6 : 0 },
+        items: mood === 'order.seat' ? [strip] : [], ...(mood === 'order.seat' && { revision: start.revision + 5 }) };
       for (const targets of locations) {
         deepFreeze(s);
-        assert.deepEqual(roomTargets(s), targets.map((id, i) => ({ id, entityKind: i ? 'object' : 'character' })));
+        assert.deepEqual(roomTargets(s), targets.map((id, i) => ({ id, entityKind: i === 1 ? 'object' : 'character' })));
         const bytes = serializeWorlds(s);
         targets.forEach((id, i) => {
-          const verb = i ? 'observe' : 'talk';
+          const verb = i === 1 ? 'observe' : 'talk';
           const key = `lore.${world}.${id}.${mood}`;
           keys.push(key);
           const result = resolveWorldVerb(s, verb, id);
           assert.deepEqual(result, { allowed: true, reasonKey: null, forecastKey: `${verb}Forecast`, params: {},
             requiresConfirm: false, command: null, loreKey: key });
-          assert.equal(resolveWorldVerb(s, i ? 'talk' : 'observe', id).allowed, false);
+          assert.equal(resolveWorldVerb(s, i === 1 ? 'talk' : 'observe', id).allowed, false);
           assert.equal(resolveWorldVerb(s, verb, id, 'grant-card').allowed, false);
           assert.throws(() => dispatchWorld(s, forged(s, verb, id)), /read-only/);
           const copy = EXPEDITION_LORE[key];
@@ -481,14 +611,14 @@ test('All 24 reachable lore tuples have one English and one Chinese string and n
           assert.match(copy.en, /[A-Za-z]/);
           assert.match(copy['zh-CN'], /\p{Script=Han}/u);
           assert.doesNotMatch(copy['zh-CN'], /\p{Script=Latin}/u);
-          for (const value of Object.values(copy)) assert.doesNotMatch(value, /Shattered Marsh|碎晶宫廷/);
+          for (const value of Object.values(copy)) assert.doesNotMatch(value, obsoleteLore);
         });
         assert.equal(serializeWorlds(s), bytes);
         if (s.scene.kind === 'room') s = use(s, 'pass');
       }
     }
   }
-  assert.equal(keys.length, 24);
+  assert.equal(keys.length, 27);
   assert.deepEqual(Object.keys(EXPEDITION_LORE).sort(), keys.sort());
 });
 
@@ -502,7 +632,7 @@ test('Story selectors cover every bilingual beat with frozen inputs and resolver
     assert.match(storyText(key, 'en'), /[A-Za-z]/);
     assert.match(storyText(key, 'zh-CN'), /\p{Script=Han}/u);
     assert.doesNotMatch(storyText(key, 'zh-CN'), /\p{Script=Latin}/u);
-    for (const locale of ['en', 'zh-CN']) assert.doesNotMatch(storyText(key, locale), /Shattered Marsh|碎晶宫廷/);
+    for (const locale of ['en', 'zh-CN']) assert.doesNotMatch(storyText(key, locale), obsoleteLore);
   };
   const at = (state, key) => check(arrival(deepFreeze(state)), key && `arrival.${key}`);
   const aim = (state, verb, target, key, selection) => {
@@ -611,6 +741,13 @@ test('Story selectors cover every bilingual beat with frozen inputs and resolver
   react(first, null, createCampaign({ campaignId: 'new-campaign' }), null);
   react(first, forged(first, 'pass'), { ...first, revision: first.revision + 1, campaignId: 'new-campaign' }, null);
   react(first, forged(first, 'pass'), first, null);
+  const exchange = use(use(base, 'enter'), 'aid', 'runner');
+  aim(exchange, 'talk', 'researcher', 'talk');
+  aim(exchange, 'decrypt', 'researcher', 'kiln.decrypt');
+  const printed = step(exchange, 'decrypt', 'researcher', 'kiln.room.1.decrypt', solution);
+  const seatVictory = winKiln(use(use(printed, 'pass'), 'aid', 'keeper'));
+  react(seatVictory.before, seatVictory.action, seatVictory.after, 'kiln.victory.order.seat');
+  at(roundTrip(seatVictory.after), 'kiln.stop.order.seat');
   check(endpointConfirm('marsh', 'contested'), null);
   assert.equal(storyText('missing', 'zh-CN'), '');
   assert.equal(storyText('arrival.base', 'zh'), '');
@@ -619,20 +756,20 @@ test('Story selectors cover every bilingual beat with frozen inputs and resolver
 
 test('The opening brief, ratings, faction names and endpoint consequences use the calibrated copy', () => {
   const en = worldsTranslator('en'), zh = worldsTranslator('zh');
-  assert.equal(en('brief'), 'When the bell missed a stroke, the pumps kept running. This dial measures whether they still answer the bell.');
-  assert.equal(zh('brief'), '钟漏响了一拍，水泵却没停。这只表测的是它们还听不听钟声。');
-  for (const [value, english, chinese] of [[3, 'Contested', '争夺中'], [0, 'Old Bell Order', '旧钟秩序'], [6, 'Automaton New Order', '智械新序']]) {
+  assert.equal(en('brief'), 'Each gate opens onto a different world. The first leads underground.');
+  assert.equal(zh('brief'), '每扇门都通往不同的世界。第一扇通往地下。');
+  for (const [value, english, chinese] of [[3, 'Contested', '争夺中'], [0, 'Order Restored', '旧序重建'], [6, 'New Order', '新序确立']]) {
     assert.equal(en('rating', value), `Chaos ${value}/6 ★ · ${english}`);
     assert.equal(zh('rating', value), `混乱度 ${value}/6 ★ · ${chinese}`);
   }
   for (const [key, english, chinese] of [['marsh', 'Glass Marsh', '碎晶沼泽'], ['court', 'Shard Court', '碎晶议庭'],
-    ['reedkeepers', 'Reedkeepers', '守苇人'], ['forgehold', 'Forgehold', '铸炉堡'], ['boilerCrews', 'Boiler Crews', '炉班']]) {
+    ['reedkeepers', 'Reedkeepers', '守苇人'], ['dwarfGuard', 'Dwarves and Guards', '矮人与守卫'], ['furnaceRebels', 'Furnace Rebels', '熔炉叛军']]) {
     assert.equal(en(key), english);
     assert.equal(zh(key), chinese);
   }
   for (const [world, side, english, chinese] of [
-    ['kiln', 'order', 'Win, and the wards get heat by the bell. The pumps cannot refuse a shift.', '若你取胜，街坊就能按钟取暖。水泵却不能拒绝值班。'],
-    ['kiln', 'chaos', "Fund the crews' charter. They set their shifts; the wards must petition for heat.", '出资让炉班立约。炉班自排轮值，街坊用暖须递申请。'],
+    ['kiln', 'order', 'Win to restore Dwarven rule. The Furnace Guards who stayed will help rebuild.', '取胜就能恢复矮人的统治。留下的熔炉守卫会帮忙重建。'],
+    ['kiln', 'chaos', 'Power the rebels’ takeover. The Furnace-kin will run the entire underground, not just the furnaces.', '为叛军接管地下提供动力。到时熔炉族将管理整个地下，不只是熔炉。'],
     ['marsh', 'order', 'Win, and the paper ferry schedule stands. A reflection still cannot book its own berth.', '若你取胜，渡船仍按纸班表开航。倒影仍不能单独订位。'],
     ['marsh', 'chaos', "Light the Court's route. Reflections gain standing; flesh passengers must register a light-sign.", '点亮议庭航线，倒影便有了席位；血肉乘客也须登记光纹。'],
   ]) {

@@ -1,15 +1,18 @@
 import { createKiln, dispatchKiln, kilnCardDefinitions, resolveVerb } from '../engine/kiln-contract.js';
 import { CARGO, ENTITIES } from '../worlds/kiln-contract-data.js';
 import { openKilnSlot } from './kiln-storage.js';
-import { button, entityAttitude, forecast, kilnMarkup, kilnModel } from './kiln-view.js';
+import { button, entityAttitude, forecast, kilnMarkup, kilnModel, verbConnectionPreview } from './kiln-view.js';
 import { kilnTranslator } from './kiln-copy.js';
-import { esc, icon } from './components/primitives.js';
+import { cardDetail, esc, icon } from './components/primitives.js';
 import { mountInspector } from './components/inspector.js';
 import { describeConnectionPreview, smithDiff } from './viewmodel.js';
 import { idleGesture, bindInteraction, dropStates } from './interaction.js';
 import { deriveCombatImpact } from './combat-impact.js';
 import { mountCombatImpact } from './combat-impact-view.js';
+import { mountTargetingArrow } from './overlay-arrow.js';
 import { loadLocale, saveLocale, worldCopy } from './i18n.js';
+
+const center = ({ left, right, top, bottom }) => ({ x: (left + right) / 2, y: (top + bottom) / 2 });
 
 const root = document.querySelector('#game');
 let storage;
@@ -19,7 +22,8 @@ let { state, recovery = false } = slot.run;
 let locale = loadLocale(storage, navigator);
 let t = kilnTranslator(locale);
 let vm, page = 0, seed = '', newTrial = false, saving = false, failed = slot.unavailable;
-let offer = null, message = '';
+let offer = null, message = '', selectedCard;
+const previews = new Map();
 const bands = document.createElement('div');
 bands.className = 'bands';
 const modal = document.createElement('dialog');
@@ -36,10 +40,14 @@ inspection.className = 'inspector';
 inspection.setAttribute('aria-labelledby', 'inspector-title');
 root.append(bands, modal, notice, inspection, conflict);
 const impacts = mountCombatImpact(root);
+const arrow = mountTargetingArrow(root);
 const inspector = mountInspector(inspection, () => vm, id => bands.querySelector(`[data-control="${id}"]`)?.focus());
 
 function render() {
+  if (vm) input.clear();
+  arrow.hide();
   impacts.clear();
+  previews.clear();
   const visibleState = newTrial ? null : state;
   vm = kilnModel(visibleState, locale);
   page = Math.max(0, Math.min(page, vm.cards.length - 1));
@@ -48,6 +56,7 @@ function render() {
   bands.dataset.band = vm.band;
   bands.dataset.phase = root.dataset.phase = vm.phase;
   bands.innerHTML = kilnMarkup(visibleState, vm, { page, seed, cannotReplace: failed && (!!state || recovery) });
+  paint();
   renderNotice();
 }
 
@@ -57,6 +66,7 @@ function renderNotice() {
 }
 
 function showConflict() {
+  input.clear();
   modal.close();
   conflict.innerHTML = `<header><h2 id="save-conflict-title">${esc(t('saveConflictTitle'))}</h2></header>
     <p>${esc(t('saveConflictBody'))}</p><footer><button type="button" data-reload-save data-control="reload-save" autofocus>${esc(t('reloadSave'))}</button></footer>`;
@@ -89,7 +99,6 @@ async function persist(next, { replacing = false, action, facts = [] } = {}) {
     const before = state;
     const old = vm.phase === 'combat' ? impacts.capture() : null;
     const focused = document.activeElement?.dataset;
-    input.clear();
     modal.close();
     state = next;
     newTrial = false;
@@ -118,6 +127,7 @@ function command(action) {
 }
 
 function sheet(id, title, content, footer) {
+  input.clear();
   modal.dataset.sheet = id;
   modal.innerHTML = `<header><h2 id="kiln-sheet-title">${esc(title)}</h2></header>
     <div class="drawer-content">${content}</div><footer>${footer}</footer>`;
@@ -163,32 +173,123 @@ function commission(result, selection) {
   if (selection) modal.querySelector(`[data-control="pick-${selection}"]`).focus({ preventScroll: true });
 }
 
+function combatPreview(card, targetId) {
+  if (!card?.playable || targetId == null) return null;
+  const key = `${card.id}:${card.targetMode === 'all-enemies' ? '*' : targetId}`;
+  if (!previews.has(key)) previews.set(key, describeConnectionPreview(state, card.id, targetId, locale));
+  return previews.get(key);
+}
+
+function paintDelta(node, delta) {
+  const badge = node.querySelector('[data-preview]');
+  const ghost = node.querySelector('[data-hp-ghost]');
+  badge.hidden = !delta?.badgeText;
+  node.toggleAttribute('data-forecast', !badge.hidden);
+  if (!badge.hidden) {
+    const parts = delta.badgeText.split(' · ');
+    const text = node.dataset.targetId === 'player' && delta.lethal ? parts.slice(0, 2).join(' ') : parts[0];
+    if (badge.textContent !== text) badge.textContent = text;
+    badge.title = delta.badgeText;
+    badge.dataset.tone = delta.tone;
+  }
+  ghost.hidden = !delta || delta.hpAfter >= delta.hpBefore;
+  if (!ghost.hidden) {
+    const maxHp = Number(ghost.dataset.maxHp);
+    ghost.style.setProperty('--hp-after', `${delta.hpAfter / maxHp * 100}%`);
+    ghost.style.setProperty('--hp-loss', `${(delta.hpBefore - delta.hpAfter) / maxHp * 100}%`);
+    ghost.dataset.tone = delta.tone;
+  }
+}
+
+function paintToolbar(toolbar, card, dragging, armed, preview) {
+  const summary = toolbar.querySelector('.toolbar-summary');
+  toolbar.querySelector('.toolbar-idle').hidden = !!card;
+  toolbar.querySelector('.armed-prompt').hidden = !armed;
+  toolbar.querySelector('[data-control="details"]').hidden = summary.hidden = !card || dragging;
+  if (!summary.hidden) summary.innerHTML = `<span>${esc(card.disabledReason || card.rules)}</span>${
+    preview?.lineText ? `<span class="forecast-text" data-tone="${esc(preview.tone)}">${esc(preview.compactText || preview.lineText)}</span>` : ''}`;
+}
+
+function dockForecast(toolbar, preview, thumb) {
+  const trayDock = toolbar.querySelector('[data-forecast-dock="toolbar"]');
+  const hudDock = bands.querySelector('[data-forecast-dock="hud"]');
+  const dock = preview?.lineText && (thumb && overlaps(thumb, toolbar.getBoundingClientRect()) ? hudDock : trayDock);
+  for (const slot of [trayDock, hudDock]) {
+    slot.hidden = slot !== dock;
+    if (slot === dock) {
+      const text = preview.compactText || preview.lineText;
+      if (slot.textContent !== text) slot.textContent = text;
+      slot.dataset.tone = preview.tone;
+    }
+  }
+}
+
+const overlaps = (a, b) => a.bottom > b.top && a.top < b.bottom && a.right > b.left && a.left < b.right;
+
+function paintArrow(gesture, origin, active, preview, combat) {
+  if (!origin || gesture.mode !== 'dragging') {
+    arrow.hide();
+    return;
+  }
+  const { x, y } = gesture.point;
+  const thumb = { left: x - 26, right: x + 26, top: y - 26, bottom: y + 26 };
+  const labels = [...bands.querySelectorAll(combat ?
+    '.actor :is(.intent, .actor-name, .vitals, .hp-bar, .hp-ghost, .preview, .chip), .energy, .piles, .armed-prompt' :
+    '.kiln-entity :is(strong, small), .kiln-kicker, .scene-heading, .kiln-scene-note, .kiln-forecast'
+  )].filter(node => !node.hidden);
+  const rects = labels.map(node => node.getBoundingClientRect());
+  const ink = labels.flatMap((node, index) => {
+    if (!node.matches('.preview, .kiln-scene-note, .kiln-forecast')) return rects[index];
+    // The badge and forecast panel are larger than the text that needs protection.
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return [...range.getClientRects()];
+  });
+  const placed = arrow.show(center(origin.getBoundingClientRect()), active ? center(active.getBoundingClientRect()) : gesture.point,
+    active ? preview : null, bands.querySelector('.stage').getBoundingClientRect(), [thumb, ...rects], ink);
+  return { placed, thumb };
+}
+
 function paint(gesture = idleGesture()) {
+  const combat = vm.phase === 'combat';
+  const dragging = gesture.mode === 'dragging';
+  const id = dragging ? gesture.cardId : gesture.selectedId;
+  const card = vm.cards.find(card => card.id === id);
+  selectedCard = dragging ? null : card;
   const drops = dropStates(gesture, vm);
+  const activeId = dragging ? gesture.activeId : null;
+  const singlePreview = card?.legalTargets.length === 1 || card?.targetMode === 'all-enemies';
+  const preview = combat ? combatPreview(card, dragging ? activeId : singlePreview ? card.legalTargets[0] : null) :
+    activeId ? verbConnectionPreview(t, card, activeId) : null;
+  let active, origin;
   for (const node of bands.querySelectorAll('[data-target-id]')) {
-    const status = drops[node.dataset.targetId];
+    const targetId = node.dataset.targetId;
+    if (targetId === activeId) active = node;
+    const status = drops[targetId];
+    node.dataset.dropState = status ?? 'idle';
     if (status) node.dataset.kilnDrop = status;
     else delete node.dataset.kilnDrop;
+    if (combat) paintDelta(node, preview?.targetDeltas[targetId]);
   }
-  const selected = vm.cards.find(card => card.id === (gesture.mode === 'dragging' ? gesture.cardId : gesture.selectedId));
-  for (const node of bands.querySelectorAll('[data-card-id]')) node.setAttribute('aria-pressed', String(node.dataset.cardId === selected?.id));
+  for (const node of bands.querySelectorAll('[data-card-id]')) {
+    const selected = node.dataset.cardId === id;
+    if (selected) origin = node;
+    const armed = selected && dragging && gesture.armed;
+    node.dataset.cardState = selected ? (dragging ? (armed ? 'armed' : 'dragging') : 'selected') : 'idle';
+    if (armed) node.dataset.armed = 'true';
+    else delete node.dataset.armed;
+    node.setAttribute('aria-pressed', String(selected));
+  }
   const dock = bands.querySelector('.kiln-forecast');
   if (dock) {
     const hit = gesture.hoveredId;
-    dock.textContent = selected ? forecast(t, hit ? resolveVerb(state, selected.id, hit) : selected.result) : t('gesture');
+    const text = card ? forecast(t, hit ? resolveVerb(state, card.id, hit) : card.result) : t('gesture');
+    if (dock.textContent !== text) dock.textContent = text;
   }
-  const combatDock = bands.querySelector('.hud');
-  if (vm.phase === 'combat' && combatDock) {
-    let preview = combatDock.querySelector('.forecast-dock');
-    if (!preview) {
-      preview = document.createElement('div');
-      preview.className = 'forecast-dock';
-      combatDock.append(preview);
-    }
-    const target = gesture.activeId ?? (selected?.legalTargets.length === 1 ? selected.legalTargets[0] : null);
-    preview.textContent = selected ? selected.disabledReason || (target ? describeConnectionPreview(state, selected.id, target, locale).lineText : selected.rules) : '';
-    preview.hidden = !preview.textContent;
-  }
+  const toolbar = combat ? bands.querySelector('.tray-toolbar') : null;
+  if (toolbar) paintToolbar(toolbar, card, dragging, gesture.armed, preview);
+  const { placed, thumb } = paintArrow(gesture, origin, active, preview, combat) ?? {};
+  if (toolbar) dockForecast(toolbar, !placed && dragging ? preview : null, thumb);
 }
 
 const input = bindInteraction(root, {
@@ -237,7 +338,19 @@ root.addEventListener('click', event => {
       commission(result, selection);
     }
   } else switch (id) {
-    case 'settings': input.clear(); settings(); break;
+    case 'settings': settings(); break;
+    case 'details': {
+      const card = selectedCard;
+      if (!card || vm.phase !== 'combat') break;
+      const targets = card.targetMode === 'all-enemies' ? card.legalTargets.slice(0, 1) : card.legalTargets;
+      const lines = targets.map(targetId => {
+        const preview = combatPreview(card, targetId);
+        const name = targets.length > 1 ? vm.enemies.find(enemy => enemy.id === targetId)?.name : null;
+        return `<p class="forecast-text" data-tone="${esc(preview.tone)}">${name ? `${esc(name)} — ` : ''}${esc(preview.lineText)}</p>`;
+      });
+      sheet('details', t('cardDetails'), `<p>${cardDetail(card)}</p>${lines.join('')}`, closeButton('close'));
+      break;
+    }
     case 'locale': case 'lang-zh': case 'lang-en':
       locale = id === 'locale' ? (locale === 'zh' ? 'en' : 'zh') : id.slice(5);
       saveLocale(storage, locale);
@@ -255,7 +368,7 @@ root.addEventListener('click', event => {
       break;
     case 'end-turn': command({ type: 'END_TURN' }); break;
     case 'claim': command({ type: 'CLAIM_REWARD' }); break;
-    case 'prev': case 'next': input.clear(); page += id === 'next' ? 1 : -1; render(); break;
+    case 'prev': case 'next': page += id === 'next' ? 1 : -1; render(); break;
     case 'new-contract':
       if (!failed && state.phase === 'terminal') { newTrial = true; seed = ''; render(); }
       break;

@@ -12,6 +12,7 @@ import { KILN_SAVE_KEY, kilnCodec } from '../../src/ui/kiln-storage.js';
 import { SAVE_KEY } from '../../src/ui/storage.js';
 import { LOCALE_KEY } from '../../src/ui/i18n.js';
 import { kilnTranslator } from '../../src/ui/kiln-copy.js';
+import { describeConnectionPreview } from '../../src/ui/viewmodel.js';
 
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const out = process.argv[2] && resolve(process.argv[2]);
@@ -36,7 +37,7 @@ const shared = ['/assets/icon.svg', '/src/ui/styles/main.css',
     'cards/breaching-blow', 'cards/neutralize', 'cards/smoke-step'].map(name => `/assets/art/${name}.webp`),
 ];
 const kilnPaths = new Set([...shared, '/kiln.html', '/src/ui/styles/kiln.css', '/src/engine/kiln-contract.js',
-  '/src/engine/kiln-serialize.js', '/src/worlds/kiln-contract-data.js',
+  '/src/engine/kiln-serialize.js', '/src/worlds/kiln-contract-data.js', '/src/ui/overlay-arrow.js',
   ...['app', 'view', 'copy', 'storage'].map(name => `/src/ui/kiln-${name}.js`),
   ...['enemies/slag-runner', 'enemies/valve-keeper', 'enemies/piston-colossus',
     'cards/brass-brace', 'cards/forge-tonic', 'cards/grit', 'cards/opening', 'cards/hold-fast',
@@ -88,7 +89,10 @@ const installKilnSave = (p, bytes, locale) => p.evaluate((key, raw, lang, locale
   localStorage.setItem(key, raw);
   localStorage.setItem(lang, locale);
 }, KILN_SAVE_KEY, bytes, LOCALE_KEY, locale);
-const waitSheet = (p, name) => p.until(name => document.querySelector('.kiln-sheet[open]')?.dataset.sheet === name, name);
+const waitSheet = async (p, name) => {
+  await p.until(name => document.querySelector('.kiln-sheet[open]')?.dataset.sheet === name, name);
+  await arrowHidden(p);
+};
 const shot = async (p, name) => {
   if (!out) return;
   await p.evaluate(async () => {
@@ -169,16 +173,81 @@ const point = (p, selector, id = 0) => p.evaluate((sel, id) => {
   return { x: r.x + r.width / 2, y: r.y + r.height / 2, id };
 }, selector, id);
 const touch = (p, type, ...touchPoints) => p.command('Input.dispatchTouchEvent', { type, touchPoints });
-const rects = p => p.evaluate(() => [...document.querySelectorAll('.bands [data-card-id], .bands [data-target-id], .bands [data-testid="hand"]')]
+const rects = p => p.evaluate(() => [...document.querySelectorAll('.bands [data-card-id], .bands [data-target-id], .bands .hand, .bands [data-testid="hand"]')]
   .map(el => { const { x, y, width, height } = el.getBoundingClientRect(); return [x, y, width, height]; }));
-async function drag(p, id, dest, { screenshot, preview } = {}) {
+const arrowHidden = async p => assert.deepEqual(await p.evaluate(() => [
+  getComputedStyle(document.querySelector('.targeting-arrow')).visibility,
+  document.querySelector('[data-line-preview]').hidden,
+]), ['hidden', true]);
+
+async function assertDragging(p, id, dest, { entity, line, tone, delta } = {}) {
+  const visual = await p.evaluate((cardSel, targetSel, { x, y }) => {
+    const svg = document.querySelector('svg.targeting-arrow');
+    const lock = svg.querySelector('.arrow-lock');
+    const pill = document.querySelector('[data-line-preview]');
+    const tile = document.querySelector(cardSel);
+    const actor = document.querySelector(targetSel);
+    const badge = actor?.querySelector('[data-preview]');
+    const ghost = actor?.querySelector('[data-hp-ghost]');
+    const prompt = document.querySelector('.armed-prompt');
+    const center = node => { const r = node.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+    const { left, right, top, bottom } = pill.getBoundingClientRect();
+    const bounds = svg.getBoundingClientRect();
+    const [tx, ty] = actor ? center(actor) : [x, y];
+    const [ox, oy] = center(tile);
+    return {
+      visibility: getComputedStyle(svg).visibility, lock: lock.style.visibility,
+      path: svg.querySelector('.arrow-curve').getAttribute('d'),
+      from: [ox - bounds.left, oy - bounds.top],
+      to: [tx - bounds.left, ty - bounds.top],
+      overlay: [svg, pill].every(node => node.getAttribute('aria-hidden') === 'true' && getComputedStyle(node).pointerEvents === 'none'),
+      pillHidden: pill.hidden, line: pill.textContent, tone: pill.dataset.tone, lang: document.documentElement.lang,
+      insideViewport: left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight,
+      clearsThumb: right <= x - 26 || left >= x + 26 || bottom <= y - 26 || top >= y + 26,
+      card: [tile.dataset.cardState, tile.dataset.armed, tile.getAttribute('aria-pressed')],
+      target: actor && [actor.dataset.dropState, actor.dataset.kilnDrop],
+      prompt: prompt && !prompt.hidden,
+      dock: !!document.querySelector('.forecast-dock:not([hidden])'),
+      badge: badge && [badge.hidden, actor.hasAttribute('data-forecast'), badge.textContent, badge.title, badge.dataset.tone],
+      ghost: ghost && [ghost.hidden, ghost.style.getPropertyValue('--hp-after'), ghost.style.getPropertyValue('--hp-loss'), ghost.dataset.tone],
+      maxHp: Number(ghost?.dataset.maxHp),
+    };
+  }, card(id), target(entity), dest);
+  assert.equal(visual.visibility, 'visible');
+  assert.ok(visual.overlay);
+  assert.match(visual.path, /^M .+ C .+/);
+  assert.ok(visual.path.startsWith(`M ${visual.from.join(' ')} C `));
+  // Chrome reports fractional touch samples with device-coordinate rounding.
+  const end = visual.path.split(', ').at(-1).split(' ').map(Number);
+  assert.ok(end.every((value, i) => Math.abs(value - visual.to[i]) <= 1), 'curve ends at the target or live pointer');
+  assert.equal(visual.lock, entity ? 'inherit' : 'hidden');
+  assert.deepEqual(visual.card, entity ? ['armed', 'true', 'true'] : ['dragging', null, 'true']);
+  assert.equal(visual.pillHidden, !entity);
+  assert.equal(visual.dock, false);
+  if (entity) {
+    assert.deepEqual(visual.target, ['active', 'active']);
+    assert.ok(visual.line && visual.insideViewport && visual.clearsThumb, 'inline preview is visible and clear of the thumb');
+    assert.deepEqual([visual.line, visual.tone], [line, tone]);
+    if (visual.lang === 'zh-CN') assert.doesNotMatch(visual.line, /[a-z]/i);
+  }
+  if (delta) {
+    assert.equal(visual.prompt, true);
+    assert.deepEqual(visual.badge, [false, true, delta.badgeText.split(' · ')[0], delta.badgeText, delta.tone]);
+    assert.deepEqual(visual.ghost, delta.hpBefore === delta.hpAfter ? [true, '', '', null] : [
+      false, `${delta.hpAfter / visual.maxHp * 100}%`, `${(delta.hpBefore - delta.hpAfter) / visual.maxHp * 100}%`, delta.tone,
+    ]);
+  }
+}
+async function drag(p, id, dest, { screenshot, preview, cancel = false, ...visual } = {}) {
   const before = await rects(p);
   await touch(p, 'touchStart', await point(p, card(id)));
   await touch(p, 'touchMove', dest);
   if (preview) await p.until(msg => document.querySelector('.kiln-forecast').textContent === msg, preview);
+  await assertDragging(p, id, dest, visual);
   assert.deepEqual(await rects(p), before, 'literal 0.00px unrounded pre-release shift');
   if (screenshot) await shot(p, screenshot);
-  await touch(p, 'touchEnd');
+  await touch(p, cancel ? 'touchCancel' : 'touchEnd');
+  await arrowHidden(p);
 }
 const noModal = p => p.evaluate(sel => !document.querySelector(sel), modal);
 const unchanged = async (p, old) => { await p.settled(); assert.equal(await raw(p), old); };
@@ -215,6 +284,7 @@ async function fight(page) {
 const base = historicSaves.find(entry => entry.file === '36877d20-warrior-base.json');
 async function matrix(page, width, height, locale, heroId) {
   const t = kilnTranslator(locale);
+  const line = (verb, entity, cost) => `${t(verb)} → ${t(entity)}${cost ? ` · ${locale === 'zh' ? `${cost}金币` : `${cost}g`}` : ''}`;
   const prefix = `${locale}-${width}x${height}`;
   const photo = name => heroId === 'warrior' && width === 390 ? `${prefix}-${name}` : undefined;
   const snap = async name => { const png = photo(name); if (png) await shot(page, png); };
@@ -252,6 +322,9 @@ async function matrix(page, width, height, locale, heroId) {
   await isolated(page, SAVE_KEY, classic, classicMeta);
   await reload(page, 'landing');
   await firstFrame(page, 'landing', locale);
+  await drag(page, 'landingFight', await point(page, target('slag-runner')), {
+    entity: 'slag-runner', line: line('landingFight', 'slagRunner'), tone: 'danger', cancel: true,
+  });
   await action(page, 'landingPass');
   await reload(page, 'exchange');
   await firstFrame(page, 'exchange', locale);
@@ -261,7 +334,10 @@ async function matrix(page, width, height, locale, heroId) {
   await waitSheet(page, 'entity');
   await close(page);
   const merchant = await point(page, target('merchant'));
-  await drag(page, 'trade', merchant, { preview: t('tradeForecast', 30) });
+  await drag(page, 'trade', merchant, {
+    entity: 'merchant', line: line('trade', 'forgeMerchant', 30), tone: 'neutral',
+    preview: t('tradeForecast', 30), screenshot: photo('verb-drag-trade'),
+  });
   await waitSheet(page, 'trade');
   await noEnglish(page, locale);
   await close(page);
@@ -282,7 +358,9 @@ async function matrix(page, width, height, locale, heroId) {
   await touch(page, 'touchStart', start);
   await touch(page, 'touchMove', merchant);
   const robRect = await rects(page);
+  await assertDragging(page, 'rob', merchant, { entity: 'merchant', line: line('rob', 'forgeMerchant'), tone: 'danger' });
   await touch(page, 'touchStart', merchant, { ...merchant, id: 1, x: merchant.x + 10 });
+  await arrowHidden(page);
   await touch(page, 'touchEnd');
   assert.deepEqual(await rects(page), robRect);
   assert.ok(await noModal(page));
@@ -294,8 +372,12 @@ async function matrix(page, width, height, locale, heroId) {
   await noEnglish(page, locale);
   await close(page);
   await unchanged(page, initial);
-  await drag(page, 'rob', merchant, { preview: t('robForecast', 0) });
+  await drag(page, 'rob', merchant, {
+    entity: 'merchant', line: line('rob', 'forgeMerchant'), tone: 'danger',
+    preview: t('robForecast', 0), screenshot: photo('verb-drag-rob'),
+  });
   await waitSheet(page, 'rob');
+  await unchanged(page, initial);
   await action(page, 'confirm-verb');
   await ready(page, 'combat');
   const combat = await load(page);
@@ -308,8 +390,29 @@ async function matrix(page, width, height, locale, heroId) {
   assert.deepEqual(await load(page), combat);
   assert.equal(await page.evaluate(() => document.querySelector('.energy').dataset.energyState), 'ready');
   await noEnglish(page, locale);
-  const first = nextStarterAction(combat);
-  await drag(page, first.cardInstanceId, await point(page, target(first.targetId)));
+  const defend = combat.combat.hand.find(c => c.cardId === 'defend').id;
+  const defendPreview = describeConnectionPreview(combat, defend, 'player', locale);
+  await drag(page, defend, await point(page, target('player')), {
+    entity: 'player', line: defendPreview.lineText, tone: defendPreview.tone,
+    delta: defendPreview.targetDeltas.player, cancel: true,
+  });
+  await page.tap(card(defend));
+  assert.equal(await page.evaluate(sel => document.querySelector(sel).dataset.cardState, card(defend)), 'selected');
+  assert.equal(await page.evaluate(() => document.querySelector('.toolbar-summary').hidden), false);
+  await action(page, 'details');
+  await waitSheet(page, 'details');
+  await noEnglish(page, locale);
+  await close(page);
+
+  const strike = combat.combat.hand.find(c => c.cardId === 'strike').id;
+  const guard = combat.combat.enemies.find(e => e.definition.id === 'hearth-guard').id;
+  const strikePreview = describeConnectionPreview(combat, strike, guard, locale);
+  const delta = strikePreview.targetDeltas[guard];
+  assert.ok(delta.hpAfter < delta.hpBefore);
+  await drag(page, strike, await point(page, target(guard)), {
+    entity: guard, line: strikePreview.lineText, tone: strikePreview.tone, delta,
+    screenshot: photo('combat-drag-strike'),
+  });
   await ready(page, 'combat');
   assert.equal((await load(page)).revision, 3);
   const reward = await fight(page);
@@ -390,7 +493,9 @@ async function matrix(page, width, height, locale, heroId) {
   const keeperArt = await page.evaluate(sel => document.querySelector(`${sel} img`).getAttribute('src'), keeper);
   await noEnglish(page, locale);
   await snap('gate');
-  await drag(page, 'pay', await point(page, keeper), { preview: t('payForecast', 12) });
+  await drag(page, 'pay', await point(page, keeper), {
+    entity: 'valve-keeper', line: line('payVerb', 'valveKeeper', 12), tone: 'neutral', preview: t('payForecast', 12),
+  });
   await ready(page, 'foundry');
   assert.deepEqual([(await load(page)).player.gold, (await load(page)).valveKeeper], [57, 'present']);
   const beforePledge = await raw(page);
@@ -408,8 +513,11 @@ async function matrix(page, width, height, locale, heroId) {
   await snap('pledge-confirm');
   await close(page);
   await unchanged(page, beforePledge);
-  await drag(page, 'pledge', await point(page, colossus), { preview: t('pledgeForecast', 50) });
+  await drag(page, 'pledge', await point(page, colossus), {
+    entity: 'piston-colossus', line: line('pledge', 'pistonColossus', 50), tone: 'danger', preview: t('pledgeForecast', 50),
+  });
   await waitSheet(page, 'pledge');
+  await unchanged(page, beforePledge);
   await action(page, 'confirm-verb');
   await reload(page, 'interlude');
   const report = await firstFrame(page, 'interlude', locale);
@@ -453,7 +561,7 @@ async function matrix(page, width, height, locale, heroId) {
   await snap('receipt');
   await isolated(page, SAVE_KEY, classicAfter, classicAfterMeta);
   assert.deepEqual(page.errors, []);
-  console.log(`${prefix} ${heroId}: isolation, drag/tap, 0.00px pre-release shift, outlaw relief post, paid Gate → Pledge → living Keeper → receipt passed.`);
+  console.log(`${prefix} ${heroId}: isolation, room/combat drag arrow and previews, 0.00px pre-release shift, outlaw relief post, paid Gate → Pledge → living Keeper → receipt passed.`);
 }
 
 async function race(kind, width, height, locale, heroId) {

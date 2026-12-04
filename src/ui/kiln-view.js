@@ -86,6 +86,15 @@ export function kilnModel(state, locale) {
 
 const backdrop = location => art(artSlot('portal', { art: KILN_ART[location] }), 'backdrop');
 export const forecast = (t, result) => t(result.reasonKey ?? result.forecastKey, result.params.cost);
+export function verbConnectionPreview(t, card, entityId) {
+  const verb = VERBS[card.id];
+  const { cost } = card.result.params;
+  const name = card.id === 'pay' ? t('payVerb') : card.name;
+  const price = cost > 0 && card.result.forecastKey !== 'coreSold' ? ` · ${t('connectionCost', cost)}` : '';
+  const tone = verb.encounter || verb.confirm ? 'danger' :
+    verb.target === 'supply' || ['commission', 'freeUpgrade'].includes(card.id) ? 'positive' : 'neutral';
+  return { lineText: `${name} → ${t(ENTITIES[entityId].nameKey)}${price}`, tone };
+}
 export function entityAttitude(state, id, t) {
   if (id === 'merchant') {
     if (state.visit === 2) return t('noShipment');
@@ -208,7 +217,8 @@ export function kilnMarkup(state, vm, options) {
     <nav aria-label="${esc(t('worldContracts'))}"><a href="./index.html">${esc(t('classicClimb'))}</a>
     ${state ? `${button('deck', esc(t('deck')))}${button('relics', `${icon('relic')} ${state.relics.length}`,
       `aria-label="${esc(t('inspectRelics', state.relics.length))}"`)}` : ''}
-    ${button('settings', icon('settings'), `aria-haspopup="dialog" aria-label="${esc(t('settings'))}"`)}</nav></header>
+    ${button('settings', icon('settings'), `aria-haspopup="dialog" aria-label="${esc(t('settings'))}"`)}</nav>
+    ${vm.phase === 'combat' ? '<div class="forecast-dock" data-forecast-dock="hud" hidden></div>' : ''}</header>
     <main class="stage" data-testid="stage">${vm.phase === 'combat' ? '' : backdrop(state?.location ?? BASE)}
       <div class="stage-content">${scene(state, vm, t)}</div></main>
     <section class="tray kiln-tray" aria-label="${esc(t('cardTray'))}" data-testid="tray">${actionArea(state, vm, t, options)}</section>`;

@@ -57,6 +57,7 @@ const copy = {
   foundryBody: ['The Colossus still holds the foundry. Fight, pledge allegiance, or leave it standing.', '巨像仍控制着铸造厂。你可以战斗、宣誓效忠，或就此撤离。'],
   landingFight: ['Fight', '战斗'], gateFight: ['Fight', '战斗'], reliefFight: ['Fight', '战斗'],
   landingPass: ['Pass to Exchange', '前往集市'], pay: ['Pay 12g', '支付12金币'], retreat: ['Retreat to Floor 20', '撤回第20层'],
+  payVerb: ['Pay', '支付'], connectionCost: [n => `${n}g`, n => `${n}金币`],
   withdraw: ['Withdraw to Gate', '撤往闸门'], gateExit: ['Leave for Floor 20', '离开并返回第20层'],
   showPassage: ['Present prior passage · Leave', '出示通行凭证并离开'], sealPassage: ['Pass freely · Leave', '免费通行并离开'],
   slay: ['Slay', '击杀'], pledge: ['Pledge', '宣誓'], extract: ['Extract to Floor 20', '撤离至第20层'],

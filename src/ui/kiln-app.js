@@ -134,9 +134,12 @@ function settings() {
 function connect(verbId, entityId) {
   const result = resolveVerb(state, verbId, entityId);
   if (!result.allowed) return;
-  if (verbId === 'rob') {
+  if (result.requiresConfirm) {
+    const title = { rob: 'confirmRob', pledge: 'confirmPledge', forfeit: 'confirmForfeit' }[verbId];
     offer = { verbId, entityId, command: result.command };
-    sheet('rob', t('confirmRob'), `<p>${esc(forecast(t, result))}</p>`, closeButton('cancel') + confirmButton('confirm'));
+    sheet(verbId, t(title), `<p>${esc(forecast(t, result))}</p>`, closeButton('cancel') + confirmButton('confirm'));
+  } else if (result.command) {
+    command(result.command);
   } else if (verbId === 'trade') {
     const buy = resolveVerb(state, verbId, entityId, CARGO.id);
     offer = { verbId, entityId, command: buy.command };
@@ -149,10 +152,10 @@ function connect(verbId, entityId) {
 }
 
 function commission(result, selection) {
-  const defs = kilnCardDefinitions(state.heroId);
+  const defs = kilnCardDefinitions(state);
   const definition = id => defs.find(spec => spec.id === state.deck.find(card => card.id === id)?.cardId);
   const eligible = result.params.eligible;
-  sheet('commission', t('commission'), `<p>${esc(forecast(t, result))}</p>
+  sheet('commission', t(offer.verbId), `<p>${esc(forecast(t, result))}</p>
     <div class="kiln-picks">${eligible.map(id => button(`pick-${id}`,
       esc(worldCopy(locale, definition(id))), `aria-pressed="${id === selection}"`)).join('')}</div>
     <p data-testid="upgrade-preview">${selection ? esc(smithDiff(definition(selection), defs, locale)) : ''}</p>`,
@@ -192,14 +195,14 @@ const input = bindInteraction(root, {
   getContext: () => vm, onChange: paint, inputBlocked: () => saving,
   cancelOnSecondContact: true,
   onAction(action) {
-    if (vm.phase === 'exchange') connect(action.cardInstanceId, action.targetId);
-    else if (vm.phase === 'combat') command(action);
+    if (vm.phase === 'combat') command(action);
+    else connect(action.cardInstanceId, action.targetId);
   },
   onUnavailableTarget(verbId, id) {
     bands.querySelector('.kiln-forecast').textContent = forecast(t, resolveVerb(state, verbId, id));
   },
   onInspectActor(id) {
-    if (vm.phase === 'exchange') {
+    if (vm.targets.includes(id)) {
       const def = ENTITIES[id];
       sheet('entity', t(def.nameKey), `<p>${icon(def.icon)} ${esc(entityAttitude(state, id, t))}</p>`, closeButton('close'));
     } else if (vm.phase === 'combat') {
@@ -214,14 +217,19 @@ const input = bindInteraction(root, {
 bands.addEventListener('input', event => { if (event.target.id === 'kiln-seed') seed = event.target.value; });
 root.addEventListener('click', event => {
   if (event.target.closest('[data-reload-save]')) return window.location.reload();
-  const id = event.target.closest('[data-control]')?.dataset.control;
+  const clicked = event.target.closest('[data-control]');
+  const id = clicked?.dataset.control;
   if (!id) return;
   if (id.startsWith('embark-')) {
     if (vm.phase !== 'brief' || (failed && (state || recovery))) return;
     const contractId = crypto.getRandomValues(new Uint32Array(4)).join('-');
     void persist(createKiln({ heroId: id.slice(7), seed: seed.trim() || crypto.getRandomValues(new Uint32Array(1))[0], contractId }),
       { replacing: !!state || recovery });
-  } else if (id.startsWith('pick-') && modal.dataset.sheet === 'commission') {
+  } else if (clicked.dataset.kilnFixed) {
+    connect(clicked.dataset.kilnFixed, null);
+  } else if (id.startsWith('draft-') || id === 'skip-draft') {
+    command({ type: 'CLAIM_REWARD', selection: id === 'skip-draft' ? null : id.slice(6) });
+  } else if (id.startsWith('pick-') && modal.open && modal.dataset.sheet === 'commission') {
     const selection = id.slice(5);
     const result = resolveVerb(state, offer.verbId, offer.entityId, selection);
     if (result.allowed) {
@@ -240,13 +248,12 @@ root.addEventListener('click', event => {
       else settings();
       break;
     case 'close-kiln-sheet': modal.close(); break;
-    case 'confirm-verb': if (offer?.command) command(offer.command); break;
-    case 'deck': case 'drawPile': case 'discardPile': case 'exhaustPile':
+    case 'confirm-verb': if (modal.open && offer?.command) command(offer.command); break;
+    case 'deck': case 'relics': case 'drawPile': case 'discardPile': case 'exhaustPile':
       input.clear();
       inspector.open(id);
       break;
     case 'end-turn': command({ type: 'END_TURN' }); break;
-    case 'leave': command({ type: 'LEAVE' }); break;
     case 'claim': command({ type: 'CLAIM_REWARD' }); break;
     case 'prev': case 'next': input.clear(); page += id === 'next' ? 1 : -1; render(); break;
     case 'new-contract':

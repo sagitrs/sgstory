@@ -1,9 +1,13 @@
-import { createKiln, kilnCardDefinitions, kilnReceipt, validContractId, validKilnSeed } from './kiln-contract.js';
+import { createKiln, draftPool, kilnCardDefinitions, kilnReceipt, kilnRelicDefinitions, validContractId, validKilnSeed } from './kiln-contract.js';
+import { getCardDefinition } from './effects.js';
 import { startCombat } from './combat.js';
 import { createRng, validateRngState } from './rng.js';
-import { check } from './types.js';
+import { check, STATUS_IDS } from './types.js';
 import { getHeroClass } from '../worlds/heroes.js';
-import { BASE, CARGO, EXCHANGE, ROBBERY, ROUTE_REVISION, VERBS } from '../worlds/kiln-contract-data.js';
+import {
+  BASE, CARGO, COLOSSUS, ENCOUNTERS, EXCHANGE, FOUNDRY, GATE, KILN_RELICS, LANDING, RELIEF, RELIEF_GUARD,
+  ROBBERY, ROUTE_REVISION, SLAG, SUPPLIES, TRIAL_REVISION, VALVE, VERBS,
+} from '../worlds/kiln-contract-data.js';
 
 const fields = (value, names) => value && typeof value === 'object' && !Array.isArray(value) &&
   Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value, name));
@@ -23,7 +27,7 @@ function validateCombat(state, hero, entryRevision) {
     'discardPile', 'exhaustPile', 'powers', 'cards', 'modifiers', 'summons']), 'combat fields');
   require(c.phase === 'player' && rngMatches(c.rng, state.rng) && c.nextEnemyId === 3 && c.nextTempId === 1 &&
     ['exhaustPile', 'powers', 'modifiers', 'summons'].every(key => empty(c[key])) &&
-    exact(c.cards, kilnCardDefinitions(state.heroId)), 'combat catalog');
+    exact(c.cards, kilnCardDefinitions(state)), 'combat catalog');
   const { hp, maxHp } = state.player;
   const { maxEnergy, maxHandSize, drawPerTurn } = hero;
   const player = { hp, maxHp, maxEnergy, maxHandSize, drawPerTurn };
@@ -56,12 +60,9 @@ function validateCombat(state, hero, entryRevision) {
     encounter: ROBBERY, rng: createRng(state.seed).serialize() })), 'initial combat');
 }
 
-export function validateKiln(state) {
-  require(validKilnSeed(state?.seed) && validContractId(state?.contractId) && getHeroClass(state.heroId), 'identity');
-  const hero = getHeroClass(state.heroId);
-  const initial = createKiln({ seed: state.seed, heroId: state.heroId, contractId: state.contractId });
-  require(fields(state, Object.keys(initial)) && state.schema === initial.schema && state.routeRevision === ROUTE_REVISION &&
-    state.visit === 1 && state.side === 'visitor' && state.colossus === 'active' && empty(state.relics) &&
+// Do not migrate K1 snapshots or apply K2's world/reward rules to them.
+function validateTrial(state, hero, initial) {
+  require(state.visit === 1 && state.side === 'visitor' && state.colossus === 'active' && empty(state.relics) &&
     typeof state.forgeOutlaw === 'boolean' && typeof state.commissionUsed === 'boolean' &&
     between(state.revision, 0, 0xffffffff), 'route fields');
   validateRngState(state.rng);
@@ -108,6 +109,180 @@ export function validateKiln(state) {
       rngMatches(state.rng, initial.rng), 'peaceful route');
   } else if (fighting) validateCombat(state, hero, commission + 1);
   else require(state.revision >= commission + 2 + Number(carried) + Number(terminal && !defeated), 'battle transition');
+  return state;
+}
+
+const knownStatuses = Object.values(STATUS_IDS);
+const statuses = (value, max) => value && fields(value, Object.keys(value)) &&
+  Object.entries(value).every(([key, amount]) => knownStatuses.includes(key) && between(amount, 1, max));
+
+function validateRouteCombat(state, hero, encounter, initial) {
+  const c = state.combat;
+  const { hp, maxHp } = state.player;
+  const { maxEnergy, maxHandSize, drawPerTurn } = hero;
+  const player = { hp, maxHp, maxEnergy, maxHandSize, drawPerTurn };
+  const { enemies } = encounter;
+  require(fields(c, ['phase', 'turn', 'rng', 'player', 'enemies', 'nextEnemyId', 'nextTempId', 'hand', 'drawPile',
+    'discardPile', 'exhaustPile', 'powers', 'cards', 'modifiers', 'summons']) && c.phase === 'player' &&
+    rngMatches(c.rng, state.rng) && between(c.turn, 1, state.revision) && c.nextEnemyId === enemies.length + 1 &&
+    c.nextTempId === 1 && empty(c.summons) && exact(c.cards, kilnCardDefinitions(state)) &&
+    exact(c.modifiers, kilnRelicDefinitions(state)), 'combat catalog');
+  const p = c.player;
+  const effectBound = 32 * state.revision;
+  require(fields(p, [...Object.keys(player), 'id', 'block', 'energy', 'statuses', 'retainBlock']) &&
+    Object.entries(player).every(([key, value]) => p[key] === value) && p.id === 'player' &&
+    typeof p.retainBlock === 'boolean' && statuses(p.statuses, effectBound) &&
+    between(p.block, 0, effectBound) && between(p.energy, 0, maxEnergy + effectBound), 'combat player');
+  const piles = [c.hand, c.drawPile, c.discardPile, c.exhaustPile, c.powers];
+  require(piles.every(Array.isArray) && c.hand.length <= maxHandSize, 'combat piles');
+  const instances = piles.flat();
+  require(instances.length === state.deck.length && new Set(instances.map(card => card?.id)).size === instances.length &&
+    instances.every(card => card && exact(card, state.deck.find(permanent => permanent.id === card.id))) &&
+    c.powers.every(card => getCardDefinition(c, card).type === 'power') && c.exhaustPile.every(card => {
+      const def = getCardDefinition(c, card);
+      return def.type !== 'power' && (def.flags.exhaust || def.flags.ethereal);
+    }), 'combat pile instances');
+  require(Array.isArray(c.enemies) && c.enemies.length === enemies.length && c.enemies.some(e => e?.hp > 0), 'enemies');
+  c.enemies.forEach((e, i) => {
+    const def = enemies[i];
+    const maxBlock = Math.max(0, ...def.intents.map(intent => intent.effects.filter(effect => effect.type === 'block')
+      .reduce((sum, effect) => sum + effect.amount, 0)));
+    require(fields(e, ['id', 'definition', 'hp', 'maxHp', 'block', 'statuses', 'intentIndex']) &&
+      e.id === `enemy-${i + 1}` && exact(e.definition, def) && e.maxHp === def.maxHp &&
+      between(e.hp, 0, def.maxHp) && between(e.block, 0, maxBlock) && statuses(e.statuses, effectBound) &&
+      between(e.intentIndex, 0, def.intents.length - 1) &&
+      (e.hp === 0 || def.randomStart || e.intentIndex === (c.turn - 1) % def.intents.length), 'enemy state');
+  });
+  if (state.revision === 1) require(exact(c, startCombat({ player: { ...player, hp: maxHp }, deck: state.deck,
+    cards: c.cards, encounter, rng: initial.rng })), 'initial Landing combat');
+}
+
+function validateRoute(state, hero, initial) {
+  const { visit, phase, location, encounterOrigin: origin, pendingReward: reward, cargo, entities,
+    forgeOutlaw, gatePassed, tollPaid, valveKeeper, colossus, side, player } = state;
+  const second = visit === 2;
+  const terminal = phase === 'terminal';
+  const defeated = terminal && state.receipt?.outcome === 'defeat';
+  const fighting = phase === 'combat';
+  const rewarding = phase === 'reward';
+  const atBattle = fighting || rewarding || defeated;
+  const battle = typeof origin === 'string' && Object.hasOwn(ENCOUNTERS, origin) ? ENCOUNTERS[origin] : null;
+  require((visit === 1 || second) && ['forgeOutlaw', 'gatePassed', 'tollPaid', 'commissionUsed', 'freeUpgradeUsed', 'restUsed', 'supplyClaimed']
+    .every(key => typeof state[key] === 'boolean'), 'route flags');
+  const locations = { landing: LANDING, exchange: EXCHANGE, gate: GATE, foundry: FOUNDRY, interlude: BASE, terminal: BASE };
+  require(atBattle ? battle : origin === null, 'encounter origin');
+  const onRoute = terminal ? (defeated ? battle.location : GATE) : atBattle ? battle.location :
+    typeof phase === 'string' && Object.hasOwn(locations, phase) && locations[phase];
+  require(onRoute && location === (terminal ? BASE : onRoute) && (fighting || state.combat === null) &&
+    (rewarding || reward === null) && (!second || ![LANDING, FOUNDRY].includes(onRoute)) &&
+    (!second || phase !== 'interlude') && (!terminal || defeated || second), 'phase transition');
+  require((['present', 'defeated'].includes(valveKeeper)) && (tollPaid || valveKeeper === 'defeated') === gatePassed &&
+    !(tollPaid && valveKeeper === 'defeated') && (onRoute !== FOUNDRY || gatePassed) &&
+    (!(visit === 1 && [LANDING, EXCHANGE, GATE].includes(onRoute)) || !gatePassed) &&
+    (!second || onRoute !== GATE || terminal || gatePassed || side === 'visitor') &&
+    (origin !== VALVE.id || !gatePassed), 'gate passage');
+
+  const liberated = colossus === 'destroyed';
+  const pledged = side === 'kiln';
+  const spoils = rewarding && origin === ROBBERY.id;
+  const landingReward = rewarding && origin === SLAG.id;
+  const bossReward = rewarding && origin === COLOSSUS.id;
+  require((liberated || colossus === 'active') && side === (liberated ? 'forgehold' : pledged ? 'kiln' : 'visitor') &&
+    (!(liberated || pledged) || (gatePassed && (second || phase === 'interlude' || bossReward))) &&
+    Array.isArray(state.relics) && (liberated ? state.relics.length === 1 && KILN_RELICS.some(def => def.id === state.relics[0]) : empty(state.relics)) &&
+    (liberated === (bossReward || state.bossPick !== null)) && (!bossReward || state.bossPick === null) &&
+    (!state.freeUpgradeUsed || (second && liberated && !forgeOutlaw)) &&
+    (!state.restUsed || (phase === 'interlude' || second) && state.battles > 0) &&
+    (!state.supplyClaimed || (second && pledged && phase === 'gate' || terminal && !defeated && pledged)), 'world and services');
+  for (const [pick, source] of [[state.landingPick, SLAG.id], [state.bossPick, COLOSSUS.id]]) {
+    require(pick === null || pick === 'skipped' || draftPool(state.heroId, source).some(def => def.id === pick), 'draft pick');
+  }
+  require(onRoute !== LANDING || state.landingPick === null && !state.commissionUsed, 'Landing transition');
+  if (rewarding) {
+    if (spoils) require(exact(reward, { origin, cargoId: CARGO.id, gold: ROBBERY.gold }), 'spoils');
+    else require((landingReward || bossReward) && fields(reward, ['origin', 'offers']) && reward.origin === origin &&
+      Array.isArray(reward.offers) && reward.offers.length === 3 && new Set(reward.offers).size === 3 &&
+      [...reward.offers].every(id => draftPool(state.heroId, origin).some(def => def.id === id)), 'draft offers');
+  }
+
+  const acquired = cargo?.status !== 'stock';
+  const carried = cargo?.status === 'carried';
+  const sold = cargo?.status === 'sold';
+  const forfeited = cargo?.status === 'forfeited';
+  const surrendered = cargo?.status === 'surrendered';
+  const robberyWon = forgeOutlaw && (acquired || spoils);
+  require((origin !== ROBBERY.id || !second && forgeOutlaw && !acquired) &&
+    (!forgeOutlaw || (robberyWon || origin === ROBBERY.id) && onRoute !== LANDING) &&
+    (!spoils || !acquired), 'robbery transition');
+  const reliefWon = entities?.[RELIEF_GUARD] === 'defeated';
+  const presence = robberyWon ? 'withdrawn' : 'present';
+  require(exact(entities, { merchant: presence, runesmith: 'present', 'hearth-guard': presence,
+    [RELIEF_GUARD]: reliefWon ? 'defeated' : 'present' }) &&
+    (!(reliefWon || origin === RELIEF.id) || (second && forgeOutlaw && !pledged)) &&
+    (origin !== RELIEF.id || !reliefWon) && (origin !== COLOSSUS.id || liberated === bossReward), 'entity transition');
+  const onBaseOrReturn = phase === 'interlude' || second;
+  require((!acquired || (carried || sold || forfeited || surrendered) && onRoute !== LANDING) &&
+    (!carried || !second) && surrendered === pledged && (!sold || gatePassed) &&
+    (!(sold || forfeited) || onBaseOrReturn) && (phase !== 'interlude' || gatePassed || !carried), 'cargo transition');
+
+  // Reconstruct permanent additions in route order, including the ID spent on
+  // a settled core. The exact cargo instance cannot be replaced by another card.
+  let nextId = initial.nextCardId;
+  const deck = [...initial.deck];
+  const add = cardId => deck.push({ id: `card-${nextId++}`, cardId, upgraded: false });
+  if (state.landingPick && state.landingPick !== 'skipped') add(state.landingPick);
+  const coreId = `card-${nextId}`;
+  if (carried) add(CARGO.id);
+  else if (acquired) nextId++;
+  if (state.bossPick && state.bossPick !== 'skipped') add(state.bossPick);
+  if (state.supplyClaimed) {
+    const id = state.deck?.[deck.length]?.cardId;
+    require(SUPPLIES.includes(id), 'supplies');
+    add(id);
+  }
+  require(exact(cargo, carried ? { status: 'carried', instanceId: coreId } : { status: cargo?.status }) &&
+    state.nextCardId === nextId && Array.isArray(state.deck) && state.deck.length === deck.length, 'cargo and deck size');
+  let upgrades = 0;
+  const defs = kilnCardDefinitions(state);
+  deck.forEach((instance, i) => {
+    const upgraded = state.deck[i]?.upgraded;
+    require(typeof upgraded === 'boolean' && exact(state.deck[i], { ...instance, upgraded }) &&
+      (!upgraded || defs.some(def => def.id === instance.cardId && def.upgrade)) &&
+      // The boss draft can only be upgraded after returning to the Exchange;
+      // supplies arrive after all smith service has closed.
+      (!upgraded || (!state.supplyClaimed || i !== deck.length - 1) &&
+        (!(state.bossPick && state.bossPick !== 'skipped' && i === deck.length - 1) || second)), 'deck instances');
+    upgrades += Number(upgraded);
+  });
+  require(upgrades === Number(state.commissionUsed) + Number(state.freeUpgradeUsed), 'smith upgrades');
+
+  const gold = 99 + (acquired ? forgeOutlaw ? ROBBERY.gold : -VERBS.trade.cost : 0) -
+    Number(tollPaid) * VERBS.pay.cost - Number(state.commissionUsed) * VERBS.commission.cost -
+    Number(pledged) * VERBS.pledge.cost - Number(state.restUsed) * VERBS.rest.cost - Number(sold) * VERBS.unload.cost;
+  const battles = [landingReward || state.landingPick !== null, robberyWon, valveKeeper === 'defeated', liberated, reliefWon, defeated]
+    .filter(Boolean).length;
+  require(fields(player, ['hp', 'maxHp', 'gold']) && player.maxHp === hero.maxHp && player.gold === gold && gold >= 0 &&
+    (defeated ? player.hp === 0 : between(player.hp, 1, hero.maxHp)) && state.battles === battles, 'resources and battles');
+  require(exact(state.receipt, terminal ? kilnReceipt(state, defeated ? 'defeat' : 'success') : null), 'receipt');
+  const steps = Number(onRoute !== LANDING) + Number(![LANDING, EXCHANGE].includes(onRoute) || second) +
+    Number(phase === 'interlude' || second) + Number(second) + Number(second && onRoute === GATE) +
+    Number(terminal && !defeated && !tollPaid && valveKeeper !== 'defeated');
+  const minRevision = Math.max(steps, 2 * battles + Number(fighting)) + Number(acquired) +
+    Number(state.commissionUsed) + Number(state.freeUpgradeUsed) + Number(state.restUsed) + Number(state.supplyClaimed) + Number(sold);
+  require(state.revision >= minRevision && (phase !== 'landing' || state.revision === 0), 'revision transition');
+  if (fighting) validateRouteCombat(state, hero, battle.def, initial);
+  else if (!battles) require(player.hp === hero.maxHp && rngMatches(state.rng, initial.rng), 'peaceful route');
+}
+
+export function validateKiln(state) {
+  require(validKilnSeed(state?.seed) && validContractId(state?.contractId) && getHeroClass(state.heroId) &&
+    [TRIAL_REVISION, ROUTE_REVISION].includes(state.routeRevision), 'identity');
+  const hero = getHeroClass(state.heroId);
+  const initial = createKiln(state);
+  require(fields(state, Object.keys(initial)) && state.schema === initial.schema && between(state.revision, 0, 0xffffffff), 'schema');
+  validateRngState(state.rng);
+  if (state.routeRevision === TRIAL_REVISION) validateTrial(state, hero, initial);
+  else validateRoute(state, hero, initial);
   return state;
 }
 

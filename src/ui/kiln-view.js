@@ -1,8 +1,10 @@
-import { BASE, CARGO, ENTITIES, EXCHANGE, KILN_ART, ROBBERY, VERBS } from '../worlds/kiln-contract-data.js';
-import { kilnCardDefinitions, resolveVerb } from '../engine/kiln-contract.js';
+import {
+  BASE, CARGO, COLOSSUS, ENCOUNTERS, ENTITIES, KEEPER, KILN_ART, LOCKER, RELIEF_GUARD, ROBBERY, SUPPLIES, VERBS,
+} from '../worlds/kiln-contract-data.js';
+import { barredExchange, fixedExit, isTrial, kilnCardDefinitions, kilnRelicDefinitions, reliefPost, resolveVerb, supplyEntity } from '../engine/kiln-contract.js';
 import { resolveCardDefinition } from '../engine/effects.js';
 import { listHeroClasses, getHeroClass } from '../worlds/heroes.js';
-import { artSlot, cardView, combatViews, enemyIntentView, inspectorCards, statusesOf } from './viewmodel.js';
+import { artSlot, cardView, combatViews, enemyIntentView, inspectorCards, inspectorModifier, statusesOf } from './viewmodel.js';
 import { art, esc, icon } from './components/primitives.js';
 import { stage, tray } from './components/screens.js';
 import { label, worldCopy } from './i18n.js';
@@ -15,119 +17,199 @@ const piles = ['drawPile', 'discardPile', 'exhaustPile'];
 const asCargo = (card, t) => ({ ...card, ...artSlot(CARGO.icon), type: CARGO.kind, typeLabel: t('cargo'),
   name: t(CARGO.nameKey), rarityType: t('cargo'), rarityLabel: null, displayRarity: 'none',
   origin: null, rules: t('cargoRules'), micro: t('cargo'), upgraded: false });
+const worldOutcome = state => state.side === 'kiln' ? 'pledged' : state.colossus === 'destroyed' ? 'liberated' : 'occupied';
+
+function stageChoices(state) {
+  switch (state.phase) {
+    case 'landing': return [['slag-runner'], ['landingFight']];
+    case 'exchange':
+      if (state.visit === 1) return [['merchant', 'runesmith'], ['trade', 'rob', 'commission']];
+      if (barredExchange(state)) return [[], []];
+      if (state.forgeOutlaw) return [reliefPost(state) ? [RELIEF_GUARD, 'runesmith'] : ['runesmith'],
+        [...(reliefPost(state) ? ['reliefFight'] : []), state.side === 'forgehold' ? 'freeUpgrade' : 'commission']];
+      return [['merchant', 'runesmith'], state.side === 'forgehold' ? ['freeUpgrade', 'commission'] : ['commission']];
+    case 'gate':
+      if (state.side === 'kiln') return [[supplyEntity(state)], SUPPLIES];
+      return [state.valveKeeper === 'present' ? [KEEPER] : [], state.gatePassed ? [] : ['gateFight', 'pay']];
+    case 'foundry': return [['piston-colossus'], ['slay', 'pledge']];
+    default: return [[], []];
+  }
+}
 
 export function kilnModel(state, locale) {
   const t = kilnTranslator(locale);
   if (!state) return { phase: 'brief', band: 'kiln-brief', cards: [], locale };
   const { phase, combat, heroId } = state;
-  const defs = kilnCardDefinitions(heroId, state.cargo.status === 'carried');
+  const defs = kilnCardDefinitions(state);
+  const relics = kilnRelicDefinitions(state);
+  const cardDisplay = (id, instanceId = id, upgraded = false) => cardView(
+    resolveCardDefinition(defs.find(def => def.id === id), upgraded), instanceId, defs, locale, heroId);
   const inspectorZone = (id, list) => {
     const stacks = new Map();
-    for (const raw of inspectorCards(list, defs, locale, heroId)) {
-      const card = raw.definitionId === CARGO.id ? asCargo(raw, t) : raw;
-      if (stacks.has(card.stackKey)) stacks.get(card.stackKey).count++;
-      else stacks.set(card.stackKey, { ...card, count: 1 });
+    const views = inspectorCards(list, defs, locale, heroId).map(raw => raw.definitionId === CARGO.id ? asCargo(raw, t) : raw);
+    if (id === 'run') views.push(...relics.map(def => inspectorModifier(def, 21, 'relic', defs, locale)));
+    for (const view of views) {
+      if (stacks.has(view.stackKey)) stacks.get(view.stackKey).count++;
+      else stacks.set(view.stackKey, { ...view, count: 1 });
     }
-    return { id, name: label(locale, 'inspectorZone', id), count: list.length, stacks: [...stacks.values()] };
+    return { id, name: label(locale, 'inspectorZone', id), count: views.length, stacks: [...stacks.values()] };
   };
   const inspectorZones = [inspectorZone('run', state.deck), ...(combat ? piles.map(id => inspectorZone(id, combat[id])) : [])];
-  const base = { phase, band: phase === 'combat' ? phase : `kiln-${phase}`, locale, cards: [], inspectorZones };
+  const base = { phase, band: phase === 'combat' ? phase : `kiln-${phase}`, locale, cards: [], targets: [], inspectorZones };
   if (phase === 'combat') {
-    const actor = (raw, name, glyph) => ({ ...raw, name, ...artSlot(glyph), statuses: statusesOf(raw, locale) });
+    const actor = (raw, name, glyph, def) => ({ ...raw, name, ...artSlot(glyph, def), statuses: statusesOf(raw, locale) });
     const cards = combatViews(state, locale, instance => {
-      const card = cardView(resolveCardDefinition(defs.find(def => def.id === instance.cardId), instance.upgraded),
-        instance.id, defs, locale, heroId);
+      const card = cardDisplay(instance.cardId, instance.id, instance.upgraded);
       return instance.cardId === CARGO.id ? asCargo(card, t) : card;
     });
     return { ...base, cards, handDensity: 'normal',
-      battle: { type: 'combat', name: t('exchangeFight'), turn: combat.turn, ...artSlot('combat', { art: KILN_ART[EXCHANGE] }) },
+      battle: { type: 'combat', name: t(ENCOUNTERS[state.encounterOrigin].nameKey), turn: combat.turn,
+        ...artSlot('combat', { art: KILN_ART[state.location] }) },
       player: actor(combat.player, worldCopy(locale, getHeroClass(heroId)), 'player'),
       enemies: combat.enemies.filter(e => e.hp > 0).map(e => {
         const def = ENTITIES[e.definition.id];
-        return { ...actor(e, t(def.nameKey), def.icon), intent: enemyIntentView(e, combat.player, [], defs, locale) };
+        return { ...actor(e, t(def.nameKey), def.icon, def), intent: enemyIntentView(e, combat.player, [], defs, locale) };
       }),
       piles: inspectorZones.slice(1).map(zone => ({ ...zone, name: label(locale, 'pile', zone.id) })) };
   }
-  if (phase === 'exchange') {
-    base.cards = Object.entries(VERBS).map(([id, { target, icon }]) => {
-      const result = resolveVerb(state, id, target);
-      return { id, name: t(id), icon, explicitTarget: true, repeatable: false,
-        playable: result.allowed, legalTargets: result.allowed ? [target] : [], result };
-    });
-  }
-  return base;
+  const [targets, verbs] = stageChoices(state);
+  return { ...base, targets, draft: state.pendingReward?.offers?.map(id => cardDisplay(id)),
+    cards: verbs.map(id => {
+      const { target, icon } = VERBS[id];
+      const entity = target === 'supply' ? supplyEntity(state) : target;
+      const result = resolveVerb(state, id, entity);
+      return { id, name: target === 'supply' ? cardDisplay(id).name : t(id), icon, explicitTarget: true, repeatable: false,
+        rules: target === 'supply' ? cardDisplay(id).rules : null,
+        playable: result.allowed, legalTargets: result.allowed ? [entity] : [], result };
+    }) };
 }
 
-const backdrop = (location, glyph) => art(artSlot(glyph, { art: KILN_ART[location] }), 'backdrop');
+const backdrop = location => art(artSlot('portal', { art: KILN_ART[location] }), 'backdrop');
 export const forecast = (t, result) => t(result.reasonKey ?? result.forecastKey, result.params.cost);
 export function entityAttitude(state, id, t) {
-  if (state.entities[id] === 'withdrawn') return t('withdrawn');
-  if (id === 'merchant') return t(state.cargo.status === 'stock' ? 'stocked' : 'coreSold');
-  if (id === 'runesmith') {
-    const result = resolveVerb(state, 'commission', id);
-    return t(result.allowed ? 'offered' : result.reasonKey);
+  if (id === 'merchant') {
+    if (state.visit === 2) return t('noShipment');
+    if (state.entities[id] === 'withdrawn') return t('withdrawn');
+    return t(state.cargo.status === 'stock' ? 'stocked' : 'coreSold');
   }
-  return t(state.forgeOutlaw ? 'outlaw' : 'visitor');
+  if (id === 'runesmith') {
+    const verb = state.visit === 2 && state.side === 'forgehold' && !state.freeUpgradeUsed ? 'freeUpgrade' : 'commission';
+    const result = resolveVerb(state, verb, id);
+    return t(result.allowed ? verb === 'freeUpgrade' ? 'freeUpgrade' : 'offered' : result.reasonKey);
+  }
+  if (id === RELIEF_GUARD) return t('encounterHp', 28);
+  if (id === 'slag-runner') return t('encounterHp', 30);
+  if (id === 'piston-colossus') return t('encounterHp', 78);
+  if (state.side === 'kiln') return t(state.supplyClaimed ? 'supplyUsed' : 'sealPassage');
+  return t(state.gatePassed ? 'keeperPresent' : 'encounterHp', 33);
+}
+
+const summaryGrid = rows => `<dl class="receipt">${rows.map(([key, value]) => `<div><dt>${esc(key)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>`;
+const paragraph = text => `<p>${esc(text)}</p>`;
+const kicker = text => `<p class="kiln-kicker">${esc(text)}</p>`;
+function exchangeReport(state, t) {
+  if (barredExchange(state) || state.side === 'kiln') return [t('doorsBarred'), ...(state.forgeOutlaw ? [t('barredOutlaw')] : [])];
+  if (state.phase === 'interlude') {
+    if (state.forgeOutlaw) return [t('reliefReport')];
+    if (state.side === 'forgehold') return [t('liberatorReport')];
+    return [t('visitorReport'), t(state.commissionUsed ? 'commissionUsed' : 'visitorSmith')];
+  }
+  if (state.visit === 2 && state.forgeOutlaw) return [t(reliefPost(state) ? 'faceReliefGuard' : 'reliefCleared')];
+  return [t(worldOutcome(state))];
 }
 
 function scene(state, vm, t) {
   if (vm.phase === 'combat') return stage(vm);
-  if (vm.phase === 'brief') return `<p class="kiln-kicker">${esc(t('trial'))}</p>${title(t('base'))}<p>${esc(t('brief'))}</p>`;
-  if (vm.phase === 'exchange') return `
-    <p class="kiln-kicker">${esc(t('kilnContract'))}</p>${title(t('exchange'))}
-    <div class="kiln-entities">${['merchant', 'runesmith'].map(id => {
-      const { nameKey, icon: glyph } = ENTITIES[id];
+  if (vm.phase === 'brief') return `${kicker(t('twoVisits'))}${title(t('base'))}${paragraph(t('routeBrief'))}`;
+  const visit = kicker(isTrial(state) ? t('trial') : t('visitNumber', state.visit));
+  if (['landing', 'exchange', 'gate', 'foundry'].includes(vm.phase)) {
+    const notes = {
+      landing: ['landingBody'], foundry: ['foundryBody'],
+      gate: [state.side === 'kiln' ? supplyEntity(state) === LOCKER ? 'lockerSupply' : 'keeperSupply' : state.gatePassed ? 'priorPassage' : 'gateBody'],
+    };
+    const text = vm.phase === 'exchange' ? exchangeReport(state, t) : notes[vm.phase].map(key => t(key));
+    const entities = vm.targets.map(id => {
+      const def = ENTITIES[id];
       return `<button type="button" class="actor kiln-entity" data-target-id="${id}" data-testid="target-${id}"
-        data-presence="${state.entities[id]}">${art(artSlot(glyph))}
-        <strong>${esc(t(nameKey))}</strong><small>${esc(entityAttitude(state, id, t))}</small></button>`;
-    }).join('')}</div>
-    <p class="kiln-attitude">${esc(t(state.forgeOutlaw ? 'outlaw' : 'visitor'))} · ${esc(t('occupied'))}</p>`;
-  if (vm.phase === 'reward') return `${title(t('spoils'))}${art(artSlot(CARGO.icon), 'kiln-cargo')}
-    <p>${esc(t('exactSpoils', state.pendingReward.gold))}</p>`;
+        data-presence="${state.entities[id] ?? 'present'}">${art(artSlot(def.icon, def))}
+        <strong>${esc(t(def.nameKey))}</strong><small>${esc(entityAttitude(state, id, t))}</small></button>`;
+    }).join('');
+    return `${visit}${title(t(vm.phase))}${entities ? `<div class="kiln-entities" data-count="${vm.targets.length}">${entities}</div>` : ''}
+      <div class="kiln-scene-note" ${vm.phase === 'exchange' && barredExchange(state) ? 'data-testid="doors-barred"' : ''}>${text.map(paragraph).join('')}</div>`;
+  }
+  if (vm.phase === 'interlude') return `${kicker(t('base'))}${title(t('interlude'))}
+    <section class="kiln-world" data-testid="interlude-report"><h2>${esc(t('reportHeading'))}</h2>${summaryGrid([
+      [t('gateStatus'), t(state.valveKeeper === 'present' ? 'keeperPresent' : 'keeperDefeated')], [t('colossusStatus'), t(state.colossus)],
+      [t('allegiance'), t(state.side)], [t('outlawStatus'), t(state.forgeOutlaw ? 'outlaw' : 'lawful')],
+    ])}<h2>${esc(t('returnHeading'))}</h2>${exchangeReport(state, t).map(paragraph).join('')}</section>`;
+  if (vm.phase === 'reward') {
+    if (!vm.draft) return `${title(t('spoils'))}${art(artSlot(CARGO.icon), 'kiln-cargo')}${paragraph(t('exactSpoils', state.pendingReward.gold))}`;
+    const boss = state.pendingReward.origin === COLOSSUS.id;
+    const [relic] = kilnRelicDefinitions(state);
+    return `${visit}${title(t(boss ? 'bossDraft' : 'landingDraft'))}
+      ${boss ? `${art(artSlot('relic', relic), 'kiln-cargo')}${paragraph(t('bossRelic', worldCopy(vm.locale, relic)))}` : ''}
+      ${paragraph(t(boss ? 'rewardBoss' : 'rewardNormal'))}`;
+  }
   const r = state.receipt;
   const defeat = r.outcome === 'defeat';
-  return `<p class="kiln-kicker">${esc(t('trial'))}</p>${title(t(defeat ? 'fell' : 'trialEnded'))}
-    <p>${esc(t(defeat ? 'defeatSummary' : 'trialSummary'))}</p><p>${esc(t('occupied'))}</p>
-    <dl class="receipt">${[
-      ['originClass', worldCopy(vm.locale, getHeroClass(r.heroId))],
-      ['finalHp', `${state.player.hp}/${state.player.maxHp}`], ['goldLabel', r.finalGold], ['battles', r.battles],
-      ['custody', t(r.cargoDisposition)], ['kilnContract', t(r.forgeOutlaw ? 'outlaw' : 'visitor')],
-    ].map(([key, value]) => `<div><dt>${esc(t(key))}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>`;
+  const trial = isTrial(state);
+  return `${kicker(t(trial ? 'trial' : 'finalBase'))}${title(t(trial ? defeat ? 'fell' : 'trialEnded' : 'contractReceipt'))}
+    ${trial || defeat ? paragraph(t(trial ? defeat ? 'defeatSummary' : 'trialSummary' : 'fullDefeat')) : ''}
+    ${paragraph(t(r.worldOutcome))}${summaryGrid([
+      ...(!trial ? [[t('result'), t(r.outcome)], [t('visits'), r.visits]] : []),
+      [t('originClass'), worldCopy(vm.locale, getHeroClass(r.heroId))], [t('finalHp'), `${state.player.hp}/${state.player.maxHp}`],
+      [t('goldLabel'), r.finalGold], [t('battles'), r.battles], [t('custody'), t(r.cargoDisposition)],
+      [t('outlawStatus'), t(r.forgeOutlaw ? 'outlaw' : 'lawful')],
+    ])}`;
+}
+
+function fixedButton(state, id, name, t, detail = false) {
+  const result = resolveVerb(state, id, null);
+  const line = forecast(t, result);
+  return button(id, `${esc(name)}${detail || !result.allowed ? `<small>${esc(line)}</small>` : ''}`,
+    `data-kiln-fixed="${id}" ${result.allowed ? '' : 'disabled'}`);
 }
 
 function actionArea(state, vm, t, { seed, cannotReplace, page }) {
   if (vm.phase === 'combat') return tray(vm, page, false);
-  if (vm.phase === 'brief') return `<h2>${esc(t('chooseHero'))}</h2><p>${esc(t('traveler'))}</p>
+  if (vm.phase === 'brief') return `<h2>${esc(t('chooseHero'))}</h2>${paragraph(t('traveler'))}
     <div class="seed-form"><label for="kiln-seed">${esc(t('runSeed'))}</label>
       <input id="kiln-seed" maxlength="128" aria-describedby="seed-hint" value="${esc(seed)}" autocomplete="off">
       <span id="seed-hint">${esc(t('randomSeed'))}</span></div>
     <div class="kiln-heroes">${listHeroClasses().map(hero => button(`embark-${hero.id}`,
       `${art(artSlot('player', hero))}<strong>${esc(worldCopy(vm.locale, hero))}</strong>
       <span>♥ ${hero.maxHp}</span>`, cannotReplace ? 'disabled' : '')).join('')}</div>`;
-  if (vm.phase === 'exchange') return `
+  if (vm.phase === 'reward') return vm.draft ? `<div class="kiln-draft">${vm.draft.map(card => button(`draft-${card.id}`,
+    `${art(card)}<span><strong>${esc(card.name)}</strong><small>${esc([t('energyAmount', card.cost), card.rarityLabel, card.rules].filter(Boolean).join(' · '))}</small></span>`)).join('')}</div>
+    ${button('skip-draft', esc(t('skipDraft')))}` : button('claim', esc(t('claim')));
+  if (vm.phase === 'interlude') return `<div class="kiln-interlude-actions">${[
+    ...(state.cargo.status === 'carried' ? ['unload', 'forfeit'] : []), 'rest', 'returnKiln',
+  ].map(id => fixedButton(state, id, t(id), t, true)).join('')}</div>`;
+  const exit = fixedExit(state);
+  if (exit) return `${vm.cards.length ? `
     <div class="kiln-forecast" data-testid="kiln-forecast" aria-live="polite">${esc(t('gesture'))}</div>
     <h2>${esc(t('verbs'))}</h2>
     <div class="kiln-verbs" data-testid="hand">${vm.cards.map(card =>
       `<button type="button" data-card-id="${card.id}" data-testid="verb-${card.id}" aria-pressed="false"
         ${card.playable ? '' : `aria-disabled="true" aria-description="${esc(forecast(t, card.result))}"`}>
-        ${icon(card.icon)}<strong>${esc(card.name)}</strong></button>`).join('')}</div>
-    <div class="kiln-report" data-testid="world-report">${state.cargo.status === 'carried' ?
-      `${icon('treasure')} ${esc(state.forgeOutlaw ? t('lootClaimed', ROBBERY.gold) : t('coreBought'))}` : ''}</div>
-    ${button('leave', esc(t('leave')))}`;
-  if (vm.phase === 'reward') return button('claim', esc(t('claim')));
+        ${icon(card.icon)}<strong>${esc(card.name)}</strong>${card.rules ? `<small>${esc(card.rules)}</small>` : ''}</button>`).join('')}</div>` : ''}
+    ${vm.phase === 'exchange' && state.cargo.status === 'carried' ? `<div class="kiln-report" data-testid="world-report">
+      ${icon('treasure')} ${esc(state.forgeOutlaw ? t('lootClaimed', ROBBERY.gold) : t('coreBought'))}</div>` : ''}
+    ${fixedButton(state, exit, t(exit === 'gateExit' && state.gatePassed ? state.side === 'kiln' ? 'sealPassage' : 'showPassage' : exit), t)}`;
   return button('new-contract', esc(t('newContract')), cannotReplace ? 'disabled' : '');
 }
 
 export function kilnMarkup(state, vm, options) {
   const t = kilnTranslator(vm.locale);
   return `<header class="hud">
-    <div class="hud-stats"><strong class="floor-chip">${esc(t('floorChip', state && state.location === EXCHANGE ? 21 : 20))}</strong>
+    <div class="hud-stats"><strong class="floor-chip">${esc(t('floorChip', state && state.location !== BASE ? 21 : 20))}</strong>
     ${state ? `<span class="health" aria-label="${esc(t('healthLabel', state.player.hp, state.player.maxHp))}">♥ ${state.player.hp}/${state.player.maxHp}</span>
     <span class="gold">${esc(t('goldShort', state.player.gold))}</span>` : esc(t('kilnContract'))}</div>
     <nav aria-label="${esc(t('worldContracts'))}"><a href="./index.html">${esc(t('classicClimb'))}</a>
-    ${state ? button('deck', esc(t('deck'))) : ''}
+    ${state ? `${button('deck', esc(t('deck')))}${button('relics', `${icon('relic')} ${state.relics.length}`,
+      `aria-label="${esc(t('inspectRelics', state.relics.length))}"`)}` : ''}
     ${button('settings', icon('settings'), `aria-haspopup="dialog" aria-label="${esc(t('settings'))}"`)}</nav></header>
-    <main class="stage" data-testid="stage">${vm.phase === 'combat' ? '' : backdrop(state?.location ?? BASE, 'portal')}
+    <main class="stage" data-testid="stage">${vm.phase === 'combat' ? '' : backdrop(state?.location ?? BASE)}
       <div class="stage-content">${scene(state, vm, t)}</div></main>
     <section class="tray kiln-tray" aria-label="${esc(t('cardTray'))}" data-testid="tray">${actionArea(state, vm, t, options)}</section>`;
 }

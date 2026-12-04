@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns, ready, reload } from './r3-races.mjs';
 import { historicalCombat, historicSaves } from '../fixtures/compat.js';
-import { nextStarterAction } from '../fixtures/kiln.js';
+import { legacyKilnExchange, nextStarterAction } from '../fixtures/kiln.js';
 import { createKiln, dispatchKiln, resolveVerb } from '../../src/engine/kiln-contract.js';
 import { KILN_SAVE_KEY, kilnCodec } from '../../src/ui/kiln-storage.js';
 import { SAVE_KEY } from '../../src/ui/storage.js';
@@ -37,7 +37,11 @@ const shared = ['/assets/icon.svg', '/src/ui/styles/main.css',
 ];
 const kilnPaths = new Set([...shared, '/kiln.html', '/src/ui/styles/kiln.css', '/src/engine/kiln-contract.js',
   '/src/engine/kiln-serialize.js', '/src/worlds/kiln-contract-data.js',
-  ...['app', 'view', 'copy', 'storage'].map(name => `/src/ui/kiln-${name}.js`)]);
+  ...['app', 'view', 'copy', 'storage'].map(name => `/src/ui/kiln-${name}.js`),
+  ...['enemies/slag-runner', 'enemies/valve-keeper', 'enemies/piston-colossus',
+    'cards/brass-brace', 'cards/forge-tonic', 'cards/grit', 'cards/opening', 'cards/hold-fast',
+    'cards/flash-boiler', 'cards/second-wind', 'cards/bellows-stance', 'relics/safety-valve']
+    .map(name => `/assets/art/${name}.webp`)]);
 const classicPaths = new Set([...shared, '/index.html', '/manifest.webmanifest',
   ...['app', 'drawer', 'outcome-view', 'overlay-arrow', 'session', 'components/details', 'components/settings']
     .map(name => `/src/ui/${name}.js`),
@@ -73,6 +77,17 @@ const close = p => action(p, 'close-kiln-sheet');
 const go = (p, path) => p.command('Page.navigate', { url: new URL(path, p.url).href });
 const tapLink = (p, leaf) => p.tap(`.bands a[href="./${leaf}"]`);
 const select = async (p, id, entity) => { await p.tap(card(id)); await p.tap(target(entity)); };
+const apply = (s, action) => dispatchKiln(s, { contractId: s.contractId, revision: s.revision, ...action });
+const use = (s, id, entity = null, pick) => dispatchKiln(s, resolveVerb(s, id, entity, pick).command);
+const exchangeStart = options => use(createKiln(options), 'landingPass');
+const gateBeforeReceipt = state => {
+  for (const id of ['leave', 'retreat', 'returnKiln', 'leave']) state = use(state, id);
+  return state;
+};
+const installKilnSave = (p, bytes, locale) => p.evaluate((key, raw, lang, locale) => {
+  localStorage.setItem(key, raw);
+  localStorage.setItem(lang, locale);
+}, KILN_SAVE_KEY, bytes, LOCALE_KEY, locale);
 const waitSheet = (p, name) => p.until(name => document.querySelector('.kiln-sheet[open]')?.dataset.sheet === name, name);
 const shot = async (p, name) => {
   if (!out) return;
@@ -175,8 +190,9 @@ async function embark(page, heroId) {
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
   await action(page, `embark-${heroId}`);
-  await ready(page, 'exchange');
+  await ready(page, 'landing');
   const s = await load(page);
+  assert.equal(s.routeRevision, 2);
   assert.equal(s.heroId, heroId);
   assert.equal(s.player.gold, 99);
 }
@@ -200,7 +216,7 @@ const base = historicSaves.find(entry => entry.file === '36877d20-warrior-base.j
 async function matrix(page, width, height, locale, heroId) {
   const t = kilnTranslator(locale);
   const prefix = `${locale}-${width}x${height}`;
-  const photo = name => heroId === 'warrior' ? `${prefix}-${name}` : undefined;
+  const photo = name => heroId === 'warrior' && width === 390 ? `${prefix}-${name}` : undefined;
   const snap = async name => { const png = photo(name); if (png) await shot(page, png); };
   await page.command('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
   await go(page, '/index.html');
@@ -223,17 +239,20 @@ async function matrix(page, width, height, locale, heroId) {
   });
   assert.ok(Math.abs(sizing.stage - sizing.expected) < 1 / 32);
   assert.deepEqual([sizing.clipping, sizing.overflow], [0, 0]);
-  await snap('f20-mode-entry');
   const classic = await raw(page, SAVE_KEY);
   const classicMeta = await meta(page, SAVE_KEY);
   assert.ok(classicMeta.generation);
   await tapLink(page, 'kiln.html');
   await ready(page, 'brief');
   await firstFrame(page, 'brief', locale);
-  await snap('kiln-f20-brief');
   await noEnglish(page, locale);
   await embark(page, heroId);
+  await snap('landing');
+  await noEnglish(page, locale);
   await isolated(page, SAVE_KEY, classic, classicMeta);
+  await reload(page, 'landing');
+  await firstFrame(page, 'landing', locale);
+  await action(page, 'landingPass');
   await reload(page, 'exchange');
   await firstFrame(page, 'exchange', locale);
   assert.equal(await page.evaluate(() => location.pathname), '/kiln.html');
@@ -242,7 +261,7 @@ async function matrix(page, width, height, locale, heroId) {
   await waitSheet(page, 'entity');
   await close(page);
   const merchant = await point(page, target('merchant'));
-  await drag(page, 'trade', merchant, { screenshot: photo('exchange-trade-forecast'), preview: t('tradeForecast', 30) });
+  await drag(page, 'trade', merchant, { preview: t('tradeForecast', 30) });
   await waitSheet(page, 'trade');
   await noEnglish(page, locale);
   await close(page);
@@ -273,7 +292,6 @@ async function matrix(page, width, height, locale, heroId) {
   await waitSheet(page, 'rob');
   assert.equal(await content(page, `${modal} p`), t('robForecast', 0));
   await noEnglish(page, locale);
-  await snap('exchange-rob-confirm');
   await close(page);
   await unchanged(page, initial);
   await drag(page, 'rob', merchant, { preview: t('robForecast', 0) });
@@ -282,7 +300,7 @@ async function matrix(page, width, height, locale, heroId) {
   await ready(page, 'combat');
   const combat = await load(page);
   assert.equal(combat.forgeOutlaw, true);
-  assert.equal(combat.revision, 1);
+  assert.equal(combat.revision, 2);
   assert.deepEqual(combat.combat.enemies.map(e => e.hp), [24, 28]);
   await reload(page, 'combat');
   const frame = await firstFrame(page, 'combat', locale);
@@ -290,11 +308,10 @@ async function matrix(page, width, height, locale, heroId) {
   assert.deepEqual(await load(page), combat);
   assert.equal(await page.evaluate(() => document.querySelector('.energy').dataset.energyState), 'ready');
   await noEnglish(page, locale);
-  await snap('exchange-rob-combat');
   const first = nextStarterAction(combat);
   await drag(page, first.cardInstanceId, await point(page, target(first.targetId)));
   await ready(page, 'combat');
-  assert.equal((await load(page)).revision, 2);
+  assert.equal((await load(page)).revision, 3);
   const reward = await fight(page);
   await reload(page, 'reward');
   await firstFrame(page, 'reward', locale);
@@ -311,15 +328,31 @@ async function matrix(page, width, height, locale, heroId) {
   assert.ok(await noModal(page));
   assert.equal(await content(page, '.kiln-forecast'), t('outlawRefusal'));
   await noEnglish(page, locale);
-  await snap('exchange-post-rob-refusal');
   await action(page, 'deck');
   assert.equal(await page.evaluate(() => document.querySelector('[data-card-type="cargo"] .inspector-rarity')?.textContent.trim()), t('cargo'));
   await page.tap('.inspector [data-testid="close-drawer"]');
   await action(page, 'leave');
+  await ready(page, 'gate');
+  await action(page, 'retreat');
+  await ready(page, 'interlude');
+  assert.match(await content(page, '[data-testid="interlude-report"]'), new RegExp(t('reliefReport').slice(0, -1)));
+  assert.equal((await load(page)).cargo.status, 'forfeited');
+  await noEnglish(page, locale);
+  await action(page, 'returnKiln');
+  await reload(page, 'exchange');
+  await firstFrame(page, 'exchange', locale);
+  assert.ok(await content(page, target('relief-hearth-guard')));
+  assert.equal(await content(page, target('hearth-guard')), undefined);
+  await select(page, 'commission', 'runesmith');
+  assert.equal(await content(page, '.kiln-forecast'), t('outlawRefusal'));
+  await noEnglish(page, locale);
+  await snap('v2-outlaw-guard');
+  await action(page, 'withdraw');
+  await ready(page, 'gate');
+  await action(page, 'gateExit');
   await ready(page, 'terminal');
   await noEnglish(page, locale);
-  await reload(page, 'terminal');
-  assert.equal((await load(page)).receipt.outcome, 'trial-ended');
+  assert.deepEqual([(await load(page)).receipt.outcome, (await load(page)).receipt.forgeOutlaw], ['success', true]);
   await isolated(page, SAVE_KEY, classic, classicMeta);
 
   const terminal = await raw(page);
@@ -339,7 +372,10 @@ async function matrix(page, width, height, locale, heroId) {
   await action(page, 'new-contract');
   await ready(page, 'brief');
   await unchanged(page, terminal);
+  const classicAfter = await raw(page, SAVE_KEY);
+  const classicAfterMeta = await meta(page, SAVE_KEY);
   await embark(page, heroId);
+  await action(page, 'landingPass');
   await select(page, 'trade', 'merchant');
   await waitSheet(page, 'trade');
   await action(page, 'confirm-verb');
@@ -347,17 +383,77 @@ async function matrix(page, width, height, locale, heroId) {
   await select(page, 'rob', 'merchant');
   assert.ok(await noModal(page));
   assert.equal(await content(page, '.kiln-forecast'), t('coreSold'));
-  await select(page, 'commission', 'runesmith');
-  await waitSheet(page, 'commission');
-  await action(page, 'pick-card-1');
-  await action(page, 'confirm-verb');
-  assert.equal((await load(page)).player.gold, 49);
-  assert.equal((await load(page)).deck[0].upgraded, true);
-  await select(page, 'commission', 'runesmith');
+  await action(page, 'leave');
+  await reload(page, 'gate');
+  await firstFrame(page, 'gate', locale);
+  const keeper = target('valve-keeper');
+  const keeperArt = await page.evaluate(sel => document.querySelector(`${sel} img`).getAttribute('src'), keeper);
+  await noEnglish(page, locale);
+  await snap('gate');
+  await drag(page, 'pay', await point(page, keeper), { preview: t('payForecast', 12) });
+  await ready(page, 'foundry');
+  assert.deepEqual([(await load(page)).player.gold, (await load(page)).valveKeeper], [57, 'present']);
+  const beforePledge = await raw(page);
+  const pledgeStart = await point(page, card('pledge'));
+  await drag(page, 'pledge', { ...pledgeStart, y: pledgeStart.y - 56 });
+  assert.ok(await noModal(page), '56px alone cannot pledge');
+  await drag(page, 'pledge', await point(page, control('settings')));
   assert.ok(await noModal(page));
-  assert.equal(await content(page, '.kiln-forecast'), t('commissionUsed'));
+  await unchanged(page, beforePledge);
+  const colossus = target('piston-colossus');
+  await select(page, 'pledge', 'piston-colossus');
+  await waitSheet(page, 'pledge');
+  assert.equal(await content(page, `${modal} p`), t('pledgeForecast', 50));
+  await noEnglish(page, locale);
+  await snap('pledge-confirm');
+  await close(page);
+  await unchanged(page, beforePledge);
+  await drag(page, 'pledge', await point(page, colossus), { preview: t('pledgeForecast', 50) });
+  await waitSheet(page, 'pledge');
+  await action(page, 'confirm-verb');
+  await reload(page, 'interlude');
+  const report = await firstFrame(page, 'interlude', locale);
+  for (const key of ['keeperPresent', 'active', 'kiln', 'lawful', 'doorsBarred']) assert.ok(report.text.includes(t(key)));
+  await noEnglish(page, locale);
+  await snap('interlude');
+  assert.deepEqual([(await load(page)).player.gold, (await load(page)).cargo.status], [7, 'surrendered']);
+  assert.equal(await page.evaluate(sel => document.querySelector(sel).disabled, control('rest')), true);
+  await action(page, 'returnKiln');
+  await reload(page, 'exchange');
+  await firstFrame(page, 'exchange', locale);
+  assert.equal(await content(page, '[data-testid="doors-barred"]'), t('doorsBarred'));
+  assert.equal(await content(page, target('runesmith')), undefined);
+  await noEnglish(page, locale);
+  await action(page, 'leave');
+  await reload(page, 'gate');
+  await firstFrame(page, 'gate', locale);
+  assert.equal(await page.evaluate(sel => document.querySelector(`${sel} img`).getAttribute('src'), keeper), keeperArt);
+  assert.equal((await load(page)).valveKeeper, 'present');
+  await noEnglish(page, locale);
+  await snap('v2-keeper-supplies');
+  const supply = heroId === 'warrior' ? 'brass-brace' : 'forge-tonic';
+  await select(page, supply, 'valve-keeper');
+  await page.settled();
+  assert.equal((await load(page)).deck.at(-1).cardId, supply);
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('.kiln-verbs button')]
+    .every(btn => btn.getAttribute('aria-disabled') === 'true')), true);
+  await action(page, 'deck');
+  await noEnglish(page, locale);
+  await page.tap('.inspector [data-testid="close-drawer"]');
+  await action(page, 'gateExit');
+  await ready(page, 'terminal');
+  const complete = await raw(page);
+  const receipt = (await load(page)).receipt;
+  assert.deepEqual([receipt.worldOutcome, receipt.outcome, receipt.visits, receipt.finalGold], ['pledged', 'success', 2, 7]);
+  await reload(page, 'terminal');
+  assert.ok((await firstFrame(page, 'terminal', locale)).text.includes(t('contractReceipt')));
+  await unchanged(page, complete);
+  assert.equal(await content(page, control('returnKiln')), undefined);
+  await noEnglish(page, locale);
+  await snap('receipt');
+  await isolated(page, SAVE_KEY, classicAfter, classicAfterMeta);
   assert.deepEqual(page.errors, []);
-  console.log(`${prefix} ${heroId}: entry/reload/isolation, both input paths, pre-release shift 0.00px, exact victory loot, refusal, trial receipt and paid route passed.`);
+  console.log(`${prefix} ${heroId}: isolation, drag/tap, 0.00px pre-release shift, outlaw relief post, paid Gate → Pledge → living Keeper → receipt passed.`);
 }
 
 async function race(kind, width, height, locale, heroId) {
@@ -371,17 +467,15 @@ async function race(kind, width, height, locale, heroId) {
       await go(p, '/kiln.html');
       await p.until(() => document.querySelector('.bands'));
     }
-    let start = createKiln({ seed: '73', heroId });
+    let start = exchangeStart({ seed: '73', heroId });
+    if (kind === 'close') start = gateBeforeReceipt(start);
     if (kind === 'abort') {
       start = dispatchKiln(start, resolveVerb(start, 'rob', 'merchant').command);
       while (start.combat) start = dispatchKiln(start, { ...nextStarterAction(start), contractId: start.contractId, revision: start.revision });
       assert.equal(start.phase, 'reward');
     }
     const baseline = kilnCodec.encode(start);
-    await winner.evaluate((key, raw, lang, locale) => {
-      localStorage.setItem(key, raw);
-      localStorage.setItem(lang, locale);
-    }, KILN_SAVE_KEY, baseline, LOCALE_KEY, locale);
+    await installKilnSave(winner, baseline, locale);
     for (const p of pages) {
       await reload(p, start.phase);
       assert.equal(await p.evaluate(() => document.documentElement.lang), locale === 'zh' ? 'zh-CN' : 'en');
@@ -394,7 +488,7 @@ async function race(kind, width, height, locale, heroId) {
     }
     await holdAdmission(loser);
     for (const p of pages) await observeTurns(p, interrupted && p === winner, KILN_SAVE_KEY);
-    const trigger = control({ commit: 'confirm-verb', abort: 'claim', close: 'leave' }[kind]);
+    const trigger = control({ commit: 'confirm-verb', abort: 'claim', close: 'gateExit' }[kind]);
     for (const p of [winner, loser]) {
       await p.tap(trigger);
       await p.until(() => window.race.queued === 1 && document.querySelector('#game[data-save-pending]'));
@@ -432,10 +526,10 @@ async function race(kind, width, height, locale, heroId) {
     await reload(loser, phase, true);
     assert.equal(await raw(loser), written);
     const restored = await load(loser);
-    const expected = dispatchKiln(start, kind === 'commit' ? resolveVerb(start, 'rob', 'merchant').command :
-      { type: kind === 'abort' ? 'CLAIM_REWARD' : 'LEAVE', contractId: start.contractId, revision: start.revision });
+    const expected = kind === 'commit' ? use(start, 'rob', 'merchant') :
+      kind === 'abort' ? apply(start, { type: 'CLAIM_REWARD' }) : use(start, 'gateExit');
     assert.deepEqual(restored, expected);
-    if (kind === 'close') assert.equal(restored.receipt.outcome, 'trial-ended');
+    if (kind === 'close') assert.equal(restored.receipt.outcome, 'success');
     for (const p of pages) assert.deepEqual(p.errors, []);
   } finally {
     for (const p of pages) await p.closePage();
@@ -450,22 +544,79 @@ async function unavailable(width, height, locale, heroId) {
     await instrumentation(p, true);
     await go(p, '/kiln.html');
     await p.until(() => !!window.firstFrame);
-    await p.evaluate((key, raw, lang, locale) => {
-      localStorage.setItem(key, raw);
-      localStorage.setItem(lang, locale);
-    }, KILN_SAVE_KEY, kilnCodec.encode(createKiln({ heroId })), LOCALE_KEY, locale);
-    await reload(p, 'exchange');
+    await installKilnSave(p, kilnCodec.encode(gateBeforeReceipt(exchangeStart({ heroId }))), locale);
+    await reload(p, 'gate');
     const before = await raw(p);
     const t = kilnTranslator(locale);
     assert.equal(await content(p, '.notice'), t('memory'));
-    await action(p, 'leave');
+    await action(p, 'gateExit');
     await ready(p, 'terminal');
     assert.equal(await p.evaluate(() => document.querySelector('[data-control="new-contract"]').disabled), true);
     await unchanged(p, before);
     assert.deepEqual(await p.evaluate(key => slotAttempts.filter(([op, id]) => id === key && op === 'storage:setItem'), KILN_SAVE_KEY), []);
-    await reload(p, 'exchange');
+    await reload(p, 'gate');
     assert.deepEqual(p.errors, []);
   } finally { await p.closePage(); }
+}
+
+async function resumeK1(p, locale) {
+  const t = kilnTranslator(locale);
+  await installKilnSave(p, legacyKilnExchange, locale);
+  await reload(p, 'exchange');
+  const frame = await firstFrame(p, 'exchange', locale);
+  assert.ok(frame.text.includes(t('outlawRefusal')));
+  assert.ok(!frame.text.includes(t('landing')));
+  assert.equal((await load(p)).routeRevision, 1);
+  await unchanged(p, legacyKilnExchange);
+  await action(p, 'leave');
+  await reload(p, 'terminal');
+  assert.ok((await firstFrame(p, 'terminal', locale)).text.includes(t('trialEnded')));
+  const s = await load(p);
+  assert.deepEqual([s.routeRevision, s.receipt.visits, s.receipt.finalGold, s.receipt.outcome, s.cargo.status],
+    [1, 1, 111, 'trial-ended', 'carried']);
+  await noEnglish(p, locale);
+}
+
+async function inspectDrafts(p, locale) {
+  const t = kilnTranslator(locale);
+  const win = state => {
+    for (let i = 0; state.combat && i < 100; i++) state = apply(state, nextStarterAction(state));
+    assert.equal(state.phase, 'reward');
+    return state;
+  };
+  const patrol = win(use(createKiln({ seed: '73' }), 'landingFight', 'slag-runner'));
+  await installKilnSave(p, kilnCodec.encode(patrol), locale);
+  await reload(p, 'reward');
+  await firstFrame(p, 'reward', locale);
+  await noEnglish(p, locale);
+  await action(p, 'draft-grit');
+  await ready(p, 'exchange');
+  let poised = await load(p);
+  assert.equal(poised.deck.at(-1).cardId, 'grit');
+  poised = use(poised, 'commission', 'runesmith', 'card-1');
+  poised = use(use(poised, 'leave'), 'pay', 'valve-keeper');
+  const boss = win(use(poised, 'slay', 'piston-colossus'));
+  await installKilnSave(p, kilnCodec.encode(boss), locale);
+  await reload(p, 'reward');
+  assert.ok((await firstFrame(p, 'reward', locale)).text.includes(t('bossDraft')));
+  await noEnglish(p, locale);
+  const pick = boss.pendingReward.offers[0];
+  await action(p, `draft-${pick}`);
+  await ready(p, 'interlude');
+  assert.equal((await load(p)).deck.at(-1).cardId, pick);
+  await action(p, 'relics');
+  assert.equal(await p.evaluate(() => document.querySelectorAll('.inspector [data-card-type="relic"]').length), 1);
+  await noEnglish(p, locale);
+  await p.tap('.inspector [data-testid="close-drawer"]');
+  await action(p, 'returnKiln');
+  await ready(p, 'exchange');
+  await select(p, 'freeUpgrade', 'runesmith');
+  await waitSheet(p, 'commission');
+  await noEnglish(p, locale);
+  await action(p, 'pick-card-2');
+  await action(p, 'confirm-verb');
+  assert.equal((await load(p)).freeUpgradeUsed, true);
+  assert.equal((await load(p)).player.gold, boss.player.gold);
 }
 
 try {
@@ -473,6 +624,9 @@ try {
   await instrumentation(browser);
   for (const [width, height] of [[390, 844], [350, 740]]) for (const locale of ['zh', 'en']) {
     for (const hero of ['warrior', 'rogue']) await matrix(browser, width, height, locale, hero);
+    await resumeK1(browser, locale);
+    if (width === 390) await inspectDrafts(browser, locale);
+    assert.deepEqual(browser.errors, []);
   }
   for (const [width, height] of [[390, 844], [350, 740]]) for (const locale of ['zh', 'en']) {
     for (const hero of ['warrior', 'rogue']) {
@@ -481,5 +635,5 @@ try {
     }
     console.log(`${locale}-${width}x${height}: 6 two-tab races (competing commits, abort after reward write, tab close after receipt write) and 2 fail-closed cases passed.`);
   }
-  console.log(`Kiln: 8 journeys, 24 real two-tab races, 8 fail-closed cases, ${requests} allowed requests; zero unexpected requests and zero Chromium console/page/network errors.`);
+  console.log(`Kiln: 8 paired journeys, 4 K1 resumes, 2 draft/relic/smith audits, 24 real two-tab races, 8 fail-closed cases, ${requests} allowed requests; zero unexpected requests and zero Chromium console/page/network errors.`);
 } finally { await browser.close(); }

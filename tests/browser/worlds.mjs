@@ -1,21 +1,24 @@
 // CHROMIUM_BIN=/path/to/chromium FONTCONFIG_FILE=/path/to/fonts.conf node tests/browser/worlds.mjs [/external/screenshots]
 import assert from 'node:assert/strict';
-import { mkdir, readdir, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
 import { historicalCombat } from '../fixtures/compat.js';
 import { legacyKilnExchange, nextStarterAction } from '../fixtures/kiln.js';
-import { createCampaign, dispatchWorld, resolveWorldVerb, floorSkill } from '../../src/engine/world-expedition.js';
+import { attackDamage, getCardDefinition } from '../../src/engine/effects.js';
+import { createCampaign, currentRoom, dispatchWorld, resolveWorldVerb, floorSkill, seededOffer } from '../../src/engine/world-pool.js';
 import { EXPEDITION_LORE } from '../../src/worlds/expedition-defs.js';
-import { LOCALE_KEY } from '../../src/ui/i18n.js';
+import { EXPEDITION_EVENT_POOLS } from '../../src/worlds/expedition-event-pools.js';
+import { LOCALE_KEY, worldCopy } from '../../src/ui/i18n.js';
 import { kilnTranslator } from '../../src/ui/kiln-copy.js';
 import { KILN_SAVE_KEY } from '../../src/ui/kiln-storage.js';
 import { SAVE_KEY } from '../../src/ui/storage.js';
-import { worldsTranslator } from '../../src/ui/worlds-copy.js';
+import { poolRoomCopy, worldsTranslator } from '../../src/ui/worlds-copy.js';
 import { endpointConfirm, storyText } from '../../src/ui/worlds-story.js';
-import { WORLDS_SAVE_KEY as KEY, worldsCodec } from '../../src/ui/worlds-storage.js';
+import { cardView, inspectorModifier } from '../../src/ui/viewmodel.js';
+import { WORLDS_SAVE_KEY as KEY, worldsPoolCodec as worldsCodec } from '../../src/ui/worlds-pool-storage.js';
 
 const start = performance.now();
 const strip = 'furnace-cipher-log';
@@ -41,8 +44,11 @@ const common = ['/src/ui/styles/main.css', '/assets/icon.svg',
   ...images('worlds/f20-base worlds/f21-kiln heroes/warrior heroes/rogue enemies/slag-runner')];
 const paths = {
   '/worlds.html': new Set([...common, '/worlds.html', '/src/ui/styles/worlds.css',
-    ...js('engine', 'world-expedition world-expedition-serialize'), ...js('worlds', 'expedition-defs'),
-    ...js('ui', 'worlds-app worlds-view worlds-copy worlds-storage worlds-story'),
+    ...js('engine', 'world-expedition world-expedition-serialize world-pool world-pool-serialize'),
+    ...js('worlds', 'expedition-defs expedition-event-pools'),
+    ...js('ui', 'worlds-app worlds-view worlds-copy worlds-storage worlds-pool-storage worlds-story'),
+    ...images('relics/lodged-rivet relics/safety-valve relics/emberspoon relics/mirror-bead relics/reed-strainer relics/opal-spindle'),
+    ...images('cards/steam-vent cards/brass-buckler cards/kiln-tap cards/glass-darts cards/opal-shell cards/dew-draught'),
     ...images('worlds/f22-marsh worlds/f23-spire enemies/valve-keeper enemies/piston-colossus enemies/sovereign-of-shards enemies/shard-minion'),
     ...images('cards/strike cards/defend cards/breaching-blow cards/neutralize cards/smoke-step cards/quick-shiv cards/dazed')]),
   '/kiln.html': new Set([...common, '/kiln.html', '/src/ui/styles/kiln.css',
@@ -132,6 +138,12 @@ const ready = (p, kind) => p.until(kind => !window.reloading && document.querySe
 const tap = (p, id) => p.tap(control(id));
 const sheet = (p, id) => p.until((sel, id) => document.querySelector(sel)?.dataset.sheet === id, modal, id);
 const select = async (p, id, to) => { await p.tap(card(id)); await p.tap(target(to)); };
+async function confirmAction(p, id, entity, sheetId, next) {
+  await select(p, id, entity);
+  await sheet(p, sheetId);
+  await tap(p, 'confirm-verb');
+  await ready(p, next);
+}
 const click = (p, sel) => p.evaluate(sel => {
   const node = document.querySelector(sel);
   if (!node) throw Error(`Missing control: ${sel}`);
@@ -139,7 +151,20 @@ const click = (p, sel) => p.evaluate(sel => {
 }, sel);
 const expectChaos = async (p, t, stars) => assert.equal(await text(p, '.worlds-rating'), t('rating', stars));
 const beat = (key, locale) => storyText(key, locale === 'zh' ? 'zh-CN' : 'en');
-const expectBeat = async (p, selector, locale, key) => assert.equal(await text(p, selector), beat(key, locale), key);
+const expectBeat = async (p, selector, locale, key) => {
+  const line = beat(key, locale);
+  assert.ok(line, `Missing story copy: ${key}`);
+  assert.equal(await text(p, selector), line, key);
+};
+const eventKey = ({ scene, deal }) => `${scene.world}.event.${deal.ids[scene.index]}`;
+async function fragment(p, t, state) {
+  const { world, index } = state.scene;
+  const title = id => t(poolRoomCopy[world][id].title);
+  assert.equal(await text(p, '.worlds-kicker'), `${t(world)} · ${t('fragment', index + 1, 3)}`);
+  assert.equal(await text(p, '.scene-heading h1'), title(state.deal.ids[index]));
+  const stage = await text(p, '.stage-content');
+  for (const id of state.deal.ids.slice(index + 1)) assert.ok(!stage.includes(title(id)), `Undiscovered fragment: ${id}`);
+}
 const announcements = p => p.evaluate(() => window.announcements);
 async function storyLayout(p) {
   const result = await p.evaluate((sel, live) => {
@@ -162,8 +187,8 @@ async function storyLayout(p) {
 }
 async function endpointOffer(p, t, locale, world, side, id, entity, hpOrGold, item) {
   const result = t('outcome', t('rating', 3), t('rating', side === 'order' ? 0 : 6));
-  const quote = id === 'duel' ? t('duelForecast', t(entity), hpOrGold, result) :
-    t('deliverForecast', t(entity), t(item), t('goldCost', hpOrGold), result);
+  const quote = (id === 'duel' ? t('duelForecast', t(entity), hpOrGold, result) :
+    t('deliverForecast', t(entity), t(item), t('goldCost', hpOrGold), result)) + (world === 'kiln' ? t('travelPay', 60) : '');
   await p.tap(card(id));
   await expectBeat(p, narrative, locale, `frame.${world}.${id}.${side}`);
   assert.equal(await text(p, mechanics), quote);
@@ -309,10 +334,9 @@ const bound = s => s.deck.filter(instance => floorSkill(instance.cardId));
 const advance = async (p, kind) => { await tap(p, 'advance'); await ready(p, kind); };
 async function buy(p, targetId, t, item, price) {
   const before = await snapshot(p);
-  const { world } = before.scene;
   const locale = await p.evaluate(() => document.documentElement.lang === 'zh-CN' ? 'zh' : 'en');
   await p.tap(card('buy'));
-  await expectBeat(p, narrative, locale, `frame.${world}.buy`);
+  await expectBeat(p, narrative, locale, `frame.${eventKey(before)}.buy`);
   assert.equal(await text(p, mechanics), t('buyForecast', t(item), t('goldCost', price)));
   await storyLayout(p);
   await p.tap(target(targetId));
@@ -322,7 +346,7 @@ async function buy(p, targetId, t, item, price) {
   await p.settled();
   assert.equal(await text(p, control('items')), `◈ ${before.items.length + 1}`);
   assert.deepEqual((await snapshot(p)).items, [...before.items, item]);
-  await expectBeat(p, narrative, locale, `echo.${world}.room.1.buy`);
+  await expectBeat(p, narrative, locale, `echo.${eventKey(before)}.buy`);
 }
 async function deck(p, t, locale, skill, side, faction, prefix) {
   await tap(p, 'deck');
@@ -371,13 +395,37 @@ async function finishFight(p, t, locale, picture) {
   assert.ok(state.scene.combat.exhaustPile.some(c => c.id === skill.id));
   assert.deepEqual(state.deck, before.deck, 'playing and exhausting does not revoke aid');
   assert.equal(state.revision, before.revision + 1);
+  await finishTurns(p, state);
+}
+
+// Seed 4019's Marsh witness: race the Sovereign, breaking a minion when the
+// current hand can finish it. Unlike F21, passive blocking loses the race.
+function nextMarshAction({ combat }) {
+  const enemies = combat.enemies.filter(e => e.hp > 0);
+  const choices = combat.hand.flatMap(card => {
+    const def = getCardDefinition(combat, card);
+    if (def.type !== 'attack' || def.cost > combat.player.energy) return [];
+    return enemies.map(enemy => {
+      const damage = Math.max(0, attackDamage(def.effects[0].amount, combat.player, enemy) - (def.id === 'breaching-blow' ? 0 : enemy.block));
+      const lethal = damage >= enemy.hp;
+      const worth = lethal && enemy.id === 'enemy-1' ? 1000 : Math.min(enemy.hp, damage) + (lethal ? 3 : 0);
+      return { cardInstanceId: card.id, targetId: enemy.id, score: worth / Math.sqrt(def.cost) };
+    });
+  }).sort((a, b) => b.score - a.score);
+  const { score, ...pick } = choices[0] ?? {};
+  return score > 0 ? { type: 'PLAY_CARD', ...pick } : { type: 'END_TURN' };
+}
+
+async function finishTurns(p, state) {
+  const marsh = state.scene.world === 'marsh';
   let summon = false, injection = false;
   for (let turn = 0; state.scene.kind === 'duel' && turn < 60; turn++) {
     const { combat } = state.scene;
     summon ||= combat.enemies.some(e => e.definition.id === 'shard-minion');
     injection ||= combat.nextTempId > 1;
     const skill = combat.hand.find(c => floorSkill(c.cardId));
-    const action = skill ? { type: 'PLAY_CARD', cardInstanceId: skill.id, targetId: 'player' } : nextStarterAction(state.scene);
+    const action = skill ? { type: 'PLAY_CARD', cardInstanceId: skill.id, targetId: 'player' } :
+      marsh ? nextMarshAction(state.scene) : nextStarterAction(state.scene);
     if (action.type === 'END_TURN') await click(p, control('end-turn'));
     else {
       // Keyboard-style activation keeps the long duel path fast; the opening used real touch.
@@ -390,7 +438,7 @@ async function finishFight(p, t, locale, picture) {
     state = next;
   }
   assert.equal(state.scene.kind, 'stop');
-  if (before.scene.world === 'marsh') assert.ok(summon && injection, 'Sovereign uses minion and Dazed');
+  if (marsh) assert.ok(summon && injection, 'Sovereign uses minion and Dazed');
 }
 
 async function discovery(p, locale, prefix) {
@@ -401,7 +449,7 @@ async function discovery(p, locale, prefix) {
   await p.tap(card('aid-order'));
   await tap(p, 'page-discovery');
   await layout(p);
-  await expectBeat(p, narrative, locale, 'echo.advance.marsh.room.0');
+  await expectBeat(p, narrative, locale, 'echo.advance.marsh.event.reed-beds');
   assert.equal(await text(p, mechanics), worldsTranslator(locale)('discoveryGesture'));
   const heard = await announcements(p);
   assert.equal(await text(p, `${target('reed-marker')} small`), locale === 'zh' ? '物件' : 'Fixture');
@@ -412,10 +460,11 @@ async function discovery(p, locale, prefix) {
   assert.equal(await text(p, mechanics), locale === 'zh' ? '请对物件使用「观察」。' : 'Use Observe for fixtures.');
   for (const [verb, id] of [['talk', 'reedkeeper'], ['observe', 'reed-marker']]) {
     await p.tap(card(verb));
-    await expectBeat(p, narrative, locale, `frame.${verb}`);
+    await expectBeat(p, narrative, locale, `frame.marsh.event.reed-beds.${verb}`);
     await p.tap(target(id));
     await sheet(p, 'lore');
-    assert.equal(await text(p, `${modal} .drawer-content p`), EXPEDITION_LORE[`lore.marsh.${id}.contested`][locale === 'zh' ? 'zh-CN' : 'en']);
+    const lore = EXPEDITION_EVENT_POOLS.marsh.events.find(event => event.id === 'reed-beds').lore;
+    assert.equal(await text(p, `${modal} .drawer-content p`), lore[id][vernacular(locale)]);
     if (prefix) await screenshot(p, `${prefix}-f22-${verb}`);
     if (verb === 'talk') await p.key('Escape');
     else await tap(p, 'close-sheet');
@@ -432,7 +481,7 @@ async function discovery(p, locale, prefix) {
   await ready(p, 'room');
   assert.equal(await raw(p), prior);
   assert.deepEqual((await snapshot(p)).scene, { kind: 'room', world: 'marsh', index: 0 });
-  await expectBeat(p, arrival, locale, 'arrival.marsh.room.0');
+  await expectBeat(p, arrival, locale, 'arrival.marsh.event.reed-beds');
   assert.equal(await text(p, narrative), '');
   assert.equal(await text(p, live), '');
   assert.deepEqual(await announcements(p), []);
@@ -440,10 +489,10 @@ async function discovery(p, locale, prefix) {
 
 const vernacular = locale => locale === 'zh' ? 'zh-CN' : 'en';
 
-async function loreSheet(p, verb, id, key, locale, { title, picture } = {}) {
+async function loreSheet(p, verb, id, localized, locale, { title, picture } = {}) {
   await select(p, verb, id);
   await sheet(p, 'lore');
-  assert.equal(await text(p, paragraphs), EXPEDITION_LORE[key][vernacular(locale)]);
+  assert.equal(await text(p, paragraphs), localized[vernacular(locale)]);
   if (title) assert.equal(await text(p, `${modal} h2`), title);
   if (picture) await screenshot(p, picture);
   await p.key('Escape');
@@ -470,7 +519,7 @@ async function reload(p, kind) {
   await ready(p, kind);
   assert.equal(await raw(p), before);
   assert.deepEqual(await announcements(p), []);
-  assert.equal(await text(p, narrative), '');
+  assert.equal(await text(p, narrative), kind === 'combat' ? undefined : '');
   assert.equal(await text(p, live), '');
 }
 
@@ -484,7 +533,7 @@ async function settledLore(p, locale, side, seat, picture) {
   await noWrites(p, async () => {
     await tap(p, 'page-discovery');
     for (const [verb, id] of side === 'order' ? [['talk', 'runesmith'], ['observe', 'hearth']] : [['talk', 'keeper'], ['observe', 'gauge']]) {
-      await loreSheet(p, verb, id, `lore.kiln.${id}.${side}${suffix}`, locale, {
+      await loreSheet(p, verb, id, EXPEDITION_LORE[`lore.kiln.${id}.${side}${suffix}`], locale, {
         picture: picture && `${picture}-${id}`,
       });
     }
@@ -543,10 +592,11 @@ async function journey(p, width, height, locale, side) {
   assert.equal(await text(p, arrival), t('brief'));
   await storyLayout(p);
   if (order) await screenshot(p, `${name}-f20-brief`);
-  await p.evaluate(() => {
-    const seed = document.querySelector('#worlds-seed'); seed.value = '0';
+  const seed = order ? '7767' : '4019';
+  await p.evaluate(value => {
+    const seed = document.querySelector('#worlds-seed'); seed.value = value;
     seed.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  }, seed);
   await tap(p, 'start-warrior');
   await ready(p, 'base');
   await expectBeat(p, arrival, locale, 'arrival.base');
@@ -554,19 +604,23 @@ async function journey(p, width, height, locale, side) {
   assert.deepEqual(await announcements(p), []);
   await layout(p);
   const campaign = await snapshot(p);
-  assert.equal(campaign.seed, '0');
+  assert.equal(campaign.seed, seed);
+  assert.equal(campaign.schema, 'worlds/2');
   assert.equal(await p.evaluate(() => document.querySelectorAll('.worlds-route [data-chaos="3"]').length), 2);
   await tap(p, 'enter');
   await ready(p, 'room');
   await expectChaos(p, t, 3);
   await layout(p);
   await verifyLang(p, locale, '.bands');
-  await expectBeat(p, arrival, locale, 'arrival.kiln.room.0');
+  const entered = await snapshot(p);
+  assert.deepEqual(entered.deal.ids, ['guard-post', 'exchange', 'pressure-gate']);
+  await fragment(p, t, entered);
+  await expectBeat(p, arrival, locale, 'arrival.kiln.event.guard-post');
   assert.equal(await text(p, narrative), '');
-  const aidQuote = t('aidDuel', t('colossusQuote'), 78, order ? 72 : 84) + ' · ' +
+  const aidQuote = t('aidHp', 4) + t('aidDuel', t('colossusQuote'), 78, order ? 72 : 84) + ' · ' +
     t('aidTribute', t('coreQuote'), 50, order ? 55 : 45) + t('stays', t('rating', 3));
   const [verb, entity] = [`aid-${side}`, order ? 'runner' : 'stele'];
-  const frame = `frame.kiln.room.0.aid.${side}`;
+  const frame = `frame.kiln.event.guard-post.aid.${side}`;
   await p.evaluate(sel => document.querySelector(sel).dispatchEvent(new PointerEvent('pointerover', { pointerType: 'mouse', bubbles: true })), card(verb));
   assert.equal(await text(p, mechanics), aidQuote);
   await expectBeat(p, narrative, locale, frame);
@@ -582,17 +636,25 @@ async function journey(p, width, height, locale, side) {
   await drag(p, verb, entity, { short: true });
   assert.equal(await raw(p), old, '57px quick flick does not grant aid');
   await drag(p, verb, entity, { line: `${t(order ? 'braceDrill' : 'pressureCut')} → ${t(entity)}`, quote: aidQuote, framing: beat(frame, locale), picture: `${prefix}-f21-aid-drag` });
+  await sheet(p, 'aid');
+  assert.equal(await text(p, paragraphs), aidQuote);
+  assert.equal(await raw(p), old, 'no HP debit before confirmation');
+  await tap(p, 'confirm-verb');
   await p.settled();
-  assert.equal((await snapshot(p)).scene.index, 1);
-  await expectBeat(p, arrival, locale, 'arrival.kiln.room.1');
-  const aidEcho = `echo.kiln.room.0.aid.${side}`;
+  const aided = await snapshot(p);
+  assert.equal(aided.scene.index, 1);
+  assert.equal(aided.hp, entered.hp - 4);
+  assert.equal(aided.chaosByWorld.kiln, 3);
+  await fragment(p, t, aided);
+  await expectBeat(p, arrival, locale, 'arrival.kiln.event.exchange');
+  const aidEcho = `echo.kiln.event.guard-post.aid.${side}`;
   await expectBeat(p, narrative, locale, aidEcho);
   assert.deepEqual(await announcements(p), [beat(aidEcho, locale)]);
   await layout(p);
   await screenshot(p, `${prefix}-f21-exchange-echo`);
   const heard = await announcements(p);
   await p.evaluate(sel => document.querySelector(sel).dispatchEvent(new PointerEvent('pointerover', { pointerType: 'mouse', bubbles: true })), card('buy'));
-  await expectBeat(p, narrative, locale, 'frame.kiln.buy');
+  await expectBeat(p, narrative, locale, 'frame.kiln.event.exchange.buy');
   await p.evaluate(sel => document.querySelector(sel).dispatchEvent(new PointerEvent('pointerout', { pointerType: 'mouse', bubbles: true })), card('buy'));
   await expectBeat(p, narrative, locale, aidEcho);
   await select(p, 'buy', 'merchant');
@@ -611,15 +673,15 @@ async function journey(p, width, height, locale, side) {
   await p.tap('[data-testid="close-drawer"]');
   await tap(p, 'pass');
   await p.settled();
-  await expectBeat(p, arrival, locale, 'arrival.kiln.room.2');
-  await expectBeat(p, narrative, locale, 'echo.kiln.room.1.pass');
-  await select(p, verb, order ? 'keeper' : 'gauge');
-  await ready(p, 'endpoint');
+  await fragment(p, t, await snapshot(p));
+  await expectBeat(p, arrival, locale, 'arrival.kiln.event.pressure-gate');
+  await expectBeat(p, narrative, locale, 'echo.kiln.event.exchange.pass');
+  await confirmAction(p, verb, order ? 'keeper' : 'gauge', 'aid', 'endpoint');
   await layout(p);
   const endpoint = await snapshot(p);
   assert.equal(bound(endpoint).length, 2);
   await expectBeat(p, arrival, locale, 'arrival.kiln.endpoint');
-  await expectBeat(p, narrative, locale, `echo.kiln.room.2.aid.${side}`);
+  await expectBeat(p, narrative, locale, `echo.kiln.event.pressure-gate.aid.${side}`);
   await endpointOffer(p, t, locale, 'kiln', side, order ? 'duel' : 'deliver', order ? 'colossus' : 'crown-anvil',
     order ? 66 : 40, 'sealed-forge-core');
   await screenshot(p, `${prefix}-f21-confirm`);
@@ -638,7 +700,7 @@ async function journey(p, width, height, locale, side) {
   if (order) badgeByViewport.set(name, badge);
   else assert.deepEqual(badge, badgeByViewport.get(name));
   const settled = await snapshot(p);
-  assert.equal(settled.gold, order ? 69 : 29);
+  assert.equal(settled.gold, order ? 129 : 89);
   assert.deepEqual(settled.items, order ? ['sealed-forge-core'] : []);
   assert.equal(bound(settled).length, 0);
   assert.equal(await text(p, '.notice'), t('purge', 2));
@@ -657,42 +719,47 @@ async function journey(p, width, height, locale, side) {
     await tap(p, 'confirm-verb');
     await p.settled();
     const upgraded = await snapshot(p);
-    assert.equal(upgraded.gold, 49);
+    assert.equal(upgraded.gold, 109);
     assert.equal(upgraded.deck[0].upgraded, true);
   }
+  if (!order) await confirmAction(p, 'heal', 'keeper', 'heal', 'stop');
   await advance(p, 'room');
-  assert.deepEqual((await snapshot(p)).scene, { kind: 'room', world: 'marsh', index: 0 });
+  const marsh = await snapshot(p);
+  assert.deepEqual(marsh.scene, { kind: 'room', world: 'marsh', index: 0 });
+  assert.deepEqual(marsh.deal.ids, ['reed-beds', 'mirror-pool', 'tinkers-toll']);
+  await fragment(p, t, marsh);
   assert.equal(bound(await snapshot(p)).length, 0);
   assert.equal(await text(p, '.scene-heading h1'), t('reeds'));
   assert.equal(await p.evaluate(() => document.querySelector('.backdrop img').getAttribute('src')), './assets/art/worlds/f22-marsh.webp');
   await expectChaos(p, t, 3);
-  await expectBeat(p, arrival, locale, 'arrival.marsh.room.0');
-  await expectBeat(p, narrative, locale, 'echo.advance.marsh.room.0');
+  await expectBeat(p, arrival, locale, 'arrival.marsh.event.reed-beds');
+  await expectBeat(p, narrative, locale, 'echo.advance.marsh.event.reed-beds');
   await screenshot(p, `${prefix}-f22-arrival`);
   await isolated(p); // Also verify before reload resets the I/O log.
   await discovery(p, locale, order && width === 390 ? name : null);
   await expectChaos(p, t, 3);
   if (!order) {
     await p.tap(card('aid-order'));
-    await expectBeat(p, narrative, locale, 'frame.marsh.room.0.aid.order');
-    assert.equal(await text(p, mechanics), t('aidDuel', t('sovereignQuote'), 107, 101) + ' · ' +
+    await expectBeat(p, narrative, locale, 'frame.marsh.event.reed-beds.aid.order');
+    assert.equal(await text(p, mechanics), t('aidHp', 4) + t('aidDuel', t('sovereignQuote'), 107, 101) + ' · ' +
       t('aidTribute', t('prismQuote'), 30, 35) + t('stays', t('rating', 3)));
+    await storyLayout(p);
     await p.tap(target('reedkeeper'));
+    await sheet(p, 'aid');
+    await tap(p, 'confirm-verb');
     await p.settled();
     await buy(p, 'tinker', t, 'cut-prism', 20);
     await deck(p, t, locale, 'marsh-reed-stance', 'order', 'reedkeepers');
     await tap(p, 'pass');
     await p.settled();
-    await select(p, 'aid-order', 'ferryman');
-    await ready(p, 'endpoint');
-    // The economy has no resale or income loop: 29g at Marsh entry cannot fund
-    // both a 20g prism and even the cheapest (20g) tribute. Win the duel instead.
-    const before = await raw(p);
-    await select(p, 'deliver', 'prism-socket');
-    assert.equal(await text(p, narrative), '');
-    assert.equal(await text(p, mechanics), t('notEnoughGold'));
-    await storyLayout(p);
-    assert.equal(await raw(p), before);
+    await confirmAction(p, 'aid-order', 'ferryman', 'aid', 'endpoint');
+    // The F21 travel credit now funds both deliveries, even at this higher
+    // quote. Check the real quote and back out to take the Order duel instead.
+    await noWrites(p, async () => {
+      await endpointOffer(p, t, locale, 'marsh', 'chaos', 'deliver', 'prism-socket', 40, 'cut-prism');
+      await tap(p, 'close-sheet');
+      await p.until(() => !document.querySelector('dialog[open]'));
+    });
     assert.equal(await p.evaluate(s => !document.querySelector(s).disabled, control('extract')), true);
     await endpointOffer(p, t, locale, 'marsh', 'order', 'duel', 'sovereign', 95);
     await tap(p, 'confirm-verb');
@@ -719,8 +786,7 @@ async function journey(p, width, height, locale, side) {
     await expectBeat(p, narrative, locale, 'echo.extract');
   } else {
     // An Order victory in the Kiln leaves enough gold to test Marsh delivery.
-    await select(p, 'aid-chaos', 'reed-marker');
-    await p.settled();
+    await confirmAction(p, 'aid-chaos', 'reed-marker', 'aid', 'room');
     await buy(p, 'tinker', t, 'cut-prism', 20);
     await deck(p, t, locale, 'marsh-shard-feint', 'chaos', 'court');
     await tap(p, 'pass');
@@ -751,25 +817,28 @@ async function journey(p, width, height, locale, side) {
 async function senateJourney(p, width, height, locale) {
   const t = worldsTranslator(locale);
   const name = `${locale}-${width}x${height}`;
-  const initial = use(use(createCampaign({ seed: '0', campaignId: 'senate-journey' }), 'enter'), 'aid', 'runner');
+  const initial = use(use(createCampaign({ seed: '39', campaignId: 'senate-journey' }), 'enter'), 'aid', 'runner');
+  const room = currentRoom(initial);
+  assert.equal(room.id, 'cipher-desk');
   await setup(p, locale, width, height, { initial });
   await layout(p);
   const labels = await p.evaluate(() => [...document.querySelectorAll('.worlds-target strong')].map(el => el.textContent));
-  assert.deepEqual(labels, ['merchant', 'ancestorHearth', 'researcher'].map(key => t(key)));
+  assert.deepEqual(labels, ['researcher', 'relay'].map(key => t(key)));
+  await fragment(p, t, initial);
   await noWrites(p, async () => {
-    await select(p, 'buy', 'researcher');
-    assert.equal(await text(p, mechanics), t('wrongTarget'));
+    await select(p, 'heal', 'researcher');
+    assert.equal(await text(p, mechanics), t('needsStrip'));
+    await storyLayout(p);
     await tap(p, 'page-discovery');
-    for (const [verb, id, title] of [['talk', 'merchant', 'merchant'], ['talk', 'researcher', 'researcherTitle'],
-      ['observe', 'hearth', 'ancestorHearth']]) {
-      await loreSheet(p, verb, id, `lore.kiln.${id}.contested`, locale, { title: t(title) });
+    for (const [verb, id, title] of [['talk', 'researcher', 'researcherTitle'], ['observe', 'relay', 'relay']]) {
+      await loreSheet(p, verb, id, room.lore[id], locale, { title: t(title) });
     }
     await tap(p, 'page-actions');
     await drag(p, 'decrypt', 'researcher', { line: `${t('decrypt')} → ${t('researcher')}`, quote: t('decryptForecast'),
-      framing: beat('frame.kiln.decrypt', locale), picture: `${name}-f21-decrypt-drag` });
+      framing: beat('frame.kiln.event.cipher-desk.decrypt', locale), picture: `${name}-f21-decrypt-drag` });
     await sheet(p, 'decrypt');
     assert.equal(await text(p, `${modal} h2`), t('researcherTitle'));
-    assert.equal(await text(p, '#strip-prompt'), t('decryptPrompt'));
+    assert.equal(await text(p, '#strip-prompt'), t('cipherPrompt'));
     assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.strip-marks')].map(el => el.textContent)), ['··—', '—··']);
     assert.ok((await text(p, pattern(solution))).includes(t(solution)));
     assert.ok((await text(p, pattern('long-short-short'))).includes(t('long-short-short')));
@@ -816,16 +885,25 @@ async function senateJourney(p, width, height, locale) {
   assert.equal(await text(p, control('items')), '◈ 1');
   const printed = use(initial, 'decrypt', 'researcher', solution);
   assert.deepEqual(await snapshot(p), printed);
-  await expectBeat(p, narrative, locale, 'echo.kiln.room.1.decrypt');
-  assert.deepEqual(await announcements(p), [beat('echo.kiln.room.1.decrypt', locale)]);
+  await expectBeat(p, narrative, locale, 'echo.kiln.event.cipher-desk.decrypt');
+  assert.deepEqual(await announcements(p), [beat('echo.kiln.event.cipher-desk.decrypt', locale)]);
   await reload(p, 'room');
   assert.equal(await p.evaluate(sel => document.querySelector(sel).getAttribute('aria-disabled'), card('decrypt')), 'true');
   await stripDetails(p, t, locale, name);
-  await tap(p, 'pass');
+  await p.tap(card('heal'));
+  const healQuote = t('cappedHeal', 12, 4, t('goldCost', 15));
+  assert.equal(await text(p, mechanics), healQuote);
+  await storyLayout(p);
+  await p.tap(target('researcher'));
+  await sheet(p, 'heal');
+  assert.equal(await text(p, paragraphs), healQuote);
+  await tap(p, 'confirm-verb');
   await p.settled();
-  await select(p, 'aid-order', 'keeper');
+  assert.deepEqual(await snapshot(p), use(printed, 'heal', 'researcher'));
+  await expectBeat(p, narrative, locale, 'echo.kiln.event.cipher-desk.heal');
+  await tap(p, 'pass');
   await ready(p, 'endpoint');
-  await endpointOffer(p, t, locale, 'kiln', 'order', 'duel', 'colossus', 66);
+  await endpointOffer(p, t, locale, 'kiln', 'order', 'duel', 'colossus', 72);
   await tap(p, 'confirm-verb');
   await ready(p, 'combat');
   await finishFight(p, t, locale);
@@ -840,10 +918,391 @@ async function senateJourney(p, width, height, locale) {
   await screenshot(p, `${name}-seat-f21-stop`);
   await settledLore(p, locale, 'order', true, `${name}-seat-f21-settled`);
   await advance(p, 'room');
-  await expectBeat(p, arrival, locale, 'arrival.marsh.room.0');
-  assert.deepEqual((await snapshot(p)).items, [strip]);
+  const next = await snapshot(p);
+  await fragment(p, t, next);
+  await expectBeat(p, arrival, locale, `arrival.${eventKey(next)}`);
+  assert.deepEqual(next.items, [strip]);
   await isolated(p);
-  console.log(`${name}-seat: three Exchange targets, 0 discovery/puzzle writes before Print, touch and keyboard, strip on reload, Senate victory and revisit passed; 0.00px pre-release shift.`);
+  console.log(`${name}-seat: 0 discovery/puzzle writes before Print, touch and keyboard, strip on reload, treatment, Senate victory and revisit passed; 0.00px pre-release shift.`);
+}
+
+async function poolSite(p, state, locale) {
+  const room = currentRoom(state);
+  const t = worldsTranslator(locale);
+  await fragment(p, t, state);
+  await expectBeat(p, arrival, locale, `arrival.${eventKey(state)}`);
+  await layout(p);
+  assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.worlds-target')].map(el => el.dataset.targetId)),
+    room.targets.map(({ id }) => id));
+  const art = await p.evaluate(() => [...document.querySelectorAll('.worlds-target .art')].map(el =>
+    el.querySelector('img')?.getAttribute('src') ?? el.querySelector('path')?.getAttribute('d')));
+  assert.equal(new Set(art).size, 2, 'person and fixture have different art');
+  await verifyLang(p, locale, '.bands');
+  return room;
+}
+
+async function paidOffer(p, state, locale, kind, { picture, dragging = false } = {}) {
+  const t = worldsTranslator(locale);
+  const { world } = state.scene;
+  const room = currentRoom(state);
+  const id = kind === 'relic' ? 'buy-relic' : 'train';
+  const to = room.choices[id].targetId;
+  const wrong = room.targets[1].id;
+  const { def, cost, clue } = seededOffer(state, world, kind);
+  const name = worldCopy(locale, def);
+  const price = t('goldCost', cost);
+  const rules = kind === 'relic' ? inspectorModifier(def, world === 'kiln' ? 21 : 22, 'relic', [], locale).hooks
+    .map(({ label, effects }) => `${label}: ${effects.join(' · ')}`).join(' · ') : cardView(def, def.id, [], locale).rules;
+  assert.ok((await text(p, card(id))).includes(`${name} · ${price}`), 'offer is face-up without selecting it');
+  const before = await raw(p);
+  await p.tap(card(id));
+  assert.equal(await p.evaluate(sel => document.querySelector(sel).dataset.dropState, target(to)), 'valid');
+  assert.equal(await p.evaluate(sel => document.querySelector(sel).dataset.dropState, target(wrong)), 'idle');
+  await p.tap(target(wrong));
+  assert.equal(await text(p, mechanics), t('wrongTarget'));
+  assert.equal(await text(p, modal), undefined);
+  await p.evaluate(sel => document.querySelector(sel).dispatchEvent(new PointerEvent('pointerover', { pointerType: 'mouse', bubbles: true })), card(id));
+  const quote = await text(p, mechanics);
+  for (const token of [name, price, rules, ...(clue ? [clue[vernacular(locale)]] : [])]) assert.ok(quote.includes(token), `${id}: ${token}`);
+  const frame = `frame.${eventKey(state)}.${id}`;
+  await expectBeat(p, narrative, locale, frame);
+  await storyLayout(p);
+  if (dragging) await drag(p, id, to, { quote, framing: beat(frame, locale), picture });
+  else {
+    if (picture) await screenshot(p, picture);
+    await select(p, id, to);
+  }
+  await sheet(p, id);
+  assert.equal(await text(p, paragraphs), quote);
+  await verifyLang(p, locale, modal);
+  assert.equal(await raw(p), before);
+  if (picture) await screenshot(p, `${picture}-confirm`);
+  await tap(p, 'confirm-verb');
+  await ready(p, state.scene.index === 2 ? 'endpoint' : 'room');
+  assert.deepEqual(await snapshot(p), use(state, id, to));
+  await expectBeat(p, narrative, locale, `echo.${eventKey(state)}.${id}`);
+  await storyLayout(p);
+  return def;
+}
+
+async function painted(p, selector, path) {
+  await p.until((sel, src) => [...document.querySelectorAll(`${sel} img`)].some(img =>
+    img.getAttribute('src') === src && img.complete && img.naturalWidth > 0), selector, path);
+}
+
+async function upgradeCard(p, state, locale, id, to) {
+  const t = worldsTranslator(locale);
+  const before = await raw(p);
+  await select(p, 'upgrade', to);
+  await sheet(p, 'upgrade');
+  assert.equal(await text(p, paragraphs), t('upgradeForecast', t('goldCost', 20)));
+  const pick = control(`pick-${id}`);
+  await p.evaluate(sel => document.querySelector(sel).scrollIntoView({ block: 'nearest' }), pick);
+  await p.tap(pick);
+  const instance = state.deck.find(card => card.id === id);
+  const { def } = ['kiln', 'marsh'].map(world => seededOffer(state, world, 'specialty')).find(({ def }) => def.id === instance.cardId);
+  assert.ok((await text(p, `${modal} .drawer-content`)).includes(`${worldCopy(locale, def)}+`));
+  assert.equal(await raw(p), before);
+  await tap(p, 'confirm-verb');
+  const next = use(state, 'upgrade', to, id);
+  await ready(p, next.scene.kind);
+  assert.deepEqual(await snapshot(p), next);
+}
+
+async function prizes(p, width, height, locale) {
+  const t = worldsTranslator(locale);
+  const name = `${locale}-${width}x${height}`;
+  const initial = use(createCampaign({ seed: '59', campaignId: 'kiln-prizes' }), 'enter');
+  assert.deepEqual(initial.deal.ids, ['elder-workshop', 'echo-school', 'exchange']);
+  await setup(p, locale, width, height, { initial });
+  await poolSite(p, initial, locale);
+  const relic = await paidOffer(p, initial, locale, 'relic', { picture: `${name}-f21-relic-offer`, dragging: true });
+  assert.equal(relic.id, 'lodged-rivet');
+  const school = await snapshot(p);
+  await poolSite(p, school, locale);
+  const specialty = await paidOffer(p, school, locale, 'specialty', { picture: `${name}-f21-specialty-offer`, dragging: true });
+  assert.equal(specialty.id, 'kiln-tap');
+  await buy(p, 'merchant', t, 'sealed-forge-core', 30);
+  await tap(p, 'items');
+  const tablet = '.inspector-tile[data-card-category="relic"][data-card-type="relic"]';
+  await painted(p, tablet, relic.art);
+  assert.match(await p.evaluate(sel => getComputedStyle(document.querySelector(sel)).clipPath, tablet), /^polygon/);
+  assert.equal(await text(p, '#inspector-title'), t('items'));
+  assert.ok((await text(p, tablet)).includes(worldCopy(locale, relic)));
+  assert.ok((await text(p, '.inspector-tile[data-card-category="cargo"]')).includes(t('sealed-forge-core')));
+  await screenshot(p, `${name}-f21-relic-tablet`);
+  await p.tap(tablet);
+  await painted(p, '.inspector-detail[data-card-type="relic"]', relic.art);
+  assert.ok((await text(p, '.inspector-hook')).includes(locale === 'zh' ? '敏捷' : 'Dexterity'));
+  await p.tap('[data-testid="close-drawer"]');
+  await tap(p, 'deck');
+  const tileImage = `.inspector-tile img[src="${specialty.art}"]`;
+  await painted(p, '.inspector-tile', specialty.art);
+  await p.evaluate(sel => document.querySelector(sel).scrollIntoView({ block: 'nearest' }), tileImage);
+  await screenshot(p, `${name}-f21-specialty-deck`);
+  await p.tap('[data-testid="close-drawer"]');
+  await tap(p, 'pass');
+  await ready(p, 'endpoint');
+  await endpointOffer(p, t, locale, 'kiln', 'order', 'duel', 'colossus', 78);
+  await tap(p, 'confirm-verb');
+  await ready(p, 'combat');
+  await painted(p, `.hand ${card('card-11')}`, specialty.art);
+  await layout(p);
+  await screenshot(p, `${name}-f21-specialty-hand`);
+  const opening = await snapshot(p);
+  assert.equal(opening.scene.combat.player.statuses.dexterity, 1, 'riveted Dexterity really fired');
+  assert.deepEqual(opening.scene.combat.modifiers.map(def => def.id), [relic.id]);
+  await select(p, 'card-11', 'enemy-1');
+  await p.settled();
+  const active = await snapshot(p);
+  assert.ok(active.scene.combat.discardPile.some(({ id }) => id === 'card-11'));
+  assert.ok(active.scene.combat.enemies[0].hp < opening.scene.combat.enemies[0].hp);
+  await finishTurns(p, active);
+  await upgradeCard(p, await snapshot(p), locale, 'card-11', 'runesmith');
+  await isolated(p);
+}
+
+async function rations(p, width, height, locale, hp, outcome) {
+  const t = worldsTranslator(locale);
+  const name = `${locale}-${width}x${height}`;
+  const seed = outcome === 16 ? 10 : 2;
+  const initial = { ...use(createCampaign({ seed, campaignId: 'ration-vault' }), 'enter'), hp };
+  await setup(p, locale, width, height, { initial });
+  assert.equal((await poolSite(p, initial, locale)).id, 'ration-vault');
+  const capped = t('tinForecast', t('goldCost', 15), `${t('tinOdds', 50, 8)} / ${t('tinOdds', 50, 16)}`, 80 - hp);
+  const expectedHeal = hp <= 68 ? t('healForecast', 12, t('goldCost', 15)) : t('cappedHeal', 12, 80 - hp, t('goldCost', 15));
+  await noWrites(p, async () => {
+    for (const [id, to, quote] of [['heal', 'cook', expectedHeal], ['sealed-tin', 'ration-tin', capped]]) {
+      await select(p, id, to === 'cook' ? 'ration-tin' : 'cook');
+      assert.equal(await text(p, mechanics), t('wrongTarget'));
+      await p.tap(card(id));
+      assert.equal(await text(p, mechanics), hp === 80 ? t('fullHealth') : quote);
+      await storyLayout(p);
+      if (hp === 80) {
+        assert.equal(await p.evaluate(sel => document.querySelector(sel).getAttribute('aria-disabled'), card(id)), 'true');
+        await p.tap(target(to));
+        assert.equal(await text(p, modal), undefined);
+      } else {
+        if (id === 'sealed-tin') await screenshot(p, `${name}-f21-tin-forecast`);
+        await p.tap(target(to));
+        await sheet(p, id);
+        assert.equal(await text(p, paragraphs), quote);
+        await tap(p, 'close-sheet');
+        await p.until(() => !document.querySelector('dialog[open]'));
+      }
+    }
+  });
+  if (hp < 80) {
+    await confirmAction(p, 'sealed-tin', 'ration-tin', 'sealed-tin', 'room');
+    const actual = await snapshot(p);
+    assert.equal(actual.gold, initial.gold - 15);
+    assert.equal(actual.hp - hp, outcome);
+    assert.deepEqual(actual, use(initial, 'sealed-tin', 'ration-tin'));
+    const line = `${beat('echo.kiln.event.ration-vault.sealed-tin', locale)} ${t('healed', outcome)}`;
+    assert.equal(await text(p, narrative), line);
+    assert.equal(await text(p, live), line);
+    assert.deepEqual(await announcements(p), [line]);
+    await storyLayout(p);
+    await screenshot(p, `${name}-f21-tin-outcome`);
+  }
+  await isolated(p);
+}
+
+function reachMarsh(seed, train = false) {
+  let state = use(createCampaign({ seed, campaignId: 'marsh-services' }), 'enter');
+  while (state.scene.kind === 'room') {
+    const room = currentRoom(state);
+    if (room.supply) state = use(state, 'buy', 'merchant');
+    state = train && room.supply ? use(state, 'train', 'merchant') : use(state, 'pass');
+  }
+  return use(use(state, 'deliver', 'crown-anvil'), 'advance');
+}
+
+async function contestedUpgrade(p, event) {
+  const locale = 'zh';
+  const entry = (seed) => use(createCampaign({ seed, campaignId: 'contested-upgrade' }), 'enter');
+  const { initial, targetId } = {
+    'elder-workshop': () => ({ initial: use(entry('16'), 'train', 'guard-tutor'), targetId: 'repair-bot' }),
+    'echo-school': () => ({ initial: use(entry(3), 'train', 'merchant'), targetId: 'guard-tutor' }),
+    'mirror-cache': () => ({ initial: reachMarsh(1, true), targetId: 'lapidary' }),
+  }[event]();
+  assert.equal(currentRoom(initial).id, event);
+  await setup(p, locale, 350, 740, { initial });
+  await poolSite(p, initial, locale);
+  await upgradeCard(p, initial, locale, 'card-11', targetId);
+  await isolated(p);
+}
+
+async function reedSchool(p) {
+  const locale = 'en';
+  const t = worldsTranslator(locale);
+  const initial = { ...reachMarsh(2), hp: 66 };
+  await setup(p, locale, 350, 740, { initial });
+  assert.equal((await poolSite(p, initial, locale)).id, 'reed-school');
+  await noWrites(p, async () => {
+    await select(p, 'heal', 'reed-tutor');
+    await sheet(p, 'heal');
+    assert.equal(await text(p, paragraphs), t('healForecast', 12, t('goldCost', 15)));
+    await tap(p, 'close-sheet');
+    await p.until(() => !document.querySelector('dialog[open]'));
+  });
+  await paidOffer(p, initial, locale, 'specialty', { dragging: true });
+  await isolated(p);
+}
+
+async function marshPrizes(p, locale) {
+  const t = worldsTranslator(locale);
+  const entry = use(createCampaign({ seed: 1, campaignId: 'marsh-prizes' }), 'enter');
+  await setup(p, locale, 350, 740, { initial: entry });
+  await poolSite(p, entry, locale);
+  await buy(p, 'merchant', t, 'sealed-forge-core', 30);
+  await paidOffer(p, await snapshot(p), locale, 'specialty');
+  await tap(p, 'pass');
+  await ready(p, 'room');
+  await tap(p, 'pass');
+  await ready(p, 'endpoint');
+  await confirmAction(p, 'deliver', 'crown-anvil', 'deliver', 'stop');
+  await advance(p, 'room');
+  const cache = await snapshot(p);
+  assert.deepEqual(cache.deal.ids, ['mirror-cache', 'mirror-pool', 'reed-school']);
+  await poolSite(p, cache, locale);
+  const relic = await paidOffer(p, cache, locale, 'relic');
+  assert.equal(relic.id, 'reed-strainer');
+  const pool = await snapshot(p);
+  await poolSite(p, pool, locale);
+  const specialty = await paidOffer(p, pool, locale, 'specialty');
+  const school = await snapshot(p);
+  await poolSite(p, school, locale);
+  assert.equal(await p.evaluate(sel => document.querySelector(sel).getAttribute('aria-disabled'), card('train')), 'true');
+  await p.tap(card('train'));
+  assert.equal(await text(p, mechanics), t('specialtyOwned'));
+  await p.tap(card('heal'));
+  assert.equal(await text(p, mechanics), t('fullHealth'));
+  await storyLayout(p);
+  await tap(p, 'deck');
+  await painted(p, '.inspector-tile', specialty.art);
+  await p.tap('[data-testid="close-drawer"]');
+  await tap(p, 'items');
+  await painted(p, '.inspector-tile[data-card-category="relic"]', relic.art);
+  await p.tap('[data-testid="close-drawer"]');
+  await tap(p, 'pass');
+  await ready(p, 'endpoint');
+  await confirmAction(p, 'duel', 'sovereign', 'duel', 'combat');
+  const active = await snapshot(p);
+  assert.deepEqual(active.scene.combat.enemies.map(e => e.statuses.poison), [2]);
+  assert.ok(active.scene.combat.cards.some(d => d.id === specialty.id));
+  assert.ok(active.scene.combat.cards.some(d => d.id === seededOffer(entry, 'kiln', 'specialty').def.id));
+  await layout(p);
+  await isolated(p);
+}
+
+async function unfundedTribute(p) {
+  const t = worldsTranslator('en');
+  let state = reachMarsh(1, true);
+  for (const [verb, entity] of [['buy-relic', 'lapidary'], ['buy', 'tinker'], ['pass'], ['pass']]) {
+    state = use(state, verb, entity);
+  }
+  assert.equal(state.scene.kind, 'endpoint');
+  assert.equal(state.gold, 13);
+  assert.deepEqual(state.items.sort(), ['cut-prism', 'reed-strainer']);
+  await setup(p, 'en', 350, 740, { initial: state });
+  await noWrites(p, async () => {
+    await select(p, 'deliver', 'prism-socket');
+    assert.equal(await text(p, narrative), '');
+    assert.equal(await text(p, mechanics), t('notEnoughGold'));
+    assert.equal(await text(p, modal), undefined);
+    assert.equal(await p.evaluate(s => !document.querySelector(s).disabled, control('extract')), true);
+    await storyLayout(p);
+  });
+  await isolated(p);
+}
+
+async function blockedAid(p) {
+  const t = worldsTranslator('en');
+  const initial = { ...use(createCampaign({ seed: '4019', campaignId: 'aid-at-four' }), 'enter'), hp: 4 };
+  await setup(p, 'en', 350, 740, { initial });
+  await noWrites(p, async () => {
+    for (const [id, to] of [['aid-order', 'runner'], ['aid-chaos', 'stele']]) {
+      await select(p, id, to);
+      assert.equal(await text(p, mechanics), t('notEnoughHp'));
+      assert.equal(await text(p, narrative), '');
+      assert.equal(await p.evaluate(sel => document.querySelector(sel).getAttribute('aria-disabled'), card(id)), 'true');
+      assert.equal(await text(p, modal), undefined);
+      await storyLayout(p);
+    }
+  });
+  await isolated(p);
+}
+
+async function migration(p, fixture, kind, locale = 'en') {
+  const t = worldsTranslator(locale);
+  const frozen = (await readFile(new URL(`../fixtures/worlds-v1/${fixture}.json`, import.meta.url), 'utf8')).trim();
+  await setup(p, locale, 350, 740);
+  // Install the frozen publication through the original writer, including its
+  // coordinator metadata. The ensuing production boot sees a genuine v1 slot.
+  assert.equal(await p.evaluate(async frozen => {
+    const { openWorldsSlot } = await import('/src/ui/worlds-storage.js');
+    const slot = await openWorldsSlot(localStorage);
+    return slot.commit(JSON.parse(frozen));
+  }, frozen), 'saved');
+  const before = await raw(p);
+  const meta = await metadata(p);
+  assert.equal(JSON.parse(before).snapshot, frozen);
+  const { state, migration } = worldsCodec.decode(before).run;
+  await reload(p, kind);
+  assert.deepEqual(await p.evaluate(() => attempts.filter(([op]) => !['storage:getItem', 'idb:get'].includes(op))), []);
+  assert.deepEqual(await metadata(p), meta);
+  assert.equal(await raw(p), before);
+  await layout(p);
+  let next;
+  if (fixture === 'marsh-contested') {
+    assert.equal(migration.onwardTravelPay, 60);
+    assert.equal(await text(p, '.notice'), t('migrationPay', 60));
+    assert.equal(await text(p, '.gold'), t('goldShort', JSON.parse(frozen).gold + 60));
+    await expectBeat(p, arrival, locale, 'arrival.marsh.room.0');
+    await noWrites(p, async () => {
+      await tap(p, 'page-discovery');
+      await loreSheet(p, 'talk', 'reedkeeper', EXPEDITION_LORE['lore.marsh.reedkeeper.contested'], locale);
+      await tap(p, 'page-actions');
+    });
+    // A migrated room still grants legacy aid for free and without a sheet.
+    await select(p, 'aid-order', 'reedkeeper');
+    await ready(p, 'room');
+    next = use(state, 'aid', 'reedkeeper');
+    assert.equal(next.hp, state.hp);
+    assert.equal(await text(p, modal), undefined);
+  } else if (fixture === 'mid-duel') {
+    assert.deepEqual(state.scene.combat, JSON.parse(frozen).scene.combat);
+    assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.hand [data-card-id]')].map(el => el.dataset.cardId)),
+      state.scene.combat.hand.map(card => card.id));
+    const action = nextStarterAction(state.scene);
+    if (action.type === 'END_TURN') await tap(p, 'end-turn');
+    else await select(p, action.cardInstanceId, action.targetId ?? 'player');
+    await p.settled();
+    next = dispatchWorld(state, { campaignId: state.campaignId, revision: state.revision, ...action });
+  } else {
+    assert.equal(fixture, 'exchange-strip');
+    assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.worlds-target strong')].map(el => el.textContent)),
+      ['merchant', 'ancestorHearth', 'researcher'].map(key => t(key)));
+    await noWrites(p, async () => {
+      await select(p, 'buy', 'researcher');
+      assert.equal(await text(p, mechanics), t('wrongTarget'));
+      await tap(p, 'page-discovery');
+      for (const [verb, id] of [['talk', 'merchant'], ['talk', 'researcher'], ['observe', 'hearth']]) {
+        await loreSheet(p, verb, id, EXPEDITION_LORE[`lore.kiln.${id}.contested`], locale);
+      }
+    });
+    await tap(p, 'pass');
+    await ready(p, 'room');
+    next = use(state, 'pass');
+  }
+  assert.deepEqual(await snapshot(p), next);
+  assert.equal(JSON.parse(JSON.parse(await raw(p)).snapshot).schema, 'worlds/2');
+  assert.equal((await metadata(p)).generation, meta.generation + 1);
+  assert.equal(await text(p, '.notice'), '');
+  await reload(p, next.scene.kind === 'duel' ? 'combat' : next.scene.kind);
+  assert.equal(await text(p, '.notice'), '');
+  await isolated(p);
 }
 
 async function kilnNavigation(p, locale, resumed) {
@@ -865,7 +1324,7 @@ async function kilnNavigation(p, locale, resumed) {
 
 async function departures(p) {
   const t = worldsTranslator('en');
-  let state = createCampaign({ seed: '0', campaignId: 'departure-check' });
+  let state = createCampaign({ seed: '4019', campaignId: 'departure-check' });
   for (const [verb, entity] of [['enter'], ['aid', 'stele'], ['buy', 'merchant'], ['pass'], ['aid', 'gauge'],
     ['deliver', 'crown-anvil'], ['advance'], ['aid', 'reedkeeper']]) state = use(state, verb, entity);
   await setup(p, 'en', 350, 740, { initial: state });
@@ -878,12 +1337,16 @@ async function departures(p) {
   await tap(p, 'enter');
   await ready(p, 'stop');
   await advance(p, 'room');
-  await select(p, 'aid-order', 'reedkeeper');
-  await p.settled();
-  await tap(p, 'pass');
-  await p.settled();
-  await select(p, 'aid-order', 'ferryman');
-  await ready(p, 'endpoint');
+  // Re-entry intentionally rerolls the subset; take the two aid rooms in
+  // their displayed positions, not at the previous cursor indices.
+  while (await phase(p) === 'room') {
+    const active = await snapshot(p);
+    const room = currentRoom(active);
+    if (room.choices.aid) await confirmAction(p, 'aid-order', room.targets[0].id, 'aid', active.scene.index === 2 ? 'endpoint' : 'room');
+    else { await tap(p, 'pass'); await p.settled(); }
+  }
+  const aids = bound(await snapshot(p)).length;
+  assert.ok(aids > 0);
   await select(p, 'duel', 'sovereign');
   await sheet(p, 'duel');
   await tap(p, 'confirm-verb');
@@ -894,7 +1357,7 @@ async function departures(p) {
     await p.settled();
   }
   await ready(p, 'base');
-  assert.equal(await text(p, '.notice'), `${t('purge', 2)} ${t('defeatReturn')}`);
+  assert.equal(await text(p, '.notice'), `${t('purge', aids)} ${t('defeatReturn')}`);
   await expectBeat(p, narrative, 'en', 'echo.defeat');
   const heard = await announcements(p);
   assert.equal(heard.at(-1), beat('echo.defeat', 'en'));
@@ -907,7 +1370,7 @@ async function departures(p) {
   const bytes = await raw(p);
   await tap(p, 'settings');
   await sheet(p, 'preferences');
-  assert.match(await text(p, modal), /Seed: 0/);
+  assert.match(await text(p, modal), /Seed: 4019/);
   assert.deepEqual(await p.evaluate(sel => [...document.querySelectorAll(`${sel} a`)].map(a => a.getAttribute('href')), modal),
     ['./index.html', './kiln.html']);
   await tap(p, 'lang-zh');
@@ -941,15 +1404,75 @@ async function withPage(run) {
   const page = await browser.newPage();
   try { return await run(page); } finally { await page.closePage(); }
 }
+async function releaseTogether(a, b, id, label) {
+  const before = await raw(a);
+  await holdAdmission(a);
+  try {
+    await Promise.all([a, b].map(p => click(p, control(id))));
+    await Promise.all([a, b].map(p => p.until(() => race.queued === 1 && document.querySelector('[data-save-pending]'))));
+    assert.equal(await raw(a), before, `both native transactions queued before ${label}`);
+  } finally { await a.evaluate(() => { window.releaseAdmission = true; }); }
+  await Promise.all([a.settled(), b.settled()]);
+}
+
+async function prizeRace(a, b) {
+  const initial = use(createCampaign({ seed: '59', campaignId: 'relic-race' }), 'enter');
+  await setup(a, 'en', 350, 740, { initial });
+  await setup(b, 'en', 350, 740, { initial, keep: true });
+  const before = await raw(a);
+  const meta = await metadata(a);
+  assert.equal(await raw(b), before);
+  for (const p of [a, b]) {
+    await select(p, 'buy-relic', 'repair-bot');
+    await sheet(p, 'buy-relic');
+    await observeTurns(p, false, KEY);
+  }
+  await releaseTogether(a, b, 'confirm-verb', 'relic payment');
+  const counts = await Promise.all([a, b].map(p => text(p, control('items'))));
+  assert.deepEqual([...counts].sort(), ['◈ 0', '◈ 1']);
+  const [winner, stale] = counts[0] === '◈ 1' ? [a, b] : [b, a];
+  const expected = use(initial, 'buy-relic', 'repair-bot');
+  assert.deepEqual(await snapshot(winner), expected);
+  assert.equal(expected.gold, initial.gold - 24);
+  assert.equal((await metadata(winner)).generation, meta.generation + 1);
+  assert.equal(await text(stale, '.save-conflict[open] h2'), worldsTranslator('en')('saveConflictTitle'));
+  assert.deepEqual(await stale.evaluate(() => race.writes), []);
+  assert.deepEqual(await winner.evaluate(() => race.writes), [await raw(winner)]);
+  assert.deepEqual(await announcements(winner), [beat('echo.kiln.event.elder-workshop.buy-relic', 'en')]);
+  assert.deepEqual(await announcements(stale), []);
+  await isolated(winner);
+  await isolated(stale);
+  await stale.evaluate(() => { window.reloading = true; });
+  await tap(stale, 'reload-save');
+  await ready(stale, 'room');
+  assert.deepEqual(await snapshot(stale), expected);
+  assert.deepEqual(await announcements(stale), []);
+  await isolated(stale);
+  console.log('Two-tab relic race: 1 grant, 1 stale loser, 1 durable write.');
+}
+
 try {
   for (const locale of ['zh', 'en']) for (const resumed of [false, true]) await withPage(p => kilnNavigation(p, locale, resumed));
   for (const [width, height] of [[390, 844], [350, 740]]) for (const locale of ['zh', 'en']) {
     for (const side of ['order', 'chaos']) await withPage(p => journey(p, width, height, locale, side));
     await withPage(p => senateJourney(p, width, height, locale));
+    await withPage(p => prizes(p, width, height, locale));
+    await withPage(p => rations(p, width, height, locale, 55, width === 350 ? 8 : 16));
   }
   await withPage(departures);
+  await withPage(blockedAid);
+  await withPage(unfundedTribute);
+  for (const event of ['elder-workshop', 'echo-school', 'mirror-cache']) await withPage(p => contestedUpgrade(p, event));
+  await withPage(reedSchool);
+  await withPage(p => rations(p, 350, 740, 'en', 80, 0));
+  await withPage(p => rations(p, 350, 740, 'zh', 77, 3));
+  for (const locale of ['zh', 'en']) await withPage(p => marshPrizes(p, locale));
+  await withPage(p => migration(p, 'marsh-contested', 'room', 'zh'));
+  await withPage(p => migration(p, 'mid-duel', 'combat'));
+  await withPage(p => migration(p, 'exchange-strip', 'room'));
+  await withPage(a => withPage(b => prizeRace(a, b)));
   await withPage(async a => withPage(async b => {
-    let endpoint = createCampaign({ seed: '0', campaignId: 'delivery-race' });
+    let endpoint = createCampaign({ seed: '4019', campaignId: 'delivery-race' });
     for (const [verb, entity] of [['enter'], ['aid', 'stele'], ['buy', 'merchant'], ['pass'], ['aid', 'gauge']]) {
       endpoint = use(endpoint, verb, entity);
     }
@@ -963,13 +1486,7 @@ try {
       await sheet(p, 'deliver');
       await observeTurns(p, false, KEY);
     }
-    await holdAdmission(a);
-    try {
-      await Promise.all([a, b].map(p => click(p, control('confirm-verb'))));
-      await Promise.all([a, b].map(p => p.until(() => race.queued === 1 && document.querySelector('[data-save-pending]'))));
-      assert.equal(await raw(a), before, 'both native transactions queued before either debit');
-    } finally { await a.evaluate(() => { window.releaseAdmission = true; }); }
-    await Promise.all([a.settled(), b.settled()]);
+    await releaseTogether(a, b, 'confirm-verb', 'delivery debit');
     const phases = await Promise.all([a, b].map(phase));
     assert.deepEqual([...phases].sort(), ['endpoint', 'stop']);
     const winner = phases[0] === 'stop' ? a : b;
@@ -979,7 +1496,7 @@ try {
     assert.deepEqual(await winner.evaluate(() => race.writes), [await raw(winner)]);
     const state = await snapshot(winner);
     assert.deepEqual(state, use(endpoint, 'deliver', 'crown-anvil'));
-    assert.equal(state.gold, endpoint.gold - 40);
+    assert.equal(state.gold, endpoint.gold - 40 + 60);
     assert.equal((await metadata(winner)).generation, meta.generation + 1);
     await expectChaos(winner, worldsTranslator('en'), 6);
     await expectBeat(winner, narrative, 'en', 'echo.kiln.deliver.chaos');
@@ -1001,7 +1518,7 @@ try {
     await isolated(stale);
   }));
   await withPage(async a => withPage(async b => {
-    const shop = use(use(createCampaign({ campaignId: 'print-race' }), 'enter'), 'pass');
+    const shop = use(use(createCampaign({ seed: '39', campaignId: 'print-race' }), 'enter'), 'pass');
     await setup(a, 'en', 350, 740, { initial: shop });
     await setup(b, 'en', 350, 740, { initial: shop, keep: true });
     const before = await raw(a);
@@ -1013,13 +1530,7 @@ try {
       await tap(p, 'pattern-short-short-long');
       await observeTurns(p, false, KEY);
     }
-    await holdAdmission(a);
-    try {
-      await Promise.all([a, b].map(p => click(p, control('print-strip'))));
-      await Promise.all([a, b].map(p => p.until(() => race.queued === 1 && document.querySelector('[data-save-pending]'))));
-      assert.equal(await raw(a), before, 'both native transactions queued before either Print');
-    } finally { await a.evaluate(() => { window.releaseAdmission = true; }); }
-    await Promise.all([a.settled(), b.settled()]);
+    await releaseTogether(a, b, 'print-strip', 'printing');
     const counts = await Promise.all([a, b].map(p => text(p, control('items'))));
     assert.deepEqual([...counts].sort(), ['◈ 0', '◈ 1']);
     const winner = counts[0] === '◈ 1' ? a : b;
@@ -1030,7 +1541,7 @@ try {
     assert.deepEqual(await winner.evaluate(() => race.writes), [await raw(winner)]);
     assert.deepEqual(await snapshot(winner), printed);
     assert.equal((await metadata(winner)).generation, meta.generation + 1);
-    assert.deepEqual(await announcements(winner), [beat('echo.kiln.room.1.decrypt', 'en')]);
+    assert.deepEqual(await announcements(winner), [beat('echo.kiln.event.cipher-desk.decrypt', 'en')]);
     assert.deepEqual(await announcements(stale), []);
     await isolated(winner);
     await isolated(stale);
@@ -1047,5 +1558,5 @@ try {
   const webps = (await readdir(new URL('../../assets/', import.meta.url), { recursive: true })).filter(p => p.endsWith('.webp'));
   assert.equal(webps.length, 107);
   if (out) await writeFile(join(out, 'paths.txt'), [...new Set(screenshots)].sort().join('\n') + '\n');
-  console.log(`Worlds: 12 journeys, 4 Kiln navigation checks, 1 lifecycle check, 2 real two-tab races, ${requests} allowed requests; 107 WebPs, zero unexpected requests or Chromium errors (${((performance.now() - start) / 1000).toFixed(2)}s).`);
+  console.log(`Worlds: 20 viewport/locale journeys, 11 additional checks, 4 Kiln navigation checks, 3 migrations, 3 real two-tab races, ${requests} allowed requests; 107 WebPs, zero unexpected requests or Chromium errors (${((performance.now() - start) / 1000).toFixed(2)}s).`);
 } finally { await browser.close(); }

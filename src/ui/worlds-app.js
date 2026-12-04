@@ -1,5 +1,4 @@
-import { createCampaign, dispatchWorld, resolveWorldVerb } from '../engine/world-expedition.js';
-import { EXPEDITION_LORE } from '../worlds/expedition-defs.js';
+import { createCampaign, dispatchWorld, resolveWorldVerb, worldLore } from '../engine/world-pool.js';
 import { deriveCombatImpact } from './combat-impact.js';
 import { mountCombatImpact } from './combat-impact-view.js';
 import { mountInspector } from './components/inspector.js';
@@ -11,18 +10,19 @@ import { describeConnectionPreview } from './viewmodel.js';
 import { worldsTranslator } from './worlds-copy.js';
 import { echo, endpointConfirm, framing, storyText } from './worlds-story.js';
 import { boundCount, button, campaignLinks, combatContext, forecast, idleForecast, storyLocale, targetName, travelerChoices, worldsMarkup, worldsModel } from './worlds-view.js';
-import { openWorldsSlot } from './worlds-storage.js';
+import { openWorldsPoolSlot } from './worlds-pool-storage.js';
 
 const root = document.querySelector('#game');
 let storage;
 try { storage = window.localStorage; } catch { /* Fall back to memory-only play. */ }
-const slot = await openWorldsSlot(storage);
-let { state, recovery = false } = slot.run;
+const slot = await openWorldsPoolSlot(storage);
+let { state, recovery = false, migration } = slot.run;
 let locale = loadLocale(storage, navigator);
 let t = worldsTranslator(locale);
 let vm, page = 0, seed = '', saving = false, failed = slot.unavailable;
 let offer, opener, selectedCard, message, departure;
-let lastEchoKey, announced, described;
+let lastEcho, announced, described;
+const echoText = lang => storyText(lastEcho?.key, lang, lastEcho?.healed);
 const previews = new Map();
 
 root.innerHTML = `<div class="bands"></div>
@@ -52,14 +52,15 @@ function render(verbPage) {
   root.dataset.phase = bands.dataset.phase = vm.phase;
   root.dataset.world = vm.palette;
   bands.dataset.band = vm.band;
-  bands.innerHTML = worldsMarkup(state, vm, { seed, page, recovery, echoKey: lastEchoKey });
+  bands.innerHTML = worldsMarkup(state, vm, { seed, page, recovery, narrative: echoText(storyLocale(locale)) });
   // The shared combat tray also has a live preview; Worlds reserves live output for saved story beats.
   bands.querySelector('[data-testid="card-detail"]')?.removeAttribute('aria-live');
   renderNotice();
 }
 
 function renderNotice() {
-  notice.textContent = [departure?.count && t('purge', departure.count), departure?.defeat && t('defeatReturn'),
+  notice.textContent = [migration?.onwardTravelPay > 0 && t('migrationPay', migration.onwardTravelPay),
+    departure?.count && t('purge', departure.count), departure?.defeat && t('defeatReturn'),
     message && t(message), failed && t('memory'), recovery && t('recoverReplace')].filter(Boolean).join(' ');
   notice.hidden = !notice.textContent;
 }
@@ -111,7 +112,11 @@ async function persist(next, { replacing = false, action, facts = [] } = {}) {
     recovery = false;
     message = null;
     page = 0;
-    if (result === 'saved') lastEchoKey = replacing ? null : echo(before, action, next);
+    migration = null;
+    if (result === 'saved') {
+      lastEcho = replacing ? null : { key: echo(before, action, next),
+        healed: action?.verbId === 'sealed-tin' ? next.hp - before.hp : undefined };
+    }
     state = next;
     render();
     const same = [...bands.querySelectorAll('[data-control], [data-target-id], [data-card-id]')].find(node =>
@@ -128,7 +133,7 @@ async function persist(next, { replacing = false, action, facts = [] } = {}) {
 }
 
 function announceEcho() {
-  if (!lastEchoKey) {
+  if (!lastEcho?.key) {
     storyLive.textContent = '';
     return;
   }
@@ -136,14 +141,14 @@ function announceEcho() {
   if (announced?.campaignId === campaignId && announced.revision === revision) return;
   announced = { campaignId, revision };
   storyLive.lang = storyLocale(locale);
-  storyLive.textContent = storyText(lastEchoKey, storyLive.lang);
+  storyLive.textContent = echoText(storyLive.lang);
 }
 
 function commit(action) {
   if (saving || conflict.open) return;
   const facts = [];
   let next;
-  try { next = dispatchWorld(state, action, undefined, fact => facts.push(fact)); }
+  try { next = dispatchWorld(state, action, fact => facts.push(fact)); }
   catch { message = 'changed'; renderNotice(); return; }
   void persist(next, { action, facts });
 }
@@ -187,16 +192,16 @@ function resultFor(card, entityId = card.target) {
 }
 
 function confirmation(verb, entityId, result) {
-  const preface = storyText(endpointConfirm(state.scene.world, result.params.side), storyLocale(locale));
-  return (preface ? paragraph(preface) : '') + paragraph(forecast(state, verb, entityId, result, t));
+  const preface = state.scene.kind === 'endpoint' && storyText(endpointConfirm(state.scene.world, result.params.side), storyLocale(locale));
+  return (preface ? paragraph(preface) : '') + paragraph(forecast(state, verb, entityId, result, t, locale));
 }
 
 function connect(verb, entityId, origin) {
   const result = resolveWorldVerb(state, verb, entityId);
   if (!result.allowed) return;
   if (result.loreKey) {
-    const lore = EXPEDITION_LORE[result.loreKey][locale === 'zh' ? 'zh-CN' : 'en'];
-    sheet('lore', entityTitle(entityId), paragraph(lore), closeButton(), origin);
+    const lore = worldLore(state, entityId)?.[storyLocale(locale)];
+    if (lore) sheet('lore', entityTitle(entityId), paragraph(lore), closeButton(), origin);
   } else if (result.requiresConfirm) {
     offer = { command: result.command };
     sheet(verb, t(verb), confirmation(verb, entityId, result), closeButton('cancel') + confirmButton(), origin);
@@ -224,7 +229,8 @@ function decryptSheet(origin, selection, result) {
     `<span class="strip-marks" aria-hidden="true">${marks}</span>${esc(t(pattern))}`,
     `aria-pressed="${selection === pattern}" aria-describedby="strip-prompt${hint && selection === pattern ? ' strip-hint' : ''}"
     ${(selection ?? 'short-short-long') === pattern ? 'autofocus' : ''}`));
-  sheet('decrypt', t('researcherTitle'), `<p id="strip-prompt">${esc(t('decryptPrompt'))}</p>
+  const prompt = state.deal?.layout === 'pool' ? 'cipherPrompt' : 'decryptPrompt';
+  sheet('decrypt', t('researcherTitle'), `<p id="strip-prompt">${esc(t(prompt))}</p>
     <div class="worlds-picks">${picks.join('')}</div>${hint ? `<p id="strip-hint">${esc(t(hint))}</p>` : ''}`,
   button('close-sheet', esc(t('cancel'))) + button('print-strip', esc(t('printStrip')), offer.command ? '' : 'disabled'), origin);
 }
@@ -234,7 +240,7 @@ function upgradeSheet(result, origin, selection) {
   const picks = result.params.eligible.map(id => button(`pick-${id}`, esc(vm.print(state.deck.find(card => card.id === id)).name),
     `aria-pressed="${id === selection}"`));
   const card = selection && vm.print({ ...state.deck.find(card => card.id === selection), upgraded: true });
-  sheet('upgrade', t(verb), `${paragraph(forecast(state, verb, entityId, result, t))}<div class="worlds-picks">${picks.join('')}</div>
+  sheet('upgrade', t(verb), `${paragraph(forecast(state, verb, entityId, result, t, locale))}<div class="worlds-picks">${picks.join('')}</div>
     ${card ? paragraph(`${card.name} · ${t('energyAmount', card.cost)} · ${card.rules}`) : ''}`,
   closeButton('cancel') + confirmButton(!selection), origin);
   if (selection) modal.querySelector(`[data-control="pick-${selection}"]`).focus({ preventScroll: true });
@@ -351,9 +357,9 @@ function paint(gesture = idleGesture()) {
 
 function paintRoomForecast(card, entityId, origin) {
   const result = card && resultFor(card, entityId);
-  const key = card ? framing(state, card.verb, entityId, result) : lastEchoKey;
-  const narrative = storyText(key, storyLocale(locale));
-  const mechanics = card ? forecast(state, card.verb, entityId, result, t) : idleForecast(vm, t);
+  const lang = storyLocale(locale);
+  const narrative = card ? storyText(framing(state, card.verb, entityId, result), lang) : echoText(lang);
+  const mechanics = card ? forecast(state, card.verb, entityId, result, t, locale) : idleForecast(vm, t);
   for (const [lane, text] of [['narrative', narrative], ['mechanics', mechanics]]) {
     const node = bands.querySelector(`[data-forecast-lane="${lane}"]`);
     if (node.textContent !== text) node.textContent = text;

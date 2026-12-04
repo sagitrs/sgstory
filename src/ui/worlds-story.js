@@ -1,4 +1,5 @@
-import { hasKilnSenateSeat } from '../engine/world-expedition.js';
+import { currentRoom, hasKilnSenateSeat } from '../engine/world-pool.js';
+import { worldsTranslator } from './worlds-copy.js';
 
 const pair = (en, zh) => Object.freeze({ en, 'zh-CN': zh });
 const rebuiltGate = pair('Dwarves and Guards rebuild the gate.', '矮人与守卫一起重建大门。');
@@ -84,18 +85,109 @@ export const STORY_COPY = Object.freeze({
   'confirm.marsh.chaos': pair("Light the Court's route. Reflections gain standing; flesh passengers must register a light-sign.", '点亮议庭航线，倒影便有了席位；血肉乘客也须登记光纹。'),
 });
 
-const knownKey = key => Object.hasOwn(STORY_COPY, key) ? key : null;
-export const storyText = (key, locale) => knownKey(key) && Object.hasOwn(STORY_COPY[key], locale) ? STORY_COPY[key][locale] : '';
+// Each fragment stands alone. Never infer a pool beat from the route position.
+const poolBeats = {
+  kiln: {
+    exchange: {
+      arrival: pair('Warm pipes run behind a stall of spares.', '备件摊后面，暖管贴着墙穿过。'),
+      frame: { buy: pair('The merchant sets a sealed core on the counter.', '商人把封印炉芯放上柜台。'), train: pair('Learn a trick of the old trade.', '学一招旧行当的手艺。') },
+      echo: { buy: pair('The merchant wraps the core in a rag.', '商人用布包好炉芯。'), train: pair('The merchant puts the worn tools away.', '商人收起磨旧的工具。'), pass: pair('A warm pipe hums as you leave.', '你离开时，暖管嗡嗡作响。') },
+    },
+    'guard-post': {
+      arrival: pair('A scout keeps watch by a worn stele.', '一名斥候守着磨旧的界碑。'),
+      frame: { 'aid.order': pair('Train with the Furnace Guard.', '跟熔炉守卫练习。'), 'aid.chaos': pair('Trace the rebels’ pressure cut.', '描摹叛军截断管压的诀窍。') },
+      echo: { 'aid.order': pair('The scout shows you where to plant your feet.', '斥候指给你看双脚该踩在哪里。'), 'aid.chaos': pair('Your finger traces the pressure cut.', '你用手指描过截断管压的画线。'), pass: pair('The scout leaves a lamp lit.', '斥候仍为你留着一盏灯。') },
+    },
+    'pressure-gate': {
+      arrival: pair('The needle trembles beyond the warning mark.', '表针越过警戒线，在红区里发抖。'),
+      frame: { 'aid.order': pair('Bleed pressure to warm the shelters.', '泄放管压，把热送往避难所。'), 'aid.chaos': pair('Feed the rebels’ pistons.', '给叛军的活塞加压。') },
+      echo: { 'aid.order': pair('The bunk pipe warms as pressure falls.', '管压落下，铺位的管子暖了起来。'), 'aid.chaos': pair('The rebels’ pistons pick up speed.', '叛军的活塞越打越快。'), pass: pair('The needle holds as you pass.', '你越过闸门时，指针纹丝未动。') },
+    },
+    'cipher-desk': {
+      arrival: pair('The relay taps beside a brass-strip press.', '铜片压印机旁，继电器敲个不停。'),
+      frame: { decrypt: pair('Match the relay’s signal.', '找出与继电器信号相符的铜片。'), heal: pair('The researcher opens a first-aid kit.', '研究员打开急救箱。') },
+      echo: { decrypt: pair('Two voices. Neither one is broken.', '两个声音。谁也没坏。'), heal: pair('A fresh bandage goes on.', '伤口换上了干净的绷带。'), pass: pair('The relay keeps tapping.', '继电器继续敲着。') },
+    },
+    'elder-workshop': {
+      arrival: pair('A repair bot lays out a maker’s tools.', '维修机器人摆开制作者留下的工具。'),
+      frame: { 'buy-relic': pair('The bot lifts a keepsake from the bench.', '机器人从工作台上捧起一件遗物。'), upgrade: pair('The maker’s tools still work.', '制作者的工具依旧趁手。') },
+      echo: { 'buy-relic': pair('The bot wipes off the workshop dust.', '机器人拂去遗物上的灰。'), upgrade: pair('The bot tests the work with a gentle tap.', '机器人轻轻一敲，检验成果。'), pass: pair('The bot goes back to polishing a handle.', '机器人继续擦拭工具手柄。') },
+    },
+    'ration-vault': {
+      arrival: pair('Height marks climb the wall beside the tins.', '罐头旁的墙上，一道道身高刻痕向上延伸。'),
+      frame: { heal: pair('Take a measured ration.', '领取一份量好的口粮。'), 'sealed-tin': pair('Try the ration in the sealed tin.', '试试密封罐里的口粮。') },
+      echo: { heal: pair('The cook levels the scoop.', '厨师把勺里的口粮刮平。'), 'sealed-tin': pair('The lid pops.', '罐盖啪地弹开。'), pass: pair('The cook wipes the scoop clean.', '厨师把量勺擦干净。') },
+    },
+    'echo-school': {
+      arrival: pair('A cracked horn sounds two replies in time.', '裂纹号角奏出两种回应，节拍丝毫不差。'),
+      frame: { train: pair('Practice to the horn’s reply.', '跟着号角的回应练习。'), upgrade: pair('Keep time through both replies.', '跟上两种回应的节拍。') },
+      echo: { train: pair('Your last step lands on the beat.', '你最后一步正踏在拍子上。'), upgrade: pair('The tutor nods on the final beat.', '最后一拍，教习点了点头。'), pass: pair('The horn answers itself.', '号角回应着自己的声音。') },
+    },
+  },
+  marsh: {
+    'mirror-pool': {
+      arrival: pair('One coin; two faces watch from the pool.', '一枚钱币，水里两张脸都在看。'),
+      frame: { buy: pair('The tinker wraps both faces of the prism.', '工匠把棱晶的两面都包好。'), train: pair('Watch the tinker’s hands, not the reflection.', '看工匠的手，别看倒影。') },
+      echo: { buy: pair('The tinker pockets your fare.', '工匠收起你付的钱。'), train: pair('Both faces nod at once.', '两张脸同时点头。'), pass: pair('Both faces fade from the pool.', '两张脸都从池中淡去。') },
+    },
+    'reed-beds': {
+      arrival: pair('A reflection waves first among the reeds.', '芦苇间，水里的倒影先挥了挥手。'),
+      frame: { 'aid.order': pair('Follow the Reedkeeper’s knots.', '跟着守苇人打的绳结走。'), 'aid.chaos': pair('Follow the Shard Court’s glint.', '跟着碎晶议庭的闪光走。') },
+      echo: { 'aid.order': pair('The reeds bend under your practiced step.', '你踏出练过的步子，芦苇随之弯下。'), 'aid.chaos': pair('A glint catches on the next foothold.', '下一处落脚点闪了一下。'), pass: pair('The Reedkeeper ties another knot.', '守苇人又系了一个结。') },
+    },
+    'tinkers-toll': {
+      arrival: pair('The ferryman checks his sheet. The sluice flashes.', '摆渡人核对纸班表，水闸闪了两下。'),
+      frame: { 'aid.order': pair('Steady the ferry at its berth.', '稳住泊位旁的渡船。'), 'aid.chaos': pair('Signal a crossing with the sluice mirrors.', '用水闸镜打出渡船信号。') },
+      echo: { 'aid.order': pair('The ferry steadies against the landing.', '渡船稳稳靠住了码头。'), 'aid.chaos': pair('The sluice mirrors flash back.', '水闸镜闪光回应。'), pass: pair('Both schedules post another crossing.', '两套班表各报出下一班渡船。') },
+    },
+    'mirror-cache': {
+      arrival: pair('A glass cutter kneels by a sunken case.', '琢晶师跪在沉入水中的匣子旁。'),
+      frame: { 'buy-relic': pair('The lapidary opens the case.', '琢晶师打开匣子。'), upgrade: pair('Hone a skill beneath the waterline.', '在水面下打磨一门技艺。') },
+      echo: { 'buy-relic': pair('The lapidary folds back the dry felt.', '琢晶师掀开干燥的毡布。'), upgrade: pair('The lapidary checks the edge in the light.', '琢晶师对着光检查锋刃。'), pass: pair('The case sinks out of sight.', '匣子沉入水中，不见了。') },
+    },
+    'reed-school': {
+      arrival: pair('The tutor stops moving. The reflection doesn’t.', '教习停下动作，倒影却没停。'),
+      frame: { train: pair('Let the reflection finish the lesson.', '让倒影把这课练完。'), heal: pair('Rest by the practice mirror.', '在练习镜旁歇一歇。') },
+      echo: { train: pair('The reflection lowers its hands first.', '倒影先放下双手。'), heal: pair('The tutor rinses the last cut.', '教习洗净最后一处伤口。'), pass: pair('The lesson goes on in the mirror.', '镜子里的练习还在继续。') },
+    },
+  },
+};
+
+export const POOL_STORY_COPY = Object.freeze(Object.fromEntries(Object.entries(poolBeats).flatMap(([world, events]) =>
+  Object.entries(events).flatMap(([event, { arrival, frame, echo }]) => {
+    const room = `${world}.event.${event}`;
+    return [[`arrival.${room}`, arrival],
+      ...(world === 'marsh' ? [[`echo.advance.${room}`, STORY_COPY['echo.advance.marsh.room.0']]] : []),
+      [`frame.${room}.talk`, STORY_COPY['frame.talk']], [`frame.${room}.observe`, STORY_COPY['frame.observe']],
+      ...Object.entries(frame).map(([verb, copy]) => [`frame.${room}.${verb}`, copy]),
+      ...Object.entries(echo).map(([verb, copy]) => [`echo.${room}.${verb}`, copy])];
+  }))));
+
+const entryFor = key => Object.hasOwn(STORY_COPY, key) ? STORY_COPY[key] :
+  Object.hasOwn(POOL_STORY_COPY, key) ? POOL_STORY_COPY[key] : null;
+const knownKey = key => entryFor(key) ? key : null;
+export function storyText(key, locale, healed) {
+  const entry = entryFor(key);
+  if (!entry || !Object.hasOwn(entry, locale)) return '';
+  const text = entry[locale];
+  return key === 'echo.kiln.event.ration-vault.sealed-tin' && healed !== undefined ?
+    `${text} ${worldsTranslator(locale === 'zh-CN' ? 'zh' : 'en')('healed', healed)}` : text;
+}
 export const endpointConfirm = (world, side) => knownKey(`confirm.${world}.${side}`);
 
 // Read the settled label; the engine has already chosen the rating.
 const settledSide = ({ scene, chaosByWorld }) => ({ 0: 'order', 6: 'chaos' })[chaosByWorld[scene.world]];
 const seatSuffix = state => state.scene.world === 'kiln' && hasKilnSenateSeat(state) ? '.seat' : '';
+const poolRoom = state => state.deal?.layout === 'pool' ? currentRoom(state) : undefined;
+const eventKey = (world, room) => `${world}.event.${room.id}`;
 function sceneKey(state) {
   const { kind, world, index } = state.scene;
   switch (kind) {
     case 'base': case 'previewBoundary': return kind;
-    case 'room': return `${world}.room.${index}`;
+    case 'room': {
+      const room = poolRoom(state);
+      return room ? eventKey(world, room) : `${world}.room.${index}`;
+    }
     case 'endpoint': return `${world}.endpoint`;
     case 'stop': return `${world}.stop.${settledSide(state)}${seatSuffix(state)}`;
     default: return null;
@@ -107,6 +199,8 @@ export const arrival = state => state ? knownKey(`arrival.${sceneKey(state)}`) :
 export function framing(state, verb, _target, resolved) {
   if (!state || !resolved?.allowed) return null;
   const { world, index } = state.scene;
+  const room = poolRoom(state);
+  if (room) return knownKey(`frame.${eventKey(world, room)}.${verb}${verb === 'aid' ? `.${resolved.params.side}` : ''}`);
   switch (verb) {
     case 'talk': case 'observe': return knownKey(`frame.${verb}`);
     case 'aid': return knownKey(`frame.${world}.room.${index}.aid.${resolved.params.side}`);
@@ -134,6 +228,11 @@ export function echo(before, action, after) {
   }
   if (action.type !== 'VERB') return null;
   const { verbId, entityId } = action;
+  const room = poolRoom(before);
+  if (room && verbId !== 'extract') {
+    const side = room.targets.find(target => target.id === entityId)?.entityKind === 'character' ? 'order' : 'chaos';
+    return knownKey(`echo.${eventKey(world, room)}.${verbId}${verbId === 'aid' ? `.${side}` : ''}`);
+  }
   switch (verbId) {
     case 'aid': return knownKey(`echo.${world}.room.${index}.aid.${aidSides[entityId]}`);
     case 'pass': case 'buy': case 'decrypt': return knownKey(`echo.${world}.room.${index}.${verbId}`);

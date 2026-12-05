@@ -1,4 +1,6 @@
 import { endTurn, playCard } from './combat.js';
+import { CLIMB_EVENTS, climbEvent, climbEventRefusal } from './world-climb-events.js';
+import { dispatchWorld as dispatchV3 } from './world-v3.js';
 import { resolveCardDefinition } from './effects.js';
 import { check, COMBAT_PHASES, shape } from './types.js';
 import { floorSkill, hasKilnSenateSeat, MAX_WORLD_REVISION, purgeFloorBoundCards, quoteEndpoint,
@@ -9,10 +11,11 @@ import { climbDraft, climbNodeId, climbRng, climbVictoryOffer, generateClimbMap,
 import { EXPEDITION_LORE, EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
 import { HUNGOVER, HUNGOVER_CLEARED, countHungover } from '../worlds/climb-afflictions.js';
 import { climbRelic } from '../worlds/climb-relics.js';
-import { CLIMB_PACKS, CLIMB_RULES, CLIMB_SERVICE_FIXTURES, CLIMB_WORLDS, DELIVERY_GOODS, FIRST_KILN_PAY,
+import { CLIMB_BRIDGE_SCENES, CLIMB_PACKS, CLIMB_RULES, CLIMB_SAFE_SCENES, CLIMB_SERVICE_FIXTURES, CLIMB_WORLDS, DELIVERY_GOODS, FIRST_KILN_PAY,
   LOCAL_FACTIONS, STARTING_GOLD, TIERS } from '../worlds/climb-rules.js';
 import { getHeroClass } from '../worlds/heroes.js';
 
+export { kilnEnding, hasKilnSenateSeat } from './world-v3.js';
 export const WORLDS_SCHEMA = 'worlds/4';
 const fields = ['type', 'campaignId', 'revision'];
 const emptyFloor = () => ({ entered: false, rows: [], stopServiceUsed: false });
@@ -30,9 +33,9 @@ export function createClimb({ seed = 0, heroId = 'warrior', campaignId = 'campai
 }
 
 // Only for snapshots already validated by the pinned v3 reader. Conversion is
-// not an arrival, a payout, or a publication. Bridge handling belongs to PR B.
+// not an arrival, a payout, or a publication.
 export function carryClimb(v3) {
-  check(v3?.schema === 'worlds/3' && ['base', 'stop', 'previewBoundary'].includes(v3.scene.kind),
+  check(v3?.schema === 'worlds/3' && CLIMB_SAFE_SCENES.includes(v3.scene.kind),
     'climb', 'carry requires validated v3 at a safe boundary');
   const { campaignId, revision, seed, heroId, hp, gold, deck, nextCardId, items, chaosByWorld, scene } = structuredClone(v3);
   const floors = emptyFloors();
@@ -51,14 +54,14 @@ const rowAt = (state, world, r) => state.floors[world].rows[r - 1];
 const graph = (state, world, events) => generateClimbMap(state.seed, world, events);
 const nodeAt = (state, world, row, events) => graph(state, world, events).rows[row.r - 1][row.col];
 const currentRow = state => rowAt(state, state.scene.world, state.scene.r);
-const eventAt = (node, events) => events[node.world].find(event => event.id === node.contentId);
+const eventAt = (node, events) => climbEvent(node.world, node.contentId, events);
 
-export function currentClimbEvent(state, events) {
+export function currentClimbEvent(state, events = CLIMB_EVENTS) {
   if (state.scene.kind !== 'node' || ![3, 6].includes(state.scene.r)) return null;
   return eventAt(nodeAt(state, state.scene.world, currentRow(state), events), events);
 }
 
-export function climbReachable(state, events) {
+export function climbReachable(state, events = CLIMB_EVENTS) {
   if (state.scene.kind !== 'map') return [];
   const { world } = state.scene;
   const tail = state.floors[world].rows.at(-1);
@@ -93,7 +96,7 @@ export function climbStock(state) {
   return generateClimbShop(admission, { world, r, col: row.col }).map(entry => ({ ...entry, sold: sold.includes(entry.slot) }));
 }
 
-export function climbReward(state, events) {
+export function climbReward(state, events = CLIMB_EVENTS) {
   if (state.scene.kind !== 'reward') return [];
   return climbDraft(state, nodeAt(state, state.scene.world, currentRow(state), events));
 }
@@ -302,14 +305,14 @@ function choicePlan(state, row, node, choiceId, targetId, selection, events) {
 }
 
 // Reconstruct the committed outcome without reapplying payments or rewards.
-export function climbEventOutcome(state, world, r, events) {
+export function climbEventOutcome(state, world, r, events = CLIMB_EVENTS) {
   const row = rowAt(state, world, r);
   if (!row || ![3, 6].includes(r)) return null;
   const event = eventAt(nodeAt(state, world, row, events), events);
   const choice = receipt(row, 'event');
   const key = choice ? event.choices.find(entry => entry.id === choice[1])?.outcomeKey :
-    has(row, 'win') ? event.cast.find(target => target.id === lockedTarget(row))?.victoryOutcomeKey : null;
-  return key == null ? null : { key, text: event.outcomes[key]?.text };
+    has(row, 'win') ? event.cast.find(target => target.id === lockedTarget(row))?.victoryOutcomeKey : has(row, 'pass') ? 'pass' : null;
+  return event.outcomes[key] ? { key, text: event.outcomes[key].text } : null;
 }
 
 function resolve(state, verbId, entityId, selection, events) {
@@ -392,9 +395,12 @@ function resolve(state, verbId, entityId, selection, events) {
   return deny('unavailableVerb');
 }
 
-export function resolveClimbVerb(state, verbId, entityId = null, selection, events) {
+export function resolveClimbVerb(state, verbId, entityId = null, selection, events = CLIMB_EVENTS) {
   const result = resolve(state, verbId, entityId, selection, events);
-  if (!result.allowed) return { ...result, command: null };
+  if (!result.allowed) {
+    const refusal = climbEventRefusal(currentClimbEvent(state, events), verbId, result.reasonKey);
+    return { ...result, ...(refusal && { refusal }), command: null };
+  }
   if (result.readOnly) return { ...result, command: null };
   const { params, requiresConfirm } = result;
   const { event, attack, ...publicParams } = params;
@@ -452,7 +458,7 @@ function startFight(state, node, encounter, events, record, options) {
   finishCombat(state, events, record);
 }
 
-function commitVerb(state, command, params, events, record) {
+function commitVerb(state, command, params, events, record, start = startFight) {
   const { scene: { kind, world } } = state;
   const { verbId, entityId, selection } = command;
   switch (verbId) {
@@ -462,7 +468,7 @@ function commitVerb(state, command, params, events, record) {
     case 'select-node': {
       const { node } = params;
       if (!rowAt(state, world, node.r)) state.floors[world].rows.push({ r: node.r, col: node.col, ops: [], firstTerminal: null });
-      if (node.type === 'normal' || node.type === 'elite') return startFight(state, node, scheduledEncounter(node), events, record);
+      if (node.type === 'normal' || node.type === 'elite') return start(state, node, scheduledEncounter(node), events, record);
       state.scene = { kind: 'node', world, r: node.r };
       return;
     }
@@ -478,7 +484,7 @@ function commitVerb(state, command, params, events, record) {
   if (params.attack) {
     const { targetId, encounter, assistDef } = params.attack;
     if (!lockedTarget(row)) row.ops.push(['attack', targetId]);
-    return startFight(state, nodeAt(state, world, row, events), encounter, events, record, { targetId, assistDef });
+    return start(state, nodeAt(state, world, row, events), encounter, events, record, { targetId, assistDef });
   }
   if (params.event) {
     Object.assign(state, params.event.economy);
@@ -513,7 +519,7 @@ function fork(state) {
     deck: structuredClone(state.deck), items: [...state.items], chaosByWorld: { ...state.chaosByWorld } };
 }
 
-export function dispatchClimb(state, command, events, record) {
+export function dispatchClimb(state, command, events = CLIMB_EVENTS, record) {
   check(state.schema === WORLDS_SCHEMA && state.mode === 'climb' && state.rules === CLIMB_RULES, 'climb', 'wrong rules or schema');
   check(command?.campaignId === state.campaignId && command.revision === state.revision, 'climb', 'stale revision');
   check(state.revision < MAX_WORLD_REVISION, 'climb', 'revision exhausted');
@@ -536,4 +542,41 @@ export function dispatchClimb(state, command, events, record) {
   const next = Object.assign(fork(state), changes);
   finishCombat(next, events, record);
   return next;
+}
+
+export function dispatchWorldsV4(state, command, events = CLIMB_EVENTS, record) {
+  if (state.mode !== 'bridge') return dispatchClimb(state, command, events, record);
+  check(state.schema === WORLDS_SCHEMA && CLIMB_BRIDGE_SCENES.includes(state.v3?.scene.kind), 'climb bridge', 'invalid origin');
+  const v3 = dispatchV3(state.v3, command, record);
+  return CLIMB_SAFE_SCENES.includes(v3.scene.kind) ? carryClimb(v3) : { schema: WORLDS_SCHEMA, mode: 'bridge', v3 };
+}
+
+// Codec-only projection: use the same quotes and mutations without running
+// an opening draw or inventing a combat command from a historical receipt.
+export function replayClimbVerb(state, verbId, entityId = null, selection) {
+  const result = resolve(state, verbId, entityId, selection, CLIMB_EVENTS);
+  if (!result.allowed || result.readOnly) return null;
+  const next = fork(state);
+  commitVerb(next, { verbId, entityId, selection }, result.params, CLIMB_EVENTS, undefined, (next, node) => {
+    next.scene = { kind: 'fight', world: node.world, r: node.r, entryHP: next.hp,
+      combat: { player: { hp: next.hp } } };
+  });
+  return next;
+}
+
+export function replayClimbTerminal(state, phase, hp) {
+  const next = fork(state);
+  next.scene = { ...state.scene, combat: { phase, player: { hp } } };
+  finishCombat(next, CLIMB_EVENTS);
+  return next;
+}
+
+export function climbFightOrigin(state) {
+  const row = currentRow(state);
+  const node = nodeAt(state, state.scene.world, row, CLIMB_EVENTS);
+  if (node.type === 'normal' || node.type === 'elite') return { node, encounter: scheduledEncounter(node) };
+  const plan = attackPlan(state, row, node, lockedTarget(row), CLIMB_EVENTS);
+  check(plan.allowed, 'climb fight', 'invalid attack origin');
+  const { encounter, targetId, assistDef } = plan;
+  return { node, encounter, options: { targetId, assistDef } };
 }

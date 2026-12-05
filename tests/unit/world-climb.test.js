@@ -12,7 +12,7 @@ import {
 } from '../../src/engine/world-climb-map.js';
 import {
   carryClimb, climbEventOutcome, climbQuotes, climbReachable, climbReward, climbStock, climbUpgrade, createClimb,
-  currentClimbEvent, dispatchClimb, resolveClimbVerb,
+  currentClimbEvent, dispatchClimb, hasKilnSenateSeat, kilnEnding, resolveClimbVerb,
 } from '../../src/engine/world-climb.js';
 import { CLIMB_RELICS, climbModifiers } from '../../src/worlds/climb-relics.js';
 import { CLIMB_PACKS, CLIMB_WORLDS, CLIMB_PRICES, CIPHER_STRIP, TIERS } from '../../src/worlds/climb-rules.js';
@@ -21,6 +21,8 @@ import { floor21Kiln } from '../../src/worlds/floor21-kiln.js';
 import { floor22Marsh } from '../../src/worlds/floor22-marsh.js';
 import { getHeroClass } from '../../src/worlds/heroes.js';
 import { EVENTS, climbAction, fightAction } from '../fixtures/world-climb-policy.js';
+import { CLIMB_EVENTS, validateClimbEventRegistry } from '../../src/engine/world-climb-events.js';
+import { RESEARCH_REACTIONS, SCOPE_CODA } from '../../src/worlds/climb-event-copy.js';
 
 const seeds = Array.from({ length: 200 }, (_, seed) => seed);
 const heroes = ['warrior', 'rogue'];
@@ -61,7 +63,7 @@ test('pure 200-seed map, offers, reachability and gold proof', () => {
   for (const seed of seeds) {
     let minted = 99 + 60 + 150;
     for (const world of CLIMB_WORLDS) {
-      const graph = generateClimbMap(seed, world, EVENTS);
+      const graph = generateClimbMap(seed, world, CLIMB_EVENTS);
       assert.deepEqual(graph.rows.map(row => row.map(node => node.type)), [
         ['normal'], ['normal', 'elite'], ['event', 'event'], ['shop'], ['normal'], ['event', 'event'],
         ['normal', 'elite'], ['rest'], ['normal'], ['rest'], ['endpoint'],
@@ -111,7 +113,7 @@ test('pure 200-seed map, offers, reachability and gold proof', () => {
     }
     maxMinted = Math.max(maxMinted, minted);
   }
-  for (const world of CLIMB_WORLDS) assert.deepEqual(doors[world], new Set(EVENTS[world].map(event => event.id)));
+  for (const world of CLIMB_WORLDS) assert.deepEqual(doors[world], new Set(CLIMB_EVENTS[world].map(event => event.id)));
   assert.deepEqual(tradeTiers, new Set(TIERS));
   assert.ok(maxMinted <= 781 && 99 + 60 + 150 + 2 * (24 * 3 + 50 * 2 + 64) === 781);
   const elapsed = performance.now() - start;
@@ -128,9 +130,9 @@ function simulate(heroId, seed, config = {}) {
   let curseRemaining = 0;
   for (let n = 0; state.scene.kind !== 'previewBoundary'; n++) {
     assert.ok(n < 1800, `${heroId}/${seed}: command loop`);
-    const action = climbAction(state, config);
+    const action = climbAction(state, { ...config, events: CLIMB_EVENTS });
     const previous = state;
-    state = step(previous, action, EVENTS, event => {
+    state = step(previous, action, CLIMB_EVENTS, event => {
       if (event.key === 'hungoverCleared') {
         assert.equal(curseRemaining, 1);
         stats.curseClears++;
@@ -385,6 +387,171 @@ test('Marsh projection touches only normal/elite maxima and per-hit attacks, wit
 });
 
 const start = (seed, heroId) => step(createClimb({ seed, heroId }), verb('enter'));
+
+function nativeDoor(world, eventId) {
+  for (const seed of seeds) {
+    const node = generateClimbMap(seed, world, CLIMB_EVENTS).rows[2].find(node => node.contentId === eventId);
+    if (node) return goTo(start(seed), world, node.r, node.col, CLIMB_EVENTS);
+  }
+  assert.fail(`No native door for ${world}/${eventId}`);
+}
+
+test('all eleven native events are frozen and bilingual, with strict declarative authoring', () => {
+  assert.equal(validateClimbEventRegistry(CLIMB_EVENTS), CLIMB_EVENTS);
+  assert.deepEqual(CLIMB_EVENTS.kiln.map(event => event.title['zh-CN']), [
+    '困惑的研究员', '两只手，一只阀', '末班矿车', '两副围裙', '奶奶的零件抽屉', '矮了一格的勺', '停了一拍的锤',
+  ]);
+  assert.deepEqual(CLIMB_EVENTS.marsh.map(event => event.title.en), [
+    'The Second Passenger', 'Two Timetables', 'Practice in the Glass', 'The Dry Sunken Case',
+  ]);
+  const [research] = CLIMB_EVENTS.kiln;
+  for (const locale of ['en', 'zh-CN']) {
+    for (const tier of TIERS) assert.equal(research.outcomes[`trade-${tier}`].text[locale],
+      `${RESEARCH_REACTIONS[tier][locale]}\n\n${SCOPE_CODA[locale]}`);
+    assert.equal(research.outcomes['share-a-drink'].text[locale], RESEARCH_REACTIONS.drink[locale]);
+  }
+  for (const [world, pool] of Object.entries(CLIMB_EVENTS)) for (const event of pool) {
+    assert.ok(Object.isFrozen(event) && Object.isFrozen(event.outcomes) && Object.isFrozen(event.choices[0].effects));
+    const copy = [event.title, ...event.paragraphs, ...event.choices.flatMap(choice => [choice.label, choice.refusal]),
+      ...[...event.cast, ...event.fixtures].flatMap(target => [target.name, target.lore]), ...Object.values(event.outcomes).map(o => o.text)];
+    assert.ok(copy.every(text => text.en.length && /[\p{Script=Han}]/u.test(text['zh-CN'])));
+    const before = nativeDoor(world, event.id);
+    assert.equal(currentClimbEvent(before), event, 'default dispatcher uses the native registry');
+    for (const [verbId, targets] of [['talk', event.cast], ['observe', event.fixtures]]) for (const target of targets) {
+      const lore = resolveClimbVerb(before, verbId, target.id);
+      assert.equal(lore.command, null);
+      assert.deepEqual(lore.lore, target.lore);
+    }
+    const passed = dispatchClimb(before, command(before, verb('pass')));
+    assert.equal(climbEventOutcome(passed, world, 3).key, 'pass');
+    for (const choice of event.choices) {
+      const selection = choice.selection === 'upgrade' ? 'card-1' : choice.selection === 'relic' ?
+        before.items.find(id => CLIMB_RELICS.some(relic => relic.id === id && relic.rarity === choice.effects[0].inputTier)) ?? 'missing' : undefined;
+      const decision = resolveClimbVerb(before, choice.id, choice.target, selection);
+      if (!decision.allowed) {
+        assert.equal(event.id, 'researcher');
+        assert.equal(decision.command, null);
+        assert.ok(decision.refusal.en && decision.refusal['zh-CN']);
+        continue;
+      }
+      const after = dispatchClimb(before, { ...decision.command, confirmed: true });
+      const costs = type => choice.cost.filter(cost => cost.type === type).reduce((n, cost) => n + cost.amount, 0);
+      assert.equal(after.gold - before.gold, costs('gold') + choice.effects.filter(effect => effect.type === 'gold').reduce((n, effect) => n + effect.amount, 0));
+      const health = decision.params.event.forecast.filter(effect => effect.type === 'heal' || effect.type === 'heal-roll');
+      const baseHP = before.hp - costs('lose-hp');
+      if (health.length) {
+        const [forecast] = health;
+        const possible = forecast.outcomes?.map(outcome => outcome.heal) ?? [forecast.amount];
+        assert.ok(possible.includes(after.hp - baseHP));
+      } else assert.equal(after.hp, baseHP);
+      assert.equal(climbEventOutcome(after, world, 3).key, choice.outcomeKey);
+      for (const effect of choice.effects) {
+        if (effect.type === 'card' || effect.type === 'curse') assert.equal(after.deck.at(-1).cardId, effect.cardId);
+        if (effect.type === 'upgrade') assert.ok(after.deck.find(card => card.id === selection).upgraded);
+        if (effect.type === 'aid') assert.equal(climbQuotes(after, world).aid, event.cast.find(c => c.id === choice.target).aidSide === 'order' ? 1 : -1);
+        if (effect.type === 'relic') {
+          const prize = CLIMB_RELICS.find(relic => relic.id === after.items.at(-1));
+          assert.equal(prize.rarity, effect.tier);
+          if (effect.sameFaction) assert.equal(prize.faction, effect.faction);
+        }
+      }
+    }
+  }
+  for (const mutation of [
+    event => event.paragraphs.pop(), event => delete event.cast[0].lore.en, event => { event.choices[0].refusal = null; },
+    event => { event.choices[0].target = 'foreign'; }, event => { event.choices[0].cost = [{ type: 'gold', amount: 2 }]; },
+    event => { event.choices[0].effects = [{ type: 'eval' }]; }, event => { event.choices[0].effects = [() => 1]; },
+    event => { event.cast[0].combatProfile.maxHp = 0; }, event => { event.outcomes.victory.effects = [{ type: 'upgrade' }]; },
+    event => event.hostileEdges.push(['solo', 'solo']), event => { event.fixtures[0].id = event.cast[0].id; },
+  ]) {
+    const registry = structuredClone(CLIMB_EVENTS);
+    mutation(registry.kiln[0]);
+    assert.throws(() => validateClimbEventRegistry(registry), TypeError);
+  }
+});
+
+test('native rival, allied and solo attacks use printed profiles and no generic rewards', () => {
+  for (const [world, pool] of Object.entries(CLIMB_EVENTS)) for (const event of pool) {
+    const node = nativeDoor(world, event.id);
+    if (!event.cast.length) {
+      assert.equal(resolveClimbVerb(node, 'attack', event.fixtures[0].id).allowed, false);
+      continue;
+    }
+    const plans = event.cast.map(person => resolveClimbVerb(node, 'attack', person.id).params.attack);
+    if (['two-aprons', 'mirror-practice'].includes(event.id)) {
+      assert.deepEqual(plans[0].encounter, plans[1].encounter);
+      assert.deepEqual(plans[0].encounter.enemies.map(enemy => enemy.maxHp), [26, 36]);
+    }
+    for (const [i, person] of event.cast.entries()) {
+      const { encounter, assistDef, ally } = plans[i];
+      if (event.hostileEdges.length) {
+        assert.deepEqual(encounter.enemies.map(enemy => [enemy.id, enemy.maxHp]), [[person.id, 44]]);
+        assert.notEqual(person.aidSide, ally.aidSide);
+        assert.equal(assistDef.effects[0].amount, 10);
+      } else if (event.cast.length === 1) assert.equal(encounter.enemies[0].maxHp, event.id === 'parts-drawer' ? 52 : 24);
+      const attack = step(node, verb('attack', person.id), CLIMB_EVENTS);
+      const won = finish(attack, fightAction, CLIMB_EVENTS);
+      assert.equal(won.scene.kind, 'map');
+      assert.equal(won.gold, node.gold);
+      assert.equal(climbEventOutcome(won, world, 3).key, person.victoryOutcomeKey);
+      if (ally) {
+        assert.equal(won.deck.at(-1).id, `bound-${world}-3`);
+        assert.equal(won.nextCardId, node.nextCardId);
+        assert.deepEqual(won.items, node.items);
+      } else if (event.id === 'parts-drawer') assert.equal(won.items.length, node.items.length + 1);
+      else if (['two-aprons', 'mirror-practice'].includes(event.id)) {
+        assert.equal(won.deck.at(-1).cardId, event.id === 'two-aprons' ? 'slag-bomb' : 'mirror-veil');
+        assert.equal(won.nextCardId, node.nextCardId + 1);
+      } else {
+        assert.deepEqual(won.deck, node.deck);
+        assert.deepEqual(won.items, node.items);
+      }
+    }
+  }
+});
+
+test('the Dry Sunken Case falls back across makers, never across tiers or through a lethal cost', () => {
+  const room = nativeDoor('marsh', 'sunken-case');
+  const local = ['ferry-knot', 'mirror-bead', 'opal-spindle', 'reed-strainer'];
+  for (const [action, favorite, fallback, payment] of [
+    [verb('recover-knot', 'case'), ...local.slice(0, 2), ['hp', 7]],
+    [verb('buy-glass', 'case'), ...local.slice(2), ['gold', 55]],
+  ]) {
+    const empty = { ...room, items: room.items.filter(id => !local.includes(id)) };
+    const [resource, amount] = payment;
+    assert.equal(step(empty, action, CLIMB_EVENTS).items.at(-1), favorite);
+    const oneLeft = { ...empty, items: [...empty.items, favorite] };
+    const other = step(oneLeft, action, CLIMB_EVENTS);
+    assert.equal(other.items.at(-1), fallback);
+    assert.equal(other[resource], oneLeft[resource] - amount);
+    const exhausted = { ...empty, items: [...empty.items, favorite, fallback] };
+    assert.equal(preview(exhausted, action, CLIMB_EVENTS).reasonKey, 'noUnownedRelic');
+    assert.throws(() => step(exhausted, action, CLIMB_EVENTS), /noUnownedRelic/);
+    assert.equal(exhausted[resource], empty[resource]);
+  }
+  const atCost = { ...room, hp: 7 };
+  assert.equal(preview(atCost, verb('recover-knot', 'case'), CLIMB_EVENTS).reasonKey, 'notEnoughHp');
+});
+
+test('native Kiln Senate seat and public disclosure depend on the final star value', () => {
+  for (const withStrip of [false, true]) for (const stars of [0, 6]) {
+    const event = nativeDoor('kiln', 'researcher');
+    const input = event.items.find(id => CLIMB_RELICS.some(relic => relic.id === id && relic.faction === 'furnace-kin' && relic.rarity === 'common'));
+    let state = step(event, withStrip ? verb('trade-common', 'torg', input) : verb('pass'), CLIMB_EVENTS);
+    assert.equal(kilnEnding(state), null);
+    for (let n = 0; state.scene.kind !== 'previewBoundary'; n++) {
+      assert.ok(n < 350);
+      if (state.scene.kind === 'stop' && state.scene.world === 'kiln') {
+        assert.equal(state.chaosByWorld.kiln, stars);
+        assert.equal(hasKilnSenateSeat(state), stars === 0 && withStrip);
+        assert.equal(kilnEnding(state).senateSeat, stars === 0 && withStrip);
+        assert.equal(kilnEnding(state).publicDisclosure, stars === 6);
+      }
+      state = step(state, climbAction(state, { events: CLIMB_EVENTS, deliver: stars === 6 }), CLIMB_EVENTS);
+    }
+    assert.deepEqual(state.chaosByWorld, { kiln: stars, marsh: stars });
+  }
+});
 function goTo(state, world, r, col = 0, events = EVENTS) {
   for (let i = 0; i < 1400; i++) {
     if (state.scene.kind === 'map' && state.scene.world === world && climbReachable(state, events)[col]?.r === r) {

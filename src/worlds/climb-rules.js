@@ -26,6 +26,8 @@ export const CLIMB_SERVICE_FIXTURES = deepFreeze({
 export const FIRST_KILN_PAY = 60;
 export const STARTING_GOLD = 99;
 export const CIPHER_STRIP = 'furnace-cipher-log';
+export const CLIMB_SAFE_SCENES = Object.freeze(['base', 'stop', 'previewBoundary']);
+export const CLIMB_BRIDGE_SCENES = Object.freeze(['room', 'endpoint', 'duel', 'sceneCombat']);
 export const LOCAL_FACTIONS = deepFreeze({ kiln: ['furnace-kin', 'dwarven'], marsh: ['reedkeeper', 'shard-court'] });
 export const DELIVERY_GOODS = deepFreeze({
   kiln: { id: 'sealed-forge-core', price: 30 },

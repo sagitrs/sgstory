@@ -5,6 +5,8 @@ import { deepFreeze, validateCardDef } from '../../src/engine/types.js';
 import { carryEra, createEra, currentEraEvent, currentEraNode, dispatchEra, eraDestinations, eraDistrictSlots, eraDoorHints,
   eraPriorHostility, eraQuotes, eraReachable, eraRemovable, eraReward, eraStock, hasEraKilnSenateSeat, resolveEraVerb } from '../../src/engine/world-era.js';
 import { endEraTurn, inspectEraPlay, playEraCard, previewEraPlay, startEraCombat } from '../../src/engine/world-era-combat.js';
+import { assertEraData, validateEraEventRegistry } from '../../src/engine/world-era-events.js';
+import { deserializeEra, serializeEra } from '../../src/engine/world-era-serialize.js';
 import { eraDraft, eraScheduledEncounter, eraVictoryOffer, generateEraMap, generateEraShop } from '../../src/engine/world-era-map.js';
 import { createClimb } from '../../src/engine/world-climb.js';
 import { floorSkill } from '../../src/engine/world-expedition.js';
@@ -257,7 +259,8 @@ test('five legal command witnesses replay exactly from their initial seed', () =
         state = dispatchEra(state, commands.at(-1), EVENTS);
         if (state.scene.kind === 'base' || (witness === 'ordinary-lab' && state.scene.kind === 'fight' && currentEraNode(state).world === 'marsh')) break;
         if (!goals[witness](state)) continue;
-        assert.deepEqual(commands.reduce((s, command) => dispatchEra(s, command, EVENTS), start), state);
+        assert.deepEqual(commands.reduce((s, command) => dispatchEra(s, command), start), state);
+        assert.deepEqual(deserializeEra(serializeEra(state)), state);
         const eventIds = ops(state).filter(([op]) => op === 'event').map(([, id]) => id);
         console.log(`ERA witness ${witness}: warrior/${seed}, ${commands.length} commands, ${eventIds.join(' → ') || '(no event choices)'}`);
         if (witness === 'charity') assert.ok(!state.items.some(id => ordinaryEraRelic(id)?.faction === 'furnace-kin'));
@@ -269,6 +272,24 @@ test('five legal command witnesses replay exactly from their initial seed', () =
     }
     assert.ok(found, `no legal ${witness} witness`);
   }
+});
+
+test('registry rejects long or multi-paragraph intros, generic outcomes, executable data and district combat', () => {
+  assert.ok(Object.isFrozen(EVENTS.kiln[0][0].intro));
+  assert.equal(currentEraEvent(room(0, 'kiln', 0, 'central-lab')), EVENTS.kiln[0][0]);
+  for (const mutate of [
+    data => { data.kiln[0][0].intro.en = 'A sentence.\nA second sentence.'; },
+    data => { data.kiln[0][0].intro['zh-CN'] = `${'汤'.repeat(64)}。吃吗？`; },
+    data => { data.kiln[0][0].outcomes.decode.text.en = 'Reward gained.'; },
+    data => { data.kiln[0][0].cast[0].combatProfile = data.kiln[3][0].cast[0].combatProfile; },
+    data => { data.kiln[0][0].fixtures[0].lore = () => null; },
+    data => { data.marsh[0].cast[0].id = data.marsh[0].cast[0].combatProfile.id = 'unknown-cast'; },
+  ]) {
+    const data = structuredClone(EVENTS);
+    mutate(data);
+    assert.throws(() => validateEraEventRegistry(data), TypeError);
+  }
+  assert.throws(() => assertEraData({ get hidden() { throw new Error('never run'); } }), /unexpected data field/);
 });
 
 test('explicit factions, profiles and summon references fail closed', () => {
@@ -435,7 +456,7 @@ test('all event bargains, cast targets and discovery run through forecast and di
         fixture.items = [selection.give];
       }
       if (removal) selection.remove = ['card-1'];
-      if (upgrade) selection.upgrade = ['card-2', 'card-3'].slice(0, upgrade.count);
+      if (upgrade) selection.upgrade = ['card-2', 'card-3'].slice(0, upgrade.count ?? 1);
       if (quest === BLUEPRINT) fixture.items = [CLASP];
       if (quest === 'decode') fixture = withCard({ ...fixture, items: [BOX] }, FREQUENCY_JAM.id);
       if (quest === 'memorial') fixture = withCard({ ...fixture, items: [RING] }, HEAVY_MEMORY.id, { combatsRemaining: 2, lastCountedNode: null });
@@ -770,7 +791,10 @@ test('prior hostility is a pure earlier-era attack receipt matched against a cas
   assert.deepEqual(eraPriorHostility(later, 'kiln', 2, 'bardin-workshop', EVENTS), history);
   assert.deepEqual(eraPriorHostility(later, 'kiln', 3, 'bardin-workshop', EVENTS), []);
   assert.deepEqual(eraPriorHostility(later, 'kiln', 2, 'torg-family', EVENTS), []);
-  assert.deepEqual(preview(later, 'talk', 'bardin').hostility, history);
+  const discovery = resolveEraVerb(later, 'talk', 'bardin');
+  assert.deepEqual(discovery.hostility, history);
+  assert.match(discovery.hostilityLore.en, /remembers you raising a card/);
+  assert.equal(discovery.command, null);
   assert.deepEqual(later, before);
 });
 

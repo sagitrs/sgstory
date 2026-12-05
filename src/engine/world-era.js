@@ -1,4 +1,7 @@
 import { resolveCardDefinition } from './effects.js';
+import { carryClimb, dispatchWorldsV4 } from './world-climb.js';
+import { dispatchWorld as dispatchV3 } from './world-v3.js';
+import { ERA_EVENTS } from './world-era-events.js';
 import { check, COMBAT_PHASES, shape } from './types.js';
 import { floorSkill, MAX_WORLD_REVISION, purgeFloorBoundCards, quoteEndpoint, validCampaignId, validWorldSeed,
   worldAid } from './world-expedition.js';
@@ -46,15 +49,18 @@ export function createEra({ seed = 0, heroId = 'warrior', campaignId = 'campaign
     nextCardId: hero.starterDeck.length + 1, items: [], stars: { kiln: 3, marsh: 3 }, visits: [], scene: base() };
 }
 
-// Only for boundaries already validated by the historical reader. PR B owns
-// validation and promotion; this projection is not a payment or an arrival.
+export const isSafeEraCarry = boundary => boundary?.schema === 'worlds/4' && boundary.rules === 'w4.0' && boundary.mode === 'climb' &&
+  ['base', 'stop', 'previewBoundary'].includes(boundary.scene.kind) && ERA_WORLDS.every(world => {
+    const { rows } = boundary.floors[world];
+    return !rows.length || (boundary.chaosByWorld[world] !== 3 && complete(rows.at(-1)));
+  });
+
+// Only for boundaries already validated by the historical reader or reducer.
+// Projection is not a payment or an arrival.
 export function carryEra(boundary) {
-  check(boundary?.schema === 'worlds/4' && boundary.rules === 'w4.0' && boundary.mode === 'climb' &&
-    ['base', 'stop', 'previewBoundary'].includes(boundary.scene.kind) && ERA_WORLDS.every(world => {
-      const { rows } = boundary.floors[world];
-      return !rows.length || (boundary.chaosByWorld[world] !== 3 && complete(rows.at(-1)));
-    }), 'era', 'carry requires a validated safe w4 boundary');
+  check(isSafeEraCarry(boundary), 'era', 'carry requires a validated safe w4 boundary');
   const { campaignId, revision, seed, heroId, hp, gold, deck, nextCardId, items, chaosByWorld, scene } = structuredClone(boundary);
+  for (const card of deck) if (card.lastCountedNode != null) card.lastCountedNode = `w4:${card.lastCountedNode}`;
   return { ...createEra({ campaignId, seed, heroId }), revision, hp, gold, deck, nextCardId, items, stars: chaosByWorld,
     origin: { kind: 'carry4', boundary: structuredClone(boundary) },
     scene: scene.kind === 'stop' ? destination(chaosByWorld, scene.world) : scene };
@@ -76,7 +82,7 @@ function poolAt(events, world, star) {
   return (world === 'kiln' ? events?.kiln?.[star] : events?.marsh) ?? [];
 }
 const eventById = (events, { world, star, contentId }) => poolAt(events, world, star).find(event => event.id === contentId);
-export function currentEraEvent(state, events) {
+export function currentEraEvent(state, events = ERA_EVENTS) {
   if (state.scene.kind === 'district') return eventById(events, { world: 'kiln', star: 0, contentId: state.scene.address }) ?? null;
   const node = currentEraNode(state);
   return state.scene.kind === 'node' && node?.type === 'event' ? eventById(events, node) ?? null : null;
@@ -159,7 +165,7 @@ export const eraReward = state => state.scene.kind === 'reward' ? eraDraft(state
 
 // Flavor derives only from earlier committed attacks, never from a mutable
 // relationship score. Groups are authored IDs, separate from enemy factions.
-export function eraPriorHostility(state, world, star, group, events) {
+export function eraPriorHostility(state, world, star, group, events = ERA_EVENTS) {
   if (!group) return [];
   const before = state.visits.findIndex(visit => visit.world === world && visit.star === star);
   return state.visits.slice(0, before < 0 ? state.visits.length : before).flatMap(visit => {
@@ -179,9 +185,8 @@ function addCard(state, cardId, extra) {
 }
 const addCurse = (state, curse) => addCard(state, curse.id, { combatsRemaining: curse.combatsRemaining, lastCountedNode: null });
 
-// Trusted event content is injected in PR A. Options carry costs and ordered
-// typed effects, never executable callbacks. Commands name a choice and supply
-// a Selection; both forecast and dispatch run the same atomic plan.
+// Choices carry costs and ordered typed effects, never executable callbacks.
+// Forecast, dispatch and ledger replay all run the same atomic plan.
 function eventPlan(state, node, choice, target, selection, victory = false) {
   const next = { ...state, deck: structuredClone(state.deck), items: [...state.items] };
   const forecast = [];
@@ -353,7 +358,7 @@ function linkedPlan(state, node, itemId, rng) {
   return allow({ take, outputs, removed, card: grant ? state.deck.at(-1) : null });
 }
 
-function legalSelection(selection) {
+export function legalEraSelection(selection) {
   if (selection == null) return true;
   if (typeof selection !== 'object' || ![Object.prototype, null].includes(Object.getPrototypeOf(selection))) return false;
   const keys = Reflect.ownKeys(selection);
@@ -452,8 +457,10 @@ function resolve(state, verb, entity, selection, events) {
   if (verb === 'talk' || verb === 'observe') {
     if (!plain || target?.entityKind !== (verb === 'talk' ? 'character' : 'object')) return deny('wrongTarget');
     const side = service ? (state.stars[world] === 0 ? 'order' : 'chaos') : 'contested';
-    return { ...allow(), readOnly: true, lore: target.lore ?? EXPEDITION_LORE[`lore.${world}.${entity}.${side}`],
-      hostility: eraPriorHostility(state, world, node?.star ?? state.stars[world], target.group, events) };
+    const hostility = eraPriorHostility(state, world, node?.star ?? state.stars[world], target.group, events);
+    const lore = target.lore ?? EXPEDITION_LORE[`lore.${world}.${entity}.${side}`];
+    return { ...allow(), readOnly: true, lore, hostility,
+      ...(hostility.length && target.hostilityLore && { hostilityLore: target.hostilityLore }) };
   }
   if (verb === 'attack' || verb === 'duel') {
     if (service || kind === 'district') return deny('peacefulStop');
@@ -494,7 +501,7 @@ function resolve(state, verb, entity, selection, events) {
   if (receipt(currentRow(state), 'attack')) return deny('eventAttackLocked');
   const choice = event.choices.find(choice => choice.id === verb);
   if (!choice || (choice.target ?? null) !== entity) return deny('wrongTarget');
-  if (!legalSelection(selection)) return deny('invalidSelection');
+  if (!legalEraSelection(selection)) return deny('invalidSelection');
   if (kind === 'district' && (!choice.effects?.length || choice.effects.every(effect => effect.type === 'pass'))) return deny('notEconomic');
   const eventNode = node ?? { world, star: 0, r: 0, col: 0, contentId: scene.address };
   const plan = eventPlan(state, eventNode, choice, target, selection);
@@ -504,7 +511,7 @@ function resolve(state, verb, entity, selection, events) {
   return plan.allowed ? allow({ event: plan, warning }, true) : plan;
 }
 
-export function resolveEraVerb(state, verbId, entityId = null, selection, events) {
+export function resolveEraVerb(state, verbId, entityId = null, selection, events = ERA_EVENTS) {
   const result = resolve(state, verbId, entityId, selection, events);
   if (!result.allowed || result.readOnly) return { ...result, command: null };
   const { event, attack, node, ...params } = result.params;
@@ -592,7 +599,7 @@ function startFight(state, node, encounter, events, record, options) {
   finishCombat(state, events, record);
 }
 
-function commit(state, { verbId, entityId, selection }, params, events, record) {
+function commit(state, { verbId, entityId, selection }, params, events, record, beginFight = startFight) {
   const { kind, visit: index } = state.scene;
   const world = sceneWorld(state);
   if (verbId === 'extract') return depart(state);
@@ -605,7 +612,7 @@ function commit(state, { verbId, entityId, selection }, params, events, record) 
     const rows = state.visits[visit].rows;
     if (rows.at(-1).r !== node.r) rows.push(freshRow(node.r, node.col));
     state.scene = { kind: 'node', visit, r: node.r };
-    if (['normal', 'elite'].includes(node.type)) startFight(state, node, eraScheduledEncounter(node), events, record);
+    if (['normal', 'elite'].includes(node.type)) beginFight(state, node, eraScheduledEncounter(node), events, record);
     return;
   }
   if (params.service || kind === 'district') {
@@ -624,7 +631,7 @@ function commit(state, { verbId, entityId, selection }, params, events, record) 
   if (params.attack) {
     const { targetId, encounter, assistDef } = params.attack;
     if (!has(row, 'attack')) row.ops.push(['attack', targetId]);
-    return startFight(state, currentEraNode(state), encounter, events, record, { targetId, assistDef });
+    return beginFight(state, currentEraNode(state), encounter, events, record, { targetId, assistDef });
   }
   if (params.offer) {
     const { offer } = params;
@@ -673,7 +680,7 @@ function commit(state, { verbId, entityId, selection }, params, events, record) 
 }
 
 const fields = ['type', 'campaignId', 'revision'];
-export function dispatchEra(state, command, events, record) {
+export function dispatchEra(state, command, events = ERA_EVENTS, record) {
   check(state.schema === ERA_SCHEMA && state.rules === ERA_RULES && state.mode === 'eras', 'era', 'wrong schema or rules');
   check(command?.campaignId === state.campaignId && command.revision === state.revision, 'era', 'stale revision');
   check(state.revision < MAX_WORLD_REVISION, 'era', 'revision exhausted');
@@ -705,4 +712,52 @@ export function dispatchEra(state, command, events, record) {
   return next;
 }
 
-export const dispatchWorldsV5 = dispatchEra;
+// Codec-only helpers: historical terminals are opaque, live prefixes are not.
+export function replayEraVerb(state, verbId, entityId = null, selection) {
+  const result = resolve(state, verbId, entityId, selection, ERA_EVENTS);
+  if (!result.allowed || result.readOnly) return null;
+  const next = fork(state);
+  commit(next, { verbId, entityId, selection }, result.params, ERA_EVENTS, undefined, (state, node) => {
+    state.scene = { kind: 'fight', visit: state.scene.visit, r: node.r, entryHP: state.hp, combat: { player: { hp: state.hp } } };
+  });
+  return next;
+}
+
+export function replayEraTerminal(state, phase, hp) {
+  const next = fork(state);
+  next.scene = { ...next.scene, combat: { phase, player: { hp } } };
+  finishCombat(next, ERA_EVENTS);
+  return next;
+}
+
+export function eraFightOrigin(state) {
+  const node = currentEraNode(state);
+  const visit = state.scene.visit;
+  if (['normal', 'elite'].includes(node.type)) return { node, encounter: eraScheduledEncounter(node), options: { visit } };
+  const plan = attackPlan(state, node, eventById(ERA_EVENTS, node), receipt(currentRow(state), 'attack')?.[1]);
+  check(plan.allowed, 'era fight', 'invalid attack origin');
+  const { encounter, targetId, assistDef } = plan;
+  return { node, encounter, options: { visit, targetId, assistDef } };
+}
+
+// A command accepted by a pinned reducer is published with that writer, even
+// when it just reached a safe boundary. The next ordinary action uses w5.
+const boundaryPublications = new WeakMap();
+export const eraBoundaryPublication = state => boundaryPublications.get(state);
+export function dispatchWorldsV5(state, command, events = ERA_EVENTS, record) {
+  if (state.mode === 'bridge4') {
+    const v4 = dispatchWorldsV4(state.v4, command, undefined, record);
+    if (!isSafeEraCarry(v4)) return { ...state, v4 };
+    const era = carryEra(v4);
+    boundaryPublications.set(era, v4);
+    return era;
+  }
+  if (state.mode === 'bridge') {
+    const v3 = dispatchV3(state.v3, command, record);
+    if (!['base', 'stop', 'previewBoundary'].includes(v3.scene.kind)) return { ...state, v3 };
+    const era = carryEra(carryClimb(v3));
+    boundaryPublications.set(era, v3);
+    return era;
+  }
+  return dispatchEra(state, command, events, record);
+}

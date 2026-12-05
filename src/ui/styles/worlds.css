@@ -199,6 +199,57 @@
 .climb-aim .arrow-curve { stroke-width: 2px; }
 .climb-picks button { display: grid; align-content: center; gap: 3px; text-align: start; }
 .climb-picks button span { color: var(--target); font-weight: normal; }
+
+/* Era rooms share the historical fixed tracks. Open travel and district lists
+   get a scrollable middle band, with the departure controls always in view. */
+.worlds :is([data-band="climb-district"], [data-band="climb-junction"]) {
+  grid-template-rows: 54px minmax(0, 1fr) 44px; gap: 6px; padding-inline: 12px;
+}
+.worlds[data-era] :is([data-band="climb-base"], [data-band="climb-previewBoundary"]) {
+  grid-template-rows: 54px minmax(0, 1fr) 44px; gap: 6px; padding-inline: 12px;
+}
+.worlds .era-overview { overflow: auto; justify-content: safe center; }
+.era-addresses, .era-routes { display: grid; width: min(100%, 358px); gap: 8px; }
+.era-addresses { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+:is(.era-addresses, .era-routes) button {
+  display: grid; align-content: center; gap: 4px; text-align: start; min-height: 66px;
+  padding: 8px 10px; background: var(--panel); border: 1px solid var(--accent); border-radius: 8px;
+}
+.era-nav button { min-width: 0; line-height: 1.1; padding-inline: 3px; }
+.era-nav button small { display: block; font-size: .65rem; margin-top: 2px; white-space: nowrap; }
+.era-addresses small, .era-routes small { color: var(--target); }
+.era-addresses [data-address-used="true"] { color: #a8dec4; }
+.era-seat { padding: 7px 9px; border-left: 2px solid var(--target); color: var(--target); font-size: .84rem; text-align: start; }
+.worlds[data-era] .intent[data-intent="wait"] { color: #f4d79e; }
+.worlds[data-era] .intent[data-intent="mixed"] { color: #ffd3aa; }
+/* Idle, selected, and armed copy share a track; none can reflow the controls. */
+.worlds[data-era] .tray-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, auto); }
+.worlds[data-era] .tray-toolbar :is(.toolbar-idle, .toolbar-summary, .armed-prompt, .forecast-dock) { grid-area: 1 / 1; }
+.worlds[data-era] .tray-toolbar .forecast-dock { z-index: 1; }
+.worlds[data-era] .tray-toolbar [data-control="details"] { grid-area: 1 / 2; }
+.worlds[data-era] .tray-toolbar [data-control="details"][hidden] { display: block !important; visibility: hidden; }
+.worlds[data-era] .tray-toolbar .pager { grid-area: 1 / 3; }
+.worlds[data-era] .tray-toolbar [data-control="end-turn"] { grid-area: 1 / 4; margin-inline-start: 0; }
+.worlds[data-era] .climb-story-stage .worlds-targets:empty { visibility: hidden; }
+.worlds[data-era] .notice:not(:empty) { top: 58px; bottom: auto; }
+.worlds[data-era] .climb-story-heading h1 { text-wrap: balance; }
+.worlds[data-era] .climb-route button small { color: var(--target); }
+.worlds[data-era] .climb-arrival > span:first-child { font-size: .75rem; }
+.worlds[data-era] .climb-arrival .worlds-rating { flex: none; white-space: nowrap; }
+.worlds[data-era] .worlds-hand .card-micro { overflow-wrap: anywhere; }
+@container (width < 380px) {
+  .era-nav button small { font-size: .61rem; }
+  .worlds[data-era] .worlds-targets[style*="--targets:3"] {
+    & .worlds-target { padding: 4px; gap: 3px; grid-template-columns: 26px minmax(0, 1fr); }
+    & .worlds-target strong { font-size: .75rem; }
+    & .worlds-target .emblem { font-size: 21px; }
+  }
+  .worlds[data-era] .worlds-hand:is([data-count="4"], [data-count="5"]) {
+    & .card-visual .art .emblem { font-size: 30px; }
+    & .card-visual:has(.price) .art { width: calc(100% - 44px); }
+    & .card-visual .price { padding-inline: 3px; }
+  }
+}
 @container (width < 380px) {
   .worlds [data-band^="climb-"] .worlds-hand:is([data-count="4"], [data-count="5"]) {
     & .card-visual { min-height: 32px; }

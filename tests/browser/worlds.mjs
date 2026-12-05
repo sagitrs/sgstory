@@ -7,13 +7,13 @@ import { openChromium } from './chromium.mjs';
 import { historicalCombat } from '../fixtures/compat.js';
 import { legacyKilnExchange } from '../fixtures/kiln.js';
 import { fightAction } from '../fixtures/world-climb-policy.js';
-import { dispatchWorldsV4, resolveClimbVerb } from '../../src/engine/world-climb.js';
+import { dispatchWorldsV5, resolveEraVerb } from '../../src/engine/world-era.js';
 import { resolveWorldVerb } from '../../src/engine/world-v3.js';
 import { getCardDefinition } from '../../src/engine/effects.js';
 import { LOCALE_KEY } from '../../src/ui/i18n.js';
 import { KILN_SAVE_KEY } from '../../src/ui/kiln-storage.js';
 import { SAVE_KEY } from '../../src/ui/storage.js';
-import { WORLDS_SAVE_KEY as KEY, worldsClimbCodec } from '../../src/ui/worlds-climb-storage.js';
+import { WORLDS_SAVE_KEY as KEY, worldsEraCodec } from '../../src/ui/worlds-era-storage.js';
 
 export const control = id => `[data-control="${id}"]`;
 export const target = id => `[data-target-id="${id}"]`;
@@ -22,7 +22,7 @@ export const modal = '.worlds-sheet[open]';
 export const live = '[data-testid="story-live"]';
 export const text = (p, selector) => p.evaluate(s => document.querySelector(s)?.textContent.trim(), selector);
 export const raw = (p, key = KEY) => p.evaluate(k => localStorage.getItem(k), key);
-export const saved = async p => worldsClimbCodec.decode(await raw(p)).run.state;
+export const saved = async p => worldsEraCodec.decode(await raw(p)).run.state;
 export const press = (p, selector) => p.evaluate(s => {
   const button = document.querySelector(s);
   if (!button || button.disabled) throw new Error(`Cannot activate ${s}`);
@@ -91,9 +91,12 @@ const common = ['/src/ui/styles/main.css', '/assets/icon.svg',
 const paths = {
   '/worlds.html': new Set([...common, '/worlds.html', '/src/ui/styles/worlds.css',
     ...js('engine', `world-expedition world-expedition-serialize world-pool world-pool-serialize world-v3 world-v3-serialize
-      world-climb world-climb-combat world-climb-map world-climb-events world-climb-serialize`),
-    ...js('worlds', 'expedition-defs expedition-event-pools climb-afflictions climb-event-copy climb-events-kiln climb-events-marsh climb-relics climb-rules'),
-    ...js('ui', 'worlds-app worlds-view worlds-copy worlds-storage worlds-story worlds-climb-storage worlds-climb-view worlds-climb-story')]),
+      world-climb world-climb-combat world-climb-map world-climb-events world-climb-serialize
+      world-era world-era-combat world-era-events world-era-map world-era-serialize`),
+    ...js('worlds', `expedition-defs expedition-event-pools climb-afflictions climb-event-copy climb-events-kiln climb-events-marsh climb-relics climb-rules
+      era-event-copy era-events-kiln era-events-marsh era-factions era-items era-rules`),
+    ...js('ui', `worlds-app worlds-view worlds-copy worlds-storage worlds-story worlds-climb-view worlds-climb-story
+      worlds-era-storage worlds-era-view worlds-era-story worlds-era-copy`)]),
   '/kiln.html': new Set([...common, '/kiln.html', '/src/ui/styles/kiln.css', ...js('engine', 'kiln-contract kiln-serialize'),
     ...js('worlds', 'kiln-contract-data'), ...js('ui', 'kiln-app kiln-view kiln-copy kiln-storage')]),
 };
@@ -166,7 +169,7 @@ async function main() {
       [2, 'base'], [2, 'pool-room'], [2, 'marsh-pool'], [2, 'mid-duel-relic-specialty'], [3, 'base'], [3, 'scene-assist'],
       [3, 'scene-pair'], [3, 'duel'], [3, 'settled'], [3, 'preview']].entries()) {
       const bytes = encode((await readFile(new URL(`../fixtures/worlds-v${version}/${file}.json`, import.meta.url), 'utf8')).trim(), `8-2-3-${i}`);
-      const original = worldsClimbCodec.decode(bytes).run.state;
+      const original = worldsEraCodec.decode(bytes).run.state;
       const state = original.v3 ?? original;
       const locale = i % 2 ? 'zh' : 'en';
       const combat = state.scene.combat;
@@ -174,12 +177,11 @@ async function main() {
       await reload(p, combat ? 'combat' : state.scene.kind);
       assert.deepEqual(await writes(p), [], `${version}/${file}: no metadata or storage writes on read`);
       assert.equal(await raw(p), bytes);
-      const ask = () => `[data-card-id="observe"]`;
       if (combat) {
         assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.hand [data-card-id]')].map(e => e.dataset.cardId)), combat.hand.map(c => c.id));
         const action = fightAction(state);
         await playFightAction(p, state, action);
-        assert.deepEqual(await saved(p), dispatchWorldsV4(original, { ...action, campaignId: state.campaignId, revision: state.revision }));
+        assert.deepEqual(await saved(p), dispatchWorldsV5(original, { ...action, campaignId: state.campaignId, revision: state.revision }));
         assert.equal((await writes(p)).filter(([kind, method]) => kind === 'storage' && method === 'setItem').length, 1);
         if (version === 3 && file.startsWith('scene-')) {
           let active = await saved(p);
@@ -192,11 +194,13 @@ async function main() {
           assert.notEqual(active.v3?.scene.kind, 'sceneCombat');
           assert.notEqual(active.scene?.kind, 'reward');
         }
-      } else if (state.scene.kind === 'stop') {
+      } else if (state.scene.kind === 'district') {
         assert.equal(await p.evaluate(() => !!document.querySelector('[data-card-id="attack"]')), false);
-        assert.match(await text(p, '.climb-story'), /permanent|For good|留了一席/);
-        const fixture = state.chaosByWorld.kiln === 0 ? 'hearth' : 'gauge';
-        await press(p, ask()); await press(p, target(fixture)); await waitModal(p); await closeModal(p);
+        assert.match(await text(p, '.era-seat'), /Permanent|永久席位/);
+        assert.equal(await p.evaluate(() => document.querySelectorAll('.era-addresses button').length), 4);
+        await press(p, control('items'));
+        assert.ok(await text(p, '.inspector[open] [data-card-category="cargo"]'));
+        await p.key('Escape');
         assert.deepEqual(await writes(p), []);
       } else if (state.scene.kind === 'room') {
         assert.equal(await p.evaluate(() => document.querySelectorAll('[data-target-id]').length > 0), true);
@@ -205,12 +209,12 @@ async function main() {
       const latest = await saved(p);
       const present = latest.v3 ?? latest;
       const verb = present.scene.kind === 'base' ? 'enter' : 'extract';
-      const action = (latest.v3 ? resolveWorldVerb : resolveClimbVerb)(present, verb, null).command;
+      const action = (latest.v3 ? resolveWorldVerb : resolveEraVerb)(present, verb, latest.v3 || verb !== 'enter' ? null : 'kiln');
       if (present.scene.combat) await press(p, control('settings'));
       await press(p, control(present.scene.combat ? 'extract-combat' : verb));
       await p.settled();
-      assert.deepEqual(await saved(p), dispatchWorldsV4(latest, action));
-      assert.equal((await saved(p)).mode, 'climb');
+      assert.deepEqual(await saved(p), dispatchWorldsV5(latest, action.command));
+      assert.equal((await saved(p)).mode, 'eras');
       await assertOtherSlots(p);
       checkpoints++;
     }
@@ -228,6 +232,9 @@ async function main() {
     assert.equal((await saved(p)).heroId, 'rogue');
     assert.equal((await saved(p)).gold, 99);
     await shot.capture(p, 'replaced-base');
+    await p.tap(control('enter')); await ready(p, 'junction');
+    assert.match(await text(p, '.worlds-rating'), /3 ★.*Year 0/);
+    await p.tap(control('extract')); await ready(p, 'base');
     const replaced = await raw(p);
     await p.tap(control('settings'));
     await p.tap(`${modal} [href="./kiln.html"]`);

@@ -44,14 +44,14 @@ const starsOf = (state, world) => state?.chaosByWorld[world] ?? 3;
 const winningSide = stars => stars === 0 ? 'order' : 'chaos';
 const faction = (t, world, side) => t(places[world].factions[side]);
 const alignment = (t, world, side) => `${t(side)} · ${faction(t, world, side)}`;
-const backdrop = key => artSlot('portal', { art: `./assets/art/worlds/${backdrops[key]}.webp` });
+export const backdrop = key => artSlot('portal', { art: `./assets/art/worlds/${backdrops[key]}.webp` });
 const enemyArt = (glyph, file) => artSlot(glyph, file && { art: `./assets/art/enemies/${file}.webp` });
 
 export const button = (id, content, attrs = '') =>
   `<button type="button" data-control="${id}" data-testid="${id}" ${attrs}>${content}</button>`;
 export const campaignLinks = t => `<nav class="world-contracts" aria-label="${esc(t('worldContracts'))}">
   <a href="./index.html">${esc(t('classicClimb'))}</a><a href="./kiln.html">${esc(t('kilnContract'))}</a></nav>`;
-export const isCombat = kind => kind === 'duel' || kind === 'sceneCombat';
+export const isCombat = kind => ['duel', 'sceneCombat', 'fight'].includes(kind);
 export const combatContext = ({ scene, heroId }) => ({ phase: 'combat', combat: scene.combat, heroId });
 export const boundCount = state => state?.deck.filter(card => floorSkill(card.cardId)).length ?? 0;
 
@@ -60,7 +60,7 @@ function origin(t, world, name = t(world)) {
   return { kind: 'world', floor, short: name, full: t('cardOrigin', t('floorChip', floor), name) };
 }
 
-function decorateCard(view, cardId, t, tile, ally, locale) {
+export function decorateCard(view, cardId, t, tile, ally, locale) {
   if (ally && ally.assistDef.id === cardId) {
     const badge = t('allyBattle');
     return { ...view, ...artSlot(ally.icon, ally.assistDef), name: ally.assistName[storyLocale(locale)],
@@ -89,7 +89,7 @@ function inventoryItem(id, t, defs, locale) {
     description: t(description), hooks: [], pickup: null };
 }
 
-function inspectorZone(id, views, name) {
+export function inspectorZone(id, views, name) {
   const stacks = new Map();
   for (const card of views) {
     const stack = stacks.get(card.stackKey);
@@ -262,9 +262,9 @@ export function forecast(state, verb, entityId, result, t, locale) {
   return t(result.forecastKey);
 }
 
-const heading = title => `<div class="scene-heading"><h1>${esc(title)}</h1></div>`;
+export const heading = title => `<div class="scene-heading"><h1>${esc(title)}</h1></div>`;
 const caption = text => `<p class="worlds-arrival" data-testid="worlds-arrival">${esc(text)}</p>`;
-const rating = (t, stars) => `<span class="worlds-rating" data-chaos="${stars}">${esc(t('rating', stars))}</span>`;
+export const rating = (t, stars) => `<span class="worlds-rating" data-chaos="${stars}">${esc(t('rating', stars))}</span>`;
 export const idleForecast = (vm, t) => t(vm.entities.length ? 'gesture' : 'travelForecast');
 
 function forecastDock(vm, t, narrative) {
@@ -321,8 +321,7 @@ function actionMarkup(state, vm, t, { seed, page, recovery, narrative }) {
     <div class="worlds-fixed">${forward}${extract}</div>`;
 }
 
-export function worldsMarkup(state, vm, options) {
-  const t = worldsTranslator(vm.locale);
+export function worldsHud(state, vm, t) {
   return `<header class="hud" data-testid="hud">
     <div class="hud-stats"><strong class="floor-chip">${esc(t('floorChip', vm.floor))}</strong>
       ${state ? `<span class="health" aria-label="${esc(t('healthLabel', state.hp, vm.maxHp))}">♥ ${state.hp}/${vm.maxHp}</span>
@@ -331,7 +330,12 @@ export function worldsMarkup(state, vm, options) {
       `aria-haspopup="dialog" aria-label="${esc(t('inspectItems', state.items.length))}"`) +
       button('deck', esc(t('deck')), 'aria-haspopup="dialog"') : ''}
       ${button('settings', icon('settings'), `aria-haspopup="dialog" aria-label="${esc(t('settings'))}"`)}</nav>
-    ${vm.phase === 'combat' ? '<div class="forecast-dock" data-forecast-dock="hud" hidden></div>' : ''}</header>
+    ${vm.phase === 'combat' ? '<div class="forecast-dock" data-forecast-dock="hud" hidden></div>' : ''}</header>`;
+}
+
+export function worldsMarkup(state, vm, options) {
+  const t = worldsTranslator(vm.locale);
+  return `${worldsHud(state, vm, t)}
     <main class="stage" data-testid="stage">${vm.phase === 'combat' ? '' : art(backdrop(vm.palette), 'backdrop')}
       <div class="stage-content">${sceneMarkup(state, vm, t)}</div></main>
     <section class="tray worlds-tray" aria-label="${esc(t('cardTray'))}" data-testid="tray">${actionMarkup(state, vm, t, options)}</section>`;

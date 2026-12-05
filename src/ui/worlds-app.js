@@ -1,6 +1,6 @@
 import { resolveWorldVerb, worldLore } from '../engine/world-v3.js';
-import { createClimb, dispatchWorldsV4, resolveClimbVerb } from '../engine/world-climb.js';
-import { CLIMB_EVENTS } from '../engine/world-climb-events.js';
+import { resolveClimbVerb } from '../engine/world-climb.js';
+import { createEra, dispatchWorldsV5, resolveEraVerb } from '../engine/world-era.js';
 import { deriveCombatImpact } from './combat-impact.js';
 import { mountCombatImpact } from './combat-impact-view.js';
 import { mountInspector } from './components/inspector.js';
@@ -13,8 +13,11 @@ import { worldsTranslator } from './worlds-copy.js';
 import { echo, endpointConfirm, framing, storyText } from './worlds-story.js';
 import { attackDetails, boundCount, button, campaignLinks, combatContext, forecast, idleForecast, isCombat,
   storyLocale, targetName, travelerChoices, worldsMarkup, worldsModel } from './worlds-view.js';
-import { openWorldsClimbSlot, worldsClimbCodec, WORLDS_SAVE_KEY } from './worlds-climb-storage.js';
+import { openWorldsEraSlot, worldsEraCodec, WORLDS_SAVE_KEY } from './worlds-era-storage.js';
 import { climbForecast, climbMarkup, climbModel, pickerOptions } from './worlds-climb-view.js';
+import { eraCombatPreview, eraForecast, eraMarkup, eraModel, eraPickerOptions } from './worlds-era-view.js';
+import { eraDiscovery, eraOutcome } from './worlds-era-story.js';
+import { eraTranslator } from './worlds-era-copy.js';
 
 const root = document.querySelector('#game');
 let storage;
@@ -26,19 +29,21 @@ function readBytes() {
 // The coordinator may initialize/repair its metadata. Pin the original bytes
 // across that asynchronous open so an older tab never adopts a new baseline.
 const initialBytes = readBytes();
-const { run } = worldsClimbCodec.decode(initialBytes);
+const { run } = worldsEraCodec.decode(initialBytes);
 let { state: snapshot, recovery = false, migration } = run;
-const presented = value => value?.mode === 'bridge' ? value.v3 : value;
+const presented = value => value?.mode === 'bridge4' ? presented(value.v4) : value?.mode === 'bridge' ? value.v3 : value;
 let state = presented(snapshot), slot;
-const native = () => state?.mode === 'climb';
+const era = () => snapshot?.mode === 'eras';
+const native = () => era() || state?.mode === 'climb';
+const resolveVerb = () => era() ? resolveEraVerb : native() ? resolveClimbVerb : resolveWorldVerb;
 let subhand, dismissed;
 let locale = loadLocale(storage, navigator);
-let t = worldsTranslator(locale);
+let t;
 let vm, page = 0, seed = '', saving = false, failed = initialBytes === undefined;
 let offer, opener, selectedCard, message, departure;
 let lastEcho, announced, described;
-const echoText = lang => [storyText(lastEcho?.key, lang, lastEcho?.healed),
-  ...(lastEcho?.announcements ?? []).map(key => worldsTranslator(lang === 'zh-CN' ? 'zh' : 'en')(key))].filter(Boolean).join(' ');
+const echoText = lang => [storyText(lastEcho?.key, lang, lastEcho?.healed), lastEcho?.eraText?.[lang],
+  ...(lastEcho?.announcements ?? []).map(key => eraTranslator(lang === 'zh-CN' ? 'zh' : 'en')(key))].filter(Boolean).join(' ');
 const previews = new Map();
 
 root.innerHTML = `<div class="bands"></div>
@@ -69,14 +74,16 @@ function render() {
   climbAim.setAttribute('hidden', '');
   impacts.clear();
   previews.clear();
-  vm = native() ? climbModel(state, locale, { subhand, dismissed }) : worldsModel(state, locale);
+  t = (era() ? eraTranslator : worldsTranslator)(locale);
+  vm = native() ? (era() ? eraModel : climbModel)(state, locale, { subhand, dismissed }) : worldsModel(state, locale);
+  root.toggleAttribute('data-era', era());
   document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
   document.title = t('campaign');
   root.dataset.phase = bands.dataset.phase = vm.phase;
   root.dataset.world = vm.palette;
   bands.dataset.band = vm.band;
   const options = { seed, page, recovery, narrative: echoText(storyLocale(locale)) };
-  bands.innerHTML = native() ? climbMarkup(state, vm, options) : worldsMarkup(state, vm, options);
+  bands.innerHTML = (era() ? eraMarkup : native() ? climbMarkup : worldsMarkup)(state, vm, options);
   // The shared combat tray also has a live preview; Worlds reserves live output for saved story beats.
   bands.querySelector('[data-testid="card-detail"]')?.removeAttribute('aria-live');
   renderNotice();
@@ -116,7 +123,7 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [] } =
   try {
     if (!slot) {
       if (initialBytes !== readBytes()) return showConflict();
-      const opened = await openWorldsClimbSlot(storage);
+      const opened = await openWorldsEraSlot(storage);
       if (initialBytes !== readBytes()) return showConflict();
       slot = opened;
     }
@@ -135,8 +142,8 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [] } =
     const combatAction = wasCombat && (action?.type === 'PLAY_CARD' || action?.type === 'END_TURN');
     const old = combatAction ? impacts.capture() : null;
     const leftCombat = wasCombat && !isCombat(next.scene.kind);
-    const defeat = combatAction && leftCombat && next.scene.kind === 'base';
-    const victory = combatAction && leftCombat && (['stop', 'reward', 'map'].includes(next.scene.kind) ||
+    const defeat = combatAction && leftCombat && next.scene.kind === 'base' && !facts.some(fact => fact.key === 'eraInputLimitRetreat');
+    const victory = combatAction && leftCombat && (['stop', 'reward', 'map', 'junction', 'district'].includes(next.scene.kind) ||
       (before.scene.kind === 'sceneCombat' && ['room', 'endpoint'].includes(next.scene.kind)));
     const count = replacing ? 0 : boundCount(state) - boundCount(next);
     departure = { count: Math.max(0, count), defeat };
@@ -150,10 +157,13 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [] } =
     message = null;
     page = 0;
     migration = null;
-    lastEcho = replacing ? null : { key: before?.mode === 'climb' ? null : echo(before, action, next),
+    // Reconstruct persistent room prose separately from announcements, which
+    // belong only to the just-published revision (never to a reload).
+    const outcome = era() && action?.verbId !== 'address' && eraOutcome(next);
+    lastEcho = replacing ? null : { key: native() ? null : echo(before, action, next), eraText: outcome?.text,
       healed: action?.verbId === 'sealed-tin' ? next.hp - before.hp : undefined,
       announcements: facts.filter(fact => fact.operation === 'announcement' &&
-        ['hungoverCleared', 'noUnownedRelic'].includes(fact.key)).map(fact => fact.key) };
+        ['hungoverCleared', 'noUnownedRelic', 'eraCurseCleared', 'eraInputLimitRetreat'].includes(fact.key)).map(fact => fact.key) };
     if (action?.verbId !== 'buy') subhand = null;
     dismissed = null;
     snapshot = nextSnapshot;
@@ -177,7 +187,7 @@ function focusHeading(focus = null) {
 }
 
 function announceEcho() {
-  if (!lastEcho?.key && !lastEcho?.announcements.length) {
+  if (!lastEcho?.key && !lastEcho?.eraText && !lastEcho?.announcements.length) {
     storyLive.textContent = '';
     return;
   }
@@ -192,7 +202,7 @@ function commit(action) {
   if (saving || conflict.open) return;
   const facts = [];
   let next;
-  try { next = dispatchWorldsV4(snapshot, action, CLIMB_EVENTS, fact => facts.push(fact)); }
+  try { next = dispatchWorldsV5(snapshot, action, undefined, fact => facts.push(fact)); }
   catch { message = 'changed'; renderNotice(); return; }
   void persist(next, { action, facts });
 }
@@ -222,7 +232,8 @@ modal.addEventListener('close', () => {
   if (!conflict.open) {
     if (opener?.isConnected) opener.focus({ preventScroll: true });
     else if (opener?.dataset.control) control(opener.dataset.control)?.focus({ preventScroll: true });
-    input.clear();
+    // The sheet cleared input on entry. A delayed close event must not
+    // clear a new selection already made on the board.
   }
   opener = offer = null;
 });
@@ -239,7 +250,7 @@ function settings() {
 const verbNode = id => bands.querySelector(`[data-card-id="${id}"]`);
 const displayedTarget = id => native() ? vm.entities.find(entity => entity.id === id)?.name : targetName(state, id, t, locale);
 const entityTitle = id => !native() && id === 'researcher' ? t('researcherTitle') : displayedTarget(id);
-const forecastTarget = card => card && card.verb !== 'attack' && card.targetIds.length === 1 ? card.targetIds[0] : null;
+const forecastTarget = card => card && card.verb !== 'attack' && card.targetIds?.length === 1 ? card.targetIds[0] : null;
 
 function confirmation(verb, entityId, result) {
   const fight = attackDetails(state, result.params.plan, t, locale);
@@ -271,8 +282,38 @@ function climbPicker(card, origin) {
       `<strong>${esc(name)}</strong><span>${esc(detail)}</span>`, index === 0 ? 'autofocus' : '')).join('')}</div>`, closeButton('cancel'), origin);
 }
 
+function reader(title, lines, origin) {
+  return sheet('story-reader', title, `<div class="climb-reader" role="region" aria-label="${esc(title)}" tabindex="0" autofocus>${
+    lines.map(paragraph).join('')}</div>`, button('close-sheet', esc(t('close'))), origin);
+}
+
+function connectEra(verb, entityId, origin, selection, title) {
+  const result = resolveEraVerb(state, verb, entityId, selection);
+  if (!result.allowed) return;
+  if (result.readOnly) return reader(entityTitle(entityId), eraDiscovery(result, locale), origin);
+  if (result.requiresConfirm) {
+    offer = { command: result.command };
+    return sheet(verb, title ?? t(verb), eraForecast(state, locale, verb, result).map(paragraph).join(''),
+      closeButton('cancel') + confirmButton(), origin);
+  }
+  if (result.command) commit(result.command);
+}
+
+function eraPicker(picker, origin, selection) {
+  const { verb, entityId, title } = picker;
+  const picks = eraPickerOptions(state, locale, verb, entityId, selection);
+  if (!picks.options.length && !picks.canConfirm) return connectEra(verb, entityId, origin, selection, title);
+  offer = { eraPicker: picker, options: picks.options, selection };
+  sheet('era-picker', picks.title, `${selection && picks.canConfirm ? eraForecast(state, locale, verb,
+    resolveEraVerb(state, verb, entityId, selection)).map(paragraph).join('') : ''}<div class="worlds-picks climb-picks">${
+    picks.options.map(({ id, name, detail }, index) => button(`era-pick-${id}`,
+      `<strong>${esc(name)}</strong><span>${esc(detail)}</span>`, index === 0 ? 'autofocus' : '')).join('')}</div>`,
+  button('close-sheet', esc(t('cancel'))) + (picks.canConfirm ? button('era-pick-done', esc(t('finishRemoval'))) : ''), origin);
+}
+
 function connect(verb, entityId, origin) {
-  if (native()) return connectClimb(verb, entityId, origin, undefined, vm.cards.find(card => card.verb === verb)?.name);
+  if (native()) return (era() ? connectEra : connectClimb)(verb, entityId, origin, undefined,
+    vm.cards.find(card => card.verb === verb)?.name ?? origin?.textContent.trim());
   const result = resolveWorldVerb(state, verb, entityId);
   if (!result.allowed) return;
   if (result.loreKey) {
@@ -325,7 +366,8 @@ function upgradeSheet(result, origin, selection) {
 function combatPreview(card, targetId) {
   if (!card?.playable || targetId == null) return null;
   const key = `${card.id}:${card.targetMode === 'all-enemies' ? '*' : targetId}`;
-  if (!previews.has(key)) previews.set(key, describeConnectionPreview(combatContext(state), card.id, targetId, locale));
+  if (!previews.has(key)) previews.set(key, era() ? eraCombatPreview(state, card, targetId, locale) :
+    describeConnectionPreview(combatContext(state), card.id, targetId, locale));
   return previews.get(key);
 }
 
@@ -450,16 +492,18 @@ function paint(gesture = idleGesture()) {
 }
 
 function paintRoomForecast(card, entityId, origin) {
+  if (!vm.entities.length) return;
   const climb = native();
-  const result = card && entityId != null ? (climb ? resolveClimbVerb : resolveWorldVerb)(state, card.verb, entityId) : null;
+  const result = card && entityId != null ? resolveVerb()(state, card.verb, entityId) : null;
   const plan = result?.params?.[climb ? 'attack' : 'plan'];
   const fight = climb ? null : attackDetails(state, plan, t, locale);
   const lang = storyLocale(locale);
   const beat = card ? climb ? card.name : storyText(framing(state, card.verb, entityId, result), lang) : echoText(lang);
-  const lines = climb && result ? climbForecast(state, locale, card.verb, result) : null;
+  const lines = climb && result ? (era() ? eraForecast : climbForecast)(state, locale, card.verb, result) : null;
   const narrative = fight?.roster ?? (plan && lines ? lines[0] : plan?.kind === 'duel' ? `${beat} · ${t('noAlly')}` : beat);
   const mechanics = lines ? lines.slice(plan ? 1 : 0).join(' · ') : fight ? fight.mechanics.join('\n') :
-    result ? forecast(state, card.verb, entityId, result, t, locale) : card ? card.disabledReason ?? t('aimTarget') : idleForecast(vm, t);
+    result ? forecast(state, card.verb, entityId, result, t, locale) : card ?
+      card.disabledReason || card.forecast?.join(' · ') || card.micro || t('aimTarget') : idleForecast(vm, t);
   bands.querySelector('.worlds-forecast').toggleAttribute('data-fight', !!fight);
   for (const node of bands.querySelectorAll('.worlds-target')) {
     const id = node.dataset.targetId;
@@ -503,6 +547,7 @@ const input = bindInteraction(root, {
       const { name, hp, maxHp, block, intent, statuses } = [vm.player, ...vm.enemies].find(actor => actor.id === id);
       sheet('entity', name, paragraph(`${t('healthLabel', hp, maxHp)} · ${t('blockAmount', block)}`) +
         (intent ? `<p>${icon(intent.icon)} ${esc(intent.compact)}</p>` : '') +
+        (intent?.original ? paragraph(t('originalIntent', `${intent.original.name} · ${intent.original.label}`)) : '') +
         statuses.map(({ label, amount }) => paragraph(`${label} ${amount}`)).join(''), closeButton());
     } else {
       const entity = vm.entities.find(entity => entity.id === id);
@@ -514,10 +559,10 @@ const input = bindInteraction(root, {
 // Hover and keyboard focus preview room actions without selecting or committing them.
 for (const type of ['pointerover', 'pointerout', 'focusin', 'focusout']) bands.addEventListener(type, event => {
   if (!vm.entities.length || saving || modal.open || (event.pointerType && event.pointerType !== 'mouse') || event.buttons) return;
-  const node = event.target.closest('[data-card-id], [data-target-id]');
+  const node = event.target.closest(era() ? '[data-card-id], [data-target-id], .worlds-hand [data-control]' : '[data-card-id], [data-target-id]');
   if (!node || node.contains(event.relatedTarget)) return;
   const entering = type === 'pointerover' || type === 'focusin';
-  const card = entering && vm.cards.find(card => card.id === node.dataset.cardId) || selectedCard;
+  const card = entering && vm.cards.find(card => card.id === (node.dataset.cardId ?? node.dataset.control)) || selectedCard;
   paintRoomForecast(card, (entering && node.dataset.targetId) || forecastTarget(card), entering ? node : undefined);
 });
 
@@ -530,7 +575,7 @@ function details() {
     const name = targets.length > 1 ? vm.enemies.find(enemy => enemy.id === id)?.name : null;
     return `<p class="forecast-text" data-tone="${esc(preview.tone)}">${name ? `${esc(name)} — ` : ''}${esc(preview.lineText)}</p>`;
   });
-  sheet('details', t('cardDetails'), `<div class="selected-card-detail">${cardDetail(card)}${paragraph(card.unplayable ?? t('energyAmount', card.cost))}
+  sheet('details', t('cardDetails'), `<div class="selected-card-detail">${cardDetail(card)}${era() && card.unplayable ? '' : paragraph(card.unplayable ?? t('energyAmount', card.cost))}
     <dl>${card.keywordDetails.map(({ name, text }) => `<dt>${esc(name)}</dt><dd>${esc(text)}</dd>`).join('')}</dl>
     ${lines.join('')}</div>`, closeButton(), verbNode(card.id));
 }
@@ -540,14 +585,14 @@ root.addEventListener('click', event => {
   const clicked = event.target.closest('[data-control]');
   const id = clicked?.dataset.control;
   if (!id) return;
-  if (clicked.dataset.worldFixed) return connect(clicked.dataset.worldFixed, null, clicked);
+  if (clicked.dataset.worldFixed) return connect(clicked.dataset.worldFixed, clicked.dataset.eraEntity ?? null, clicked);
   if (id.startsWith('start-') || id.startsWith('replace-')) {
     const [kind, heroId] = id.split('-');
     const replacing = kind === 'replace';
     if (replacing ? modal.dataset.sheet !== 'new-campaign' || !modal.open || failed : state || recovery) return;
     const campaignId = crypto.getRandomValues(new Uint32Array(4)).join('-');
     const inputSeed = replacing ? modal.querySelector('#replacement-seed').value : seed;
-    void persist(createClimb({ heroId, seed: inputSeed.trim() || crypto.getRandomValues(new Uint32Array(1))[0], campaignId }),
+    void persist(createEra({ heroId, seed: inputSeed.trim() || crypto.getRandomValues(new Uint32Array(1))[0], campaignId }),
       { replacing: replacing && (!!state || recovery) });
     return;
   }
@@ -555,7 +600,14 @@ root.addEventListener('click', event => {
     const { verb, entityId, title } = offer.climbPicker;
     return connectClimb(verb, entityId, clicked, id.slice('climb-pick-'.length), title);
   }
+  if (era() && modal.open && offer?.eraPicker && id.startsWith('era-pick-')) {
+    const { eraPicker: picker, options, selection } = offer;
+    if (id === 'era-pick-done') return connectEra(picker.verb, picker.entityId, clicked, selection, picker.title);
+    const chosen = options.find(option => `era-pick-${option.id}` === id);
+    if (chosen) return eraPicker(picker, clicked, chosen.selection);
+  }
   if (native() && !modal.open) {
+    const connectNative = era() ? connectEra : connectClimb;
     const direct = vm.cards.find(card => card.direct && card.id === id);
     if (direct) {
       if (!direct.playable) {
@@ -570,12 +622,12 @@ root.addEventListener('click', event => {
         const openerId = { parts: 'offer-parts', choices: 'event-choices' }[previous] ?? previous;
         return focusHeading(control(subhand ? 'back' : openerId));
       }
-      if (direct.picker) return climbPicker(direct, clicked);
+      if (direct.picker) return era() ? eraPicker({ ...direct.picker, title: direct.name }, clicked) : climbPicker(direct, clicked);
       const { verb, entityId, selection } = direct.command;
-      return connectClimb(verb, entityId, clicked, selection, direct.name);
+      return connectNative(verb, entityId, clicked, selection, direct.name);
     }
-    if (clicked.dataset.nodeId) return connectClimb('select-node', clicked.dataset.nodeId, clicked);
-    if (id === 'skip-draft') return connectClimb('draft', null, clicked, null);
+    if (clicked.dataset.nodeId) return connectNative('select-node', clicked.dataset.nodeId, clicked);
+    if (id === 'skip-draft') return connectNative('draft', null, clicked, null);
     if (id === 'continue-outcome') {
       dismissed = state.revision;
       render();
@@ -583,8 +635,7 @@ root.addEventListener('click', event => {
     }
     if (id === 'read-story') {
       const title = `${vm.title} · ${t(vm.outcome ? 'readOutcome' : 'readStory')}`;
-      return sheet('story-reader', title, `<div class="climb-reader" role="region" aria-label="${esc(title)}" tabindex="0" autofocus>${
-        [...vm.paragraphs, ...vm.quotes].map(paragraph).join('')}</div>`, button('close-sheet', esc(t('close'))), clicked);
+      return reader(title, [...vm.paragraphs, ...vm.quotes], clicked);
     }
   }
   if (modal.open && modal.dataset.sheet === 'decrypt' && offer?.verb === 'decrypt' && id.startsWith('pattern-')) {
@@ -628,7 +679,6 @@ root.addEventListener('click', event => {
     case 'lang-zh': case 'lang-en': case 'locale':
       locale = id === 'locale' ? (locale === 'zh' ? 'en' : 'zh') : id.slice(5);
       saveLocale(storage, locale);
-      t = worldsTranslator(locale);
       render();
       if (root.querySelector('.inspector').open) inspector.refreshLocale();
       else settings();

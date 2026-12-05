@@ -130,3 +130,83 @@
 .worlds [data-card-category="cargo"] .inspector-detail-art { position: relative; min-height: 145px; }
 .worlds .inspector-item-description { line-height: 1.5; white-space: pre-line; }
 .worlds .inspector-tile[data-origin-floor][data-rarity="special"] .inspector-micro { line-height: 1.25; white-space: normal; }
+/* Native climb: every interactive band has a fixed track. Only the prose
+   allocates from, or scrolls inside, the remaining portrait height. */
+.worlds :is([data-band="climb-node"], [data-band="climb-outcome"], [data-band="climb-stop"]) {
+  grid-template-rows: 54px 32px minmax(0, 1fr) 92px 150px 44px;
+  gap: 6px;
+  padding-inline: 12px;
+}
+.worlds [data-band="climb-map"] {
+  grid-template-rows: 54px minmax(0, 1fr) 44px; gap: 6px; padding-inline: 12px;
+}
+.worlds :is([data-band="climb-base"], [data-band="climb-previewBoundary"]) { --stage-h: clamp(250px, 58cqh, 480px); }
+.worlds [data-band="climb-reward"] { grid-template-rows: 54px minmax(0, 1fr) 266px; }
+.worlds [data-band="climb-reward"] .worlds-hand { height: 198px; flex-basis: 198px; }
+.worlds [data-band="climb-reward"] .card { height: 198px; }
+.climb-arrival { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-inline: auto; }
+.climb-arrival .worlds-rating { padding: 3px 6px; font-size: .72rem; }
+.climb-map-heading { position: relative; display: grid; justify-items: center; gap: 4px; padding-block: 4px; }
+.climb-route {
+  position: relative; min-height: 0; height: 100%; display: grid; grid-template-rows: repeat(11, minmax(30px, 1fr));
+  gap: 4px; margin: 0; padding: 0 0 4px; list-style: none; overflow: auto;
+}
+.climb-route li { display: flex; gap: 4px; align-items: stretch; }
+.climb-route li > span { display: grid; place-items: center; width: 26px; flex: none; font-variant-numeric: tabular-nums; color: var(--muted); }
+.climb-route button {
+  flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--panel); font-size: .82rem;
+}
+.climb-route [data-node-type="elite"] { color: #ffb99d; }
+.climb-route [data-node-type="rest"] { color: #a8dec4; }
+.climb-route [data-node-type="shop"] { color: var(--gold); }
+.climb-route [data-node-type="endpoint"] { color: #e5cbff; }
+.climb-route :is([data-node-status="locked"], [data-node-status="closed"]) { opacity: .61; }
+.climb-route [data-node-status="closed"] { text-decoration: line-through; }
+.climb-route [data-node-status="cleared"] { border-color: #6aa88b; }
+.climb-route [data-node-status="cleared"]::after { content: '✓'; color: #9de6bd; }
+.climb-route [data-node-status="reachable"] { border: 2px solid var(--target); background: var(--surface); font-weight: 800; }
+.worlds .climb-story-stage { display: grid; grid-template-rows: 32px minmax(0, 1fr) 64px; gap: 6px; }
+.climb-story-heading {
+  position: relative; display: flex; align-items: center; justify-content: space-between; gap: 5px;
+  padding-inline: 4px; min-width: 0;
+}
+.worlds .climb-story-heading h1 { font-size: clamp(17px, 5.5cqw, 23px); line-height: 1.1; text-align: start; }
+.climb-story-heading button { flex: none; min-width: 44px; height: 32px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.climb-story {
+  position: relative; overflow: auto; overscroll-behavior: contain; touch-action: pan-y; min-height: 0;
+  font-size: 16px; line-height: 24px; padding: 6px 8px; border-radius: 7px; background: color-mix(in srgb, var(--panel) 91%, transparent);
+}
+.climb-story p + p, .climb-reader p + p { margin-block-start: .7em; }
+.climb-story:focus-visible, .climb-reader:focus-visible { outline: 2px solid var(--target); outline-offset: -2px; }
+.climb-reader { font-size: 1.18rem; line-height: 1.55; padding: 4px; }
+.climb-quotes { color: var(--target); }
+.climb-quotes span { display: block; }
+.climb-story-stage .worlds-targets { position: relative; width: 100%; gap: 4px; }
+.climb-story-stage .worlds-target {
+  grid-template: minmax(0, 1fr) / minmax(24px, 36%) minmax(0, 1fr); align-items: center; text-align: start; gap: 4px;
+}
+.climb-story-stage .worlds-target strong { display: block; font-size: .8rem; line-height: 1.08; }
+.climb-story-stage .worlds-target small { display: block; font-size: .67rem; }
+.climb-story-stage .worlds-target .emblem { font-size: 24px; }
+.worlds [data-band^="climb-"] .worlds-forecast [data-forecast-lane] { overflow: auto; overscroll-behavior: contain; }
+.worlds [data-band^="climb-"] .worlds-hand .card[data-card-lod="draft"] .card-face { display: flex; flex-direction: column; }
+.worlds [data-band^="climb-"] .worlds-hand .card[data-card-lod="draft"] .card-visual { height: auto; }
+.worlds [data-band^="climb-"] .worlds-hand .card[data-card-lod="draft"] .card-copy { align-items: center; }
+.worlds [data-band^="climb-"] .worlds-hand .card[data-card-lod="draft"] .card-rule { font-size: .72rem; }
+.climb-card-origin { color: var(--accent); font-size: .7rem; }
+.worlds:has([data-band="climb-reward"]) .notice[data-announcement] { bottom: auto; top: 63px; }
+.climb-aim .arrow-curve { stroke-width: 2px; }
+.climb-picks button { display: grid; align-content: center; gap: 3px; text-align: start; }
+.climb-picks button span { color: var(--target); font-weight: normal; }
+@container (width < 380px) {
+  .worlds [data-band^="climb-"] .worlds-hand:is([data-count="4"], [data-count="5"]) {
+    & .card-visual { min-height: 32px; }
+    & .card-name { font-size: .72rem; }
+    & .card-copy { gap: 1px; }
+    & .card-micro { font-size: .64rem; }
+    & .card-face .emblem { font-size: 27px; }
+    & .card-visual:has(.price) .art { width: calc(100% - 49px); }
+    & .card-visual .price { font-size: 10px; }
+  }
+}

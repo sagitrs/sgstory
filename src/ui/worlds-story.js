@@ -186,6 +186,8 @@ export function storyText(key, locale, healed) {
   return key === 'echo.kiln.event.ration-vault.sealed-tin' && healed !== undefined ?
     `${text} ${worldsTranslator(locale === 'zh-CN' ? 'zh' : 'en')('healed', healed)}` : text;
 }
+// Shared checkpoint copy; native event prose lives in worlds-climb-story.js.
+export const checkpointStory = (key, locale) => storyText(`arrival.${key}`, locale);
 export const endpointConfirm = (world, side) => knownKey(`confirm.${world}.${side}`);
 
 // Read the settled label; the engine has already chosen the rating.

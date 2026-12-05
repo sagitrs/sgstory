@@ -1,4 +1,6 @@
-import { createCampaign, dispatchWorld, resolveWorldVerb, worldLore } from '../engine/world-v3.js';
+import { resolveWorldVerb, worldLore } from '../engine/world-v3.js';
+import { createClimb, dispatchWorldsV4, resolveClimbVerb } from '../engine/world-climb.js';
+import { CLIMB_EVENTS } from '../engine/world-climb-events.js';
 import { deriveCombatImpact } from './combat-impact.js';
 import { mountCombatImpact } from './combat-impact-view.js';
 import { mountInspector } from './components/inspector.js';
@@ -11,19 +13,32 @@ import { worldsTranslator } from './worlds-copy.js';
 import { echo, endpointConfirm, framing, storyText } from './worlds-story.js';
 import { attackDetails, boundCount, button, campaignLinks, combatContext, forecast, idleForecast, isCombat,
   storyLocale, targetName, travelerChoices, worldsMarkup, worldsModel } from './worlds-view.js';
-import { openWorldsV3Slot } from './worlds-pool-storage.js';
+import { openWorldsClimbSlot, worldsClimbCodec, WORLDS_SAVE_KEY } from './worlds-climb-storage.js';
+import { climbForecast, climbMarkup, climbModel, pickerOptions } from './worlds-climb-view.js';
 
 const root = document.querySelector('#game');
 let storage;
-try { storage = window.localStorage; } catch { /* Fall back to memory-only play. */ }
-const slot = await openWorldsV3Slot(storage);
-let { state, recovery = false, migration } = slot.run;
+try { storage = window.localStorage; } catch { /* Report unavailable storage below. */ }
+function readBytes() {
+  try { return storage?.getItem(WORLDS_SAVE_KEY); } catch { return undefined; }
+}
+// Open coordination on the first committed action, not on discovery/load.
+// The coordinator may initialize/repair its metadata. Pin the original bytes
+// across that asynchronous open so an older tab never adopts a new baseline.
+const initialBytes = readBytes();
+const { run } = worldsClimbCodec.decode(initialBytes);
+let { state: snapshot, recovery = false, migration } = run;
+const presented = value => value?.mode === 'bridge' ? value.v3 : value;
+let state = presented(snapshot), slot;
+const native = () => state?.mode === 'climb';
+let subhand, dismissed;
 let locale = loadLocale(storage, navigator);
 let t = worldsTranslator(locale);
-let vm, page = 0, seed = '', saving = false, failed = slot.unavailable;
+let vm, page = 0, seed = '', saving = false, failed = initialBytes === undefined;
 let offer, opener, selectedCard, message, departure;
 let lastEcho, announced, described;
-const echoText = lang => storyText(lastEcho?.key, lang, lastEcho?.healed);
+const echoText = lang => [storyText(lastEcho?.key, lang, lastEcho?.healed),
+  ...(lastEcho?.announcements ?? []).map(key => worldsTranslator(lang === 'zh-CN' ? 'zh' : 'en')(key))].filter(Boolean).join(' ');
 const previews = new Map();
 
 root.innerHTML = `<div class="bands"></div>
@@ -31,7 +46,12 @@ root.innerHTML = `<div class="bands"></div>
   <p class="sr-only" data-testid="story-live" role="status" aria-live="polite" aria-atomic="true"></p>
   <dialog class="drawer worlds-sheet" aria-labelledby="worlds-sheet-title"></dialog>
   <dialog class="inspector" aria-labelledby="inspector-title"></dialog>
-  <dialog class="drawer save-conflict" aria-labelledby="save-conflict-title"></dialog>`;
+  <dialog class="drawer save-conflict" aria-labelledby="save-conflict-title"></dialog>
+  <svg class="targeting-arrow climb-aim" aria-hidden="true" hidden>
+    <defs><marker id="climb-aim-tip" viewBox="0 0 8 8" markerWidth="4" markerHeight="4" refX="7" refY="4" orient="auto">
+      <path class="arrow-tip" d="M0 0 L8 4 L0 8 L2 4 Z"/></marker></defs>
+    <path class="arrow-curve" marker-end="url(#climb-aim-tip)"/>
+  </svg>`;
 const bands = root.querySelector('.bands');
 const notice = root.querySelector('.notice');
 const storyLive = root.querySelector('[data-testid="story-live"]');
@@ -39,21 +59,24 @@ const modal = root.querySelector('.worlds-sheet');
 const conflict = root.querySelector('.save-conflict');
 const impacts = mountCombatImpact(root);
 const arrow = mountTargetingArrow(root);
+const climbAim = root.querySelector('.climb-aim');
 const control = id => bands.querySelector(`[data-control="${id}"]`);
 const inspector = mountInspector(root.querySelector('.inspector'), () => vm, id => control(id)?.focus({ preventScroll: true }));
 
 function render() {
   if (vm) input.clear();
   arrow.hide();
+  climbAim.setAttribute('hidden', '');
   impacts.clear();
   previews.clear();
-  vm = worldsModel(state, locale);
+  vm = native() ? climbModel(state, locale, { subhand, dismissed }) : worldsModel(state, locale);
   document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
   document.title = t('campaign');
   root.dataset.phase = bands.dataset.phase = vm.phase;
   root.dataset.world = vm.palette;
   bands.dataset.band = vm.band;
-  bands.innerHTML = worldsMarkup(state, vm, { seed, page, recovery, narrative: echoText(storyLocale(locale)) });
+  const options = { seed, page, recovery, narrative: echoText(storyLocale(locale)) };
+  bands.innerHTML = native() ? climbMarkup(state, vm, options) : worldsMarkup(state, vm, options);
   // The shared combat tray also has a live preview; Worlds reserves live output for saved story beats.
   bands.querySelector('[data-testid="card-detail"]')?.removeAttribute('aria-live');
   renderNotice();
@@ -62,7 +85,9 @@ function render() {
 function renderNotice() {
   notice.textContent = [migration?.onwardTravelPay > 0 && t('migrationPay', migration.onwardTravelPay),
     departure?.count && t('purge', departure.count), departure?.defeat && t('defeatReturn'),
-    message && t(message), failed && t('memory'), recovery && t('recoverReplace')].filter(Boolean).join(' ');
+    lastEcho?.announcements?.length && lastEcho.announcements.map(key => t(key)).join(' '),
+    message && t(message), failed && t('saveFailed'), recovery && t('recoverReplace')].filter(Boolean).join(' ');
+  notice.toggleAttribute('data-announcement', Boolean(lastEcho?.announcements?.length));
   notice.hidden = !notice.textContent;
 }
 
@@ -70,10 +95,11 @@ function showConflict() {
   input.clear();
   modal.close();
   conflict.innerHTML = `<header><h2 id="save-conflict-title">${esc(t('saveConflictTitle'))}</h2></header>
-    <p>${esc(t('saveConflictBody'))}</p><footer>${button('reload-save', esc(t('reloadSave')), 'data-reload-save autofocus')}</footer>`;
+    <p id="save-conflict-body">${esc(t('saveConflictBody'))}</p><footer>${button('reload-save', esc(t('reloadSave')), 'data-reload-save autofocus')}</footer>`;
   conflict.showModal();
 }
 conflict.addEventListener('cancel', event => event.preventDefault());
+conflict.addEventListener('keydown', event => { if (event.key === 'Escape') event.preventDefault(); });
 
 // While awaiting durable publication, do not queue input from an older revision.
 for (const type of ['pointerdown', 'click', 'keydown', 'cancel']) root.addEventListener(type, event => {
@@ -82,27 +108,35 @@ for (const type of ['pointerdown', 'click', 'keydown', 'cancel']) root.addEventL
   event.stopImmediatePropagation();
 }, true);
 
-async function persist(next, { replacing = false, action, facts = [] } = {}) {
+async function persist(nextSnapshot, { replacing = false, action, facts = [] } = {}) {
   if (saving || conflict.open) return;
   const before = state;
   saving = true;
   root.setAttribute('data-save-pending', '');
   try {
-    const result = await slot.commit(next, undefined, undefined, { replace: replacing });
+    if (!slot) {
+      if (initialBytes !== readBytes()) return showConflict();
+      const opened = await openWorldsClimbSlot(storage);
+      if (initialBytes !== readBytes()) return showConflict();
+      slot = opened;
+    }
+    const result = await slot.commit(nextSnapshot, undefined, undefined, { replace: replacing });
     if (result === 'stale') return showConflict();
-    failed = result !== 'saved';
-    if (failed && replacing) {
-      message = 'resetDenied';
-      modal.close();
+    if (result !== 'saved') {
+      failed = true;
+      if (replacing) message = 'resetDenied';
+      if (modal.open) modal.close();
       renderNotice();
       return;
     }
+    failed = false;
+    const next = presented(nextSnapshot);
     const wasCombat = before && isCombat(before.scene.kind);
     const combatAction = wasCombat && (action?.type === 'PLAY_CARD' || action?.type === 'END_TURN');
     const old = combatAction ? impacts.capture() : null;
     const leftCombat = wasCombat && !isCombat(next.scene.kind);
     const defeat = combatAction && leftCombat && next.scene.kind === 'base';
-    const victory = combatAction && leftCombat && (next.scene.kind === 'stop' ||
+    const victory = combatAction && leftCombat && (['stop', 'reward', 'map'].includes(next.scene.kind) ||
       (before.scene.kind === 'sceneCombat' && ['room', 'endpoint'].includes(next.scene.kind)));
     const count = replacing ? 0 : boundCount(state) - boundCount(next);
     departure = { count: Math.max(0, count), defeat };
@@ -116,18 +150,19 @@ async function persist(next, { replacing = false, action, facts = [] } = {}) {
     message = null;
     page = 0;
     migration = null;
-    if (result === 'saved') {
-      lastEcho = replacing ? null : { key: echo(before, action, next),
-        healed: action?.verbId === 'sealed-tin' ? next.hp - before.hp : undefined };
-    }
+    lastEcho = replacing ? null : { key: before?.mode === 'climb' ? null : echo(before, action, next),
+      healed: action?.verbId === 'sealed-tin' ? next.hp - before.hp : undefined,
+      announcements: facts.filter(fact => fact.operation === 'announcement' &&
+        ['hungoverCleared', 'noUnownedRelic'].includes(fact.key)).map(fact => fact.key) };
+    if (action?.verbId !== 'buy') subhand = null;
+    dismissed = null;
+    snapshot = nextSnapshot;
     state = next;
     render();
     const same = [...bands.querySelectorAll('[data-control], [data-target-id], [data-card-id]')].find(node =>
       ['control', 'targetId', 'cardId'].some(key => focused?.[key] && focused[key] === node.dataset[key]));
-    const heading = bands.querySelector('h1');
-    heading.tabIndex = -1;
-    (same ?? heading).focus({ preventScroll: true });
-    if (result === 'saved') announceEcho();
+    focusHeading(same?.getAttribute('aria-disabled') === 'true' ? null : same);
+    announceEcho();
     if (impact) impacts.play(impact, old, t);
   } finally {
     saving = false;
@@ -135,8 +170,14 @@ async function persist(next, { replacing = false, action, facts = [] } = {}) {
   }
 }
 
+function focusHeading(focus = null) {
+  const heading = bands.querySelector('h1');
+  if (heading) heading.tabIndex = -1;
+  (focus ?? heading)?.focus({ preventScroll: true });
+}
+
 function announceEcho() {
-  if (!lastEcho?.key) {
+  if (!lastEcho?.key && !lastEcho?.announcements.length) {
     storyLive.textContent = '';
     return;
   }
@@ -151,7 +192,7 @@ function commit(action) {
   if (saving || conflict.open) return;
   const facts = [];
   let next;
-  try { next = dispatchWorld(state, action, fact => facts.push(fact)); }
+  try { next = dispatchWorldsV4(snapshot, action, CLIMB_EVENTS, fact => facts.push(fact)); }
   catch { message = 'changed'; renderNotice(); return; }
   void persist(next, { action, facts });
 }
@@ -168,6 +209,14 @@ function sheet(id, title, content, footer, origin) {
   if (!modal.open) modal.showModal();
   else modal.querySelector('[autofocus]')?.focus({ preventScroll: true });
 }
+modal.addEventListener('keydown', event => {
+  if (modal.dataset.sheet !== 'story-reader' || event.key !== 'Tab') return;
+  const first = modal.querySelector('.climb-reader');
+  const last = modal.querySelector('[data-control="close-sheet"]');
+  if (document.activeElement !== (event.shiftKey ? first : last)) return;
+  event.preventDefault();
+  (event.shiftKey ? last : first).focus({ preventScroll: true });
+});
 modal.addEventListener('close', () => {
   if (modal.open) return;
   if (!conflict.open) {
@@ -183,12 +232,13 @@ function settings() {
     `lang-${id}`, id === 'zh' ? '中文' : 'English', `lang="${id === 'zh' ? 'zh-CN' : 'en'}" aria-pressed="${locale === id}"`)).join('')}</div>
     ${paragraph(state ? t('seedLabel', state.seed) : t('noSeed'))}${campaignLinks(t)}
     ${state || recovery ? button('new-campaign', esc(t('newCampaign')), failed ? 'disabled' : '') : ''}
-    ${state?.scene.kind === 'sceneCombat' ? paragraph(t('allyExtract') + t('carryCap', state.scene.entryHP)) : ''}
+    ${['sceneCombat', 'fight'].includes(state?.scene.kind) ? paragraph(t('allyExtract') + t('carryCap', state.scene.entryHP)) : ''}
     ${vm.phase === 'combat' ? button('extract-combat', esc(t('extract'))) : ''}`, closeButton(), control('settings'));
 }
 
 const verbNode = id => bands.querySelector(`[data-card-id="${id}"]`);
-const entityTitle = id => id === 'researcher' ? t('researcherTitle') : targetName(state, id, t, locale);
+const displayedTarget = id => native() ? vm.entities.find(entity => entity.id === id)?.name : targetName(state, id, t, locale);
+const entityTitle = id => !native() && id === 'researcher' ? t('researcherTitle') : displayedTarget(id);
 const forecastTarget = card => card && card.verb !== 'attack' && card.targetIds.length === 1 ? card.targetIds[0] : null;
 
 function confirmation(verb, entityId, result) {
@@ -199,7 +249,30 @@ function confirmation(verb, entityId, result) {
     (result.params.plan?.kind === 'duel' ? paragraph(t('noAlly')) : '');
 }
 
+function connectClimb(verb, entityId, origin, selection, title) {
+  const result = resolveClimbVerb(state, verb, entityId, selection);
+  if (!result.allowed) return;
+  const lore = result.lore?.[storyLocale(locale)];
+  if (result.readOnly) {
+    if (lore) sheet('lore', entityTitle(entityId), paragraph(lore), closeButton(), origin);
+  } else if (result.requiresConfirm) {
+    offer = { command: result.command };
+    sheet(verb, title ?? t(verb), climbForecast(state, locale, verb, result).map(paragraph).join(''), closeButton('cancel') + confirmButton(), origin);
+  } else if (result.command) commit(result.command);
+}
+
+function climbPicker(card, origin) {
+  const { verb, entityId } = card.picker;
+  const picks = pickerOptions(state, locale, verb, entityId);
+  if (!picks.options.length) return;
+  offer = { climbPicker: { verb, entityId, title: card.name } };
+  sheet('climb-picker', t(picks.kind === 'relic' ? 'chooseSacrifice' : 'chooseUpgrade'), `<div class="worlds-picks climb-picks">${
+    picks.options.map(({ id, name, detail }, index) => button(`climb-pick-${id}`,
+      `<strong>${esc(name)}</strong><span>${esc(detail)}</span>`, index === 0 ? 'autofocus' : '')).join('')}</div>`, closeButton('cancel'), origin);
+}
+
 function connect(verb, entityId, origin) {
+  if (native()) return connectClimb(verb, entityId, origin, undefined, vm.cards.find(card => card.verb === verb)?.name);
   const result = resolveWorldVerb(state, verb, entityId);
   if (!result.allowed) return;
   if (result.loreKey) {
@@ -279,7 +352,28 @@ function paintDelta(node, delta) {
 const center = ({ left, right, top, bottom }) => ({ x: (left + right) / 2, y: (top + bottom) / 2 });
 const overlaps = (a, b) => a.bottom > b.top && a.top < b.bottom && a.right > b.left && a.left < b.right;
 function paintArrow(gesture, origin, active, preview, combat) {
+  climbAim.setAttribute('hidden', '');
   if (!origin || gesture.mode !== 'dragging') return arrow.hide();
+  if (!combat && native()) {
+    arrow.hide();
+    if (!active) return;
+    // Route through the outer gutter and the two fixed 6px gaps. The arrow
+    // points at the target's lower edge without painting on prose or controls.
+    const bounds = root.getBoundingClientRect();
+    const from = origin.getBoundingClientRect();
+    const to = active.getBoundingClientRect();
+    const dock = bands.querySelector('.worlds-forecast').getBoundingClientRect();
+    const x = center(from).x - bounds.left, y = dock.bottom - bounds.top + 3;
+    const tx = center(to).x - bounds.left, ty = dock.top - bounds.top - 3;
+    const left = x + tx < bounds.width;
+    const rail = (left ? dock.left - 6 : dock.right + 6) - bounds.left;
+    const bend = left ? 2 : -2;
+    climbAim.querySelector('.arrow-curve').setAttribute('d', `M ${x} ${y} H ${rail + bend}
+      C ${rail} ${y}, ${rail} ${y - 3}, ${rail} ${y - 6} V ${ty + 6}
+      C ${rail} ${ty + 3}, ${rail} ${ty}, ${rail + bend} ${ty} H ${tx}`);
+    climbAim.removeAttribute('hidden');
+    return;
+  }
   const { x, y } = gesture.point;
   const thumb = { left: x - 26, right: x + 26, top: y - 26, bottom: y + 26 };
   const labels = [...bands.querySelectorAll(combat ?
@@ -329,7 +423,7 @@ function paint(gesture = idleGesture()) {
   const single = card?.legalTargets.length === 1 || card?.targetMode === 'all-enemies';
   let preview = combat ? combatPreview(card, dragging ? activeId : single ? card.legalTargets[0] : null) : null;
   if (!combat && activeId) {
-    preview = { lineText: `${card.name} → ${targetName(state, activeId, t, locale)}`, tone: card.verb === 'attack' ? 'danger' : 'neutral' };
+    preview = { lineText: `${card.name} → ${displayedTarget(activeId)}`, tone: card.verb === 'attack' ? 'danger' : 'neutral' };
   }
   let active;
   for (const node of bands.querySelectorAll('[data-target-id]')) {
@@ -356,19 +450,21 @@ function paint(gesture = idleGesture()) {
 }
 
 function paintRoomForecast(card, entityId, origin) {
-  const result = card && entityId != null ? resolveWorldVerb(state, card.verb, entityId) : null;
-  const plan = result?.params.plan;
-  const fight = attackDetails(state, plan, t, locale);
+  const climb = native();
+  const result = card && entityId != null ? (climb ? resolveClimbVerb : resolveWorldVerb)(state, card.verb, entityId) : null;
+  const plan = result?.params?.[climb ? 'attack' : 'plan'];
+  const fight = climb ? null : attackDetails(state, plan, t, locale);
   const lang = storyLocale(locale);
-  const beat = card ? storyText(framing(state, card.verb, entityId, result), lang) : echoText(lang);
-  const narrative = fight?.roster ?? (plan?.kind === 'duel' ? `${beat} · ${t('noAlly')}` : beat);
-  const mechanics = fight ? fight.mechanics.join('\n') : result ? forecast(state, card.verb, entityId, result, t, locale) :
-    card ? card.disabledReason ?? t('aimTarget') : idleForecast(vm, t);
+  const beat = card ? climb ? card.name : storyText(framing(state, card.verb, entityId, result), lang) : echoText(lang);
+  const lines = climb && result ? climbForecast(state, locale, card.verb, result) : null;
+  const narrative = fight?.roster ?? (plan && lines ? lines[0] : plan?.kind === 'duel' ? `${beat} · ${t('noAlly')}` : beat);
+  const mechanics = lines ? lines.slice(plan ? 1 : 0).join(' · ') : fight ? fight.mechanics.join('\n') :
+    result ? forecast(state, card.verb, entityId, result, t, locale) : card ? card.disabledReason ?? t('aimTarget') : idleForecast(vm, t);
   bands.querySelector('.worlds-forecast').toggleAttribute('data-fight', !!fight);
   for (const node of bands.querySelectorAll('.worlds-target')) {
     const id = node.dataset.targetId;
     if (plan?.ally?.id === id) node.dataset.attackRole = 'ally';
-    else if (plan?.enemies?.some(enemy => enemy.id === id) || plan?.kind === 'duel' && plan.targetId === id) node.dataset.attackRole = 'enemy';
+    else if ((plan?.encounter?.enemies ?? plan?.enemies)?.some(enemy => enemy.id === id) || plan?.kind === 'duel' && plan.targetId === id) node.dataset.attackRole = 'enemy';
     else delete node.dataset.attackRole;
   }
   for (const [lane, text] of [['narrative', narrative], ['mechanics', mechanics]]) {
@@ -451,9 +547,45 @@ root.addEventListener('click', event => {
     if (replacing ? modal.dataset.sheet !== 'new-campaign' || !modal.open || failed : state || recovery) return;
     const campaignId = crypto.getRandomValues(new Uint32Array(4)).join('-');
     const inputSeed = replacing ? modal.querySelector('#replacement-seed').value : seed;
-    void persist(createCampaign({ heroId, seed: inputSeed.trim() || crypto.getRandomValues(new Uint32Array(1))[0], campaignId }),
+    void persist(createClimb({ heroId, seed: inputSeed.trim() || crypto.getRandomValues(new Uint32Array(1))[0], campaignId }),
       { replacing: replacing && (!!state || recovery) });
     return;
+  }
+  if (native() && modal.open && offer?.climbPicker && id.startsWith('climb-pick-')) {
+    const { verb, entityId, title } = offer.climbPicker;
+    return connectClimb(verb, entityId, clicked, id.slice('climb-pick-'.length), title);
+  }
+  if (native() && !modal.open) {
+    const direct = vm.cards.find(card => card.direct && card.id === id);
+    if (direct) {
+      if (!direct.playable) {
+        const lane = bands.querySelector('[data-forecast-lane="mechanics"]');
+        if (lane) lane.textContent = direct.disabledReason;
+        return;
+      }
+      if (direct.group !== undefined) {
+        const previous = subhand;
+        subhand = direct.group;
+        render();
+        const openerId = { parts: 'offer-parts', choices: 'event-choices' }[previous] ?? previous;
+        return focusHeading(control(subhand ? 'back' : openerId));
+      }
+      if (direct.picker) return climbPicker(direct, clicked);
+      const { verb, entityId, selection } = direct.command;
+      return connectClimb(verb, entityId, clicked, selection, direct.name);
+    }
+    if (clicked.dataset.nodeId) return connectClimb('select-node', clicked.dataset.nodeId, clicked);
+    if (id === 'skip-draft') return connectClimb('draft', null, clicked, null);
+    if (id === 'continue-outcome') {
+      dismissed = state.revision;
+      render();
+      return focusHeading(bands.querySelector('[data-node-status="reachable"]'));
+    }
+    if (id === 'read-story') {
+      const title = `${vm.title} · ${t(vm.outcome ? 'readOutcome' : 'readStory')}`;
+      return sheet('story-reader', title, `<div class="climb-reader" role="region" aria-label="${esc(title)}" tabindex="0" autofocus>${
+        [...vm.paragraphs, ...vm.quotes].map(paragraph).join('')}</div>`, button('close-sheet', esc(t('close'))), clicked);
+    }
   }
   if (modal.open && modal.dataset.sheet === 'decrypt' && offer?.verb === 'decrypt' && id.startsWith('pattern-')) {
     const selection = id.slice('pattern-'.length);

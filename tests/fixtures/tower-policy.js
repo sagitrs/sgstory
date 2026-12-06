@@ -161,13 +161,17 @@ export function forgeStarter(heroId, seed = 2) {
 }
 
 // Score using visible intents and the current card faces, never draw order or RNG.
-export function fightAction({ scene, heroId, items, act2 = false }) {
+export function fightAction({ scene, heroId, items, act2 = false, act3 = false, noSelfHarm = false }) {
   const { combat } = scene;
   const { player } = combat;
   const foes = combat.enemies.filter(enemy => enemy.hp > 0);
-  const incoming = (enemy, extraWeak = 0) => getEnemyIntent(enemy).effects.reduce((sum, effect) => sum +
-    (enemy.id !== scene.sidecar.stunTarget && effect.type === 'attack' ? attackDamage(effect.amount, extraWeak ?
-      { statuses: { ...enemy.statuses, weak: extraWeak } } : enemy, player) * (effect.hits ?? 1) : 0), 0);
+  const incoming = (enemy, extraWeak = 0) => {
+    const rite = act3 ? statusAmount(enemy, 'morning-rite') : 0;
+    const actor = extraWeak || rite ? { statuses: { ...enemy.statuses,
+      ...(extraWeak && { weak: extraWeak }), ...(rite && { strength: statusAmount(enemy, 'strength') + rite }) } } : enemy;
+    return getEnemyIntent(enemy).effects.reduce((sum, effect) => sum +
+      (enemy.id !== scene.sidecar.stunTarget && effect.type === 'attack' ? attackDamage(effect.amount, actor, player) * (effect.hits ?? 1) : 0), 0);
+  };
   const endBlock = statusAmount(player, 'temper-plate') + statusAmount(player, 'metallicize') + combat.modifiers.reduce((sum, modifier) => sum +
     (modifier.hooks.onTurnEnd ?? []).reduce((gain, effect) => gain + (effect.type === 'block' ? effect.amount : 0), 0), 0);
   const threat = Math.max(0, foes.reduce((sum, foe) => sum + (statusAmount(foe, 'poison') >= foe.hp ? 0 : incoming(foe)), 0) -
@@ -178,7 +182,7 @@ export function fightAction({ scene, heroId, items, act2 = false }) {
   let high = 0;
   for (const instance of combat.hand) {
     const def = resolveTowerCardDef(scene, instance);
-    if (def.cost === null || (!act2 && def.cost > player.energy)) continue;
+    if (def.cost === null || (!act2 && def.cost > player.energy) || (noSelfHarm && def.selfHpCost)) continue;
     const stance = act2 && def.heavy && inspectTowerPlay(scene, instance.id, null, items).mode === 'stance';
     for (const target of !stance && def.targetMode === 'single-enemy' ? foes : [null]) {
       const plan = inspectTowerPlay(scene, instance.id, target?.id ?? null, items);
@@ -186,6 +190,7 @@ export function fightAction({ scene, heroId, items, act2 = false }) {
       const impacts = foes.map(foe => ({ foe, damage: 0, poison: 0, weak: 0, vuln: 0 }));
       let value = -plan.cost * 2.1 + plan.temperTargets.length * Math.min(5, turns) * 1.3;
       if (act2) value -= plan.hpCostBreakdown.bloodHp * (player.hp < 29 ? 2.1 : 1.25);
+      if (act3) value -= (plan.hpCostBreakdown.selfHp + plan.hpCostBreakdown.painHp) * (player.hp < 26 ? 2.5 : 1.15);
       let block = plan.claspBlock;
       if (plan.eraOp && target) value += incoming(target) * 0.7 + 2;
       for (const effect of stance ? [{ type: 'block', amount: 6 }] : def.effects) {
@@ -213,7 +218,8 @@ export function fightAction({ scene, heroId, items, act2 = false }) {
             return face.heavy && face.cost > player.energy && player.hp > face.cost * 3 + threat + 6;
           });
           value += heavy ? 19 : -1;
-        } else if (type === 'status') value += amount * turns * ({ strength: 2.4, dexterity: heroId === 'rogue' ? 2 : 1.35,
+        } else if (act3 && status === 'morning-rite') value += amount * Math.max(0, turns - 2) * 4.3;
+        else if (type === 'status') value += amount * turns * ({ strength: 2.4, dexterity: heroId === 'rogue' ? 2 : 1.35,
           ritual: 2.2, metallicize: 1.4, thorns: 1.1, frail: -0.5 }[status] ?? 0);
       }
       let prevented = 0;

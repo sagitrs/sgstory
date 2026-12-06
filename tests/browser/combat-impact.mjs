@@ -63,7 +63,7 @@ const play = (id, targetId) => ({ type: 'PLAY_CARD', cardInstanceId: id, targetI
 const end = { type: 'END_TURN' };
 const host = '.impact-fx';
 const fx = selector => `${host} ${selector}`;
-const browser = await openChromium(process.env.CHROMIUM_BIN ?? 'chromium');
+const browser = await openChromium(process.env.CHROMIUM_BIN ?? 'chromium', { entryPath: '/classic.html' });
 const { command, evaluate, until } = browser;
 const input = await rcInput(browser);
 const { checked, tap, point, pointer } = input;

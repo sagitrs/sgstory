@@ -37,14 +37,14 @@ const shared = ['/assets/icon.svg', '/src/ui/styles/main.css',
   ...['worlds/f20-base', 'worlds/f21-kiln', 'heroes/warrior', 'heroes/rogue', 'cards/strike', 'cards/defend',
     'cards/breaching-blow', 'cards/neutralize', 'cards/smoke-step'].map(name => `/assets/art/${name}.webp`),
 ];
-const kilnPaths = new Set([...shared, '/kiln.html', '/src/ui/styles/kiln.css', '/src/engine/kiln-contract.js',
+const kilnPaths = new Set([...shared, '/kiln.html', '/src/ui/styles/kiln.css', '/src/ui/styles/worlds.css', '/src/engine/kiln-contract.js',
   '/src/engine/kiln-serialize.js', '/src/worlds/kiln-contract-data.js', '/src/ui/overlay-arrow.js',
   ...['app', 'view', 'copy', 'storage'].map(name => `/src/ui/kiln-${name}.js`),
   ...['enemies/slag-runner', 'enemies/valve-keeper', 'enemies/piston-colossus',
     'cards/brass-brace', 'cards/forge-tonic', 'cards/grit', 'cards/opening', 'cards/hold-fast',
     'cards/flash-boiler', 'cards/second-wind', 'cards/bellows-stance', 'relics/safety-valve']
     .map(name => `/assets/art/${name}.webp`)]);
-const classicPaths = new Set([...shared, '/index.html', '/manifest.webmanifest',
+const classicPaths = new Set([...shared, '/classic.html', '/manifest.webmanifest',
   ...['app', 'drawer', 'outcome-view', 'overlay-arrow', 'session', 'components/details', 'components/settings']
     .map(name => `/src/ui/${name}.js`),
   ...['enemies/slag-runner', 'enemies/clinker-red', 'enemies/clinker-ochre', 'enemies/furnace-warden',
@@ -77,7 +77,12 @@ const modal = '.kiln-sheet[open]';
 const action = async (p, id) => { await p.tap(control(id)); await p.settled(); };
 const close = p => action(p, 'close-kiln-sheet');
 const go = (p, path) => p.command('Page.navigate', { url: new URL(path, p.url).href });
-const tapLink = (p, leaf) => p.tap(`.bands a[href="./${leaf}"]`);
+const publicLinks = p => p.evaluate(() => [...document.querySelectorAll('.hud nav a, .kiln-sheet[open] nav a, .world-contracts a')]
+  .map(a => [a.getAttribute('href'), a.textContent.trim(), a.hasAttribute('aria-current')]));
+const verifyLinks = async (p, locale, pairs = 1) => assert.deepEqual(await publicLinks(p), Array.from({ length: pairs }, () => [
+  ['./worlds.html', locale === 'zh' ? '故事模式' : 'Story Mode', false],
+  ['./custom.html', locale === 'zh' ? '自定义模式' : 'Custom Mode', false],
+]).flat());
 const select = async (p, id, entity) => { await p.tap(card(id)); await p.tap(target(entity)); };
 const apply = (s, action) => dispatchKiln(s, { contractId: s.contractId, revision: s.revision, ...action });
 const use = (s, id, entity = null, pick) => dispatchKiln(s, resolveVerb(s, id, entity, pick).command);
@@ -203,7 +208,8 @@ async function assertDragging(p, id, dest, { entity, line, tone, delta } = {}) {
       from: [ox - bounds.left, oy - bounds.top],
       to: [tx - bounds.left, ty - bounds.top],
       overlay: [svg, pill].every(node => node.getAttribute('aria-hidden') === 'true' && getComputedStyle(node).pointerEvents === 'none'),
-      pillHidden: pill.hidden, line: pill.textContent, tone: pill.dataset.tone, lang: document.documentElement.lang,
+      pillHidden: pill.hidden, pillBox: [left, right, top, bottom], thumb: [x, y], line: pill.textContent, tone: pill.dataset.tone,
+      lang: document.documentElement.lang, screen: [innerWidth, innerHeight, bounds.width, document.querySelector('.stage').getBoundingClientRect().right],
       insideViewport: left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight,
       clearsThumb: right <= x - 26 || left >= x + 26 || bottom <= y - 26 || top >= y + 26,
       card: [tile.dataset.cardState, tile.dataset.armed, tile.getAttribute('aria-pressed')],
@@ -229,7 +235,7 @@ async function assertDragging(p, id, dest, { entity, line, tone, delta } = {}) {
   assert.equal(visual.dock, false);
   if (entity) {
     assert.deepEqual(visual.target, ['active', 'active']);
-    assert.ok(visual.line && visual.insideViewport && visual.clearsThumb, 'inline preview is visible and clear of the thumb');
+    assert.ok(visual.line && visual.insideViewport && visual.clearsThumb, `inline preview is visible and clear of the thumb: ${JSON.stringify(visual)}`);
     assert.deepEqual([visual.line, visual.tone], [line, tone]);
     if (visual.lang === 'zh-CN') assert.doesNotMatch(visual.line, /[a-z]/i);
   }
@@ -292,7 +298,7 @@ async function matrix(page, width, height, locale, heroId) {
   const photo = name => heroId === 'warrior' && width === 390 ? `${prefix}-${name}` : undefined;
   const snap = async name => { const png = photo(name); if (png) await shot(page, png); };
   await page.command('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
-  await go(page, '/index.html');
+  await go(page, '/classic.html');
   await page.until(() => !!window.firstFrame);
   await page.evaluate((classic, kiln, lang, raw, locale) => {
     localStorage.setItem(classic, raw);
@@ -301,7 +307,7 @@ async function matrix(page, width, height, locale, heroId) {
   }, SAVE_KEY, KILN_SAVE_KEY, LOCALE_KEY, base.raw, locale);
   await reload(page, 'base');
   await firstFrame(page, 'base', locale);
-  assert.equal(await content(page, '.world-contracts strong'), t('worldContracts'));
+  await verifyLinks(page, locale);
   const sizing = await page.evaluate(() => {
     const b = document.querySelector('.bands');
     const [hud, stage] = b.children;
@@ -315,9 +321,14 @@ async function matrix(page, width, height, locale, heroId) {
   const classic = await raw(page, SAVE_KEY);
   const classicMeta = await meta(page, SAVE_KEY);
   assert.ok(classicMeta.generation);
-  await tapLink(page, 'kiln.html');
+  await go(page, '/kiln.html');
   await ready(page, 'brief');
   await firstFrame(page, 'brief', locale);
+  await verifyLinks(page, locale, 2);
+  await page.tap(control('settings'));
+  await waitSheet(page, 'kiln-settings');
+  await verifyLinks(page, locale, 3);
+  await close(page);
   await noEnglish(page, locale);
   await embark(page, heroId);
   await snap('landing');
@@ -465,7 +476,7 @@ async function matrix(page, width, height, locale, heroId) {
 
   const terminal = await raw(page);
   const kilnMeta = await meta(page, KILN_SAVE_KEY);
-  await tapLink(page, 'index.html');
+  await go(page, '/classic.html');
   await ready(page, 'base');
   await isolated(page, KILN_SAVE_KEY, terminal, kilnMeta);
   await page.evaluate((key, value) => localStorage.setItem(key, value), SAVE_KEY, historicalCombat.raw);
@@ -831,7 +842,7 @@ async function smokeK3(p, width, height, locale, { spoils, boss }) {
   const prefix = `${locale}-${width}x${height}`;
   const snap = name => width === 390 ? shot(p, `${prefix}-${name}`) : undefined;
   await p.command('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
-  await go(p, '/index.html');
+  await go(p, '/classic.html');
   await p.until(() => !!window.firstFrame);
   await p.evaluate((classic, kiln, lang, bytes, locale) => {
     localStorage.setItem(classic, bytes);
@@ -842,7 +853,7 @@ async function smokeK3(p, width, height, locale, { spoils, boss }) {
   const classic = await raw(p, SAVE_KEY);
   const classicMeta = await meta(p, SAVE_KEY);
   assert.ok(classicMeta.generation);
-  await tapLink(p, 'kiln.html');
+  await go(p, '/kiln.html');
   await ready(p, 'brief');
   await embark(p, 'warrior');
   await action(p, 'landingPass');
@@ -939,7 +950,7 @@ async function smokeK3(p, width, height, locale, { spoils, boss }) {
   await unchanged(p, trial);
   await isolated(p, SAVE_KEY, classic, classicMeta);
   const kilnMeta = await meta(p, KILN_SAVE_KEY);
-  await tapLink(p, 'index.html');
+  await go(p, '/classic.html');
   await ready(p, 'base');
   await isolated(p, KILN_SAVE_KEY, trial, kilnMeta);
   await p.evaluate((key, value) => localStorage.setItem(key, value), SAVE_KEY, historicalCombat.raw);

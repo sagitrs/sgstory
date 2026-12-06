@@ -22,7 +22,7 @@ if (out) {
 }
 
 const { states, worst } = proportionsFixtures();
-const browser = await openChromium(process.env.CHROMIUM_BIN ?? 'chromium');
+const browser = await openChromium(process.env.CHROMIUM_BIN ?? 'chromium', { entryPath: '/classic.html' });
 const { command, evaluate, until } = browser;
 const frames = () => evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 async function load(locale, energy, maxEnergy, dense = false) {

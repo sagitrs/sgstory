@@ -4,9 +4,9 @@ import { activeExpedition, currentRoom, dealRoom, floorSkill, legacyDealIds, per
 import { EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
 import { SCENE_EVENT_POOLS } from '../worlds/expedition-event-pools.js';
 import { getHeroClass, listHeroClasses } from '../worlds/heroes.js';
-import { art, cardTile, esc, icon } from './components/primitives.js';
+import { art, cardTile, esc, icon, modeLinks } from './components/primitives.js';
 import { stage, tray } from './components/screens.js';
-import { label, worldCopy } from './i18n.js';
+import { label, modeNames, worldCopy } from './i18n.js';
 import { artSlot, cardView, combatViews, enemyIntentView, inspectorCards, inspectorModifier, statusesOf } from './viewmodel.js';
 import { poolRoomCopy, worldsTranslator } from './worlds-copy.js';
 import { arrival, storyText } from './worlds-story.js';
@@ -49,8 +49,7 @@ const enemyArt = (glyph, file) => artSlot(glyph, file && { art: `./assets/art/en
 
 export const button = (id, content, attrs = '') =>
   `<button type="button" data-control="${id}" data-testid="${id}" ${attrs}>${content}</button>`;
-export const campaignLinks = t => `<nav class="world-contracts" aria-label="${esc(t('worldContracts'))}">
-  <a href="./index.html">${esc(t('classicClimb'))}</a><a href="./kiln.html">${esc(t('kilnContract'))}</a></nav>`;
+export const campaignLinks = locale => modeLinks(locale, 'story');
 export const isCombat = kind => ['duel', 'sceneCombat', 'fight'].includes(kind);
 export const combatContext = ({ scene, heroId }) => ({ phase: 'combat', combat: scene.combat, heroId });
 export const boundCount = state => state?.deck.filter(card => floorSkill(card.cardId)).length ?? 0;
@@ -278,7 +277,7 @@ export const storyLocale = locale => locale === 'zh' ? 'zh-CN' : 'en';
 
 function sceneMarkup(state, vm, t) {
   if (vm.phase === 'combat') return `<div class="worlds-duel-rating">${rating(t, vm.stars)}</div>${stage(vm)}`;
-  if (!state) return `<p class="worlds-kicker">${esc(t('floorChip', 20))} — ${esc(t('base'))}</p>${heading(t('campaign'))}${caption(t('brief'))}`;
+  if (!state) return `<p class="worlds-kicker">${esc(t('floorChip', 20))} — ${esc(t('base'))}</p>${heading(modeNames.story[vm.locale === 'zh' ? 1 : 0])}${caption(t('brief'))}`;
   const arrivalCaption = caption(storyText(arrival(state), storyLocale(vm.locale)));
   if (vm.phase === 'base') return `${heading(vm.title)}${arrivalCaption}<div class="worlds-route" data-testid="campaign-summary">${Object.keys(places).map(world =>
     `<div><strong>${esc(t('floorChip', places[world].floor))} · ${esc(t(world))}</strong>${rating(t, starsOf(state, world))}</div>`).join('')}</div>`;
@@ -306,7 +305,7 @@ export function travelerChoices(t, locale, { seed, replacing = false } = {}) {
 function actionMarkup(state, vm, t, { seed, page, recovery, narrative }) {
   if (vm.phase === 'combat') return tray(vm, page);
   if (!state) return `<h2>${esc(t('chooseHero'))}</h2>${recovery ? button('new-campaign', esc(t('newCampaign'))) :
-    travelerChoices(t, vm.locale, { seed })}${campaignLinks(t)}`;
+    travelerChoices(t, vm.locale, { seed })}${campaignLinks(vm.locale)}`;
   const fixed = (id, key = id) => button(id, esc(t(key)), `data-world-fixed="${id}"`);
   const extract = fixed('extract', vm.phase === 'previewBoundary' ? 'returnBoundary' : 'extract');
   const dock = forecastDock(vm, t, narrative);

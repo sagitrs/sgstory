@@ -260,4 +260,95 @@
     & .card-visual:has(.price) .art { width: calc(100% - 49px); }
     & .card-visual .price { font-size: 10px; }
   }
+  .custom [data-band="climb-node"] .worlds-hand:is([data-count="4"], [data-count="5"]) [data-custody] .card-visual {
+    min-height: 22px; /* Reserve room for a two-line title and one-line custody cue. */
+  }
 }
+
+/* The launcher is a document, not a game phase. No art or game boot needed. */
+#game.mode-launcher { background: radial-gradient(ellipse at 80% 5%, #4e3529, transparent 54%), #211d22; }
+.mode-landing { display: grid; align-content: start; gap: 24px; padding: 24px 18px; }
+.mode-languages { display: flex; gap: 6px; justify-content: end; }
+.mode-languages button {
+  min-width: 52px; min-height: 44px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel);
+}
+.mode-languages button[aria-pressed="true"] { border-color: var(--accent); color: var(--gold); }
+.mode-landing header p { color: var(--accent); letter-spacing: .12em; text-transform: uppercase; font-size: .8rem; }
+.mode-landing h1 { font: 700 3.6rem/1.13 Georgia, serif; }
+.mode-landing nav { display: grid; gap: 10px; }
+.mode-landing a {
+  display: grid; grid-template-columns: 28px minmax(0, 1fr) 20px; align-items: center; gap: 10px;
+  padding: 13px 11px; text-decoration: none; color: var(--text); border: 1px solid var(--line); border-radius: 12px;
+  background: linear-gradient(135deg, #47302b, #261f27 75%);
+}
+.mode-landing a:last-child { background: linear-gradient(135deg, #294448, #211f28 75%); }
+.mode-landing a:hover, .mode-landing a:focus-visible { border-color: var(--target); }
+.mode-landing a :is(strong,small), .mode-landing a > span:nth-child(2) > span { display: block; }
+.mode-landing a strong { font-size: 1.28rem; }
+.mode-landing a small, .mode-number { color: var(--gold); }
+.mode-landing a > span:nth-child(2) > span { margin-block-start: 4px; font-size: .86rem; color: var(--muted); }
+.worlds .world-contracts [aria-current="page"] { border-color: var(--accent); }
+.kiln .bands { grid-template-columns: minmax(0, 1fr); }
+.kiln .hud a { line-height: 1.08; }
+
+/* Pack inspection uses topology only and never creates an extra HUD track. */
+.floor-pack-badge {
+  display: inline-block; white-space: nowrap; vertical-align: baseline; padding: 2px 6px; color: var(--target);
+  font-size: .72rem; font-weight: 800; line-height: 1.2; border-radius: 5px; border: 1px solid var(--line); background: var(--panel);
+}
+.floor-pack-summary :is(ul, dl) { padding: 0; margin: 0; list-style: none; }
+.floor-pack-summary li { margin-block-end: 5px; }
+.floor-pack-summary h3 { font-size: .9rem; margin: 12px 0 4px; color: var(--target); }
+.floor-pack-summary dl > div { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.floor-pack-summary dd { color: var(--target); }
+
+/* Setup has exactly one scrolling region. The footer's refusal is a reserved track. */
+.custom [data-band="custom-setup"] { grid-template-rows: 54px minmax(0, 1fr) 158px; }
+.custom-setup { overflow: auto; overscroll-behavior: contain; padding: 10px 12px 14px; }
+.custom-setup > p { font-size: .87rem; margin-block: 5px 10px; }
+.custom-setup > .world-contracts { margin: 8px auto; }
+.custom-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.custom-fields label { display: grid; gap: 3px; color: var(--muted); font-size: .82rem; }
+.custom-fields :is(select, input) { min-width: 0; min-height: 44px; padding: 6px; font: inherit; color: var(--text);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.custom-pack-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.custom-pack-list button, .custom-cache button, .custom-stock button {
+  border: 1px solid var(--line); background: var(--panel); border-radius: 8px; text-align: start; min-height: 44px; padding: 7px 9px;
+}
+.custom-pack-list button strong { display: flex; align-items: baseline; gap: 7px; }
+.custom-pack-list button small { display: block; margin-block-start: 4px; color: var(--muted); }
+.custom-pack-list button[aria-pressed="true"] { border-color: var(--target); background: var(--surface); }
+.custom-marsh-note { font-size: .83rem; color: var(--muted); padding-block: 5px; }
+.custom-setup-footer {
+  display: grid; grid-template-rows: 34px 18px 32px 44px; gap: 4px; padding: 6px 12px 8px;
+  background: var(--panel); border-top: 1px solid var(--line); font-size: .82rem; line-height: 16px;
+}
+.custom-setup-footer [role="status"] { color: var(--target); }
+.custom-setup-footer button:disabled { opacity: .55; }
+
+.custom :is([data-band="custom-map"], [data-band="custom-result"]) { grid-template-rows: 54px minmax(0, 1fr) 44px; gap: 6px; padding-inline: 12px; }
+.custom [data-band="custom-map"] .climb-map-heading p { color: var(--target); font-size: .8rem; text-align: center; padding-inline: 3px; }
+.custom-result > p { overflow-wrap: anywhere; }
+.custom [data-band="custom-map"] .climb-map-heading p + p { max-height: 62px; overflow: auto; color: var(--text); }
+.custom :is([data-band="custom-cache"], [data-band="custom-reward"]) { grid-template-rows: 54px 32px minmax(0, 1fr) 44px; gap: 6px; padding-inline: 12px; }
+.custom [data-band="custom-reward"]:has(.hand) { grid-template-rows: 54px 32px minmax(0, 1fr) 150px 44px; }
+.custom .worlds-arrival { padding-inline: 4px; }
+.custom-peaceful { color: #bce9c5; font-size: .83rem; }
+.custom-cache button { width: min(100%, 360px); display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 9px; padding: 10px; }
+.custom-cache button :is(strong, small, span) { display: block; }
+.custom-cache button > span > span { font-size: .88rem; }
+.custom-cache button small { color: var(--target); margin-block: 2px 4px; }
+.custom-stock { list-style: none; margin: 5px 0 0; padding: 0; display: grid; gap: 4px; }
+.custom-stock button { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px; line-height: 1.15; font-size: .83rem; }
+.custom-stock button > span { color: var(--gold); }
+.custom-stock button > small { grid-column: 1/-1; }
+.custom-stock button:disabled { opacity: .68; }
+.custom .climb-story-heading h1 { font-size: clamp(15px, 4.8cqw, 20px); }
+.custom [data-band="combat"] { grid-template-rows: 54px 32px minmax(0, 1fr) 92px 194px; gap: 6px; padding-inline: 12px; }
+.custom [data-band="combat"] .custom-combat-tray { display: flex; gap: 0; padding: 0; overflow: hidden; }
+.custom-combat-tray .hand { order: -1; height: 150px; flex: 0 0 150px; }
+.custom .worlds-forecast [data-forecast-lane] { overflow: auto; overscroll-behavior: contain; }
+.custom .worlds-forecast [data-forecast-lane="narrative"]:empty + div { grid-row: 1 / -1; align-content: center; }
+.custom .battlefield { grid-template-rows: 22px minmax(0, 1fr) 66px; }
+.custom .actor[data-forecast] .portrait .art { visibility: visible; opacity: .45; }
+.custom .climb-story button:focus-visible { outline-offset: -2px; }

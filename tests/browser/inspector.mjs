@@ -22,7 +22,7 @@ if (path) {
   outsideRepo(await realpath(path));
 }
 
-const browser = await openChromium(process.env.CHROMIUM_BIN ?? 'chromium');
+const browser = await openChromium(process.env.CHROMIUM_BIN ?? 'chromium', { entryPath: '/classic.html' });
 const { command, evaluate, until, tap, key } = browser;
 const action = (id, value = '') => `.inspector [data-inspector-action="${id}"][data-value="${value}"]`;
 const opener = id => `.bands [data-control="${id}"]`;

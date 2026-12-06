@@ -1,6 +1,8 @@
+import { modeNames } from './i18n.js';
 import { worldsTranslator } from './worlds-copy.js';
 
 const copy = {
+  storyMode: modeNames.story,
   reconstruction: ['Reconstruction District', '重建区'],
   supplyRoute: ['Rebel Supply Route', '叛军补给线'],
   supplyRouteShort: ['Supply', '补给线'],

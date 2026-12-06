@@ -18,7 +18,7 @@ function outsideRepo(path) {
 }
 if (out) { outsideRepo(out); await mkdir(out, { recursive: true }); outsideRepo(await realpath(out)); }
 const states = outcomeFixtures();
-const browser = await openChromium(process.env.CHROMIUM_BIN ?? 'chromium');
+const browser = await openChromium(process.env.CHROMIUM_BIN ?? 'chromium', { entryPath: '/classic.html' });
 const { command, evaluate, until, key } = browser;
 const tap = async selector => { await browser.tap(selector); await browser.settled(); };
 const sheet = '.outcome-sheet';

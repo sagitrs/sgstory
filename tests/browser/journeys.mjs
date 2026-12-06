@@ -188,7 +188,7 @@ async function main() {
   try {
     for (const [index, config] of configs.entries()) {
       const trace = [], coverage = new Set();
-      const browser = await openChromium(binary, { profileDir: out });
+      const browser = await openChromium(binary, { entryPath: '/classic.html', profileDir: out });
       const screenshot = join(shots, `journey-${index + 1}.png`);
       try {
         const input = await rcInput(browser, { record: event => trace.push({ at: performance.now(), ...event }) });

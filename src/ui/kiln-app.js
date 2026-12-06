@@ -3,7 +3,7 @@ import { CARGO, ENTITIES } from '../worlds/kiln-contract-data.js';
 import { openKilnSlot } from './kiln-storage.js';
 import { button, entityAttitude, forecast, idleVerbForecast, kilnMarkup, kilnModel, verbConnectionPreview } from './kiln-view.js';
 import { kilnTranslator } from './kiln-copy.js';
-import { cardDetail, esc, icon } from './components/primitives.js';
+import { cardDetail, esc, icon, modeLinks } from './components/primitives.js';
 import { mountInspector } from './components/inspector.js';
 import { describeConnectionPreview, smithDiff } from './viewmodel.js';
 import { idleGesture, bindInteraction, dropStates } from './interaction.js';
@@ -15,9 +15,17 @@ import { loadLocale, saveLocale, worldCopy } from './i18n.js';
 const center = ({ left, right, top, bottom }) => ({ x: (left + right) / 2, y: (top + bottom) / 2 });
 
 const root = document.querySelector('#game');
+// Kiln's archived document keeps its original stylesheet; share the public mode-link layout.
+const modeStyles = document.createElement('link');
+modeStyles.rel = 'stylesheet';
+modeStyles.href = new URL('./styles/worlds.css', import.meta.url);
+const stylesReady = new Promise(resolve => {
+  modeStyles.onload = modeStyles.onerror = resolve;
+  document.head.append(modeStyles);
+});
 let storage;
 try { storage = window.localStorage; } catch { /* Play without persistence. */ }
-const slot = await openKilnSlot(storage);
+const [slot] = await Promise.all([openKilnSlot(storage), stylesReady]);
 let { state, recovery = false } = slot.run;
 let locale = loadLocale(storage, navigator);
 let t = kilnTranslator(locale);
@@ -143,10 +151,7 @@ const confirmButton = (key, disabled = false) => button('confirm-verb', esc(t(ke
 function settings() {
   sheet('kiln-settings', t('settings'), `<div class="settings-languages">${button('lang-zh', '中文', `lang="zh-CN" aria-pressed="${locale === 'zh'}"`)}
     ${button('lang-en', 'English', `lang="en" aria-pressed="${locale === 'en'}"`)}</div>
-    ${state ? `<p>${esc(t('seedLabel', state.seed))}</p>` : ''}<a href="./index.html">${esc(t('classicClimb'))}</a>
-    <nav class="world-contracts" aria-label="${esc(t('worldContracts'))}">
-      <a href="./worlds.html" data-testid="worlds-link">${esc(t('worldCampaign'))}</a>
-    </nav>`, closeButton('close'));
+    ${state ? `<p>${esc(t('seedLabel', state.seed))}</p>` : ''}${modeLinks(locale)}`, closeButton('close'));
 }
 
 function connect(verbId, entityId) {

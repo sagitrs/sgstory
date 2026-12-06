@@ -31,7 +31,7 @@ if (out) {
   outsideRepo(await realpath(out));
 }
 
-const browser = await openChromium(process.env.CHROMIUM_BIN ?? 'chromium', { profileDir: out });
+const browser = await openChromium(process.env.CHROMIUM_BIN ?? 'chromium', { entryPath: '/classic.html', profileDir: out });
 const { command, evaluate, until } = browser;
 const tap = async selector => { await browser.tap(selector); await browser.settled(); };
 const control = id => `[data-control="${id}"]`;
@@ -125,7 +125,7 @@ async function verifyRecovery(locale) {
 // Exact URLs only: no same-origin wildcard, data URLs, query strings, or
 // resources other than the enumerated document, modules, CSS and bundled art.
 const runtimePaths = [
-  '/', '/manifest.webmanifest', '/assets/icon.svg', '/src/ui/styles/main.css',
+  '/classic.html', '/manifest.webmanifest', '/assets/icon.svg', '/src/ui/styles/main.css',
   ...['combat effects rng run serialize topology types', 'app combat-impact combat-impact-view drawer feedback i18n interaction outcome-view overlay-arrow session storage viewmodel',
     'components/details components/inspector components/outcome components/primitives components/screens components/settings',
     'affliction-cards builders floor20-base floor21-kiln floor22-marsh floor23-spire hero-rogue hero-warrior heroes index starter']

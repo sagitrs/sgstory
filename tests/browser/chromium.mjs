@@ -5,12 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createStaticServer } from '../../tools/serve.mjs';
 
-export async function openChromium(binary, { url, profileDir = tmpdir(), touchPoints = 1 } = {}) {
+export async function openChromium(binary, { url, entryPath = '/', profileDir = tmpdir(), touchPoints = 1 } = {}) {
   const server = !url && createStaticServer();
   if (server) {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
-    url = `http://127.0.0.1:${server.address().port}`;
+    url = new URL(entryPath, `http://127.0.0.1:${server.address().port}`).href;
   }
   const profile = await mkdtemp(join(profileDir, 'sgstory-chromium-'));
   const chrome = spawn(binary, ['--headless', '--remote-debugging-pipe', '--disable-gpu', '--no-first-run',

@@ -71,6 +71,71 @@ async function packSheet(p, locale, state, capture, label) {
   await capture(label);
   await closeModal(p);
 }
+async function draftLayout(p, width, height, locale) {
+  const layout = await p.evaluate(async () => {
+    const band = document.querySelector('[data-band="custom-reward"]');
+    const hand = band.querySelector('.worlds-hand');
+    const nav = band.querySelector('.worlds-fixed');
+    await document.fonts.ready;
+    await Promise.all([...hand.querySelectorAll('img')].map(img => img.decode()));
+    const rect = el => el.getBoundingClientRect();
+    const navRect = rect(nav);
+    const contains = (outer, inner) => inner.width > 0 && inner.height > 0 &&
+      inner.left >= outer.left - 1 && inner.right <= outer.right + 1 &&
+      inner.top >= outer.top - 1 && inner.bottom <= outer.bottom + 1;
+    const cards = [...hand.querySelectorAll('.card')].map(card => {
+      const face = card.querySelector('.card-face'), visual = face.querySelector('.card-visual');
+      const art = visual.querySelector('.art'), copy = face.querySelector('.card-copy');
+      const rule = copy.querySelector('.card-rule');
+      const bounds = rect(card), faceRect = rect(face);
+      const { display, flexDirection } = getComputedStyle(face);
+      const clipped = [face, visual, art, copy, rule].filter(el =>
+        el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1 ||
+        !contains(rect(el.parentElement), rect(el))).map(el => el.className);
+      if (!contains(rect(art), rect(art.querySelector('img') ?? art.querySelector('.emblem')))) clipped.push('art content');
+      if (rect(visual).bottom > rect(copy).top) clipped.push('art overlaps copy');
+      // Text can extend past its box even when the containing element fits.
+      const range = document.createRange();
+      for (const label of copy.children) {
+        range.selectNodeContents(label);
+        const lines = [...range.getClientRects()];
+        if (!lines.length || !lines.every(line => contains(faceRect, line))) clipped.push(label.className);
+      }
+      return { id: card.dataset.control, display, flexDirection, height: bounds.height, bottom: bounds.bottom,
+        copyRatio: rect(copy).width / bounds.width, clipped, fits: card.scrollHeight <= card.clientHeight + 1 };
+    });
+    return { viewport: [innerWidth, innerHeight, document.documentElement.lang], handHeight: rect(hand).height,
+      nav: { top: navRect.top, bottom: navRect.bottom, height: navRect.height, buttons: [...nav.querySelectorAll('button')].map(b => b.dataset.control) }, cards };
+  });
+  const label = `${width}x${height}-${locale}`;
+  assert.deepEqual(layout.viewport, [width, height, locale], label);
+  assert.equal(layout.cards.length, 3, label);
+  assert.equal(layout.handHeight, 198, label);
+  assert.deepEqual(layout.nav.buttons, ['skip-draft', 'floor-pack'], label);
+  assert.equal(layout.nav.height, 44, label);
+  assert.ok(layout.nav.bottom <= height, `${label}: nav below viewport`);
+  for (const card of layout.cards) {
+    const context = `${label} ${card.id}`;
+    assert.deepEqual([card.display, card.flexDirection], ['flex', 'column'], context);
+    assert.equal(card.height, 198, context);
+    assert.ok(card.copyRatio >= .75, `${context}: copy uses only ${card.copyRatio} of card width`);
+    assert.ok(card.bottom <= layout.nav.top, `${context}: card overlaps draft nav`);
+    assert.ok(card.fits, `${context}: card scrolls vertically`);
+    assert.deepEqual(card.clipped, [], `${context}: card content clips`);
+  }
+  await fit(p);
+}
+async function inspectDraft(p, width, height, locale, screenshot) {
+  const bytes = await customRaw(p);
+  await draftLayout(p, width, height, locale);
+  await screenshot.capture(p, `${width}x${height}-${locale}-custom-reward`);
+  await p.tap(control('floor-pack')); await waitModal(p); await closeModal(p);
+  assert.deepEqual(await writes(p), [], 'Draft and Floor Pack inspection must not write');
+  await reload(p, 'reward');
+  await draftLayout(p, width, height, locale);
+  assert.deepEqual(await writes(p), [], 'Reloading a draft must not write');
+  assert.equal(await customRaw(p), bytes);
+}
 async function pageCard(p, id) {
   const selector = card(id);
   for (let i = 0; i < 4; i++) {
@@ -292,7 +357,14 @@ try {
     await capture('dual-faction-cache');
     state = await act(p, state, customPolicy(state, opts));
     assert.equal(customCache(state).length, 0);
-    assert.equal(await p.evaluate(() => document.querySelectorAll('.hand [data-control^="draft-"]').length), 3);
+    await clearWrites(p);
+    await inspectDraft(p, width, height, locale, screenshot);
+    if (width === 350) {
+      // Reuse the Shield Wall draft (long rules in both languages) at Android's compact height.
+      await viewport(p, 360, 640);
+      await inspectDraft(p, 360, 640, locale, screenshot);
+      await viewport(p, width, height);
+    }
     state = await playTo(p, state, s => at(s, 3), opts);
     const eventId = width === 390 ? 'researcher' : 'two-wanderers';
     state = await act(p, state, door(state, eventId));

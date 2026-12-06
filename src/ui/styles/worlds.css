@@ -190,12 +190,14 @@
 .climb-story-stage .worlds-target small { display: block; font-size: .67rem; }
 .climb-story-stage .worlds-target .emblem { font-size: 24px; }
 .worlds [data-band^="climb-"] .worlds-forecast [data-forecast-lane] { overflow: auto; overscroll-behavior: contain; }
-.worlds [data-band^="climb-"] .worlds-hand .card[data-card-lod="draft"] .card-face { display: flex; flex-direction: column; }
-.worlds [data-band^="climb-"] .worlds-hand .card[data-card-lod="draft"] .card-visual { height: auto; }
-.worlds [data-band^="climb-"] .worlds-hand .card[data-card-lod="draft"] .card-copy { align-items: center; }
-.worlds [data-band^="climb-"] .worlds-hand .card[data-card-lod="draft"] .card-rule { font-size: .72rem; }
+.worlds :is([data-band^="climb-"], [data-band="custom-reward"]) .worlds-hand .card[data-card-lod="draft"] {
+  & .card-face { display: flex; flex-direction: column; }
+  & .card-visual { height: auto; }
+  & .card-copy { align-items: center; }
+  & .card-rule { font-size: .72rem; }
+}
 .climb-card-origin { color: var(--accent); font-size: .7rem; }
-.worlds:has([data-band="climb-reward"]) .notice[data-announcement] { bottom: auto; top: 63px; }
+.worlds:has(:is([data-band="climb-reward"], [data-band="custom-reward"])) .notice[data-announcement] { bottom: auto; top: 63px; }
 .climb-aim .arrow-curve { stroke-width: 2px; }
 .climb-picks button { display: grid; align-content: center; gap: 3px; text-align: start; }
 .climb-picks button span { color: var(--target); font-weight: normal; }
@@ -331,7 +333,9 @@
 .custom-result > p { overflow-wrap: anywhere; }
 .custom [data-band="custom-map"] .climb-map-heading p + p { max-height: 62px; overflow: auto; color: var(--text); }
 .custom :is([data-band="custom-cache"], [data-band="custom-reward"]) { grid-template-rows: 54px 32px minmax(0, 1fr) 44px; gap: 6px; padding-inline: 12px; }
-.custom [data-band="custom-reward"]:has(.hand) { grid-template-rows: 54px 32px minmax(0, 1fr) 150px 44px; }
+.custom [data-band="custom-reward"]:has(.hand) { grid-template-rows: 54px 32px minmax(0, 1fr) 198px 44px; }
+.custom [data-band="custom-reward"] .worlds-hand { height: 198px; flex-basis: 198px; }
+.custom [data-band="custom-reward"] .card { height: 198px; }
 .custom .worlds-arrival { padding-inline: 4px; }
 .custom-peaceful { color: #bce9c5; font-size: .83rem; }
 .custom-cache button { width: min(100%, 360px); display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 9px; padding: 10px; }

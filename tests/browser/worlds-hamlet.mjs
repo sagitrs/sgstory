@@ -1,13 +1,15 @@
 // CHROMIUM_BIN=... FONTCONFIG_FILE=... node tests/browser/worlds-hamlet.mjs [/external/screenshots]
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { currentHamletEvent, hamletReachable, quoteReturn } from '../../src/engine/hamlet-run.js';
+import { currentHamletEvent, quoteReturn } from '../../src/engine/hamlet-run.js';
+import { towerReachable } from '../../src/engine/tower-run.js';
+import { act as towerAct, recall as towerRecall } from '../fixtures/tower-policy.js';
 import { CUSTOM_SAVE_KEY } from '../../src/ui/custom-storage.js';
 import { WORLDS_SAVE_KEY, worldsHamletCodec } from '../../src/ui/hamlet-storage.js';
-import { act, at, embark, recall, start, until } from '../fixtures/hamlet-policy.js';
+import { at, embark, recall, start, until } from '../fixtures/hamlet-policy.js';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
-import { assetCount, assertOtherSlots, closeModal, control, encode, install, modal, monitor, navigate, press,
+import { assetCount, assertOtherSlots, carried, closeModal, control, encode, install, modal, monitor, navigate, press,
   raw, ready, reload, saved, shots, text, viewport, watch, writes } from './worlds.mjs';
 
 const clock = performance.now(), shot = await shots('hamlet');
@@ -151,7 +153,7 @@ try {
     await capture('building'); await closeModal(p); await noWrites(p);
     await tap(p, 'hamlet-building-training-hall'); await tap(p, 'hamlet-upgrade-card-case'); await closeModal(p); await noWrites(p);
     await tap(p, 'hamlet-building-training-hall'); await tap(p, 'hamlet-upgrade-card-case'); await confirm(p); await p.settled();
-    const upgraded = act(fresh, 'upgrade-track', 'card-case');
+    const upgraded = towerAct(carried(fresh), 'upgrade-track', 'card-case');
     assert.deepEqual(await saved(p), upgraded);
     await reload(p, 'base'); await noWrites(p);
     assert.match(await text(p, '.hamlet-building .hamlet-key-stat'), en ? /\+3 Cards/ : /额外牌 3/);
@@ -179,10 +181,10 @@ try {
     await tap(p, `hamlet-salvage-${rare.relicId}`);
     assert.match(await text(p, drawer), /20G/); await noWrites(p); await closeModal(p);
     await tap(p, 'hamlet-vault'); await tap(p, `hamlet-salvage-${rare.relicId}`); await confirm(p); await p.settled();
-    assert.deepEqual(await saved(p), act(stocked, 'salvage-relic', rare.relicId));
+    assert.deepEqual(await saved(p), towerAct(carried(stocked), 'salvage-relic', rare.relicId));
     await reload(p, 'base'); await noWrites(p);
     await tap(p, 'hamlet-embark');
-    assert.match(await text(p, drawer), en ? /Chronicle.*Supply Echo.*does not alter the present/s : /正史远征.*回声委托.*不改变现在/s);
+    assert.match(await text(p, drawer), en ? /Act I.*Supply Echo.*does not alter the present/s : /第一幕.*回声委托.*不改变现在/s);
     await capture('destinations');
     await tap(p, 'hamlet-destination-f21-3');
     assert.match(await text(p, '.hamlet-slots'), en ? /Core 10 \+ Extra 0\/2\s+Relics 0\/1/ : /核心 10 \+ 额外 0\/2\s+遗物 0\/1/);
@@ -195,7 +197,7 @@ try {
     await touchTargets(p, `${modal} button, ${modal} #hamlet-principal, ${modal} .hamlet-field`); await capture('loadout');
     await tap(p, 'hamlet-review'); await noWrites(p); await capture('embark-confirm');
     await tap(p, 'hamlet-depart'); await ready(p, 'junction');
-    const admission = hamletReachable(await saved(p))[0];
+    const admission = towerReachable(await saved(p))[0];
     await tap(p, `select-node-${admission.id}`); await ready(p, 'combat');
     const fight = await saved(p), bytes = await raw(p);
     assert.equal(fight.activeLeg.principalLeft, 18);
@@ -214,7 +216,7 @@ try {
     assert.equal(await p.evaluate(() => document.querySelector('.targeting-arrow').hidden || document.querySelector('.targeting-arrow').hasAttribute('hidden')), true);
     await capture('combat-recall'); await noWrites(p); await closeModal(p); await noWrites(p); assert.equal(await raw(p), bytes);
     assert.deepEqual(await saved(p), fight);
-    await activeRecall(p); await returnToCamp(p); assert.deepEqual(await saved(p), recall(fight));
+    await activeRecall(p); await returnToCamp(p); assert.deepEqual(await saved(p), towerRecall(fight));
     await reload(p, 'base'); assert.ok(await text(p, '[data-testid="last-return"]')); await noWrites(p);
     assert.deepEqual(await p.evaluate(() => window.announcements), []);
 
@@ -255,7 +257,7 @@ try {
     await noWrites(p); await returnToCamp(p);
     assert.deepEqual(await saved(p), recall(clear, { finalDraftCardId, commissionRelicId }));
   }
-  await load(p, carryBytes, 'en', 'base'); await tap(p, 'hamlet-embark'); await tap(p, 'hamlet-destination-kiln');
+  await load(p, carryBytes, 'en', 'base'); await tap(p, 'hamlet-embark'); await tap(p, 'hamlet-destination-tower:21');
   assert.match(await text(p, drawer), /Frequency Jam/); await closeModal(p); await noWrites(p);
 
   const b = await p.newPage(); const countSecond = watch(b); await monitor(b); await navigate(b); await ready(b);
@@ -264,7 +266,7 @@ try {
   }, 'hamlet-confirm-return', stocked);
   await race(p, b, fresh, 'base', async page => {
     await tap(page, 'hamlet-building-training-hall'); await tap(page, 'hamlet-upgrade-card-case');
-  }, 'confirm-verb', act(fresh, 'upgrade-track', 'card-case'));
+  }, 'confirm-verb', towerAct(carried(fresh), 'upgrade-track', 'card-case'));
   for (const page of [p, b]) {
     await assertOtherSlots(page); assert.equal(await raw(page, CUSTOM_SAVE_KEY), custom); assert.deepEqual(page.errors, []);
   }

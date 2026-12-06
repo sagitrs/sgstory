@@ -14,7 +14,8 @@ import { LOCALE_KEY } from '../../src/ui/i18n.js';
 import { CUSTOM_SAVE_KEY } from '../../src/ui/custom-storage.js';
 import { KILN_SAVE_KEY } from '../../src/ui/kiln-storage.js';
 import { SAVE_KEY } from '../../src/ui/storage.js';
-import { WORLDS_SAVE_KEY as KEY, hamletPageKey, worldsHamletCodec } from '../../src/ui/hamlet-storage.js';
+import { WORLDS_SAVE_KEY as KEY, towerPageKey, worldsTowerCodec } from '../../src/ui/tower-storage.js';
+import { carryTower } from '../../src/engine/tower-serialize.js';
 import { projectSafeBridge5 } from '../../src/engine/hamlet-serialize.js';
 
 export const control = id => `[data-control="${id}"]`;
@@ -24,17 +25,20 @@ export const modal = '.worlds-sheet[open]';
 export const live = '[data-testid="story-live"]';
 export const text = (p, selector) => p.evaluate(s => document.querySelector(s)?.textContent.trim(), selector);
 export const raw = (p, key = KEY) => p.evaluate(k => localStorage.getItem(k), key);
-const unwrap = state => state?.mode === 'bridge5' ? state.v5 : state;
+const unwrap = state => state?.mode === 'bridge6' ? unwrap(state.v6) : state?.mode === 'bridge5' ? state.v5 : state;
 export const saved = async p => {
   const bytes = await raw(p);
   let head, campaignId;
   try { ({ ledgerHead: head, campaignId } = JSON.parse(JSON.parse(bytes).snapshot)); } catch { /* Let the codec handle recovery. */ }
-  const keys = Array.from({ length: head?.pageCount ?? 0 }, (_, i) => hamletPageKey(campaignId, i));
+  const keys = Array.from({ length: head?.pageCount ?? 0 }, (_, i) => towerPageKey(campaignId, i));
   const pages = keys.length ? await p.evaluate(keys => Object.fromEntries(keys.map(key => [key, localStorage.getItem(key)])), keys) : {};
-  return unwrap(worldsHamletCodec({ getItem: key => pages[key] ?? null }).decode(bytes).run.state);
+  return unwrap(worldsTowerCodec({ getItem: key => pages[key] ?? null }).decode(bytes).run.state);
 };
-export const carried = state => projectSafeBridge5({ schema: state.schema, mode: 'bridge5', v5: state });
-export async function embarkUI(p, destination = 'kiln', principal = 0) {
+export function carried(state) {
+  const camp = state.mode === 'hamlet' ? state : projectSafeBridge5({ schema: state.schema, mode: 'bridge5', v5: state });
+  return camp.mode === 'hamlet' && !camp.activeLeg && !camp.openCommission ? carryTower(camp) : camp;
+}
+export async function embarkUI(p, destination = 'tower:21', principal = 0) {
   await press(p, control('hamlet-embark'));
   await press(p, control(`hamlet-destination-${destination}`));
   if (principal) await p.evaluate(n => { document.querySelector('#hamlet-principal').value = n; }, principal);
@@ -57,7 +61,7 @@ export async function ready(p, kind) {
     await p.until(() => !window.reloading && !!document.querySelector('.bands[data-phase]'));
     if (await p.evaluate(isReady, 'base', true)) {
       const state = await saved(p);
-      if (state?.scene?.kind === 'junction' && carried(state).mode === 'hamlet') return;
+      if (state?.scene?.kind === 'junction' && carried(state).mode === 'tower') return;
     }
   }
   return p.until(isReady, kind);
@@ -122,8 +126,10 @@ const common = ['/src/ui/styles/main.css', '/assets/icon.svg',
     shield-wall slag-bomb slag-gunk smoke-step steam-vent strike sundering-arc twin-cut venom-blade venom-flask viper-strike war-drum`)];
 const hamletModules = [...js('engine', 'hamlet-base hamlet-return hamlet-run hamlet-serialize'),
   ...js('worlds', 'hamlet-rules hamlet-commission-cards'), ...js('ui', 'hamlet-storage hamlet-copy hamlet-view')];
+const towerModules = [...js('engine', 'tower-combat tower-run tower-serialize'),
+  ...js('worlds', 'tower-catalog tower-keywords'), ...js('ui', 'tower-storage tower-copy tower-view')];
 const storyModules = [
-    ...common, ...hamletModules, '/src/ui/styles/worlds.css',
+    ...common, ...hamletModules, ...towerModules, '/src/ui/styles/worlds.css',
     ...js('engine', `world-expedition world-expedition-serialize world-pool world-pool-serialize world-v3 world-v3-serialize
       world-climb world-climb-combat world-climb-map world-climb-events world-climb-serialize
       world-era world-era-combat world-era-events world-era-map world-era-serialize floor-pack-deal pack-event-plan`),
@@ -132,7 +138,7 @@ const storyModules = [
     ...js('ui', `worlds-app worlds-view worlds-copy worlds-storage worlds-story worlds-climb-view worlds-climb-story
       worlds-era-storage worlds-era-view worlds-era-story worlds-era-copy floor-pack-view`)];
 const launcher = ['/src/ui/styles/main.css', '/src/ui/styles/worlds.css', '/src/ui/mode-launcher.js', '/src/ui/i18n.js', '/assets/icon.svg', '/manifest.webmanifest'];
-const storyOnly = new Set([...hamletModules, ...js('ui', 'worlds-app worlds-storage worlds-climb-view worlds-climb-story worlds-era-storage'),
+const storyOnly = new Set([...hamletModules, ...towerModules, ...js('ui', 'worlds-app worlds-storage worlds-climb-view worlds-climb-story worlds-era-storage'),
   ...js('engine', 'world-expedition-serialize world-pool-serialize world-v3-serialize world-climb-serialize world-era-serialize')]);
 const paths = {
   '/': new Set(['/', ...launcher]),
@@ -212,13 +218,13 @@ async function main() {
       [2, 'base'], [2, 'pool-room'], [2, 'marsh-pool'], [2, 'mid-duel-relic-specialty'], [3, 'base'], [3, 'scene-assist'],
       [3, 'scene-pair'], [3, 'duel'], [3, 'settled'], [3, 'preview']].entries()) {
       const bytes = encode((await readFile(new URL(`../fixtures/worlds-v${version}/${file}.json`, import.meta.url), 'utf8')).trim(), `8-2-3-${i}`);
-      const original = unwrap(worldsHamletCodec().decode(bytes).run.state);
+      const original = unwrap(worldsTowerCodec().decode(bytes).run.state);
       const state = original.v3 ?? original;
       const locale = i % 2 ? 'zh' : 'en';
       const combat = state.scene.combat;
       await install(p, bytes, locale);
       const projected = carried(original);
-      await reload(p, projected.mode === 'hamlet' ? 'base' : combat ? 'combat' : state.scene.kind);
+      await reload(p, projected.mode === 'tower' ? 'base' : combat ? 'combat' : state.scene.kind);
       assert.deepEqual(await writes(p), [], `${version}/${file}: no metadata or storage writes on read`);
       assert.equal(await raw(p), bytes);
       if (combat) {
@@ -238,7 +244,7 @@ async function main() {
           assert.notEqual(active.v3?.scene.kind, 'sceneCombat');
           assert.notEqual(active.scene?.kind, 'reward');
         }
-      } else if (projected.mode !== 'hamlet' && state.scene.kind === 'district') {
+      } else if (projected.mode !== 'tower' && state.scene.kind === 'district') {
         assert.equal(await p.evaluate(() => !!document.querySelector('[data-card-id="attack"]')), false);
         assert.match(await text(p, '.era-seat'), /Permanent|永久席位/);
         assert.equal(await p.evaluate(() => document.querySelectorAll('.era-addresses button').length), 4);
@@ -252,19 +258,27 @@ async function main() {
       }
       const latest = await saved(p), camp = carried(latest);
       const present = latest.v3 ?? latest;
-      if (camp.mode === 'hamlet') {
+      if (camp.mode === 'tower') {
         assert.strictEqual(camp.base.treasury, present.gold);
         if (present.scene.kind === 'district') {
-          await embarkUI(p);
+          await embarkUI(p, camp.epilogueRouteId);
           assert.equal(await p.evaluate(() => !!document.querySelector('[data-card-id="attack"]')), false);
           assert.match(await text(p, '.era-seat'), /Permanent|永久席位/);
           assert.equal(await p.evaluate(() => document.querySelectorAll('.era-addresses button').length), 4);
           await press(p, control('items'));
           assert.ok(await text(p, '.inspector[open] [data-card-category="cargo"]'));
           await p.key('Escape');
-        } else await embarkUI(p, present.scene.kind === 'previewBoundary' ? 'preview' : 'kiln');
+        } else {
+          if (present.scene.kind === 'previewBoundary') {
+            await press(p, control('hamlet-embark'));
+            assert.equal(await p.evaluate(() => !!document.querySelector('[data-destination="preview"]')), false);
+            assert.match(await text(p, '[data-testid="act2-boundary"]'), /Act II|第二幕/);
+            await closeModal(p);
+          }
+          await embarkUI(p, camp.epilogueRouteId ?? 'tower:21');
+        }
         const established = await saved(p);
-        assert.equal(established.mode, 'hamlet');
+        assert.equal(established.mode, 'tower');
         assert.deepEqual(established.origin, camp.origin);
         assert.equal(established.base.treasury, present.gold);
       } else {

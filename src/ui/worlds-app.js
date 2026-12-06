@@ -1,9 +1,10 @@
 import { resolveWorldVerb, worldLore } from '../engine/world-v3.js';
 import { resolveClimbVerb } from '../engine/world-climb.js';
 import { resolveEraVerb } from '../engine/world-era.js';
-import { createHamlet, previewHamletPlay, resolveHamletVerb } from '../engine/hamlet-run.js';
+import { previewHamletPlay, resolveHamletVerb } from '../engine/hamlet-run.js';
 import { validateEmbarkLoadout } from '../engine/hamlet-base.js';
-import { dispatchWorldsV6Session, projectSafeBridge5 } from '../engine/hamlet-serialize.js';
+import { createTower, resolveTowerVerb } from '../engine/tower-run.js';
+import { dispatchWorldsV7Session, projectSafeBridge6 } from '../engine/tower-serialize.js';
 import { deriveCombatImpact } from './combat-impact.js';
 import { mountCombatImpact } from './combat-impact-view.js';
 import { mountInspector } from './components/inspector.js';
@@ -16,7 +17,10 @@ import { worldsTranslator } from './worlds-copy.js';
 import { echo, endpointConfirm, framing, storyText } from './worlds-story.js';
 import { attackDetails, boundCount, button, campaignLinks, combatContext, forecast, idleForecast, isCombat,
   storyLocale, targetName, travelerChoices, worldsMarkup, worldsModel } from './worlds-view.js';
-import { openWorldsHamletSlot, worldsHamletCodec, WORLDS_SAVE_KEY } from './hamlet-storage.js';
+import { openWorldsTowerSlot, worldsTowerCodec, WORLDS_SAVE_KEY } from './tower-storage.js';
+import { towerTranslator } from './tower-copy.js';
+import { embarkQuote, towerCombatPreview, towerDestinationMarkup, towerForecast, towerLoadoutMarkup, towerMarkup, towerModel,
+  towerOutcome, towerPackInfo, towerPicker, towerRecallSheet, towerVaultMarkup } from './tower-view.js';
 import { hamletTranslator } from './hamlet-copy.js';
 import { buildingSheet, destinationMarkup, hamletForecast, hamletMarkup, hamletModel, hamletOutcome, hamletPackInfo,
   hamletPicker, hamletScene, loadoutMarkup, newLoadout, principalMax, recallSheet, toggleLoadout, vaultMarkup } from './hamlet-view.js';
@@ -36,18 +40,23 @@ function readBytes() {
 // The coordinator may initialize/repair its metadata. Pin the original bytes
 // across that asynchronous open so an older tab never adopts a new baseline.
 const initialBytes = readBytes();
-const { run } = worldsHamletCodec(storage).decode(initialBytes);
+const { run } = worldsTowerCodec(storage).decode(initialBytes);
 let { recovery = false, migration } = run;
-let snapshot = projectSafeBridge5(run.state), slot;
+let snapshot = projectSafeBridge6(run.state), slot;
+const baseSession = value => value?.mode === 'bridge6' ? value.v6 : value;
+const hasCamp = value => ['tower', 'hamlet'].includes(value?.mode);
 const presented = value => value?.mode === 'bridge5' ? presented(value.v5) : value?.mode === 'bridge4' ? presented(value.v4) :
-  value?.mode === 'bridge' ? value.v3 : value?.mode === 'hamlet' ? hamletScene(value) : value;
-let state = presented(snapshot);
-const hamlet = () => snapshot?.mode === 'hamlet';
+  value?.mode === 'bridge' ? value.v3 : hasCamp(value) ? hamletScene(value) : value;
+let session = baseSession(snapshot), state = presented(session);
+const tower = () => session?.mode === 'tower';
+const hamlet = () => hasCamp(session);
 const era = () => hamlet() || state?.mode === 'eras';
 const native = () => era() || state?.mode === 'climb';
-const resolveModern = (verb, id, selection) => hamlet() ? resolveHamletVerb(snapshot, verb, id, selection) : resolveEraVerb(state, verb, id, selection);
+const resolveModern = (verb, id, selection) => hamlet() ?
+  (tower() ? resolveTowerVerb : resolveHamletVerb)(session, verb, id, selection) : resolveEraVerb(state, verb, id, selection);
 const resolveVerb = () => era() ? (_, ...args) => resolveModern(...args) : native() ? resolveClimbVerb : resolveWorldVerb;
-const forecastModern = (verb, result) => hamlet() ? hamletForecast(snapshot, vm, verb, result) : eraForecast(state, locale, verb, result);
+const forecastModern = (verb, result) => hamlet() ?
+  (tower() ? towerForecast : hamletForecast)(session, vm, verb, result) : eraForecast(state, locale, verb, result);
 let subhand, dismissed;
 let locale = loadLocale(storage, navigator);
 let t;
@@ -86,21 +95,22 @@ function render() {
   climbAim.setAttribute('hidden', '');
   impacts.clear();
   previews.clear();
-  t = (hamlet() ? hamletTranslator : era() ? eraTranslator : worldsTranslator)(locale);
-  vm = hamlet() ? hamletModel(snapshot, locale, { subhand, dismissed }) : native() ?
+  t = (tower() ? towerTranslator : hamlet() ? hamletTranslator : era() ? eraTranslator : worldsTranslator)(locale);
+  vm = hamlet() ? (tower() ? towerModel : hamletModel)(session, locale, { subhand, dismissed }) : native() ?
     (era() ? eraModel : climbModel)(state, locale, { subhand, dismissed }) : worldsModel(state, locale);
   root.toggleAttribute('data-era', era());
   root.toggleAttribute('data-hamlet', hamlet());
   const bridge = root.querySelector('.hamlet-bridge');
-  bridge.hidden = snapshot?.mode !== 'bridge5';
-  if (!bridge.hidden) bridge.textContent = hamletTranslator(locale)('priorRules');
+  root.toggleAttribute('data-tower', tower());
+  bridge.hidden = snapshot?.mode !== 'bridge6';
+  if (!bridge.hidden) bridge.textContent = hamlet() ? towerTranslator(locale)('bridge6') : hamletTranslator(locale)('priorRules');
   document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
   document.title = `SGStory — ${eraTranslator(locale)('storyMode')}`;
   root.dataset.phase = bands.dataset.phase = vm.phase;
   root.dataset.world = vm.palette;
   bands.dataset.band = vm.band;
   const options = { seed, page, recovery, narrative: echoText(storyLocale(locale)) };
-  bands.innerHTML = hamlet() ? hamletMarkup(snapshot, vm, options) :
+  bands.innerHTML = hamlet() ? (tower() ? towerMarkup : hamletMarkup)(session, vm, options) :
     (era() ? eraMarkup : native() ? climbMarkup : worldsMarkup)(state, vm, options);
   // The shared combat tray also has a live preview; Worlds reserves live output for saved story beats.
   bands.querySelector('[data-testid="card-detail"]')?.removeAttribute('aria-live');
@@ -141,7 +151,7 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [] } =
   try {
     if (!slot) {
       if (initialBytes !== readBytes()) return showConflict();
-      const opened = await openWorldsHamletSlot(storage);
+      const opened = await openWorldsTowerSlot(storage);
       if (initialBytes !== readBytes()) return showConflict();
       slot = opened;
     }
@@ -157,14 +167,14 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [] } =
     failed = false;
     // The writer may have sealed the ledger. Keep its published head, and
     // project a newly safe legacy boundary without rewriting that legacy root.
-    const published = projectSafeBridge5(slot.run.state);
-    const next = presented(published);
+    const published = projectSafeBridge6(slot.run.state);
+    const nextSession = baseSession(published), next = presented(nextSession);
     const wasCombat = before && isCombat(before.scene.kind);
     const combatAction = wasCombat && (action?.type === 'PLAY_CARD' || action?.type === 'END_TURN');
     const old = combatAction ? impacts.capture() : null;
     const leftCombat = wasCombat && !isCombat(next.scene.kind);
-    const defeat = combatAction && leftCombat && next.scene.kind === 'base' && (published.mode === 'hamlet' ?
-      published.lastReturn?.reason === 'defeat' : !facts.some(fact => fact.key === 'eraInputLimitRetreat'));
+    const defeat = combatAction && leftCombat && next.scene.kind === 'base' && (hasCamp(nextSession) ?
+      nextSession.lastReturn?.reason === 'defeat' : !facts.some(fact => fact.key === 'eraInputLimitRetreat'));
     const victory = combatAction && leftCombat && (['stop', 'reward', 'map', 'junction', 'district', 'clear'].includes(next.scene.kind) ||
       (before.scene.kind === 'sceneCombat' && ['room', 'endpoint'].includes(next.scene.kind)));
     const count = replacing ? 0 : boundCount(state) - boundCount(next);
@@ -181,8 +191,8 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [] } =
     migration = null;
     // Reconstruct persistent room prose separately from announcements, which
     // belong only to the just-published revision (never to a reload).
-    const outcome = action?.verbId !== 'address' && (published.mode === 'hamlet' ? hamletOutcome(published) :
-      next.mode === 'eras' && eraOutcome(next));
+    const outcome = action?.verbId !== 'address' && (hasCamp(nextSession) ?
+      (nextSession.mode === 'tower' ? towerOutcome : hamletOutcome)(nextSession) : next.mode === 'eras' && eraOutcome(next));
     lastEcho = replacing ? null : { key: native() ? null : echo(before, action, next), eraText: outcome?.text,
       healed: action?.verbId === 'sealed-tin' ? next.hp - before.hp : undefined,
       announcements: facts.filter(fact => fact.operation === 'announcement' &&
@@ -190,6 +200,7 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [] } =
     if (action?.verbId !== 'buy') subhand = null;
     dismissed = null;
     snapshot = published;
+    session = nextSession;
     state = next;
     render();
     const same = [...bands.querySelectorAll('[data-control], [data-target-id], [data-card-id]')].find(node =>
@@ -225,7 +236,7 @@ function commit(action) {
   if (saving || conflict.open) return;
   const facts = [];
   let next;
-  try { next = dispatchWorldsV6Session(snapshot, action, fact => facts.push(fact)); }
+  try { next = dispatchWorldsV7Session(snapshot, action, fact => facts.push(fact)); }
   catch { message = 'changed'; renderNotice(); return; }
   void persist(next, { action, facts });
 }
@@ -317,15 +328,18 @@ function connectEra(verb, entityId, origin, selection, title) {
   if (result.readOnly) return reader(entityTitle(entityId), eraDiscovery(result, locale), origin);
   if (result.requiresConfirm) {
     offer = { command: result.command };
-    return sheet(verb, title ?? t(verb), forecastModern(verb, result).map(paragraph).join(''),
-      closeButton('cancel') + confirmButton(), origin);
+    const nextStop = result.params.nextStop?.[storyLocale(locale)];
+    const lines = forecastModern(verb, result).map(line => nextStop && line === nextStop ?
+      `<p class="tower-boundary tower-branch-lock">${esc(line)}</p>` : paragraph(line));
+    return sheet(verb, title ?? t(verb), lines.join(''), closeButton('cancel') + confirmButton(), origin);
   }
   if (result.command) commit(result.command);
 }
 
 function eraPicker(picker, origin, selection) {
   const { verb, entityId, title } = picker;
-  const picks = hamlet() ? hamletPicker(snapshot, locale, verb, entityId, selection) : eraPickerOptions(state, locale, verb, entityId, selection);
+  const picks = hamlet() ? (tower() ? towerPicker : hamletPicker)(session, locale, verb, entityId, selection) :
+    eraPickerOptions(state, locale, verb, entityId, selection);
   if (!picks.options.length && !picks.canConfirm) return connectEra(verb, entityId, origin, selection, title);
   offer = { eraPicker: picker, options: picks.options, selection };
   sheet('era-picker', picks.title, `${selection && picks.canConfirm ? forecastModern(verb,
@@ -390,8 +404,8 @@ function upgradeSheet(result, origin, selection) {
 function combatPreview(card, targetId) {
   if (!card?.playable || targetId == null) return null;
   const key = `${card.id}:${card.targetMode === 'all-enemies' ? '*' : targetId}`;
-  if (!previews.has(key)) previews.set(key, era() ? eraCombatPreview(state, card, targetId, locale,
-    hamlet() ? (_, id, target) => previewHamletPlay(snapshot, id, target) : undefined) :
+  if (!previews.has(key)) previews.set(key, tower() ? towerCombatPreview(session, vm, card, targetId) : era() ? eraCombatPreview(state, card, targetId, locale,
+    hamlet() ? (_, id, target) => previewHamletPlay(session, id, target) : undefined) :
     describeConnectionPreview(combatContext(state), card.id, targetId, locale));
   return previews.get(key);
 }
@@ -434,7 +448,14 @@ function paintArrow(gesture, origin, active, preview, combat) {
     range.selectNodeContents(node);
     return [...range.getClientRects()];
   });
-  const placed = arrow.show(center(origin.getBoundingClientRect()), active ? center(active.getBoundingClientRect()) : gesture.point,
+  const hit = active?.getBoundingClientRect();
+  const aim = hit ? center(hit) : gesture.point;
+  if (tower() && combat && active?.dataset.targetId === 'player') {
+    // Point at the tile edge, not through the player's tiny Block/status text.
+    aim.y = hit.bottom + 3;
+    ink.push(hit);
+  }
+  const placed = arrow.show(center(origin.getBoundingClientRect()), aim,
     active ? preview : null, bands.querySelector('.stage').getBoundingClientRect(), [thumb, ...rects], ink);
   return { placed, thumb };
 }
@@ -468,7 +489,7 @@ function paint(gesture = idleGesture()) {
   const drops = dropStates(gesture, vm);
   const activeId = dragging ? gesture.activeId : null;
   const single = card?.legalTargets.length === 1 || card?.targetMode === 'all-enemies';
-  let preview = combat ? combatPreview(card, dragging ? activeId : single ? card.legalTargets[0] : null) : null;
+  let preview = combat ? combatPreview(card, dragging && !card?.temper ? activeId : single ? card.legalTargets[0] : null) : null;
   if (!combat && activeId) {
     preview = { lineText: `${card.name} → ${displayedTarget(activeId)}`, tone: card.verb === 'attack' ? 'danger' : 'neutral' };
   }
@@ -477,7 +498,14 @@ function paint(gesture = idleGesture()) {
     const id = node.dataset.targetId;
     node.dataset.dropState = drops[id] ?? 'idle';
     if (id === activeId) active = node;
-    if (combat) paintDelta(node, preview?.targetDeltas[id]);
+    if (combat) {
+      const delta = preview?.targetDeltas[id];
+      paintDelta(node, delta);
+      if (tower()) {
+        if (delta?.badgeText) node.setAttribute('aria-description', delta.badgeText);
+        else node.removeAttribute('aria-description');
+      }
+    }
   }
   let origin;
   for (const node of bands.querySelectorAll('[data-card-id]')) {
@@ -488,6 +516,13 @@ function paint(gesture = idleGesture()) {
     if (armed) node.dataset.armed = 'true';
     else delete node.dataset.armed;
     node.setAttribute('aria-pressed', String(selected));
+    if (tower() && combat) {
+      const temper = preview?.temperTargets?.includes(node.dataset.cardId);
+      node.toggleAttribute('data-temper-target', Boolean(temper));
+      const description = temper ? t('temperTarget') : selected && (preview?.lineText || card.disabledReason);
+      if (description) node.setAttribute('aria-description', description);
+      else node.removeAttribute('aria-description');
+    }
   }
   if (vm.entities.length) paintRoomForecast(card, gesture.hoveredId ?? forecastTarget(card));
   // Show the prompt before measuring protected ink; neither forecast dock affects layout.
@@ -587,25 +622,25 @@ function details() {
 
 function openDestinations(origin) {
   offer = null;
-  sheet('hamlet-destination', t('destination'), destinationMarkup(snapshot, locale), closeButton('cancel'), origin);
+  sheet('hamlet-destination', t('destination'), (tower() ? towerDestinationMarkup : destinationMarkup)(session, locale), closeButton('cancel'), origin);
 }
 
 function openLoadout(route, confirming = false) {
   offer = { route };
-  const allowed = validateEmbarkLoadout(snapshot.base, snapshot.heroId, route.loadout).allowed;
+  const allowed = tower() ? embarkQuote(session, route).allowed : validateEmbarkLoadout(session.base, session.heroId, route.loadout).allowed;
   sheet(confirming ? 'hamlet-confirm' : 'hamlet-loadout', t(confirming ? 'confirmEmbark' : 'loadout'),
-    loadoutMarkup(snapshot, vm, route, confirming), closeButton('cancel') + button(confirming ? 'hamlet-edit' : 'hamlet-embark', esc(t('back'))) +
+    (tower() ? towerLoadoutMarkup : loadoutMarkup)(session, vm, route, confirming), closeButton('cancel') + button(confirming ? 'hamlet-edit' : 'hamlet-embark', esc(t('back'))) +
     button(confirming ? 'hamlet-depart' : 'hamlet-review', esc(t(confirming ? 'embark' : 'confirmEmbark')), allowed ? '' : 'disabled'));
 }
 
 function readPrincipal() {
   const node = modal.querySelector('#hamlet-principal');
   const { route } = offer;
-  if (node) route.loadout = { ...route.loadout, principal: Math.max(0, Math.min(principalMax(snapshot), Math.trunc(Number(node.value) || 0))) };
+  if (node) route.loadout = { ...route.loadout, principal: Math.max(0, Math.min(principalMax(session), Math.trunc(Number(node.value) || 0))) };
 }
 
 function openRecall(origin, picks = {}) {
-  const preview = recallSheet(snapshot, vm, picks);
+  const preview = (tower() ? towerRecallSheet : recallSheet)(session, vm, picks);
   offer = { recall: picks, quote: preview.quote };
   sheet('hamlet-recall', preview.title, preview.body, closeButton('cancel') +
     (preview.normalDraft ? button('hamlet-pick-first', esc(t('pickFirst'))) : '') +
@@ -653,15 +688,15 @@ root.addEventListener('click', event => {
     if (replacing ? modal.dataset.sheet !== 'new-campaign' || !modal.open || failed : state || recovery) return;
     const campaignId = crypto.getRandomValues(new Uint32Array(4)).join('-');
     const inputSeed = replacing ? modal.querySelector('#replacement-seed').value : seed;
-    void persist(createHamlet({ heroId, seed: inputSeed.trim() || crypto.getRandomValues(new Uint32Array(1))[0], campaignId }),
+    void persist(createTower({ heroId, seed: inputSeed.trim() || crypto.getRandomValues(new Uint32Array(1))[0], campaignId }),
       { replacing: replacing && (!!state || recovery) });
     return;
   }
   if (hamlet() && clicked.dataset.hamletDestination && modal.dataset.sheet === 'hamlet-destination' && modal.open) {
     return openLoadout({ kind: clicked.dataset.hamletDestination, id: clicked.dataset.destination, loadout: newLoadout() });
   }
-  if (hamlet() && id.startsWith('hamlet-building-') && !snapshot.activeLeg) {
-    const building = buildingSheet(snapshot, locale, id.slice('hamlet-building-'.length));
+  if (hamlet() && id.startsWith('hamlet-building-') && !session.activeLeg) {
+    const building = buildingSheet(session, locale, id.slice('hamlet-building-'.length));
     if (building) return sheet('hamlet-building', building.title, building.body, closeButton(), clicked);
   }
   if (native() && modal.open && offer?.climbPicker && id.startsWith('climb-pick-')) {
@@ -729,8 +764,8 @@ root.addEventListener('click', event => {
   switch (id) {
     case 'settings': settings(); break;
     case 'floor-pack': sheet('floor-pack', floorPackTitle(locale), floorPackMarkup(locale,
-      hamlet() ? hamletPackInfo(snapshot) : storyPackInfo(state, vm)), closeButton(), clicked); break;
-    case 'hamlet-vault': sheet('hamlet-vault', t('vault'), vaultMarkup(snapshot, vm), closeButton(), clicked); break;
+      hamlet() ? (tower() ? towerPackInfo : hamletPackInfo)(session) : storyPackInfo(state, vm)), closeButton(), clicked); break;
+    case 'hamlet-vault': sheet('hamlet-vault', t('vault'), (tower() ? towerVaultMarkup : vaultMarkup)(session, vm), closeButton(), clicked); break;
     case 'hamlet-aid': connectEra('infirmary-aid', null, clicked, undefined, t('aidTitle')); break;
     case 'hamlet-embark': openDestinations(clicked); break;
     case 'hamlet-review':
@@ -740,11 +775,11 @@ root.addEventListener('click', event => {
     case 'hamlet-depart': {
       if (!offer?.route || modal.dataset.sheet !== 'hamlet-confirm') break;
       const { id, kind, loadout } = offer.route;
-      const result = resolveHamletVerb(snapshot, 'embark', id, { routeKind: kind, loadout });
+      const result = resolveModern('embark', id, { routeKind: kind, loadout });
       if (result.allowed) commit({ ...result.command, confirmed: true });
       break;
     }
-    case 'hamlet-recall': if (snapshot.activeLeg) openRecall(clicked); break;
+    case 'hamlet-recall': if (session.activeLeg) openRecall(clicked); break;
     case 'hamlet-pick-first': {
       modal.close();
       bands.querySelector('.worlds-hand button')?.focus({ preventScroll: true });
@@ -753,7 +788,7 @@ root.addEventListener('click', event => {
     }
     case 'hamlet-confirm-return':
       if (offer?.recall && modal.dataset.sheet === 'hamlet-recall') commit({ type: 'RETURN',
-        campaignId: snapshot.campaignId, revision: snapshot.revision, legId: offer.quote.legId,
+        campaignId: session.campaignId, revision: session.revision, legId: offer.quote.legId,
         reason: offer.quote.reason, ...offer.recall, confirmed: true });
       break;
     case 'close-sheet': modal.close(); break;

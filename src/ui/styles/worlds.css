@@ -457,3 +457,40 @@
   .worlds[data-hamlet] .worlds-hand:is([data-count="4"], [data-count="5"]) .card-visual { min-height: 21px; }
   .worlds[data-hamlet] .worlds-hand:is([data-count="4"], [data-count="5"]) .card-name { line-height: 1.12; }
 }
+
+/* Tower presentation is isolated from the Legacy and Custom bands. */
+.worlds[data-tower] [data-tower-act1] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.worlds[data-tower] [data-tower-act1] h3 { grid-column: 1 / -1; }
+.worlds[data-tower] [data-tower-act1] button:only-of-type { grid-column: 1 / -1; }
+.worlds[data-tower] :is([data-tower-act1], [data-tower-side]) > button { padding: 6px; line-height: 1.2; }
+.worlds[data-tower] [data-tower-side] { border-color: #7aafa3; background: #243c39; }
+.tower-boundary {
+  padding: 8px 10px; border-inline-start: 3px solid #beabff;
+  border-radius: 6px; background: #302940; color: #ede3ff; font-size: .87rem;
+}
+.worlds[data-tower] :is(.worlds-sheet, .tray-toolbar) button { min-width: 44px; }
+.worlds[data-tower] .card[data-temper-target] .card-face {
+  outline: 2px solid #9df4dc; outline-offset: -3px;
+  box-shadow: inset 0 0 0 5px #265653;
+}
+.worlds[data-tower] .card[data-card-type="curse"] .card-face {
+  background: linear-gradient(155deg, #493049, #251a28); border-color: #bc82ac;
+}
+.worlds[data-tower] .card[data-card-type="curse"] .card-micro {
+  color: #ffcfec; background: #341e36;
+}
+.worlds[data-tower] .card[data-rarity="rare"] .card-micro { color: #ffdf9e; }
+.worlds[data-tower] .chip[aria-label^="Temper Plate"],
+.worlds[data-tower] .chip[aria-label^="淬层"] {
+  color: #baf7e6; background: #184a41; border-color: #6fb9a7; font-weight: 800;
+}
+.worlds[data-tower] .tower-branch-lock { font-weight: 800; }
+.worlds[data-tower] [data-band="combat"] .hud nav button { width: 48px; }
+.worlds[data-tower] .hamlet-combat-nav { width: 100%; }
+.worlds[data-tower] .hamlet-combat-nav [data-control="hamlet-recall"] { width: 74px; }
+.worlds[data-tower] .tray-toolbar [data-control="details"] { width: 52px; }
+.worlds[data-tower] .tray-toolbar [data-control="end-turn"] { width: 74px; }
+.worlds[data-tower] .intent { text-wrap: balance; }
+.worlds[data-tower] [data-enemy-count="1"] .enemy { max-width: 260px; }
+.worlds[data-tower] [data-enemy-count="1"] .intent:lang(zh-CN) { word-break: keep-all; }
+.worlds[data-tower] [data-band="combat"] .card-face { transform: none; }

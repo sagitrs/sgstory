@@ -79,8 +79,8 @@ try {
       assert.equal(destination, 'kiln:epilogue0');
       if (name === 'preview') {
         await press(p, control('hamlet-embark'));
-        assert.equal(await p.evaluate(() => !!document.querySelector('[data-destination="preview"], [data-destination="tower:24"]')), false);
-        assert.match(await text(p, '[data-testid="act2-boundary"]'), /Act II|第二幕/);
+        assert.equal(await p.evaluate(() => !!document.querySelector('[data-destination="preview"], [data-destination="tower:27"]')), false);
+        assert.match(await text(p, '[data-tower-act2] [data-destination="tower:24"]:enabled'), /F24.*(?:Tide-Root Crossing|潮根渡)/);
         await closeModal(p);
       }
       await embarkUI(p, destination);

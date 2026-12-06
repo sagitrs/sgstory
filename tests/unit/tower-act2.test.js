@@ -76,7 +76,7 @@ test('frozen, bilingual Act II registry: unique copy, costs and remedies, local 
   assert.deepEqual(ACT2_FLOORS.map(pack => pack.fights.boss.enemies[0].maxHp), [108, 120, 132]);
   for (const pack of ACT2_FLOORS) {
     const { id, depthId, fights, events, cardIds } = pack;
-    assert.equal(TOWER_DEPTHS[depthId].implemented, false);
+    assert.equal(TOWER_DEPTHS[depthId].implemented, true);
     assert.equal(towerRoute(depthId).sourcePackId, id);
     assert.equal(floorCardPack(id), undefined); // not a Custom / floor-pack/1 entry
     assert.equal(fights.normal.length, 3);
@@ -129,7 +129,7 @@ function settledSnapshot(hero, star) {
   return serializeHamlet(camp);
 }
 
-for (const hero of heroes) for (const star of [0, 6]) test(`${hero}: migrated settled ${star}★ connects directly to F24; live defaults stay dark`, () => {
+for (const hero of heroes) for (const star of [0, 6]) test(`${hero}: migrated settled ${star}★ connects directly to F24 by default; an explicit Act I gate still rejects it`, () => {
   const raw = settledSnapshot(hero, star);
   const bridge = decodeWorldsV7Snapshot(raw).state;
   const camp = projectSafeBridge6(bridge);
@@ -138,13 +138,14 @@ for (const hero of heroes) for (const star of [0, 6]) test(`${hero}: migrated se
   assert.equal(camp.stars.kiln, star);
   assert.equal(camp.heroId, hero);
   assert.equal(camp.chronicleLedger.cleared.marsh, false);
-  assert.equal(resolveTowerVerb(camp, 'embark', depths[0]).reasonKey, 'unimplementedDepth');
-  assert.ok(!towerDestinations(camp).includes(depths[0]) && !towerCommissionPacks(camp).includes('act2:f24'));
-  assert.ok(towerDestinations(camp, opt).includes(depths[0]));
+  const act1 = { maxAct: 1 };
+  assert.equal(resolveTowerVerb(camp, 'embark', depths[0], undefined, act1).reasonKey, 'unimplementedDepth');
+  assert.ok(!towerDestinations(camp, act1).includes(depths[0]) && !towerCommissionPacks(camp, act1).includes('act2:f24'));
+  assert.ok(towerDestinations(camp).includes(depths[0]) && towerCommissionPacks(camp).includes('act2:f24'));
   assert.equal(resolve(camp, 'embark', depths[1]).reasonKey, 'lockedDestination');
   const command = verb('embark', depths[0]);
-  assert.throws(() => dispatchTower(camp, stamp(camp, command)), /unimplementedDepth/);
-  const leg = dispatchWorldsV7Session(bridge, stamp(camp, command), undefined, opt);
+  assert.throws(() => dispatchTower(camp, stamp(camp, command), undefined, act1), /unimplementedDepth/);
+  const leg = dispatchWorldsV7Session(bridge, stamp(camp, command));
   const { snapshot, options } = roundTrip(leg);
   assert.equal(leg.activeLeg.routeId, 'act2:f24');
   assert.deepEqual(leg.milestones, []);
@@ -153,9 +154,11 @@ for (const hero of heroes) for (const star of [0, 6]) test(`${hero}: migrated se
   assert.deepEqual(towerMap(leg).map(row => row.map(node => node.type)), ERA_ROWS);
   assert.ok(towerMap(leg).flat().every(node => !('event' in node || 'card' in node)));
   assert.throws(() => decodeWorldsV7Snapshot(snapshot, { ...options, maxAct: 1 }), /unimplementedDepth/);
-  assert.throws(() => deserializeTower(snapshot), /unimplementedDepth/);
-  assert.throws(() => serializeTower(leg), /unimplementedDepth/);
-  assert.equal(resolveTowerVerb(leg, 'recall').reasonKey, 'unimplementedDepth');
+  assert.throws(() => deserializeTower(snapshot, act1), /unimplementedDepth/);
+  assert.throws(() => serializeTower(leg, act1), /unimplementedDepth/);
+  assert.equal(resolveTowerVerb(leg, 'recall', null, undefined, act1).reasonKey, 'unimplementedDepth');
+  assert.deepEqual(deserializeTower(snapshot), leg);
+  assert.equal(serializeTower(leg), snapshot);
 });
 
 for (const hero of heroes) test(`${hero}: three Duels and three 0G Deliveries unlock F27 directly; revisits never mint`, () => {
@@ -165,9 +168,9 @@ for (const hero of heroes) test(`${hero}: three Duels and three 0G Deliveries un
   for (const deliver of [false, true]) {
     let s = start;
     for (const [i, depth] of depths.entries()) {
-      assert.ok(towerDestinations(s, opt).includes(depth));
-      assert.ok(!towerDestinations(s).includes(depth));
-      assert.equal(resolveTowerVerb(s, 'embark', depth).reasonKey, 'unimplementedDepth');
+      assert.ok(towerDestinations(s).includes(depth));
+      assert.ok(!towerDestinations(s, { maxAct: 1 }).includes(depth));
+      assert.equal(resolveTowerVerb(s, 'embark', depth, undefined, { maxAct: 1 }).reasonKey, 'unimplementedDepth');
       const arrival = embark(s, depth, loadoutFor(s));
       assert.equal(towerQuotes(arrival).aid, 0);
       assert.equal(arrival.activeLeg.routeFreight, null);
@@ -219,8 +222,8 @@ for (const hero of heroes) test(`${hero}: three Duels and three 0G Deliveries un
     }
     assert.equal(s.act2Complete, true);
     assert.equal(s.milestones.length, originalMilestones + 3);
-    assert.ok(s.unlockedDepths.includes('tower:27') && !towerDestinations(s, opt).includes('tower:27'));
-    assert.equal(resolve(s, 'embark', 'tower:27').reasonKey, 'unimplementedDepth');
+    assert.ok(s.unlockedDepths.includes('tower:27') && !towerDestinations(s).includes('tower:27'));
+    assert.equal(resolveTowerVerb(s, 'embark', 'tower:27').reasonKey, 'unimplementedDepth');
     assert.deepEqual(s.stars, start.stars);
     assert.equal(s.epilogueRouteId, start.epilogueRouteId);
     assert.deepEqual(s.base.keepsakes, start.base.keepsakes);
@@ -250,8 +253,8 @@ for (const hero of heroes) test(`${hero}: Act II Supply Echo deals only the four
   assert.ok(drills > 0);
   assert.deepEqual(logisticIds.sort(), SUPPLY_ECHO_LOGISTICS.map(card => card.id).sort());
   const paused = act(s, 'recall');
-  assert.deepEqual(towerCommissionPacks(paused, opt), [packId]);
-  assert.deepEqual(towerCommissionPacks(paused), []);
+  assert.deepEqual(towerCommissionPacks(paused), [packId]);
+  assert.deepEqual(towerCommissionPacks(paused, { maxAct: 1 }), []);
   // Use the uninterrupted leg to demonstrate freight solvency independent of storage/recall retention.
   const ready = until(s, x => at(x, 'endpoint'), { deliver: true });
   const clear = act(ready, 'deliver', socketOf(ready));

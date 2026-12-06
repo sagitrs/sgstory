@@ -20,7 +20,7 @@ export const TOWER_DEPTHS = deepFreeze(Object.fromEntries([
   ['Tide-Root Crossing', '潮根渡'], ['Inverted Canopy', '倒悬林'], ['Dreamtide Well', '梦潮井'],
   ['Stitched-Banner Bridge', '缝旗桥'], ['Relief-Guard Keep', '换岗城'], ['Final Belfry', '末钟楼'],
 ].map(([en, zh], i) => [`tower:${21 + i}`, { depthId: `tower:${21 + i}`, floor: 21 + i, act: 1 + Math.floor(i / 3),
-  implemented: i < 3, introduction: ['temper-plate', 'temper', 'overheat', 'energized', 'overload', 'blood-cost',
+  implemented: i < 6, introduction: ['temper-plate', 'temper', 'overheat', 'energized', 'overload', 'blood-cost',
     'morning-rite', 'hp-loss-count', 'curse-pressure'][i], title: title(en, zh) }]).concat([
   ['side:marsh', { depthId: 'side:marsh', floor: null, act: null, implemented: true, title: title('Glass Marsh Side-Route', '旁路 · 玻璃沼泽') }],
 ])));
@@ -40,9 +40,9 @@ export const TOWER_ROUTES = deepFreeze(Object.fromEntries([...kiln, ...act2Route
 }].map(route => [route.routeId, route])));
 export const TOWER_CATALOG = deepFreeze({ version: TOWER_CATALOG_VERSION, depths: TOWER_DEPTHS, routes: TOWER_ROUTES });
 
-// Acts shipped to the live client remain distinct from opt-in engine content.
-export const towerDepthImplemented = (id, maxAct = 1) => TOWER_DEPTHS[id]?.implemented === true ||
-  (maxAct >= 2 && act2Routes.some(route => route.depthId === id));
+// An explicit lower act gate still applies when replaying a restricted journal.
+export const towerDepthImplemented = (id, maxAct = 2) => TOWER_DEPTHS[id]?.implemented === true &&
+  (TOWER_DEPTHS[id].act === null || TOWER_DEPTHS[id].act <= maxAct);
 
 export function towerRoute(depthId, branch, marshStar = 3) {
   const act2 = act2Routes.find(route => route.depthId === depthId);

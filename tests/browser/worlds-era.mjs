@@ -704,6 +704,10 @@ try {
   await select(p, 'deliver', 'crown-anvil'); await waitModal(p);
   assert.match(await text(p, content), /5 ★.*叛军补给线.*6 ★.*新序确立/s);
   await confirm(p); await ready(p, 'base'); assert.deepEqual(await saved(p), data.order);
+  await press(p, control('hamlet-embark'));
+  assert.equal(await has(p, '[data-destination="preview"], [data-destination="tower:27"]'), false);
+  assert.match(await text(p, '[data-tower-act2] [data-destination="tower:24"]:enabled'), /F24 潮根渡/);
+  await closeModal(p);
   await embarkUI(p, 'kiln:epilogue6');
   const newOrder = towerEmbark(carried(data.order), 'kiln:epilogue6', newLoadout());
   assert.deepEqual(await saved(p), newOrder);
@@ -749,7 +753,8 @@ try {
   assert.ok(eraDestinations(marshStop).includes('preview'));
   await press(p, control('hamlet-embark'));
   assert.ok(await has(p, '[data-destination="side:marsh"]'));
-  assert.equal(await has(p, '[data-destination="preview"], [data-destination="tower:24"]'), false);
+  assert.equal(await has(p, '[data-destination="preview"], [data-destination="tower:27"], [data-destination="tower:24"]'), false,
+    'a Marsh clear alone does not open F24');
   await shot.capture(p, 'carried-marsh-stop');
   await closeModal(p);
   await embarkUI(p, 'side:marsh'); await ready(p, 'junction');

@@ -189,7 +189,8 @@ test('legacy signed-star route preserves reversals and transit; settled roots ne
     assert.equal(camp.act1Complete, true);
     assert.ok(camp.unlockedDepths.includes('tower:24'));
     assert.equal(camp.epilogueRouteId, `kiln:epilogue${star}`);
-    assert.deepEqual(towerDestinations(camp), ['side:marsh', camp.epilogueRouteId]);
+    assert.deepEqual(towerDestinations(camp, { maxAct: 1 }), ['side:marsh', camp.epilogueRouteId]);
+    assert.deepEqual(towerDestinations(camp), ['side:marsh', 'tower:24', camp.epilogueRouteId]);
   }
   assert.ok(Object.hasOwn(snapshot6('settled-0').districtUses, 'central-lab'));
 });

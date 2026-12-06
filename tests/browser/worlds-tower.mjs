@@ -129,7 +129,7 @@ async function layout(p, controls, ink = '') {
     }
     if (ink) for (const el of [...document.querySelectorAll(ink)].filter(shown)) {
       const range = document.createRange(); range.selectNodeContents(el);
-      const outer = el.closest('.card-face, .actor-face, button, [data-testid="act2-boundary"], .hamlet-field, .hamlet-row') ?? el;
+      const outer = el.closest('.card-face, .actor-face, button, [data-testid="act3-boundary"], .hamlet-field, .hamlet-row') ?? el;
       if ([...range.getClientRects()].some(r => !inside(r, rect(outer)))) out.push(`clipped: ${el.textContent.trim()}`);
     }
     const recall = document.querySelector('.hamlet-combat-nav [data-control="hamlet-recall"]');
@@ -251,17 +251,19 @@ try {
         const ids = await p.evaluate(() => [...document.querySelectorAll('[data-hamlet-destination="chronicle"]')].map(el => el.dataset.destination));
         const expected = ['tower:21', ...(i < 1 ? [] : ['tower:22']), 'side:marsh'];
         if (i < 2) expected.splice(expected.length - 1, 0, `tower:${22 + i}`);
-        else expected.splice(expected.length - 1, 0, 'tower:23', 'kiln:epilogue6');
+        else {
+          expected.splice(expected.length - 1, 0, 'tower:23', 'kiln:epilogue6');
+          expected.push('tower:24');
+        }
         assert.deepEqual(ids, expected);
         assert.match(await text(p, '[data-tower-side] h3'), zh ? /旁路 · 玻璃沼泽/ : /Side-Route · Glass Marsh/);
-        assert.ok(!(await p.evaluate(() => [...document.querySelectorAll('dialog[open] button')].some(el =>
-          el.dataset.destination === 'tower:24' || /\bF24\b/.test(el.textContent)))));
-        assert.equal(await exists(p, '[data-testid="act2-boundary"]'), i === 2);
+        assert.equal(await exists(p, '[data-destination="preview"], [data-destination="tower:27"]'), false);
+        assert.equal(await exists(p, '[data-testid="act3-boundary"]'), false);
+        assert.equal(await exists(p, '[data-tower-act2] [data-destination="tower:24"]:enabled'), i === 2);
         if (i === 2) {
-          assert.equal(await exists(p, '[data-testid="act2-boundary"] :is(a, button, [tabindex])'), false);
-          assert.match(await text(p, '[data-testid="act2-boundary"]'), zh ? /本版止于第一幕/ : /this build ends after Act I/);
+          assert.match(await text(p, '[data-tower-act2]'), zh ? /第二幕.*F24 潮根渡/s : /Act II.*F24 Tide-Root Crossing/s);
           assert.match(await text(p, '[data-tower-act1]'), zh ? /炉口.*炉腹.*炉冠.*6★ 新序/s : /Kiln Mouth.*Kiln Belly.*Kiln Crown.*6★ New Order/s);
-          await layout(p, '[data-hamlet-destination="chronicle"], [data-control="close-sheet"]', '[data-tower-act1] :is(strong, small), [data-testid="act2-boundary"] p');
+          await layout(p, '[data-hamlet-destination="chronicle"], [data-control="close-sheet"]', ':is([data-tower-act1], [data-tower-act2]) :is(strong, small)');
           await capture('destinations');
         }
         assert.deepEqual(await writes(p), commitWrites);

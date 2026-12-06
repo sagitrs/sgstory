@@ -1,69 +1,42 @@
-import { createRng } from './rng.js';
+import { composePacks, dealFloorFromPacks, resolveFloorCard, storyNodeId, storyRng, storyRngForFloor } from './floor-pack-deal.js';
 import { check } from './types.js';
 import { getHeroClass } from '../worlds/heroes.js';
 import { ORDINARY_ERA_RELICS } from '../worlds/era-items.js';
-import { DISTRICT_ADDRESSES, ERA_DOORS, ERA_PACKS, ERA_PRICES, ERA_ROWS, ERA_RULES, isContestedEra,
-  DELIVERY_GOODS, DRAFT_WEIGHTS, LOCAL_FACTIONS, NORMAL_ROWS, TIERS, VICTORY_GOLD } from '../worlds/era-rules.js';
+import { ERA_PACKS, ERA_PRICES, ERA_RULES, isContestedEra,
+  DELIVERY_GOODS, DRAFT_WEIGHTS, LOCAL_FACTIONS, TIERS, VICTORY_GOLD } from '../worlds/era-rules.js';
+import { floorCardPack, storyPackId } from '../worlds/floor-card-packs.js';
 
-export const eraRng = (seed, world, star, ...domain) => createRng(JSON.stringify([ERA_RULES, seed, world, star, ...domain]));
-export const eraNodeId = (world, star, r, col) => `${world}:${star}:${r}:${col}`;
-export const eraNodeRng = (state, { world, star, r, col }, ...domain) => eraRng(state.seed, world, star, r, col, ...domain);
+export { storyNodeId as eraNodeId, storyRng as eraRng };
+export const eraNodeRng = (state, { world, star, r, col }, ...domain) => storyRng(state.seed, world, star, r, col, ...domain);
+
+const storyFloor = (seed, world, star) => dealFloorFromPacks(
+  composePacks([storyPackId(world, star)], ERA_RULES), storyRngForFloor(seed, world, star), ERA_RULES).internal;
+const eraRow = (row, world, star) => row.map(({ id, r, col, type, card, next }) => ({
+  id, world, star, r, col, type, contentId: card?.eventId ?? card?.baseId ?? null, next: [...next],
+}));
 
 export function dealEraDoors(seed, world, star) {
-  if (world === 'kiln' && star === 1) {
-    const rng = eraRng(seed, world, star, 'split-doors');
-    const [daughter, ironback] = rng.shuffle(['two-wanderers', 'monument-of-patches']);
-    const [bardin, mira] = rng.shuffle(['last-manual', 'orphan-hearth']);
-    return [...rng.shuffle([daughter, bardin]), ...rng.shuffle([ironback, mira])];
-  }
-  const pool = world === 'kiln' ? ERA_DOORS.kiln[star] : ERA_DOORS[world];
-  check(isContestedEra(star) && Array.isArray(pool), 'era map', 'unknown door pool');
-  return eraRng(seed, world, star, 'events').shuffle(pool);
+  check(isContestedEra(star), 'era map', 'unknown door pool');
+  return storyFloor(seed, world, star).nodes.filter(node => node.type === 'event').map(node => node.card.eventId);
 }
 
 export function eraNodesAt(seed, world, star, r) {
-  if (!isContestedEra(star)) return [];
-  const { normal, elite, boss } = ERA_PACKS[world].enemies;
-  return (ERA_ROWS[r - 1] ?? []).map((type, col) => {
-    let contentId = null;
-    if (type === 'normal') {
-      const i = NORMAL_ROWS.indexOf(r);
-      contentId = eraRng(seed, world, star, 'normal-bag', Math.floor(i / normal.length)).shuffle(normal)[i % normal.length].id;
-    }
-    if (type === 'elite') contentId = elite[0].id;
-    if (type === 'endpoint') contentId = boss[0].id;
-    if (type === 'event') contentId = dealEraDoors(seed, world, star)[(r === 3 ? 0 : 2) + col];
-    return { id: eraNodeId(world, star, r, col), world, star, r, col, type, contentId,
-      next: ERA_ROWS[r]?.map((_, nextCol) => eraNodeId(world, star, r + 1, nextCol)) ?? [] };
-  });
+  return isContestedEra(star) ? eraRow(storyFloor(seed, world, star).rows[r - 1] ?? [], world, star) : [];
 }
 
 export function generateEraMap(seed, world, star) {
-  check(Object.hasOwn(ERA_PACKS, world) && Number.isInteger(star) && star >= 0 && star <= 6, 'era map', 'unknown world or star');
-  const rows = isContestedEra(star) ? ERA_ROWS.map((_, i) => eraNodesAt(seed, world, star, i + 1)) : [];
-  return { world, star, rows, nodes: rows.flat(), addresses: world === 'kiln' && star === 0 ? DISTRICT_ADDRESSES : [] };
+  const floor = storyFloor(seed, world, star);
+  const rows = floor.rows.map(row => eraRow(row, world, star));
+  const addresses = world === 'kiln' && star === 0 ? Object.freeze(floor.addresses.map(node => node.card.eventId)) : [];
+  return { world, star, rows, nodes: rows.flat(), addresses };
 }
 
-export function eraScheduledEncounter(node, aid = 0) {
-  const { world, star, type, contentId } = node;
-  const { normal, elite, boss } = ERA_PACKS[world].enemies;
-  const endpoint = type === 'endpoint';
-  const encounter = endpoint ? boss[0] : type === 'elite' ? elite[0] : normal.find(def => def.id === contentId);
-  check(encounter, 'era map', 'unknown scheduled encounter');
-  const k = world === 'kiln' ? Math.abs(3 - star) : 0;
-  if (!endpoint && k === 0) return encounter;
-  return { ...encounter, enemies: encounter.enemies.map(enemy => ({
-    ...enemy,
-    maxHp: endpoint ? enemy.maxHp + 28 * k - 6 * aid : Math.ceil(enemy.maxHp * (1 + 0.25 * k)),
-    intents: k === 0 ? enemy.intents : enemy.intents.map((intent, i) => {
-      const effects = intent.effects.map(effect => effect.type === 'attack' ? { ...effect, amount: effect.amount + k } : effect);
-      if (endpoint && i < 2) {
-        effects.push({ type: 'attack', amount: (i === 0 ? 6 : 5) + 2 * k });
-        return { ...intent, type: 'mixed', effects };
-      }
-      return { ...intent, effects };
-    }),
-  })) };
+export function eraScheduledEncounter({ world, star, type, contentId }, aid = 0) {
+  const pack = floorCardPack(storyPackId(world, star));
+  const card = type === 'endpoint' ? pack.bossCards[0] : type === 'elite' ? pack.eliteCards[0] :
+    pack.combatCards.find(card => card.baseId === contentId);
+  check(card, 'era map', 'unknown scheduled encounter');
+  return resolveFloorCard(card, { aid });
 }
 
 function weightedCard(pool, used, weights, rng) {

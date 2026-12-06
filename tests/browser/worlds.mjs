@@ -92,9 +92,9 @@ const paths = {
   '/worlds.html': new Set([...common, '/worlds.html', '/src/ui/styles/worlds.css',
     ...js('engine', `world-expedition world-expedition-serialize world-pool world-pool-serialize world-v3 world-v3-serialize
       world-climb world-climb-combat world-climb-map world-climb-events world-climb-serialize
-      world-era world-era-combat world-era-events world-era-map world-era-serialize`),
+      world-era world-era-combat world-era-events world-era-map world-era-serialize floor-pack-deal`),
     ...js('worlds', `expedition-defs expedition-event-pools climb-afflictions climb-event-copy climb-events-kiln climb-events-marsh climb-relics climb-rules
-      era-event-copy era-events-kiln era-events-marsh era-factions era-items era-rules`),
+      era-event-copy era-events-kiln era-events-marsh era-factions era-items era-rules floor-card-packs`),
     ...js('ui', `worlds-app worlds-view worlds-copy worlds-storage worlds-story worlds-climb-view worlds-climb-story
       worlds-era-storage worlds-era-view worlds-era-story worlds-era-copy`)]),
   '/kiln.html': new Set([...common, '/kiln.html', '/src/ui/styles/kiln.css', ...js('engine', 'kiln-contract kiln-serialize'),

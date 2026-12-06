@@ -1,0 +1,361 @@
+// CHROMIUM_BIN=... FONTCONFIG_FILE=... node tests/browser/worlds-tower.mjs [/external/screenshots]
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { getEnemyIntent } from '../../src/engine/effects.js';
+import { previewTowerPlay, towerQuotes, towerStock } from '../../src/engine/tower-run.js';
+import { sealTowerLedgerPages } from '../../src/engine/tower-serialize.js';
+import { CUSTOM_SAVE_KEY } from '../../src/ui/custom-storage.js';
+import { worldsHamletCodec } from '../../src/ui/hamlet-storage.js';
+import { towerPageKey, WORLDS_SAVE_KEY, worldsTowerCodec } from '../../src/ui/tower-storage.js';
+import { act as oldAct, embark as oldEmbark, recall as oldRecall } from '../fixtures/hamlet-policy.js';
+import { act, at, chisel, embark, forgeStarter, loadoutFor, policy, sceneOf, start, step, toCamp, until, verb } from '../fixtures/tower-policy.js';
+import { openChromium } from './chromium.mjs';
+import { holdAdmission, observeTurns } from './r3-races.mjs';
+import { assetCount, assertOtherSlots, card, closeModal, control, embarkUI, install, modal, monitor, navigate,
+  press, raw, ready, reload, saved, shots, target, text, viewport, watch, writes } from './worlds.mjs';
+
+const clock = performance.now();
+const screenshot = await shots('tower');
+const custom = '{"untouched":"sgstory.custom.v1"}';
+const pageOf = value => JSON.parse(JSON.parse(value).snapshot);
+const bundle6 = JSON.parse(await readFile(new URL('../fixtures/worlds-v6/ledger-bundle.json', import.meta.url)));
+const pageBytes6 = Object.fromEntries(bundle6.pages.map((bytes, i) => [towerPageKey(pageOf(bundle6.root).campaignId, i), bytes]));
+const codec6 = worldsHamletCodec({ getItem: key => pageBytes6[key] ?? null });
+const oldCamp = codec6.decode(bundle6.root).run.state;
+const oldLeg = oldEmbark(oldCamp);
+const bridge = { bytes: codec6.encode(oldLeg), pages: pageBytes6 };
+const first = start();
+const deliver = state => act(state, 'deliver', 'crown-anvil');
+const endpoints = [];
+let next = first;
+for (const id of ['tower:21', 'tower:22', 'tower:23']) {
+  const endpoint = until(embark(next, id, loadoutFor(next)), s => at(s, 'endpoint'), { deliver: true, shop: false });
+  endpoints.push(endpoint);
+  next = deliver(endpoint);
+}
+assert.equal(next.act1Complete, true);
+
+// Fully replayable checkpoints: no injected hand, mutated forge rank, or edited root.
+function keywordCheckpoints() {
+  const upgrade = (state, track = 'instruction') => act(state, 'upgrade-track', track);
+  const lv2 = upgrade(upgrade(forgeStarter('warrior', 29)));
+  const wanted = ['proofing-hammer', 'scale-fold'];
+  let camp = toCamp(embark(lv2, 'tower:22', { principal: 120, vaultCardIds: [chisel(lv2.base.vaultCards).id] }), { deliver: true }, s => {
+    const { deck, scene, principalLeft, earnedLeft } = s.activeLeg;
+    if (at(s, 'rest') && chisel(deck).forgeRank === 0) return verb('rest', null, chisel(deck).id);
+    if (at(s, 'reward')) {
+      const id = wanted.find(id => scene.draft.includes(id) && !deck.some(card => card.cardId === id));
+      if (id) return verb('draft', null, id);
+    }
+    if (at(s, 'shop')) {
+      const offer = towerStock(s).find(o => [...wanted, 'thin-anvil-plate'].includes(o.id) && !o.sold && !o.unavailable);
+      if (offer && offer.price + 55 <= principalLeft + earnedLeft) return verb('buy', offer.slot);
+    }
+  });
+  const ids = camp.base.vaultCards.filter(c => wanted.includes(c.cardId) || chisel([c])).map(c => c.id);
+  assert.equal(ids.length, 3);
+  for (const c of camp.base.vaultCards) if (camp.base.treasury < 205 && !ids.includes(c.id)) camp = act(camp, 'salvage-card', c.id);
+  if (camp.base.treasury < 205) camp = act(camp, 'salvage-relic', 'slag-apron');
+  const lv3 = upgrade(upgrade(camp), 'card-case');
+  assert.equal(chisel(lv3.base.vaultCards).forgeRank, 3);
+  let s = embark(lv3, 'tower:23', { vaultCardIds: ids }), temper, overheat;
+  for (let i = 0; i < 160 && s.activeLeg && !(temper && overheat); i++) {
+    const { combat, r } = sceneOf(s);
+    if (combat) {
+      const inHand = id => combat.hand.find(c => c.cardId === id);
+      const hammer = inHand('proofing-hammer'), scale = inHand('scale-fold'), ch = chisel(combat.hand);
+      const hasPlate = combat.player.statuses['temper-plate'] > 0;
+      const boss = combat.enemies.find(e => e.definition.id === 'piston-colossus');
+      if (r === 11 && boss && inHand('overheat') && getEnemyIntent(boss).effects.some(e => e.cardId === 'overheat')) overheat ??= s;
+      if (hammer && ch && hasPlate && previewTowerPlay(s, hammer.id).temperTargets.length &&
+          previewTowerPlay(s, ch.id, combat.enemies.find(e => e.hp > 0).id).masterworkRemaining === 3) temper ??= s;
+      if (scale && !hasPlate && previewTowerPlay(s, scale.id).playable) {
+        s = step(s, { type: 'PLAY_CARD', cardInstanceId: scale.id }); continue;
+      }
+    }
+    s = step(s, policy(s, { shop: false }));
+  }
+  assert.ok(temper && overheat);
+  return { lv2, lv3, temper, overheat };
+}
+const cp = keywordCheckpoints();
+function encode(state) {
+  const { state: sealed, sealedPages } = sealTowerLedgerPages(state);
+  const pages = Object.fromEntries(sealedPages.map(p => [towerPageKey(p.campaignId, p.pageIndex), JSON.stringify(p)]));
+  return { bytes: worldsTowerCodec({ getItem: key => pages[key] ?? null }).encode(sealed), pages };
+}
+let duelCamp = toCamp(embark(first, 'tower:21', loadoutFor(first)));
+assert.equal(duelCamp.kilnBranch, 'duel');
+for (const depth of ['tower:22', 'tower:23']) duelCamp = toCamp(embark(duelCamp, depth, loadoutFor(duelCamp)), { deliver: true });
+assert.equal(duelCamp.epilogueRouteId, 'kiln:epilogue0');
+const checkpoints = new Map([first, duelCamp, ...endpoints, ...Object.values(cp)].map(s => [s, encode(s)]));
+async function load(p, { bytes, pages }, lang, phase) {
+  await install(p, bytes, lang);
+  await p.evaluate((pages, key, custom) => {
+    for (const [id, page] of Object.entries(pages)) localStorage.setItem(id, page);
+    localStorage.setItem(key, custom);
+  }, pages, CUSTOM_SAVE_KEY, custom);
+  await reload(p, phase);
+  assert.equal(await raw(p), bytes);
+  assert.deepEqual(await writes(p), [], 'load does not initialize storage or IndexedDB');
+  assert.equal(await p.evaluate(() => document.documentElement.lang), lang);
+}
+const pick = (p, id) => press(p, control(id));
+const chooseEndpoint = async (p, verb, id) => { await press(p, card(verb)); await press(p, target(id)); };
+const confirm = p => pick(p, 'confirm-verb');
+const destinations = p => pick(p, 'hamlet-embark');
+const exists = (p, selector) => p.evaluate(s => !!document.querySelector(s), selector);
+const sheet = `${modal} .drawer-content`;
+const boxSelectors = '.bands :is(button, .actor, .hand, .tray-toolbar, .stage, .hud)';
+const boxes = p => p.evaluate(s => Array.from(document.querySelectorAll(s), el => {
+  const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height];
+}), boxSelectors);
+const point = (p, s) => p.evaluate(s => {
+  const r = document.querySelector(s).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+}, s);
+
+async function layout(p, controls, ink = '') {
+  const failures = await p.evaluate(async (controls, ink) => {
+    await document.fonts.ready;
+    await Promise.all([...document.images].map(image => image.decode()));
+    const out = [], inside = (a, b) => a.left >= b.left - .5 && a.right <= b.right + .5 && a.top >= b.top - .5 && a.bottom <= b.bottom + .5;
+    const name = el => el.dataset.control ?? el.dataset.cardId ?? el.className;
+    const rect = el => el.getBoundingClientRect();
+    const shown = el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible';
+    if (document.documentElement.scrollWidth > innerWidth || document.querySelector('#game').scrollWidth > innerWidth) out.push('horizontal overflow');
+    for (const el of [...document.querySelectorAll(controls)].filter(shown)) {
+      const r = rect(el);
+      if (r.width < 44 || r.height < 44 || !inside(r, { left: 0, right: innerWidth, top: 0, bottom: innerHeight })) out.push(name(el));
+    }
+    if (ink) for (const el of [...document.querySelectorAll(ink)].filter(shown)) {
+      const range = document.createRange(); range.selectNodeContents(el);
+      const outer = el.closest('.card-face, .actor-face, button, [data-testid="act2-boundary"], .hamlet-field, .hamlet-row') ?? el;
+      if ([...range.getClientRects()].some(r => !inside(r, rect(outer)))) out.push(`clipped: ${el.textContent.trim()}`);
+    }
+    const recall = document.querySelector('.hamlet-combat-nav [data-control="hamlet-recall"]');
+    if (recall) for (const el of document.querySelectorAll('.actor, .hand, .hud nav, .tray-toolbar, .hamlet-combat-nav > div')) {
+      const a = rect(recall), b = rect(el);
+      if (!(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top)) out.push(`Recall overlap: ${name(el)}`);
+    }
+    return out;
+  }, controls, ink);
+  assert.deepEqual(failures, [], 'all visible controls and card/intent text fit');
+}
+
+async function temperPreview(p, capture, lang) {
+  const state = cp.temper;
+  const { combat } = sceneOf(state), hammer = combat.hand.find(c => c.cardId === 'proofing-hammer');
+  const trace = previewTowerPlay(state, hammer.id);
+  assert.ok(trace.temperTargets.length);
+  const id = chisel(combat.hand).id, zh = lang !== 'en';
+  assert.equal(await text(p, `${card(id)} .card-micro`), zh ? '17 伤 · 余 3 次' : '17 dmg · 3 left');
+  assert.match(await text(p, '.hero .status-list'), /▱/);
+  assert.ok(await exists(p, `.hero [aria-label^="${zh ? '淬层' : 'Temper Plate'}"]`));
+  const baseline = await boxes(p), bytes = await raw(p);
+  const stable = async () => assert.deepEqual(await boxes(p), baseline, '0.00px unrounded hit-rect delta');
+  const highlighted = () => p.evaluate(() => [...document.querySelectorAll('[data-temper-target]')].map(el => el.dataset.cardId));
+  await p.evaluate(id => document.querySelector(id).focus(), card(hammer.id));
+  await p.key('Enter', 13);
+  assert.deepEqual(await highlighted(), trace.temperTargets);
+  assert.match(await p.evaluate(s => document.querySelector(s).getAttribute('aria-description'), card(hammer.id)), /Temper →|锻打 →/);
+  assert.equal(await exists(p, 'dialog[open]'), false);
+  await stable(); await p.key('Escape'); await stable(); assert.deepEqual(await highlighted(), []);
+  const from = await point(p, card(hammer.id)), to = await point(p, target('player'));
+  const touch = (type, ...touchPoints) => p.command('Input.dispatchTouchEvent', { type, touchPoints });
+  await touch('touchStart', from); await stable();
+  await touch('touchMove', { x: from.x, y: from.y - 35 }); await stable();
+  await touch('touchMove', to); await stable();
+  assert.deepEqual(await highlighted(), trace.temperTargets);
+  assert.ok(await p.evaluate(() => {
+    const svg = document.querySelector('.targeting-arrow[style*="visible"]');
+    const curve = svg?.querySelector('.arrow-curve');
+    if (!curve) return false;
+    const tip = curve.getPointAtLength(curve.getTotalLength());
+    const hero = document.querySelector('.hero').getBoundingClientRect();
+    return tip.y + svg.getBoundingClientRect().top > hero.bottom;
+  }), 'golden arrow points to the hero without painting through status text');
+  assert.equal(await p.evaluate(() => getComputedStyle(document.querySelector('[data-temper-target] .card-face')).outlineStyle), 'solid');
+  assert.equal(await exists(p, 'dialog[open]'), false);
+  await capture('combat-temper');
+  await touch('touchCancel'); await stable(); assert.deepEqual(await highlighted(), []);
+  assert.equal(await raw(p), bytes); assert.deepEqual(await writes(p), []);
+  // Release is the first mutation and the committed instances match the preview exactly.
+  await press(p, card(hammer.id)); await press(p, target('player')); await p.settled();
+  const after = await saved(p);
+  assert.deepEqual(sceneOf(after).tower.temperUpgrades, [...sceneOf(state).tower.temperUpgrades, ...trace.temperTargets]);
+  assert.match(await text(p, `${card(trace.temperTargets[0])} .card-name`), /\+$/);
+  return baseline;
+}
+
+async function race(a, b) {
+  await load(a, checkpoints.get(endpoints[0]), 'en', 'node'); await reload(b, 'node');
+  const baseline = await raw(a);
+  for (const p of [a, b]) {
+    await chooseEndpoint(p, 'deliver', 'crown-anvil');
+    assert.deepEqual(await writes(p), []);
+  }
+  await holdAdmission(b);
+  await Promise.all([a, b].map(p => observeTurns(p, false, WORLDS_SAVE_KEY)));
+  try {
+    for (const p of [a, b]) {
+      await confirm(p);
+      await p.until(() => window.race.queued === 1 && document.querySelector('#game[data-save-pending]'));
+    }
+    assert.equal(await raw(a), baseline);
+  } finally { await b.evaluate(() => { window.releaseAdmission = true; }); }
+  await Promise.all([a.settled(), b.settled()]);
+  const counts = await Promise.all([a, b].map(p => p.evaluate(() => race.writes.length)));
+  assert.deepEqual(counts.toSorted(), [0, 1]);
+  // Cold slots each reconcile their generation before queuing the actual commit.
+  const [winner, loser] = counts[0] ? [a, b] : [b, a];
+  assert.deepEqual((await writes(winner)).filter(([kind]) => kind === 'storage'), [['storage', 'setItem', WORLDS_SAVE_KEY]]);
+  assert.deepEqual((await writes(loser)).filter(([kind]) => kind === 'storage'), []);
+  assert.ok(await exists(loser, '.save-conflict[open]'));
+  assert.equal(await winner.evaluate(() => race.afterMeta.generation - race.beforeMeta.generation), 1);
+  assert.ok(await exists(loser, '.bands[data-phase="node"]'), 'stale tab never renders an uncommitted unlock');
+  const won = deliver(endpoints[0]);
+  assert.deepEqual(await saved(winner), won);
+  await reload(loser, 'base', true);
+  assert.equal(await raw(loser), await raw(winner));
+  assert.deepEqual(await saved(loser), won); assert.deepEqual(await writes(loser), []);
+}
+
+const p = await openChromium(process.env.CHROMIUM_BIN ?? 'chromium');
+try {
+  const count = watch(p);
+  await monitor(p); await navigate(p); await ready(p, 'brief');
+  for (const [w, h] of [[350, 740], [360, 640], [390, 844]]) {
+    let englishBoxes;
+    for (const lang of ['en', 'zh-CN']) {
+      const zh = lang !== 'en';
+      const capture = label => screenshot.capture(p, `${w}x${h}-${lang}-${label}`);
+      const loadState = (state, phase) => load(p, checkpoints.get(state), lang, phase);
+      await viewport(p, w, h);
+      await loadState(first, 'base'); await destinations(p);
+      assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('[data-hamlet-destination="chronicle"]')].map(el => el.dataset.destination)), ['tower:21']);
+      assert.deepEqual(await writes(p), []); await closeModal(p);
+      for (const [i, endpoint] of endpoints.entries()) {
+        await loadState(endpoint, 'node');
+        if (i === 0) {
+          await chooseEndpoint(p, 'attack', 'colossus');
+          assert.match(await text(p, sheet), zh ? /下一站：第10年 · 炉腹/ : /Next stop: Year 10 Kiln Belly/);
+          await layout(p, `${modal} button`); await capture('branch-confirm'); await closeModal(p);
+        }
+        await chooseEndpoint(p, 'deliver', 'crown-anvil');
+        if (i === 0) assert.match(await text(p, sheet), zh ? /下一站：叛军补给线/ : /Next stop: Rebel Supply Line/);
+        assert.deepEqual(await writes(p), []);
+        await confirm(p); await ready(p, 'base');
+        assert.deepEqual(await saved(p), deliver(endpoint));
+        const commitWrites = await writes(p);
+        await destinations(p);
+        const ids = await p.evaluate(() => [...document.querySelectorAll('[data-hamlet-destination="chronicle"]')].map(el => el.dataset.destination));
+        const expected = ['tower:21', ...(i < 1 ? [] : ['tower:22']), 'side:marsh'];
+        if (i < 2) expected.splice(expected.length - 1, 0, `tower:${22 + i}`);
+        else expected.splice(expected.length - 1, 0, 'tower:23', 'kiln:epilogue6');
+        assert.deepEqual(ids, expected);
+        assert.match(await text(p, '[data-tower-side] h3'), zh ? /旁路 · 玻璃沼泽/ : /Side-Route · Glass Marsh/);
+        assert.ok(!(await p.evaluate(() => [...document.querySelectorAll('dialog[open] button')].some(el =>
+          el.dataset.destination === 'tower:24' || /\bF24\b/.test(el.textContent)))));
+        assert.equal(await exists(p, '[data-testid="act2-boundary"]'), i === 2);
+        if (i === 2) {
+          assert.equal(await exists(p, '[data-testid="act2-boundary"] :is(a, button, [tabindex])'), false);
+          assert.match(await text(p, '[data-testid="act2-boundary"]'), zh ? /本版止于第一幕/ : /this build ends after Act I/);
+          assert.match(await text(p, '[data-tower-act1]'), zh ? /炉口.*炉腹.*炉冠.*6★ 新序/s : /Kiln Mouth.*Kiln Belly.*Kiln Crown.*6★ New Order/s);
+          await layout(p, '[data-hamlet-destination="chronicle"], [data-control="close-sheet"]', '[data-tower-act1] :is(strong, small), [data-testid="act2-boundary"] p');
+          await capture('destinations');
+        }
+        assert.deepEqual(await writes(p), commitWrites);
+        await closeModal(p);
+        if (i < 2) {
+          await embarkUI(p, `tower:${22 + i}`);
+          const { activeLeg } = await saved(p);
+          assert.equal(activeLeg.routeId, `kiln:rebel${i + 1}`);
+          assert.equal(activeLeg.sourcePackId, `f21-${i + 4}`);
+        }
+      }
+      await loadState(duelCamp, 'base'); await destinations(p);
+      assert.match(await text(p, '[data-tower-act1]'), zh ? /炉腹第10年.*炉冠第20年.*0★ 重建区/s :
+        /Kiln BellyYear 10.*Kiln CrownYear 20.*0★ Reconstruction District/s);
+      assert.deepEqual(await writes(p), []); await closeModal(p);
+      for (const [level, camp] of [[2, cp.lv2], [3, cp.lv3]]) {
+        await loadState(camp, 'base');
+        const item = chisel(camp.base.vaultCards);
+        await pick(p, 'hamlet-vault');
+        assert.match(await text(p, sheet), zh ? /千锻凿 \+[23].*授业 2 级.*r=0.*3 级/s : /Thousand-Forge Chisel \+[23].*Instruction Lv2.*r=0.*Lv3/s);
+        if (level === 3) { await layout(p, `${modal} button`, '.hamlet-row small'); await capture('vault-masterwork'); }
+        await closeModal(p); await destinations(p); await pick(p, 'hamlet-destination-tower:22');
+        const row = `.hamlet-field:has([value="${item.id}"])`;
+        assert.match(await text(p, row), level === 2 ? /r=0/ : /r=3/);
+        await press(p, `${row} input`); await layout(p, `${modal} button, ${row}, #hamlet-principal`, `${row} :is(strong, small)`);
+        if (level === 3) await capture('loadout-masterwork');
+        await pick(p, 'hamlet-review');
+        assert.match(await text(p, sheet), level === 2 ? /r=0/ : /r=3/);
+        assert.deepEqual(await writes(p), []);
+        await pick(p, 'hamlet-depart'); await p.settled();
+        const departed = await saved(p);
+        assert.equal(chisel(departed.activeLeg.deck).forgeRank, level === 2 ? 0 : 3);
+        assert.equal(chisel(departed.base.vaultCards).forgeRank, item.forgeRank);
+      }
+      await loadState(cp.temper, 'combat');
+      await layout(p, boxSelectors, '.hand :is(.card-name, .card-micro), .intent > span');
+      const localBoxes = await temperPreview(p, capture, lang);
+      if (zh) assert.deepEqual(localBoxes, englishBoxes, 'controls have identical hit rects in both locales');
+      else englishBoxes = localBoxes;
+      await loadState(cp.overheat, 'combat');
+      assert.match(await text(p, '.enemy .intent'), zh ? /淬层 2.*过热 → 弃牌堆/ : /Temper Plate 2.*Overheat → discard/);
+      const curse = '.hand .card[data-card-type="curse"]';
+      assert.match(await text(p, `${curse} .card-micro`), zh ? /抽入：−1 能量/ : /Draw: −1 Energy/);
+      assert.match(await p.evaluate(s => document.querySelector(s).getAttribute('aria-label'), curse), zh ? /抽入手牌时/ : /When drawn into hand/);
+      await layout(p, boxSelectors, '.hand :is(.card-name, .card-micro), .intent > span');
+      await capture('combat-overheat');
+      await pick(p, 'settings'); await pick(p, 'floor-pack');
+      assert.equal(await text(p, `${modal} h2`), zh ? '本层卡池' : 'Floor Pack');
+      assert.match(await text(p, sheet), /F21-5★/);
+      assert.deepEqual(await writes(p), []); await closeModal(p);
+
+      await load(p, bridge, lang, 'junction');
+      assert.match(await text(p, '[data-testid="legacy-bridge"]'), zh ? /沿用营地（worlds\/6）规则/ : /Hamlet \(worlds\/6\) rules/);
+      await capture('bridge-v6');
+      await pick(p, 'hamlet-recall'); assert.deepEqual(await writes(p), []);
+      await pick(p, 'hamlet-confirm-return'); await ready(p, 'base');
+      const boundary = oldRecall(oldLeg);
+      assert.equal(pageOf(await raw(p)).schema, 'worlds/6');
+      assert.deepEqual(await saved(p), boundary);
+      const safeBytes = await raw(p);
+      await reload(p, 'base'); await destinations(p);
+      assert.match(await text(p, '[data-tower-act1]'), zh ? /续走你的熔炉史/ : /Continue your Kiln history/);
+      assert.equal(await p.evaluate(() => document.querySelectorAll('[data-tower-act1] button').length), 1);
+      assert.equal(await raw(p), safeBytes); assert.deepEqual(await writes(p), []);
+      await closeModal(p); await embarkUI(p, 'tower:21');
+      const carried = await saved(p);
+      assert.equal(carried.schema, 'worlds/7'); assert.deepEqual(carried.origin.boundary, boundary);
+      assert.equal(carried.ledgerHead.headDigest, boundary.ledgerHead.headDigest);
+      for (const [key, bytes] of Object.entries(pageBytes6)) {
+        assert.equal(JSON.parse(bytes).schema, 'worlds/6-ledger'); assert.equal(await raw(p, key), bytes);
+        assert.ok(!(await writes(p)).some(([, , id]) => id === key));
+      }
+      await assertOtherSlots(p); assert.equal(await raw(p, CUSTOM_SAVE_KEY), custom);
+    }
+  }
+  // A parked Supply Echo still pins worlds/6 even with no active leg.
+  const commission = oldRecall(oldEmbark(oldCamp, 'f21-3', {}, 'commission'));
+  assert.equal(commission.activeLeg, null);
+  assert.ok(commission.openCommission);
+  await load(p, { bytes: codec6.encode(commission), pages: pageBytes6 }, 'en', 'base');
+  assert.ok(await exists(p, '[data-testid="legacy-bridge"]:not([hidden])'));
+  assert.equal(await exists(p, '#game[data-tower]'), false);
+  await destinations(p);
+  assert.match(await text(p, control('hamlet-destination-f21-3')), /Resume open commission/);
+  assert.deepEqual(await writes(p), []); await closeModal(p);
+  await pick(p, 'hamlet-building-training-hall'); await pick(p, 'hamlet-upgrade-card-case');
+  await confirm(p); await ready(p, 'base');
+  assert.equal(pageOf(await raw(p)).schema, 'worlds/6');
+  assert.deepEqual(await saved(p), oldAct(commission, 'upgrade-track', 'card-case'));
+
+  const b = await p.newPage(); const countSecond = watch(b);
+  await monitor(b); await navigate(b); await ready(b);
+  await race(p, b);
+  for (const page of [p, b]) { await assertOtherSlots(page); assert.equal(await raw(page, CUSTOM_SAVE_KEY), custom); assert.deepEqual(page.errors, []); }
+  await assetCount(); await screenshot.finish();
+  console.log(`Worlds Tower: 6 portraits/locales, 0.00px hit-rect delta, one two-tab unlock, ${count() + countSecond()} allowed requests (${((performance.now() - clock) / 1000).toFixed(2)}s).`);
+} finally { await p.close(); }

@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { climbReward, climbStock, resolveClimbVerb } from '../../src/engine/world-climb.js';
 import { dispatchWorldsV5 } from '../../src/engine/world-era.js';
-import { act, embark, recall } from '../fixtures/hamlet-policy.js';
+import { newLoadout } from '../../src/ui/hamlet-view.js';
+import { dispatchTower, resolveTowerVerb } from '../../src/engine/tower-run.js';
+import { embark, recall } from '../fixtures/tower-policy.js';
 import { fightAction } from '../fixtures/world-climb-policy.js';
 import { openChromium } from './chromium.mjs';
 import { assetCount, assertOtherSlots, card, carried, closeModal, control, embarkUI, encode, install, modal, monitor, navigate,
@@ -69,31 +71,39 @@ try {
       assert.equal(checkpoint.origin.kind, 'carry4');
       assert.deepEqual(checkpoint.visits, []);
       const camp = carried(checkpoint);
-      assert.equal(camp.origin.kind, 'carry5');
-      assert.deepEqual(camp.origin.boundary, checkpoint);
+      assert.equal(camp.origin.kind, 'carry6');
+      assert.equal(camp.origin.boundary.origin.kind, 'carry5');
+      assert.deepEqual(camp.origin.boundary.origin.boundary, checkpoint);
       assert.equal(camp.base.treasury, checkpoint.gold);
-      const destination = name === 'order-stop' ? 'kiln' : 'preview';
+      const destination = camp.epilogueRouteId;
+      assert.equal(destination, 'kiln:epilogue0');
+      if (name === 'preview') {
+        await press(p, control('hamlet-embark'));
+        assert.equal(await p.evaluate(() => !!document.querySelector('[data-destination="preview"], [data-destination="tower:24"]')), false);
+        assert.match(await text(p, '[data-testid="act2-boundary"]'), /Act II|第二幕/);
+        await closeModal(p);
+      }
       await embarkUI(p, destination);
-      let expectedVisit = embark(camp, destination);
+      let expectedVisit = embark(camp, destination, newLoadout());
       assert.deepEqual(await saved(p), expectedVisit);
       if (name === 'order-stop') {
         assert.match(await text(p, '.era-seat'), /Senate|永久席位/);
         await press(p, control('address-central-lab')); await p.settled();
-        expectedVisit = act(expectedVisit, 'address', 'central-lab');
+        expectedVisit = dispatchTower(expectedVisit, resolveTowerVerb(expectedVisit, 'address', 'central-lab').command);
         await reload(p, 'district');
         assert.deepEqual(await saved(p), expectedVisit);
         await press(p, card('observe')); await press(p, target('tapes')); await waitModal(p); await closeModal(p);
         assert.deepEqual(await writes(p), []);
-        assert.deepEqual((await saved(p)).origin.boundary.visits, []);
-      } else assert.match(await text(p, 'h1'), /Preview/);
+        assert.deepEqual((await saved(p)).origin.boundary.origin.boundary.visits, []);
+      } else assert.match(await text(p, 'h1'), /Reconstruction District|重建区/);
       expected = recall(expectedVisit);
       await press(p, control('hamlet-recall')); await press(p, control('hamlet-confirm-return')); await ready(p, 'base');
-      assert.equal((await wire(p)).rules, 'hamlet/1');
+      assert.equal((await wire(p)).rules, 'tower/1');
     }
     assert.deepEqual(await saved(p), expected, name);
     await assertOtherSlots(p);
     await shot.capture(p, name);
   }
   await assetCount(); await shot.finish(); assert.deepEqual(p.errors, []);
-  console.log(`Worlds climb: 7 real w4 captures, pinned continuation and safe w5→w6 carry, ${count()} allowed requests, zero Chromium errors (${((performance.now() - clock) / 1000).toFixed(2)}s).`);
+  console.log(`Worlds climb: 7 real w4 captures, pinned continuation and safe w5→w6→w7 carry, ${count()} allowed requests, zero Chromium errors (${((performance.now() - clock) / 1000).toFixed(2)}s).`);
 } finally { await p.close(); }

@@ -24,12 +24,12 @@ export function makeEraAssist(eventId, ally) {
   return def && effects ? { ...def, effects } : def;
 }
 
-export function eraCombatSetup(state, node, encounter, { targetId = null, assistDef = null } = {}) {
+export function eraCombatSetup(state, node, encounter, { targetId = null, assistDef = null, startRng, boundCards } = {}) {
   validateEraFactionCoverage([encounter]);
   const { maxEnergy, drawPerTurn, maxHandSize } = getHeroClass(state.heroId);
   const deck = state.deck.map(({ id, cardId, upgraded }) => ({ id, cardId, upgraded }));
   const catalog = [...permanentEraCards(state.heroId), ...CURSE_CARDS, ...ERA_COUNTDOWN_CURSES.map(curse => curse.card), jamCard,
-    ...EXPEDITION_WORLDS[node.world].boundSkills.map(skill => skill.card)];
+    ...(boundCards ?? EXPEDITION_WORLDS[node.world].boundSkills.map(skill => skill.card))];
   const owned = new Set(deck.map(instance => instance.cardId));
   const cards = catalog.filter(card => owned.has(card.id));
   check(cards.length === owned.size, 'era combat', 'unknown master deck card');
@@ -48,7 +48,7 @@ export function eraCombatSetup(state, node, encounter, { targetId = null, assist
     cards.push(assistDef);
   }
   return { player: { hp: state.hp, maxHp: state.maxHP, maxEnergy, drawPerTurn, maxHandSize }, deck, cards, encounter,
-    modifiers, rng: eraNodeRng(state, node, 'combat', targetId).serialize() };
+    modifiers, rng: (startRng ?? eraNodeRng(state, node, 'combat', targetId)).serialize() };
 }
 
 function reserveAssist(combat, id) {

@@ -1,22 +1,18 @@
-import { resolveCardDefinition } from './effects.js';
 import { carryClimb, dispatchWorldsV4 } from './world-climb.js';
 import { dispatchWorld as dispatchV3 } from './world-v3.js';
 import { ERA_EVENTS } from './world-era-events.js';
 import { check, COMBAT_PHASES, shape } from './types.js';
-import { floorSkill, MAX_WORLD_REVISION, purgeFloorBoundCards, quoteEndpoint, validCampaignId, validWorldSeed,
-  worldAid } from './world-expedition.js';
-import { carriedEraHP, endEraTurn, makeEraAssist, permanentEraCards, playEraCard, startEraCombat } from './world-era-combat.js';
+import { MAX_WORLD_REVISION, purgeFloorBoundCards, quoteEndpoint, validCampaignId, validWorldSeed, worldAid } from './world-expedition.js';
+import { carriedEraHP, endEraTurn, playEraCard, startEraCombat } from './world-era-combat.js';
 import { eraDraft, eraNodeRng, eraNodesAt, eraRelicOffers, eraScheduledEncounter, eraVictoryOffer, generateEraShop } from './world-era-map.js';
-import { CURSE_CARDS } from '../worlds/affliction-cards.js';
+import { addCard, attackPlan as packAttackPlan, eraUpgrade, eventPlan, legalEraSelection } from './pack-event-plan.js';
 import { EXPEDITION_LORE, EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
-import { validateEraFactionCoverage } from '../worlds/era-factions.js';
-import { HUNGOVER } from '../worlds/climb-afflictions.js';
-import { BLUEPRINT, BOX, CLASP, countEraCurses, FREQUENCY_JAM, HEAVY_MEMORY, LAB_RARES, ordinaryEraRelic, RING,
-  RING_RARES } from '../worlds/era-items.js';
-import { CIPHER_STRIP, DELIVERY_GOODS, DISTRICT_ADDRESSES, ERA_PACKS, ERA_ROW_FIXTURES, ERA_RULES, ERA_SCHEMA,
-  ERA_WORLDS, eraPeacefulSite, FIRST_KILN_PAY, isContestedEra, LOCAL_FACTIONS, MAX_ERA_INPUTS, STARTING_GOLD, TIERS } from '../worlds/era-rules.js';
+import { BOX, countEraCurses, RING } from '../worlds/era-items.js';
+import { CIPHER_STRIP, DELIVERY_GOODS, DISTRICT_ADDRESSES, ERA_ROW_FIXTURES, ERA_RULES, ERA_SCHEMA,
+  ERA_WORLDS, eraPeacefulSite, FIRST_KILN_PAY, isContestedEra, MAX_ERA_INPUTS, STARTING_GOLD } from '../worlds/era-rules.js';
 import { getHeroClass } from '../worlds/heroes.js';
 
+export { eraRemovable, eraUpgrade, legalEraSelection } from './pack-event-plan.js';
 export const WORLDS_SCHEMA = ERA_SCHEMA;
 const deny = reasonKey => ({ allowed: false, reasonKey });
 const allow = (params = {}, requiresConfirm = false) => ({ allowed: true, params, requiresConfirm });
@@ -124,31 +120,6 @@ export function eraQuotes(state, world = sceneWorld(state), star = state.stars[w
   return { aid, duel, deliver: { ...deliver, freight, total: deliver.gold + freight }, transit };
 }
 
-export function eraUpgrade(state, instanceId) {
-  const instance = state.deck.find(card => card.id === instanceId);
-  const def = instance && !instance.upgraded && permanentEraCards(state.heroId).find(card => card.id === instance.cardId);
-  return def?.upgrade ? { instanceId, before: resolveCardDefinition(def), after: resolveCardDefinition(def, true) } : null;
-}
-
-export function eraRemovable(state, filter = 'ordinary') {
-  const catalog = permanentEraCards(state.heroId);
-  return state.deck.filter(instance => /^card-[1-9]\d*$/.test(instance.id) && (filter !== 'upgraded' || instance.upgraded) &&
-    (catalog.some(def => def.id === instance.cardId && (filter !== 'starter-or-curse' || def.pool === 'starter')) ||
-      (filter !== 'upgraded' && CURSE_CARDS.some(def => def.id === instance.cardId))));
-}
-function validDeck(state) {
-  const catalog = permanentEraCards(state.heroId);
-  const cards = state.deck.flatMap(instance => {
-    const def = catalog.find(def => def.id === instance.cardId);
-    return def ? [resolveCardDefinition(def, instance.upgraded)] : [];
-  }).filter(def => def.cost !== null && !['status', 'curse'].includes(def.type));
-  return cards.length >= 5 && cards.some(def => def.effects.some(effect => {
-    const enemy = effect.target === 'all-enemies' || (effect.target !== 'self' &&
-      ['single-enemy', 'all-enemies'].includes(def.targetMode) && (effect.target === 'target' || effect.type === 'attack'));
-    return enemy && effect.amount > 0 && (effect.type === 'attack' || (effect.type === 'status' && effect.status === 'poison'));
-  }));
-}
-
 export function eraStock(state) {
   const node = currentEraNode(state);
   if (node?.type === 'endpoint' && ['junction', 'node'].includes(state.scene.kind) && eraQuotes(state).transit) {
@@ -180,222 +151,21 @@ export function eraPriorHostility(state, world, star, group, events = ERA_EVENTS
   });
 }
 
-function addCard(state, cardId, extra) {
-  state.deck.push({ id: `card-${state.nextCardId++}`, cardId, upgraded: false, ...extra });
-}
-const addCurse = (state, curse) => addCard(state, curse.id, { combatsRemaining: curse.combatsRemaining, lastCountedNode: null });
-
-// Choices carry costs and ordered typed effects, never executable callbacks.
-// Forecast, dispatch and ledger replay all run the same atomic plan.
-function eventPlan(state, node, choice, target, selection, victory = false) {
-  const next = { ...state, deck: structuredClone(state.deck), items: [...state.items] };
-  const forecast = [];
-  const { give, remove, upgrade, pick } = selection ?? {};
-  const used = new Set();
-  const use = key => used.add(key);
-  const applyHeal = amount => { const heal = Math.min(amount, next.maxHP - next.hp); next.hp += heal; return heal; };
-  const effects = [...(choice.cost ?? []), ...(choice.effects ?? [])];
-  if (remove?.some(id => upgrade?.includes(id))) return deny('sameRemoveAndUpgrade');
-  for (const [i, effect] of effects.entries()) {
-    const { type, amount } = effect;
-    const domain = ['event-effect', choice.id, i];
-    const rng = (...purpose) => eraNodeRng(state, node, ...domain, ...purpose);
-    switch (type) {
-      case 'gold':
-        if (!Number.isSafeInteger(amount) || next.gold + amount < 0) return deny('notEnoughGold');
-        next.gold += amount;
-        forecast.push({ type, amount });
-        break;
-      case 'lose-hp': {
-        const loss = amount * (effect.perRemoval ? remove?.length ?? 0 : 1);
-        if (loss < 1 || next.hp <= loss) return deny('notEnoughHp');
-        next.hp -= loss;
-        forecast.push({ type, amount: loss });
-        break;
-      }
-      case 'heal': case 'full-heal':
-        forecast.push({ type, amount: applyHeal(type === 'heal' ? amount : next.maxHP) });
-        break;
-      case 'heal-roll': {
-        const outcomes = effect.outcomes.map(({ heal, cardId }) => ({ heal: Math.min(heal, next.maxHP - next.hp),
-          ...(cardId && { cardId }), probability: 1 / effect.outcomes.length }));
-        const outcome = rng('heal').pick(outcomes);
-        applyHeal(outcome.heal);
-        if (outcome.cardId) addCard(next, outcome.cardId);
-        forecast.push({ type, outcomes });
-        break;
-      }
-      case 'max-hp': {
-        const mira = { 'watering-down-the-pot': 6, 'orphan-hearth': 10, 'smoking-canteen': 8 };
-        if (!Object.hasOwn(mira, node.contentId) || target?.id !== 'mira' || mira[node.contentId] !== amount) return deny('invalidMaxHP');
-        const gain = Math.min(getHeroClass(next.heroId).maxHp + 24 - next.maxHP, amount);
-        next.maxHP += gain;
-        forecast.push({ type, amount: gain, maxHP: next.maxHP });
-        break;
-      }
-      case 'remove': {
-        use('remove');
-        const eligible = eraRemovable(next, effect.filter);
-        if (!remove || remove.length < (effect.min ?? 1) || remove.length > (effect.max ?? 1) ||
-          !remove.every(id => eligible.some(instance => instance.id === id))) return deny('invalidRemoval');
-        forecast.push({ type, cards: eligible.filter(instance => remove.includes(instance.id)) });
-        next.deck = next.deck.filter(instance => !remove.includes(instance.id));
-        break;
-      }
-      case 'upgrade': {
-        const eligible = next.deck.filter(instance => eraUpgrade(next, instance.id)).map(instance => instance.id);
-        const n = effect.count ?? 1;
-        const ids = effect.random ? rng('upgrade').shuffle(eligible).slice(0, n) : upgrade;
-        if (!effect.random) use('upgrade');
-        if (ids?.length !== n || !ids.every(id => eligible.includes(id))) return deny('invalidUpgrade');
-        forecast.push({ type, cards: ids.map(id => eraUpgrade(next, id)) });
-        next.deck.forEach(instance => { if (ids.includes(instance.id)) instance.upgraded = true; });
-        break;
-      }
-      case 'card': {
-        if (!permanentEraCards(state.heroId).some(def => def.id === effect.cardId)) return deny('unknownEventCard');
-        addCard(next, effect.cardId);
-        forecast.push({ type, cardId: effect.cardId });
-        break;
-      }
-      case 'card-offer': {
-        const pool = effect.pool === 'local' ? ERA_PACKS[node.world].cards : getHeroClass(state.heroId).classCards;
-        const count = effect.choose ? 3 : 1;
-        const offers = rng('cards').shuffle(pool.filter(card => card.rarity === effect.tier)).slice(0, count);
-        if (offers.length !== count) return deny('notEnoughCards');
-        const card = effect.choose ? offers.find(card => card.id === pick) : offers[0];
-        if (effect.choose) use('pick');
-        if (!card) return { ...deny('pickOfferedCard'), offers: offers.map(card => resolveCardDefinition(card, effect.upgraded)) };
-        addCard(next, card.id, { upgraded: Boolean(effect.upgraded) });
-        forecast.push({ type, offers: offers.map(card => resolveCardDefinition(card, effect.upgraded)), cardId: card.id });
-        break;
-      }
-      case 'curse':
-        if (effect.cardId !== HUNGOVER.id) return deny('unknownEventCurse');
-        addCurse(next, HUNGOVER);
-        forecast.push({ type, cardId: HUNGOVER.id, combatsRemaining: HUNGOVER.combatsRemaining });
-        break;
-      case 'relic': {
-        const factions = effect.sameFaction ? [effect.faction] : [effect.faction, ...LOCAL_FACTIONS[node.world].filter(f => f !== effect.faction)];
-        const relic = factions.flatMap(f => eraRelicOffers(next, node, f, effect.tier, domain))[0];
-        if (!relic && !victory) return deny('noUnownedRelic');
-        if (relic) next.items.push(relic.id);
-        forecast.push({ type, itemId: relic?.id ?? null });
-        break;
-      }
-      case 'give': case 'salvage': case 'exchange': {
-        use('give');
-        const relic = ordinaryEraRelic(give);
-        if (!relic || relic.world !== node.world || !next.items.includes(give) ||
-          (effect.faction && relic.faction !== effect.faction) || (effect.tiers && !effect.tiers.includes(relic.rarity))) return deny('invalidOrdinaryRelic');
-        const tier = effect.outputTier === 'next' ? TIERS[TIERS.indexOf(relic.rarity) + 1] : effect.outputTier ?? relic.rarity;
-        const n = effect.count ?? 1;
-        const outputs = type === 'exchange' ? eraRelicOffers(next, node,
-          effect.outputFaction ?? relic.faction, tier, domain).slice(0, n).map(item => item.id) : [];
-        if (type === 'exchange' && outputs.length !== n) return deny('notEnoughDistinctRelics');
-        const gold = type === 'salvage' ? { common: 100, uncommon: 180, rare: 300 }[relic.rarity] : 0;
-        next.items = [...next.items.filter(id => id !== give), ...outputs];
-        next.gold += gold;
-        forecast.push({ type, give, outputs, gold });
-        break;
-      }
-      case 'charity':
-        if (next.items.some(id => ordinaryEraRelic(id)?.faction === 'furnace-kin')) return deny('eligibleSalvageHeld');
-        next.gold += 30;
-        forecast.push({ type: 'gold', amount: 30 });
-        break;
-      case 'linked': {
-        const reward = linkedPlan(next, node, effect.itemId, rng('reserved'));
-        if (!reward.allowed) return reward;
-        forecast.push({ type, ...reward.params });
-        break;
-      }
-      case 'aid': {
-        const side = effect.side ?? target?.aidSide;
-        const skill = EXPEDITION_WORLDS[node.world].boundSkills.find(skill => skill.aid === side);
-        const id = `bound-${node.world}-${node.star}-${node.r}-${node.col}`;
-        const granted = skill && next.deck.filter(card => floorSkill(card.cardId)).length < 2 && !next.deck.some(card => card.id === id);
-        if (!granted && !victory) return deny('unavailableAid');
-        const before = eraQuotes(next, node.world, node.star);
-        if (granted) next.deck.push({ id, cardId: skill.card.id, upgraded: false });
-        forecast.push({ type, side, cardId: granted ? skill.card.id : null, before, after: eraQuotes(next, node.world, node.star) });
-        break;
-      }
-      case 'pass': break;
-      default: return deny('unknownEventOperation');
-    }
-  }
-  if (!Object.keys(selection ?? {}).every(key => used.has(key))) return deny('unusedSelection');
-  if (used.has('remove') && !validDeck(next)) return deny('unsafeRemainingDeck');
-  const { hp, maxHP, gold, deck, nextCardId, items } = next;
-  return { allowed: true, forecast, economy: { hp, maxHP, gold, deck, nextCardId, items }, outcomeKey: choice.outcomeKey ?? choice.id };
+function eventContext(state, node) {
+  const { world, star, r, col, contentId } = node;
+  return {
+    sourceWorld: world, sourceStar: star, eventId: contentId, peaceful: !isContestedEra(star),
+    rng: (choiceId, index, ...purpose) => eraNodeRng(state, node, 'event-effect', choiceId, index, ...purpose),
+    relicOffers: (next, faction, tier, choiceId, index) => eraRelicOffers(next, node, faction, tier, ['event-effect', choiceId, index]),
+    boundId: `bound-${world}-${star}-${r}-${col}`,
+    quotes: next => eraQuotes(next, world, star),
+    maxHPCap: getHeroClass(state.heroId).maxHp + 24,
+    lockedTarget: receipt(currentRow(state), 'attack')?.[1],
+    endpoint: node.type === 'endpoint' ? aid => eraScheduledEncounter(node, aid) : null,
+  };
 }
 
-function linkedPlan(state, node, itemId, rng) {
-  const site = { [BOX]: 'two-wanderers', [CLASP]: 'chief-tech', [RING]: 'monument-of-patches',
-    [BLUEPRINT]: 'last-manual', decode: 'central-lab', memorial: 'junk-shop' };
-  if (!Object.hasOwn(site, itemId) || node.contentId !== site[itemId]) return deny('wrongCustodySite');
-  let take = null;
-  let outputs = [itemId];
-  const jam = state.deck.filter(card => card.cardId === FREQUENCY_JAM.id);
-  if (itemId === BLUEPRINT) take = CLASP;
-  if (itemId === 'decode') {
-    take = BOX;
-    if (jam.length !== 1) return deny('missingLinkedJam');
-    outputs = rng.shuffle(LAB_RARES).filter(id => !state.items.includes(id)).slice(0, 2);
-    if (outputs.length !== 2) return deny('notEnoughDistinctRelics');
-    if (!state.items.includes(CIPHER_STRIP)) outputs.push(CIPHER_STRIP);
-  }
-  if (itemId === 'memorial') { take = RING; outputs = [...RING_RARES]; }
-  if (take && !state.items.includes(take)) return deny('missingCustodyItem');
-  if (outputs.some(id => state.items.includes(id)) || (itemId === BOX && jam.length)) return deny('alreadyOwned');
-  const removed = itemId === 'decode' ? jam[0].id : null;
-  state.deck = state.deck.filter(card => card.id !== removed);
-  state.items = [...state.items.filter(id => id !== take), ...outputs];
-  const grant = itemId === BOX ? FREQUENCY_JAM.id : itemId === RING ? HEAVY_MEMORY.id : null;
-  if (itemId === BOX) addCard(state, grant);
-  if (itemId === RING) addCurse(state, HEAVY_MEMORY);
-  return allow({ take, outputs, removed, card: grant ? state.deck.at(-1) : null });
-}
-
-export function legalEraSelection(selection) {
-  if (selection == null) return true;
-  if (typeof selection !== 'object' || ![Object.prototype, null].includes(Object.getPrototypeOf(selection))) return false;
-  const keys = Reflect.ownKeys(selection);
-  return keys.length > 0 && keys.every(key => {
-    const value = selection[key];
-    if (key === 'give' || key === 'pick') return typeof value === 'string';
-    return (key === 'remove' || key === 'upgrade') && Array.isArray(value) && value.length >= 1 && value.length <= 2 &&
-      new Set(value).size === value.length && [...value].every(id => typeof id === 'string');
-  });
-}
-
-function attackPlan(state, node, event, targetId) {
-  const locked = receipt(currentRow(state), 'attack')?.[1];
-  if (locked && targetId !== locked) return deny('lockedAttackTarget');
-  const def = EXPEDITION_WORLDS[node.world];
-  if (node.type === 'endpoint') {
-    if (targetId !== def.endpoint.targets[0].id) return deny('wrongTarget');
-    const quote = eraQuotes(state, node.world, node.star);
-    return { allowed: true, targetId, encounter: eraScheduledEncounter(node, quote.aid), quote: quote.duel, transit: quote.transit };
-  }
-  const target = event?.cast.find(person => person.id === targetId && person.combatProfile);
-  if (!target) return deny('wrongTarget');
-  const enemies = event.cast.filter(person => person.combatProfile && (person === target ||
-    (target.group && person.group === target.group))).map(person => person.combatProfile);
-  const ally = event.cast.find(person => person.aidSide && event.hostileEdges?.some(([from, to]) => target.group === from && person.group === to));
-  const outcomeKey = target.victoryOutcomeKey ?? null;
-  const effects = [...(event.outcomes?.[outcomeKey]?.effects ?? [])];
-  if (effects.some(effect => !['card', 'relic', 'aid'].includes(effect.type))) return deny('invalidVictoryOutcome');
-  if (ally && !effects.some(effect => effect.type === 'aid')) effects.unshift({ type: 'aid', side: ally.aidSide });
-  const reward = eventPlan(state, node, { id: outcomeKey ?? 'attack', effects }, ally, null, true);
-  if (!reward.allowed) return reward;
-  const encounter = { id: event.id, enemies, ...(event.summons && { summons: event.summons }) };
-  validateEraFactionCoverage([encounter]);
-  return { ...reward, targetId, encounter,
-    enemyCount: enemies.length, totalHP: enemies.reduce((sum, enemy) => sum + enemy.maxHp, 0),
-    assistDef: makeEraAssist(event.id, ally), ally, outcomeKey };
-}
+const attackPlan = (state, node, event, targetId) => packAttackPlan(state, eventContext(state, node), event, targetId);
 
 function destination(stars, world) {
   return world === 'preview' ? { kind: 'previewBoundary' } : world === 'kiln' && stars.kiln === 0 ?
@@ -504,7 +274,7 @@ function resolve(state, verb, entity, selection, events) {
   if (!legalEraSelection(selection)) return deny('invalidSelection');
   if (kind === 'district' && (!choice.effects?.length || choice.effects.every(effect => effect.type === 'pass'))) return deny('notEconomic');
   const eventNode = node ?? { world, star: 0, r: 0, col: 0, contentId: scene.address };
-  const plan = eventPlan(state, eventNode, choice, target, selection);
+  const plan = eventPlan(state, eventContext(state, eventNode), choice, target, selection);
   const linked = scene.address === 'central-lab' ? BOX : scene.address === 'junk-shop' ? RING : null;
   const warning = state.items.includes(linked) && !choice.effects.some(effect =>
     effect.type === 'linked' && ['decode', 'memorial'].includes(effect.itemId)) ? { closesAddressWith: linked } : null;

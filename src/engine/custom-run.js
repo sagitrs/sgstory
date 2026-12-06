@@ -1,0 +1,385 @@
+import { composePacks, customRngForFloor, CUSTOM_DEAL_RULES, dealFloorFromPacks, resolveFloorCard } from './floor-pack-deal.js';
+import { addCard, attackPlan, eraUpgrade, eventPlan, legalEraSelection } from './pack-event-plan.js';
+import { array, check, COMBAT_PHASES, deepFreeze, id } from './types.js';
+import { carriedEraHP, endEraTurn, inspectEraPlay, playEraCard, previewEraPlay, startEraCombat } from './world-era-combat.js';
+import { floorSkill, purgeFloorBoundCards, quoteEndpoint, validCampaignId, validWorldSeed } from './world-expedition.js';
+import { countEraCurses, ordinaryEraRelic, ORDINARY_ERA_RELICS } from '../worlds/era-items.js';
+import { DRAFT_WEIGHTS, ERA_PACKS, ERA_PRICES, ERA_ROW_FIXTURES, LOCAL_FACTIONS, MAX_ERA_INPUTS, STARTING_GOLD, TIERS, VICTORY_GOLD } from '../worlds/era-rules.js';
+import { EXPEDITION_LORE, EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
+import { floorCardPack, FLOOR_PACK_VERSION } from '../worlds/floor-card-packs.js';
+import { getHeroClass } from '../worlds/heroes.js';
+
+export const CUSTOM_SCHEMA = 'custom/1';
+export const MAX_CUSTOM_COMMANDS = 8320;
+const path = 'custom run';
+const need = (ok, reason) => check(ok, path, reason);
+const deny = reasonKey => ({ allowed: false, reasonKey, command: null });
+
+// Reducer states are immutable capabilities. Keep the private deal and a
+// persistent journal off the projection; a transition shares its prefix.
+const origins = new WeakMap();
+function publish(state, floor, tail = null) {
+  origins.set(state, { floor, tail });
+  return deepFreeze(state);
+}
+export const isCustomRun = state => origins.has(state);
+export function customCommands(state) {
+  need(isCustomRun(state), 'expected a Custom reducer state');
+  const commands = new Array(state.revision);
+  let tail = origins.get(state).tail;
+  for (let i = commands.length - 1; i >= 0; i--, tail = tail.prev) commands[i] = tail.op;
+  return commands;
+}
+
+const cardDefs = new Map(Object.values(ERA_PACKS).flatMap(pack => pack.cards.map(card => [card.id, card])));
+export function createCustomRun({ runId = 'custom', heroId = 'warrior', seed = 0, packIds = ['f21-3'] } = {}) {
+  const hero = getHeroClass(heroId);
+  need(hero && validCampaignId(runId) && validWorldSeed(seed), 'invalid hero, run identity or seed');
+  if (Object.is(seed, -0)) seed = 0;
+  const composed = composePacks(packIds);
+  const rng = customRngForFloor(seed, composed.packIds);
+  const deal = dealFloorFromPacks(composed, rng, CUSTOM_DEAL_RULES);
+  const boss = deal.internal.rows.at(-1)[0].card;
+  const worlds = [...new Set(composed.packIds.map(pack => floorCardPack(pack).world))];
+  const floor = { composed, rng, deal, boss,
+    boundCards: worlds.flatMap(world => EXPEDITION_WORLDS[world].boundSkills.map(skill => skill.card)),
+    cardPools: [hero.classCards, composed.rewardPool.worldCardIds.map(id => cardDefs.get(id))],
+    relics: composed.rewardPool.ordinaryRelicIds.map(ordinaryEraRelic),
+  };
+  return publish({ schema: CUSTOM_SCHEMA, rules: CUSTOM_DEAL_RULES, catalog: FLOOR_PACK_VERSION, runId, heroId, seed,
+    packIds: composed.packIds, revision: 0, hp: hero.maxHp, maxHP: hero.maxHp, gold: STARTING_GOLD,
+    deck: structuredClone(hero.starterDeck), nextCardId: hero.starterDeck.length + 1, items: [], route: [],
+    scene: { kind: 'map', r: 1 } }, floor);
+}
+
+const floorOf = state => origins.get(state).floor;
+export const customMap = state => floorOf(state).deal.playerVisible;
+export const customReachable = state => state.scene.kind === 'map' ? customMap(state).rows[state.scene.r - 1] : [];
+export const currentCustomNode = state => {
+  const { r, col } = state.scene;
+  return col == null ? null : floorOf(state).deal.internal.rows[r - 1][col];
+};
+export const currentCustomEvent = state => state.scene.kind === 'event' ? resolveFloorCard(currentCustomNode(state).card) : null;
+export const customStock = state => state.scene.kind === 'shop' ? state.scene.stock : [];
+export const customDraft = state => state.scene.kind === 'reward' ? state.scene.draft : [];
+export const customCache = state => state.scene.kind === 'reward' ? state.scene.cache : [];
+
+export const customQuotes = state => quotesFor(state, floorOf(state));
+function quotesFor(state, { boss, deal: { delivery } }) {
+  const aid = state.deck.reduce((sum, instance) => {
+    const skill = floorSkill(instance.cardId);
+    return sum + (skill ? (skill.aid === 'order' ? 1 : -1) : 0);
+  }, 0);
+  const def = EXPEDITION_WORLDS[boss.sourceWorld];
+  const duel = { ...quoteEndpoint(def, 'order', aid), championId: def.endpoint.targets[0].id,
+    hp: resolveFloorCard(boss, { aid }).enemies[0].maxHp };
+  const deliver = { ...quoteEndpoint(def, 'chaos', aid), price: delivery.price };
+  return { aid, duel, deliver, sourceWorld: boss.sourceWorld };
+}
+
+const arity = { node: 3, play: 3, end: 1, attack: 2, choice: 4, cache: 2, draft: 2, buy: 2, rest: 2, pass: 1, deliver: 1, abandon: 1 };
+function exactArray(value, min, max) {
+  array(value, path, min, max);
+  need(Reflect.ownKeys(value).length === value.length + 1, 'unexpected array field');
+}
+function boundIdentifier(value) {
+  need(typeof value === 'string' && value.length <= 128, 'invalid ID length');
+  id(value, path);
+}
+const nullableId = value => { if (value !== null) boundIdentifier(value); };
+export function validateCustomOp(op) {
+  exactArray(op, 1, 4);
+  const [verb, first, target, selection] = op;
+  need(typeof verb === 'string' && Object.hasOwn(arity, verb) && arity[verb] === op.length, 'invalid command or arity');
+  switch (verb) {
+    case 'node':
+      need(Number.isInteger(first) && first >= 1 && first <= 11 && (target === 0 || target === 1), 'invalid node coordinates');
+      break;
+    case 'play': case 'choice':
+      boundIdentifier(first);
+      nullableId(target);
+      if (verb === 'choice' && selection !== null) {
+        need(selection !== undefined && legalEraSelection(selection), 'invalid selection');
+        for (const value of Object.values(selection)) {
+          if (Array.isArray(value)) { exactArray(value, 1, 2); value.forEach(boundIdentifier); }
+          else boundIdentifier(value);
+        }
+      }
+      break;
+    case 'buy': case 'attack': boundIdentifier(first); break;
+    case 'cache': case 'draft': case 'rest': nullableId(first); break;
+  }
+}
+
+function weightedCard(pool, used, weights, rng) {
+  const buckets = TIERS.map(tier => pool.filter(card => card.rarity === tier && !used.includes(card.id)));
+  return rng.pick(rng.pickWeighted(buckets.map((item, i) => ({ item, weight: item.length ? weights[i] : 0 }))));
+}
+
+function makeDraft(state, { r, type }) {
+  const { rng, cardPools } = floorOf(state);
+  const ids = [];
+  for (const [slot, source] of [0, 1, rng('draft-source', r).nextInt(0, 1)].entries()) {
+    ids.push(weightedCard(cardPools[source], ids, DRAFT_WEIGHTS[type], rng('draft', r, slot)).id);
+  }
+  return ids;
+}
+
+const localRelics = (world, faction, tier) => ORDINARY_ERA_RELICS.filter(relic =>
+  relic.world === world && relic.faction === faction && relic.rarity === tier);
+function makeCache(state, world) {
+  const { rng } = floorOf(state);
+  return LOCAL_FACTIONS[world].map(faction => rng('cache', faction).pick(localRelics(world, faction, 'common')).id);
+}
+
+function victoryRelic(state, { r, col, type, card: { sourceWorld } }) {
+  const { rng } = floorOf(state);
+  const factions = LOCAL_FACTIONS[sourceWorld];
+  const boss = type === 'endpoint';
+  const faction = boss ? factions[1] : rng('drop', r, col, 'faction').pick(factions);
+  const tier = boss || rng('drop', r, col, 'tier').nextInt(1, 4) === 4 ? 'rare' : 'uncommon';
+  for (const rarity of [tier, ...[...TIERS].reverse().filter(other => other !== tier)]) {
+    for (const maker of [faction, factions.find(other => other !== faction)]) {
+      const eligible = localRelics(sourceWorld, maker, rarity).filter(relic => !state.items.includes(relic.id));
+      if (eligible.length) return rng('drop', r, col, 'relic').pick(eligible).id;
+    }
+  }
+  return null;
+}
+
+function makeShop(state) {
+  const { rng, cardPools, deal: { delivery }, relics } = floorOf(state);
+  const excluded = new Set(state.items);
+  const price = (kind, tier) => ERA_PRICES[kind][TIERS.indexOf(tier)];
+  return [
+    { slot: 'good', kind: 'good', id: delivery.itemId, price: delivery.price, sold: false },
+    ...cardPools.map((pool, i) => {
+      const slot = i ? 'local-card' : 'class-card';
+      const def = weightedCard(pool, [], DRAFT_WEIGHTS.normal, rng('shop', slot, 'card'));
+      return { slot, kind: 'card', id: def.id, tier: def.rarity, price: price('card', def.rarity), sold: false };
+    }),
+    ...['relic-a', 'relic-b'].map((slot, i) => {
+      const roll = rng('shop', slot, 'tier').nextInt(1, 4);
+      const tier = TIERS[i ? (roll <= 3 ? 1 : 2) : (roll <= 2 ? 0 : 1)];
+      const eligible = relics.filter(relic => relic.rarity === tier && !excluded.has(relic.id));
+      const id = eligible.length ? rng('shop', slot, 'relic').pick(eligible).id : null;
+      if (id) excluded.add(id);
+      return { slot, kind: 'relic', id, tier, price: id ? price('relic', tier) : null, sold: false };
+    }),
+  ];
+}
+
+function eventContext(state, node) {
+  const { r, col, card } = node;
+  const { sourceWorld, sourceStar, eventId, site, variantKey } = card;
+  const floor = floorOf(state);
+  const eventRng = (choice, index, purpose) => floor.rng('event', r, col, variantKey, choice, index, purpose);
+  return { sourceWorld, sourceStar, eventId, rng: eventRng, peaceful: site === 'peaceful',
+    boundId: `bound-custom-${r}-${col}`, quotes: next => quotesFor(next, floor),
+    maxHPCap: getHeroClass(state.heroId).maxHp + 18,
+    relicOffers: (next, faction, tier, choice, index) => eventRng(choice, index, 'relic')
+      .shuffle(localRelics(sourceWorld, faction, tier)).filter(relic => !next.items.includes(relic.id)),
+    endpoint: node.type === 'endpoint' ? aid => resolveFloorCard(card, { aid }) : null,
+  };
+}
+
+const targetsFor = (state, event) => {
+  if (event) return [...event.cast.map(person => ({ ...person, entityKind: 'character' })),
+    ...event.fixtures.map(prop => ({ ...prop, entityKind: 'object' }))];
+  if (state.scene.kind === 'endpoint') return EXPEDITION_WORLDS[customQuotes(state).sourceWorld].endpoint.targets;
+  const fixture = ERA_ROW_FIXTURES[state.scene.kind];
+  return fixture ? [fixture] : [];
+};
+
+export function resolveCustomDiscovery(state, verb, targetId) {
+  const event = currentCustomEvent(state);
+  const target = targetsFor(state, event).find(target => target.id === targetId);
+  if (!target || (verb !== 'talk' && verb !== 'observe') || target.entityKind !== (verb === 'talk' ? 'character' : 'object')) {
+    return deny('wrongTarget');
+  }
+  const world = currentCustomNode(state)?.card?.sourceWorld;
+  return { allowed: true, readOnly: true, command: null, lore: target.lore ?? EXPEDITION_LORE[`lore.${world}.${targetId}.contested`] };
+}
+
+export function previewCustomPlay(state, instanceId, targetId = null) {
+  need(state.scene.kind === 'fight', 'not in a fight');
+  return previewEraPlay(state.scene, instanceId, targetId, state.items);
+}
+
+const allow = (params = {}) => ({ allowed: true, params });
+function plan(state, [verb, first, targetId, selection]) {
+  const { kind, cache, draft, r } = state.scene;
+  if (kind === 'result') return deny('runEnded');
+  if (state.revision >= MAX_CUSTOM_COMMANDS) return deny('journalLimit');
+  if (verb === 'abandon') return allow();
+  if (kind === 'fight') {
+    if (verb === 'end') return allow();
+    if (verb !== 'play') return deny('fightPending');
+    const { reason } = inspectEraPlay(state.scene, first, targetId, state.items);
+    return reason === null ? allow() : deny(reason);
+  }
+  if (kind === 'reward') {
+    // The face-up cache is settled first; neither operation can be repeated.
+    if (cache.length) return verb === 'cache' && (first === null || cache.includes(first)) ? allow({ cache }) : deny('pendingCache');
+    return verb === 'draft' && (first === null || draft.includes(first)) ? allow({ draft }) : deny('invalidDraft');
+  }
+  if (verb === 'node' && kind === 'map' && first === r) {
+    const node = floorOf(state).deal.internal.rows[r - 1][targetId];
+    return node ? allow({ node }) : deny('unreachableNode');
+  }
+  if (verb === 'pass' && ['event', 'shop', 'rest'].includes(kind)) return allow();
+  const node = currentCustomNode(state);
+  const event = currentCustomEvent(state);
+  if (verb === 'attack' && (event || kind === 'endpoint')) {
+    const attack = attackPlan(state, eventContext(state, node), event, first);
+    return attack.allowed ? allow({ attack }) : attack;
+  }
+  if (verb === 'choice' && event) {
+    const choice = event.choices.find(choice => choice.id === first && (choice.target ?? null) === targetId);
+    if (!choice) return deny('wrongTarget');
+    const target = targetsFor(state, event).find(target => target.id === targetId);
+    const bargain = eventPlan(state, eventContext(state, node), choice, target, selection);
+    return bargain.allowed ? allow({ bargain }) : bargain;
+  }
+  if (verb === 'buy' && kind === 'shop') {
+    const offer = customStock(state).find(offer => offer.slot === first);
+    if (!offer?.id || offer.sold || (offer.kind !== 'card' && state.items.includes(offer.id))) return deny('unavailableStock');
+    return state.gold >= offer.price ? allow({ offer }) : deny('notEnoughGold');
+  }
+  if (verb === 'rest' && kind === 'rest') {
+    if (first === null) return allow({ heal: Math.min(state.maxHP - state.hp, Math.ceil(0.30 * state.maxHP)) });
+    const upgrade = eraUpgrade(state, first);
+    return upgrade ? allow({ upgrade }) : deny('invalidUpgrade');
+  }
+  if (verb === 'deliver' && kind === 'endpoint') {
+    const { deliver: quote } = customQuotes(state);
+    if (!state.items.includes(quote.itemId)) return { ...deny('missingItem'), params: { quote } };
+    return state.gold >= quote.gold ? allow({ quote }) : { ...deny('notEnoughGold'), params: { quote } };
+  }
+  return deny('wrongScene');
+}
+
+// Forecast never returns the private door or a proposed economy. The caller
+// admits the exact op against its pinned run revision before publishing it.
+export function resolveCustomOp(state, op) {
+  validateCustomOp(op);
+  const result = plan(state, op);
+  if (!result.allowed) return { ...result, command: null };
+  const { node, attack, bargain, ...params } = result.params;
+  if (node) params.node = customMap(state).rows[node.r - 1][node.col];
+  if (attack) {
+    const { economy, ...details } = attack;
+    params.attack = details;
+  }
+  if (bargain) params.bargain = { forecast: bargain.forecast, outcomeKey: bargain.outcomeKey };
+  return { allowed: true, params, requiresConfirm: op[0] === 'abandon', command: structuredClone(op) };
+}
+
+function terminal(next, result) {
+  next.deck = purgeFloorBoundCards(next.deck);
+  next.scene = { kind: 'result', result, r: next.scene.r };
+}
+const advance = next => { next.scene = { kind: 'map', r: next.scene.r + 1 }; };
+function settle(state, next, node, fight, record) {
+  next.hp = fight.combat.player.hp;
+  next.scene = fight;
+  if (fight.combat.phase === COMBAT_PHASES.PLAYER) {
+    if (fight.inputCount === MAX_ERA_INPUTS) {
+      next.hp = carriedEraHP(fight.entryHP, fight.combat);
+      terminal(next, 'withdrawn');
+      record?.({ operation: 'announcement', key: 'customInputLimitWithdrawal' });
+    }
+    return;
+  }
+  const curses = countEraCurses(next.deck, node.id);
+  next.deck = curses.deck;
+  if (curses.cleared.length) record?.({ operation: 'announcement', key: 'eraCurseCleared', instanceIds: curses.cleared });
+  if (fight.combat.phase === COMBAT_PHASES.DEFEAT) return terminal(next, 'defeat');
+  next.hp = carriedEraHP(fight.entryHP, fight.combat);
+  if (node.type === 'event') {
+    // Re-evaluate at terminal custody, after countdowns tick and real HP is known.
+    const reward = attackPlan(next, eventContext(state, node), resolveFloorCard(node.card), fight.targetId);
+    need(reward.allowed, 'invalid victory reward');
+    Object.assign(next, reward.economy);
+    return advance(next);
+  }
+  const { r, col, type } = node;
+  next.gold += floorOf(state).rng('payout', r, col).nextInt(...VICTORY_GOLD[type]);
+  const relic = type === 'normal' ? null : victoryRelic(state, node);
+  if (relic) next.items = [...next.items, relic];
+  next.scene = { kind: 'reward', r, col, draft: makeDraft(state, node), cache: r === 1 ? makeCache(state, node.card.sourceWorld) : [] };
+}
+
+function beginFight(state, next, node, encounter, record, targetId = null, assistDef = null) {
+  const { rng, boundCards } = floorOf(state);
+  const { visit, inputs, ...fight } = startEraCombat(state, node, encounter, {
+    targetId, assistDef, boundCards, startRng: rng('combat', node.r, node.col, targetId),
+  }, record);
+  settle(state, next, node, { ...fight, col: node.col, targetId, inputCount: 0 }, record);
+}
+
+function commit(state, next, [verb, first, targetId], params, record) {
+  const { scene } = state;
+  switch (verb) {
+    case 'node': {
+      const { node } = params;
+      const { r, col, type, card } = node;
+      next.route = [...state.route, node.id];
+      if (type === 'normal' || type === 'elite') return beginFight(state, next, node, resolveFloorCard(card), record);
+      next.scene = { kind: type, r, col, ...(type === 'shop' && { stock: makeShop(state) }) };
+      break;
+    }
+    case 'attack': {
+      const { encounter, assistDef } = params.attack;
+      return beginFight(state, next, currentCustomNode(state), encounter, record, first, assistDef);
+    }
+    case 'play': case 'end': {
+      const fight = verb === 'play' ? playEraCard(scene, first, targetId, state.items, record) : endEraTurn(scene, record);
+      fight.inputCount++;
+      return settle(state, next, currentCustomNode(state), fight, record);
+    }
+    case 'cache':
+      if (first !== null) next.items = [...state.items, first];
+      next.scene = { ...scene, cache: [] };
+      break;
+    case 'draft':
+      if (first !== null) { next.deck = [...state.deck]; addCard(next, first); }
+      return scene.r === 11 ? terminal(next, 'victory-duel') : advance(next);
+    case 'buy': {
+      const { offer } = params;
+      if (offer.kind === 'card') { next.deck = [...state.deck]; addCard(next, offer.id); }
+      else next.items = [...state.items, offer.id];
+      next.gold -= offer.price;
+      next.scene = { ...scene, stock: scene.stock.map(entry => entry === offer ? { ...entry, sold: true } : entry) };
+      break;
+    }
+    case 'choice':
+      Object.assign(next, params.bargain.economy);
+      return advance(next);
+    case 'rest':
+      if (params.upgrade) next.deck = state.deck.map(card => card.id === first ? { ...card, upgraded: true } : card);
+      else next.hp += params.heal;
+      return advance(next);
+    case 'pass': return advance(next);
+    case 'deliver':
+      next.gold -= params.quote.gold;
+      next.items = state.items.filter(id => id !== params.quote.itemId);
+      return terminal(next, 'victory-deliver');
+    case 'abandon': return terminal(next, 'abandoned');
+  }
+}
+
+// The explicit abandon op is the confirmed action, not a prompt or suspend.
+export function dispatchCustom(state, op, record) {
+  const origin = origins.get(state);
+  need(origin, 'expected a Custom reducer state');
+  const command = structuredClone(op);
+  validateCustomOp(command);
+  if (command[0] === 'node' && command[2] === 0) command[2] = 0; // Normalize signed zero on the wire.
+  deepFreeze(command);
+  const result = plan(state, command);
+  need(result.allowed, result.reasonKey);
+  const next = { ...state, revision: state.revision + 1 };
+  commit(state, next, command, result.params, record);
+  return publish(next, origin.floor, { op: command, prev: origin.tail });
+}

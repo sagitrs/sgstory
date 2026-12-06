@@ -20,7 +20,7 @@ import { attackDetails, boundCount, button, campaignLinks, combatContext, foreca
 import { openWorldsTowerSlot, worldsTowerCodec, WORLDS_SAVE_KEY } from './tower-storage.js';
 import { towerTranslator } from './tower-copy.js';
 import { embarkQuote, towerCombatPreview, towerDestinationMarkup, towerForecast, towerLoadoutMarkup, towerMarkup, towerModel,
-  towerOutcome, towerPackInfo, towerPicker, towerRecallSheet, towerVaultMarkup } from './tower-view.js';
+  towerOutcome, towerPackMarkup, towerPicker, towerRecallSheet, towerVaultMarkup } from './tower-view.js';
 import { hamletTranslator } from './hamlet-copy.js';
 import { buildingSheet, destinationMarkup, hamletForecast, hamletMarkup, hamletModel, hamletOutcome, hamletPackInfo,
   hamletPicker, hamletScene, loadoutMarkup, newLoadout, principalMax, recallSheet, toggleLoadout, vaultMarkup } from './hamlet-view.js';
@@ -438,7 +438,7 @@ function paintArrow(gesture, origin, active, preview, combat) {
   const { x, y } = gesture.point;
   const thumb = { left: x - 26, right: x + 26, top: y - 26, bottom: y + 26 };
   const labels = [...bands.querySelectorAll(combat ?
-    '.actor :is(.intent, .actor-name, .vitals, .hp-bar, .hp-ghost, .preview, .chip), .energy, .piles, .armed-prompt, .worlds-duel-rating' :
+    '.actor :is(.intent, .actor-name, .vitals, .hp-bar, .hp-ghost, .preview, .chip), .energy, .piles, .armed-prompt, .worlds-duel-rating, .tower-cost-forecast, .tower-faction' :
     '.worlds-target :is(strong, small), .worlds-kicker, .scene-heading, .worlds-rating, .worlds-arrival, .worlds-forecast [data-forecast-lane]'
   )].filter(node => !node.hidden);
   const rects = labels.map(node => node.getBoundingClientRect());
@@ -463,15 +463,25 @@ function paintArrow(gesture, origin, active, preview, combat) {
 function paintToolbar(card, dragging, armed, preview, arrowPlacement) {
   const toolbar = bands.querySelector('.tray-toolbar');
   const summary = toolbar.querySelector('.toolbar-summary');
-  toolbar.querySelector('.toolbar-idle').hidden = !!card;
-  toolbar.querySelector('.armed-prompt').hidden = !armed;
-  toolbar.querySelector('[data-control="details"]').hidden = summary.hidden = !card || dragging;
+  const costDock = bands.querySelector('.tower-cost-forecast');
+  const costText = card?.tidalMode === 'lethal' ? card.disabledReason :
+    card?.tidalMode === 'blood' ? preview?.lineText || `${card.bloodPay} · ${t('aimForEffects')}` :
+      card?.tidalMode === 'stance' ? preview?.lineText : '';
+  if (costDock) {
+    costDock.hidden = !costText;
+    costDock.textContent = costText || '';
+    costDock.dataset.tone = preview?.tone ?? (card?.tidalMode !== 'stance' ? 'danger' : 'positive');
+  }
+  toolbar.querySelector('.toolbar-idle').hidden = !!card && !costText;
+  toolbar.querySelector('.armed-prompt').hidden = !armed || !!costText;
+  toolbar.querySelector('[data-control="details"]').hidden = !card || dragging;
+  summary.hidden = !card || dragging || !!costText;
   if (!summary.hidden) summary.innerHTML = `<span>${esc(card.disabledReason || card.rules)}</span>${preview?.lineText ?
     `<span class="forecast-text" data-tone="${esc(preview.tone)}">${esc(preview.compactText || preview.lineText)}</span>` : ''}`;
   const trayDock = toolbar.querySelector('[data-forecast-dock="toolbar"]');
   const hudDock = bands.querySelector('[data-forecast-dock="hud"]');
   const { placed, thumb } = arrowPlacement ?? {};
-  const dock = !placed && dragging && preview?.lineText && (thumb && overlaps(thumb, toolbar.getBoundingClientRect()) ? hudDock : trayDock);
+  const dock = !costText && !placed && dragging && preview?.lineText && (thumb && overlaps(thumb, toolbar.getBoundingClientRect()) ? hudDock : trayDock);
   for (const slot of [trayDock, hudDock]) {
     slot.hidden = slot !== dock;
     if (!slot.hidden) {
@@ -484,12 +494,12 @@ function paintToolbar(card, dragging, armed, preview, arrowPlacement) {
 function paint(gesture = idleGesture()) {
   const combat = vm.phase === 'combat';
   const dragging = gesture.mode === 'dragging';
-  const card = vm.cards.find(card => card.id === (dragging || (!combat && gesture.mode === 'pressed') ? gesture.cardId : gesture.selectedId));
+  const card = vm.cards.find(card => card.id === (dragging || ((!combat || vm.costDock) && gesture.mode === 'pressed') ? gesture.cardId : gesture.selectedId));
   selectedCard = gesture.mode === 'idle' ? card : null;
   const drops = dropStates(gesture, vm);
   const activeId = dragging ? gesture.activeId : null;
   const single = card?.legalTargets.length === 1 || card?.targetMode === 'all-enemies';
-  let preview = combat ? combatPreview(card, dragging && !card?.temper ? activeId : single ? card.legalTargets[0] : null) : null;
+  let preview = combat ? combatPreview(card, dragging && !card?.temper && !card?.tidalMode ? activeId : activeId ?? (single ? card.legalTargets[0] : null)) : null;
   if (!combat && activeId) {
     preview = { lineText: `${card.name} → ${displayedTarget(activeId)}`, tone: card.verb === 'attack' ? 'danger' : 'neutral' };
   }
@@ -519,7 +529,7 @@ function paint(gesture = idleGesture()) {
     if (tower() && combat) {
       const temper = preview?.temperTargets?.includes(node.dataset.cardId);
       node.toggleAttribute('data-temper-target', Boolean(temper));
-      const description = temper ? t('temperTarget') : selected && (preview?.lineText || card.disabledReason);
+      const description = temper ? t('temperTarget') : selected && (preview?.lineText || card.disabledReason || card.bloodPay);
       if (description) node.setAttribute('aria-description', description);
       else node.removeAttribute('aria-description');
     }
@@ -527,7 +537,7 @@ function paint(gesture = idleGesture()) {
   if (vm.entities.length) paintRoomForecast(card, gesture.hoveredId ?? forecastTarget(card));
   // Show the prompt before measuring protected ink; neither forecast dock affects layout.
   if (combat) bands.querySelector('.armed-prompt').hidden = !gesture.armed;
-  const placement = paintArrow(gesture, origin, active, preview, combat);
+  const placement = paintArrow(gesture, origin, active, card?.tidalMode ? null : preview, combat);
   if (combat) paintToolbar(card, dragging, gesture.armed, preview, placement);
 }
 
@@ -588,7 +598,8 @@ const input = bindInteraction(root, {
       sheet('entity', name, paragraph(`${t('healthLabel', hp, maxHp)} · ${t('blockAmount', block)}`) +
         (intent ? `<p>${icon(intent.icon)} ${esc(intent.compact)}</p>` : '') +
         (intent?.original ? paragraph(t('originalIntent', `${intent.original.name} · ${intent.original.label}`)) : '') +
-        statuses.map(({ label, amount }) => paragraph(`${label} ${amount}`)).join(''), closeButton());
+        statuses.map(({ label, amount }) => paragraph(`${label} ${amount}`)).join('') +
+        (id === 'player' ? (vm.energyCue?.detail ?? []).map(paragraph).join('') : ''), closeButton());
     } else {
       const entity = vm.entities.find(entity => entity.id === id);
       sheet('entity', entityTitle(id), paragraph(t(entity.entityKind)) + paragraph(t('inspectTarget')), closeButton());
@@ -763,8 +774,8 @@ root.addEventListener('click', event => {
   }
   switch (id) {
     case 'settings': settings(); break;
-    case 'floor-pack': sheet('floor-pack', floorPackTitle(locale), floorPackMarkup(locale,
-      hamlet() ? (tower() ? towerPackInfo : hamletPackInfo)(session) : storyPackInfo(state, vm)), closeButton(), clicked); break;
+    case 'floor-pack': sheet('floor-pack', floorPackTitle(locale), tower() ? towerPackMarkup(session, locale) :
+      floorPackMarkup(locale, hamlet() ? hamletPackInfo(session) : storyPackInfo(state, vm)), closeButton(), clicked); break;
     case 'hamlet-vault': sheet('hamlet-vault', t('vault'), (tower() ? towerVaultMarkup : vaultMarkup)(session, vm), closeButton(), clicked); break;
     case 'hamlet-aid': connectEra('infirmary-aid', null, clicked, undefined, t('aidTitle')); break;
     case 'hamlet-embark': openDestinations(clicked); break;

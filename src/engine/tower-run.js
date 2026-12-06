@@ -77,12 +77,12 @@ export function projectTowerBoundary(boundary) {
       ...(act1Complete ? ['tower:24'] : [])], milestones: [], act1Complete,
     epilogueRouteId: act1Complete ? kilnRouteForStar(boundary.stars.kiln).routeId : null });
 }
-export const towerDestinations = (state, { maxAct = 1 } = {}) => [...state.unlockedDepths.filter(id => towerDepthImplemented(id, maxAct) &&
+export const towerDestinations = (state, { maxAct = 2 } = {}) => [...state.unlockedDepths.filter(id => towerDepthImplemented(id, maxAct) &&
   !(id === 'tower:21' && state.kilnMode === 'legacy-era' && state.act1Complete)),
   ...(state.epilogueRouteId ? [state.epilogueRouteId] : [])];
 export const towerEmbarkRoute = (state, id) => state.kilnMode === 'legacy-era' && id === 'tower:21' ?
   kilnRouteForStar(state.stars.kiln) : towerRoute(id, state.kilnBranch, state.stars.marsh);
-export const towerCommissionPacks = (state, { maxAct = 1 } = {}) => state.openCommission ?
+export const towerCommissionPacks = (state, { maxAct = 2 } = {}) => state.openCommission ?
   [state.openCommission.packId].filter(id => maxAct >= 2 || !towerAct2Pack(id)) :
   [...state.chronicleLedger.unlockedPacks, ...ACT2_FLOORS.filter(pack =>
     towerDepthImplemented(pack.depthId, maxAct) && state.unlockedDepths.includes(pack.depthId)).map(pack => pack.id)];
@@ -644,7 +644,7 @@ function plan(state, verb, entity, selection, maxAct) {
   }
 }
 
-export function resolveTowerVerb(state, verbId, entityId = null, selection, { maxAct = 1 } = {}) {
+export function resolveTowerVerb(state, verbId, entityId = null, selection, { maxAct = 2 } = {}) {
   let result;
   try { result = plan(state, verbId, entityId, selection, maxAct); }
   catch (error) { return { ...deny(error.message), command: null }; }
@@ -1242,7 +1242,7 @@ function reduceTower(state, command, record, maxAct) {
 // The native writer stores a replay journal. Economic receipts stay alongside
 // the action that created them, so the codec can verify every custody change.
 // The caller's act policy is deliberately not part of the command or journal.
-export function dispatchTower(state, command, record, { maxAct = 1 } = {}) {
+export function dispatchTower(state, command, record, { maxAct = 2 } = {}) {
   const next = reduceTower(state, command, record, maxAct);
   // An explicitly undefined optional property is equivalent to omission.
   const canonicalCommand = Object.fromEntries(Object.entries(command).filter(([, value]) => value !== undefined));

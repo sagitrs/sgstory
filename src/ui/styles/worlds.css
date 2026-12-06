@@ -488,9 +488,64 @@
 .worlds[data-tower] [data-band="combat"] .hud nav button { width: 48px; }
 .worlds[data-tower] .hamlet-combat-nav { width: 100%; }
 .worlds[data-tower] .hamlet-combat-nav [data-control="hamlet-recall"] { width: 74px; }
-.worlds[data-tower] .tray-toolbar [data-control="details"] { width: 52px; }
+.worlds[data-tower] .tray-toolbar [data-control="details"] { width: 64px; }
 .worlds[data-tower] .tray-toolbar [data-control="end-turn"] { width: 74px; }
 .worlds[data-tower] .intent { text-wrap: balance; }
 .worlds[data-tower] [data-enemy-count="1"] .enemy { max-width: 260px; }
 .worlds[data-tower] [data-enemy-count="1"] .intent:lang(zh-CN) { word-break: keep-all; }
 .worlds[data-tower] [data-band="combat"] .card-face { transform: none; }
+
+/* Act II shares the Story tracks. The forecast owns a fixed slot even when
+   hidden, so aiming, selecting and canceling never move a hit target. */
+#game.worlds[data-tower][data-world="spire"] { --bg: #21243a; --surface: #363a57; --accent: #cbbfff; }
+.worlds[data-tower] [data-tower-act2] {
+  grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding-block: 7px;
+  border-color: #75b7a8; background: #223c39;
+}
+.worlds[data-tower] [data-tower-act2] :is(h3, button:first-of-type) { grid-column: 1 / -1; }
+.worlds[data-tower] [data-tower-act2] > button { padding: 4px 7px; line-height: 1.2; }
+.worlds[data-tower] .tower-act2-endpoint .climb-story { font-size: .875rem; line-height: 19px; }
+.worlds[data-tower] .tower-act2-endpoint .climb-story p + p { margin-block-start: 4px; }
+.worlds[data-tower] .tower-faction {
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+  padding: 1px 4px; border: 1px solid #84b7a8; border-radius: 5px;
+  background: #183a33; color: #d5f8e7; font-size: 11px; font-weight: 750; line-height: 13px;
+}
+.worlds[data-tower] .tower-faction[data-faction="old-gods"] { background: #362848; color: #f0e0ff; border-color: #b6a3d6; }
+.worlds[data-tower] .tower-faction svg {
+  flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor;
+  stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+}
+.worlds[data-tower] .climb-story-stage .worlds-target:has(.tower-faction) {
+  display: grid; place-items: center; grid-template: 1fr / minmax(0, 1fr); text-align: center;
+}
+.tower-target-faction { display: grid; justify-items: center; gap: 3px; }
+.worlds[data-tower] .tower-target-faction strong { line-height: 17px; }
+.worlds[data-tower] .tower-target-faction .tower-faction svg { width: 18px; height: 18px; }
+.worlds[data-tower] .enemy:has(.tower-faction) .actor-face {
+  grid-template-rows: minmax(18px, auto) auto 18px minmax(22px, 1fr) 15px 5px 15px;
+}
+.worlds[data-tower] .enemy .tower-faction { justify-self: center; padding-block: 0; }
+.worlds[data-tower] .battlefield:has(.tower-faction) :is(.enemy .actor-name, .intent) { line-height: 15px; }
+.worlds[data-tower] .battlefield:has(.tower-faction) .hero .actor-face,
+.worlds[data-tower] .hero:has(.tower-tidal-chips) .actor-face { grid-template-rows: 15px 13px 5px 11px 14px; }
+.worlds[data-tower] .tower-energy-cue {
+  display: block; white-space: nowrap; color: #e8f7e3; font-size: 10px;
+  font-weight: 750; line-height: 14px; font-variant-numeric: tabular-nums;
+}
+.worlds[data-tower] .tower-tidal-chips { display: flex; align-items: start; gap: 2px; }
+.worlds[data-tower] .tower-tidal-chips .chip { background: #163e39; color: #c7f9e9; border-color: #77b4a7; line-height: 13px; }
+.worlds[data-tower] .tower-tidal-chips [data-tidal-status="overload"] { background: #413050; color: #f1dcff; border-color: #ae96c4; }
+.worlds[data-tower] .tower-tidal-chips [data-tidal-status="blood-cost"] { background: #492631; color: #ffdfdf; border-color: #c68b99; }
+.worlds[data-tower] .tower-tidal-chips:has(.chip + .chip) .chip { font-size: 9px; }
+.worlds[data-tower] [data-band="combat"] .tower-cost-tray { padding-top: 38px; }
+.worlds[data-tower] .tower-cost-forecast {
+  position: absolute; inset: 2px 8px auto; min-height: 34px; display: grid; align-content: center;
+  padding: 3px 8px; line-height: 1.17;
+}
+.worlds[data-tower] .card[data-tidal-mode="stance"] .card-face { border-color: #7cb6b5; }
+.worlds[data-tower] .card[data-tidal-mode="stance"] .card-micro { color: #d2fbff; background: #193b43; }
+.worlds[data-tower] .card:is([data-tidal-mode="blood"], [data-tidal-mode="lethal"]) .card-micro { color: #ffdbe4; background: #482430; }
+.worlds[data-tower] .card[data-tidal-mode="lethal"] .card-face { border-style: dashed; border-color: #e9a1ad; }
+.worlds[data-tower] .tower-act2-scene ~ .worlds-hand[data-count="5"] { --columns: 3; }
+.worlds[data-tower] .tower-act2-scene ~ .worlds-hand[data-count="5"] .card { height: 72px; }

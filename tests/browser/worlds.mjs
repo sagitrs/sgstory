@@ -127,7 +127,7 @@ const common = ['/src/ui/styles/main.css', '/assets/icon.svg',
 const hamletModules = [...js('engine', 'hamlet-base hamlet-return hamlet-run hamlet-serialize'),
   ...js('worlds', 'hamlet-rules hamlet-commission-cards'), ...js('ui', 'hamlet-storage hamlet-copy hamlet-view')];
 const towerModules = [...js('engine', 'tower-combat tower-run tower-serialize'),
-  ...js('worlds', 'tower-catalog tower-keywords'), ...js('ui', 'tower-storage tower-copy tower-view')];
+  ...js('worlds', 'tower-catalog tower-keywords tower-act2'), ...js('ui', 'tower-storage tower-copy tower-view')];
 const storyModules = [
     ...common, ...hamletModules, ...towerModules, '/src/ui/styles/worlds.css',
     ...js('engine', `world-expedition world-expedition-serialize world-pool world-pool-serialize world-v3 world-v3-serialize
@@ -143,7 +143,10 @@ const storyOnly = new Set([...hamletModules, ...towerModules, ...js('ui', 'world
 const paths = {
   '/': new Set(['/', ...launcher]),
   '/index.html': new Set(['/index.html', ...launcher]),
-  '/worlds.html': new Set(['/worlds.html', ...storyModules]),
+  '/worlds.html': new Set(['/worlds.html', ...storyModules,
+    ...images('cards', 'comet-pulse first-spark meteor-ray mirror-prism orbit-guard'),
+    ...images('enemies', 'celestial-arbiter far-parallax near-parallax orrery-hound void-sentinel'),
+    ...images('relics', 'brass-ephemeris falling-pin morning-lens')]),
   '/custom.html': new Set(['/custom.html', ...storyModules.filter(path => !storyOnly.has(path)),
     ...js('ui', 'custom-app custom-view custom-copy custom-storage'), ...js('engine', 'custom-run custom-serialize')]),
   '/kiln.html': new Set([...common, '/kiln.html', '/src/ui/styles/kiln.css', '/src/ui/styles/worlds.css', ...js('engine', 'kiln-contract kiln-serialize'),
@@ -271,8 +274,8 @@ async function main() {
         } else {
           if (present.scene.kind === 'previewBoundary') {
             await press(p, control('hamlet-embark'));
-            assert.equal(await p.evaluate(() => !!document.querySelector('[data-destination="preview"]')), false);
-            assert.match(await text(p, '[data-testid="act2-boundary"]'), /Act II|第二幕/);
+            assert.equal(await p.evaluate(() => !!document.querySelector('[data-destination="preview"], [data-destination="tower:27"]')), false);
+            assert.match(await text(p, '[data-tower-act2] [data-destination="tower:24"]:enabled'), /F24.*(?:Tide-Root Crossing|潮根渡)/);
             await closeModal(p);
           }
           await embarkUI(p, camp.epilogueRouteId ?? 'tower:21');

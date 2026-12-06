@@ -5,7 +5,7 @@ import { barredExchange, fixedExit, isTrial, kilnCardDefinitions, kilnRelicDefin
 import { resolveCardDefinition } from '../engine/effects.js';
 import { listHeroClasses, getHeroClass } from '../worlds/heroes.js';
 import { artSlot, cardView, combatViews, enemyIntentView, inspectorCards, inspectorModifier, statusesOf } from './viewmodel.js';
-import { art, esc, icon } from './components/primitives.js';
+import { art, esc, icon, modeLinks } from './components/primitives.js';
 import { stage, tray } from './components/screens.js';
 import { label, worldCopy } from './i18n.js';
 import { kilnTranslator } from './kiln-copy.js';
@@ -148,9 +148,7 @@ function exchangeReport(state, t) {
 function scene(state, vm, t) {
   if (vm.phase === 'combat') return stage(vm);
   if (vm.phase === 'brief') return `${kicker(t('twoVisits'))}${title(t('base'))}${paragraph(t('routeBrief'))}
-    <nav class="world-contracts" aria-label="${esc(t('worldContracts'))}">
-      <a href="./worlds.html" data-testid="worlds-link">${esc(t('worldCampaign'))}</a>
-    </nav>`;
+    ${modeLinks(vm.locale)}`;
   const visit = kicker(isTrial(state) ? t('trial') : t('visitNumber', state.visit));
   if (['landing', 'exchange', 'gate', 'foundry'].includes(vm.phase)) {
     const notes = {
@@ -238,7 +236,7 @@ export function kilnMarkup(state, vm, options) {
     <div class="hud-stats"><strong class="floor-chip">${esc(t('floorChip', state && state.location !== BASE ? 21 : 20))}</strong>
     ${state ? `<span class="health" aria-label="${esc(t('healthLabel', state.player.hp, state.player.maxHp))}">♥ ${state.player.hp}/${state.player.maxHp}</span>
     <span class="gold">${esc(t('goldShort', state.player.gold))}</span>` : esc(t('kilnContract'))}</div>
-    <nav aria-label="${esc(t('worldContracts'))}"><a href="./index.html">${esc(t('classicClimb'))}</a>
+    <nav aria-label="${esc(t('worldContracts'))}">${modeLinks(vm.locale, null, { bare: true })}
     ${state ? `${button('deck', esc(t('deck')))}${button('items', `<span aria-hidden="true">◈</span> ${vm.items.length}`,
       `aria-haspopup="dialog" aria-label="${esc(t('inspectItems', vm.items.length))}"`)}` : ''}
     ${button('settings', icon('settings'), `aria-haspopup="dialog" aria-label="${esc(t('settings'))}"`)}</nav>

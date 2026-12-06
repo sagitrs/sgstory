@@ -1,8 +1,20 @@
-import { translator } from '../i18n.js';
+import { modeNames, translator } from '../i18n.js';
 
 export const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[char]);
+
+export function modeLinks(locale, current, { bare = false, heading = false } = {}) {
+  const zh = locale === 'zh';
+  const title = zh ? '游戏模式' : 'Game modes';
+  const links = Object.entries(modeNames).map(([mode, names]) => {
+    const name = names[zh ? 1 : 0];
+    // The archive HUD is narrower than the full-width mode picker.
+    const text = bare ? `<span>${esc(name.slice(0, zh ? -2 : -4))}<br>${esc(name.slice(zh ? -2 : -4))}</span>` : esc(name);
+    return `<a href="./${mode === 'story' ? 'worlds' : mode}.html"${current === mode ? ' aria-current="page"' : ''}>${text}</a>`;
+  }).join('');
+  return bare ? links : `<nav class="world-contracts" aria-label="${title}">${heading ? `<strong>${esc(translator(locale)('worldContracts'))}</strong>` : ''}${links}</nav>`;
+}
 
 const shapes = {
   talk: 'M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H9l-5 4v-4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM7 9h10M7 13h7',

@@ -23,7 +23,7 @@ if (path) {
 }
 
 const { states, normal, worst, curse } = proportionsFixtures();
-const browser = await openChromium(process.env.CHROMIUM_BIN ?? 'chromium');
+const browser = await openChromium(process.env.CHROMIUM_BIN ?? 'chromium', { entryPath: '/classic.html' });
 const { command, evaluate, until, key } = browser;
 const tap = async selector => { await browser.tap(selector); await browser.settled(); };
 const dimensions = (width, height) => command('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });

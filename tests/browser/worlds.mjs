@@ -11,6 +11,7 @@ import { dispatchWorldsV5, resolveEraVerb } from '../../src/engine/world-era.js'
 import { resolveWorldVerb } from '../../src/engine/world-v3.js';
 import { getCardDefinition } from '../../src/engine/effects.js';
 import { LOCALE_KEY } from '../../src/ui/i18n.js';
+import { CUSTOM_SAVE_KEY } from '../../src/ui/custom-storage.js';
 import { KILN_SAVE_KEY } from '../../src/ui/kiln-storage.js';
 import { SAVE_KEY } from '../../src/ui/storage.js';
 import { WORLDS_SAVE_KEY as KEY, worldsEraCodec } from '../../src/ui/worlds-era-storage.js';
@@ -88,16 +89,25 @@ const common = ['/src/ui/styles/main.css', '/assets/icon.svg',
     focus footwork forge-tonic glass-darts grit heavy-hand hold-fast iron-shackle iron-skin kiln-brand kiln-tap leg-sweep marked-cut mirror-veil
     neutralize noxious-cloud opal-shell opening plague-catalyst prism-lattice quick-shiv quick-strain riposte second-wind shadow-cloak shield-bash
     shield-wall slag-bomb slag-gunk smoke-step steam-vent strike sundering-arc twin-cut venom-blade venom-flask viper-strike war-drum`)];
-const paths = {
-  '/worlds.html': new Set([...common, '/worlds.html', '/src/ui/styles/worlds.css',
+const storyModules = [
+    ...common, '/src/ui/styles/worlds.css',
     ...js('engine', `world-expedition world-expedition-serialize world-pool world-pool-serialize world-v3 world-v3-serialize
       world-climb world-climb-combat world-climb-map world-climb-events world-climb-serialize
       world-era world-era-combat world-era-events world-era-map world-era-serialize floor-pack-deal pack-event-plan`),
     ...js('worlds', `expedition-defs expedition-event-pools climb-afflictions climb-event-copy climb-events-kiln climb-events-marsh climb-relics climb-rules
       era-event-copy era-events-kiln era-events-marsh era-factions era-items era-rules floor-card-packs`),
     ...js('ui', `worlds-app worlds-view worlds-copy worlds-storage worlds-story worlds-climb-view worlds-climb-story
-      worlds-era-storage worlds-era-view worlds-era-story worlds-era-copy`)]),
-  '/kiln.html': new Set([...common, '/kiln.html', '/src/ui/styles/kiln.css', ...js('engine', 'kiln-contract kiln-serialize'),
+      worlds-era-storage worlds-era-view worlds-era-story worlds-era-copy floor-pack-view`)];
+const launcher = ['/src/ui/styles/main.css', '/src/ui/styles/worlds.css', '/src/ui/mode-launcher.js', '/src/ui/i18n.js', '/assets/icon.svg', '/manifest.webmanifest'];
+const storyOnly = new Set([...js('ui', 'worlds-app worlds-storage worlds-climb-view worlds-climb-story worlds-era-storage'),
+  ...js('engine', 'world-expedition-serialize world-pool-serialize world-v3-serialize world-climb-serialize world-era-serialize')]);
+const paths = {
+  '/': new Set(['/', ...launcher]),
+  '/index.html': new Set(['/index.html', ...launcher]),
+  '/worlds.html': new Set(['/worlds.html', ...storyModules]),
+  '/custom.html': new Set(['/custom.html', ...storyModules.filter(path => !storyOnly.has(path)),
+    ...js('ui', 'custom-app custom-view custom-copy custom-storage'), ...js('engine', 'custom-run custom-serialize')]),
+  '/kiln.html': new Set([...common, '/kiln.html', '/src/ui/styles/kiln.css', '/src/ui/styles/worlds.css', ...js('engine', 'kiln-contract kiln-serialize'),
     ...js('worlds', 'kiln-contract-data'), ...js('ui', 'kiln-app kiln-view kiln-copy kiln-storage')]),
 };
 export function watch(p) {
@@ -234,14 +244,30 @@ async function main() {
     await shot.capture(p, 'replaced-base');
     await p.tap(control('enter')); await ready(p, 'junction');
     assert.match(await text(p, '.worlds-rating'), /3 ★.*Year 0/);
-    await p.tap(control('extract')); await ready(p, 'base');
     const replaced = await raw(p);
+    const localeBefore = await raw(p, LOCALE_KEY);
+    const customBefore = await raw(p, CUSTOM_SAVE_KEY);
+    await reload(p, 'junction');
+    await p.tap(control('settings')); await p.tap(`${modal} ${control('floor-pack')}`);
+    assert.equal(await text(p, `${modal} h2`), 'Floor Pack');
+    assert.match(await text(p, `${modal} .floor-pack-summary`), /Normal \/ Elite forks/);
+    assert.doesNotMatch(await p.evaluate(() => document.querySelector('.worlds-sheet').outerHTML),
+      /researcher|patchwork-repairman|scavenger-in-the-rubble|watering-down-the-pot/);
+    assert.deepEqual(await writes(p), []);
+    await closeModal(p);
     await p.tap(control('settings'));
-    await p.tap(`${modal} [href="./kiln.html"]`);
-    await ready(p, 'exchange');
+    await p.tap(`${modal} [href="./custom.html"]`);
+    await ready(p, 'setup');
+    assert.deepEqual(await writes(p), []);
+    await p.tap('.custom-setup [href="./worlds.html"]');
+    await ready(p, 'junction');
+    assert.deepEqual(await writes(p), []);
+    await navigate(p, '/kiln.html'); await ready(p, 'exchange');
     await p.tap(control('settings'));
     await p.tap('.kiln-sheet[open] [href="./worlds.html"]');
-    await ready(p, 'base');
+    await ready(p, 'junction');
+    assert.equal(await raw(p, CUSTOM_SAVE_KEY), customBefore);
+    assert.equal(await raw(p, LOCALE_KEY), localeBefore);
     assert.deepEqual(await writes(p), []);
     assert.equal(await raw(p), replaced);
     await assertOtherSlots(p);

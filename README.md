@@ -19,7 +19,30 @@ tests/        Node test-runner suites
 
 Strict headless separation: `src/engine/` and `src/worlds/` have zero DOM or browser imports, so the simulation can run unmodified under Node.js.
 
-## Play Floors 20–23
+## Play SGStory 0.2.0-dev
+
+Run `npm start` (Node.js 22+) and open <http://127.0.0.1:4173>.
+The launcher offers two modes:
+
+- [Story Mode](./worlds.html) follows the campaign through Cinder Kiln and Glass Marsh.
+  It resumes the Story save (`sgstory.worlds.v1`), including an unfinished battle.
+- [Custom Mode](./custom.html) deals one 11-row expedition from your chosen Floor
+  Packs. Choose a hero and optionally enter a seed. Visit two events, then duel
+  or deliver at the endpoint. The separate `sgstory.custom.v1` slot remembers your
+  run and its resolved seed. Starting a replacement requires confirmation.
+
+The Floor Pack inspector shows distinct available cards and remaining route
+slots without revealing unopened doors. Switching modes suspends play; it does
+not move progress, inventory, or gold between modes.
+
+## Resume an older save
+
+Open [Classic](./classic.html) for a Floors 20–23 save (`sgstory.run.v1`), or
+[Kiln](./kiln.html) for a Kiln contract (`sgstory.kiln.v1`). Use the same browser
+profile and origin where you played. These archive clients do not convert saves
+to Story or Custom.
+
+### Classic: Floors 20–23
 
 With Node.js 22 or newer, run `npm start` and open <http://127.0.0.1:4173>.
 Use `npm start -- --port 8080` or set `PORT` to change the port.

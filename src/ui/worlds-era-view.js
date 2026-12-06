@@ -10,6 +10,7 @@ import { EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
 import { getHeroClass } from '../worlds/heroes.js';
 import { art, cardTile, esc, icon } from './components/primitives.js';
 import { stage, tray } from './components/screens.js';
+import { sourceBadge } from './floor-pack-view.js';
 import { label, translateReason, worldCopy } from './i18n.js';
 import { artSlot, cardView, enemyIntentView, formatPreview, inspectorCards, inspectorModifier, smithDiff, statusesOf } from './viewmodel.js';
 import { eraRating, eraTranslator } from './worlds-era-copy.js';
@@ -23,7 +24,7 @@ const glyphs = { normal: 'combat', elite: 'elite', shop: 'shop', rest: 'rest', e
   deliver: 'treasure', talk: 'talk', observe: 'observe', goods: 'treasure', cards: 'skill', relics: 'relic', back: 'advance' };
 const groups = { goods: ['good', 'shopGoods'], cards: ['card', 'shopCards'], relics: ['relic', 'shopRelics'] };
 const piles = ['drawPile', 'discardPile', 'exhaustPile'];
-const catalog = state => [...permanentEraCards(state.heroId), ...CURSE_CARDS, ...ERA_COUNTDOWN_CURSES.map(curse => curse.card),
+export const eraCardCatalog = state => [...permanentEraCards(state.heroId), ...CURSE_CARDS, ...ERA_COUNTDOWN_CURSES.map(curse => curse.card),
   FREQUENCY_JAM, ...Object.values(EXPEDITION_WORLDS).flatMap(world => world.boundSkills.map(skill => skill.card))];
 const rarity = (locale, tier) => label(locale, 'rarity', tier);
 const sceneWorld = state => state.scene.world ?? state.visits[state.scene.visit]?.world;
@@ -33,7 +34,7 @@ const reasonText = (result, t) => t(result.reasonKey ?? 'invalidSelection');
 const destinationName = (t, world) => world === 'preview' ? t('previewF23') : `F${floors[world]}`;
 const fixtureIcons = { 'shop-counter': 'shop', 'rest-bench': 'rest', 'crown-anvil': 'anvil', 'prism-socket': 'pedestal' };
 
-function itemView(id, locale, defs) {
+export function itemView(id, locale, defs) {
   const t = eraTranslator(locale);
   const relic = defOf(ERA_RELICS, id);
   if (relic) {
@@ -50,7 +51,7 @@ function itemView(id, locale, defs) {
 }
 const hookText = view => view.hooks.map(({ label: timing, effects }) => `${timing}: ${effects.join(' · ')}`).join(' · ');
 
-function cardPrinter(state, locale, defs, ally) {
+export function cardPrinter(state, locale, defs, ally) {
   const t = eraTranslator(locale);
   const master = new Map(state.deck.map(instance => [instance.id, instance]));
   const apply = (view, cardId, instanceId, tile) => {
@@ -70,9 +71,10 @@ function cardPrinter(state, locale, defs, ally) {
   return { print, zone };
 }
 
-function choiceSteps(state, verb, selection) {
+export function choiceSteps(state, verb, selection, findChoice = namedChoice) {
   if (verb === 'rest') return selection ? [] : [{ key: 'upgrade', index: 0, scalar: true }];
-  const effects = namedChoice(state, verb)?.effects ?? [];
+  const choice = findChoice(state, verb);
+  const effects = [...(choice?.cost ?? []), ...(choice?.effects ?? [])];
   const steps = [];
   for (const effect of effects) {
     const { type } = effect;
@@ -89,13 +91,14 @@ function choiceSteps(state, verb, selection) {
 
 // Only offer picks with at least one legal completion. This is a search over
 // the tiny authored selection shape; final deck/custody validation is the resolver's.
-export function eraPickerOptions(state, locale, verb, entityId, selection = null) {
+export function eraPickerOptions(state, locale, verb, entityId, selection = null,
+  { resolve = resolveEraVerb, findChoice = namedChoice } = {}) {
   const t = eraTranslator(locale);
-  const defs = catalog(state);
+  const defs = eraCardCatalog(state);
   const { print } = cardPrinter(state, locale, defs);
   function choices(partial) {
-    const resolved = resolveEraVerb(state, verb, entityId, partial);
-    const [step] = choiceSteps(state, verb, partial);
+    const resolved = resolve(state, verb, entityId, partial);
+    const [step] = choiceSteps(state, verb, partial, findChoice);
     if (!step) return { resolved, options: [] };
     const { key, effect, index, scalar } = step;
     const next = id => scalar ? id : { ...partial, [key]: ['give', 'pick'].includes(key) ? id : [...(partial?.[key] ?? []), id] };
@@ -104,7 +107,7 @@ export function eraPickerOptions(state, locale, verb, entityId, selection = null
     switch (key) {
       case 'give': options = state.items.filter(id => {
         const relic = defOf(ERA_RELICS, id);
-        return relic && (!effect.faction || effect.faction === relic.faction) && effect.tiers.includes(relic.rarity);
+        return relic && (!effect.faction || effect.faction === relic.faction) && (!effect.tiers || effect.tiers.includes(relic.rarity));
       }).map(id => {
         const item = itemView(id, locale, defs);
         return { id, name: item.name, detail: [item.scopeLabel, hookText(item)].filter(Boolean).join(' · ') };
@@ -121,19 +124,20 @@ export function eraPickerOptions(state, locale, verb, entityId, selection = null
     return { resolved, step, options: options.map(option => ({ ...option, selection: next(option.id) })) };
   }
   function viable(partial) {
-    const result = resolveEraVerb(state, verb, entityId, partial);
+    const result = resolve(state, verb, entityId, partial);
     return result.allowed || choices(partial).options.some(option => viable(option.selection));
   }
   const { resolved, step, options } = choices(selection);
-  const canConfirm = resolved.allowed && Boolean(step?.key === 'remove' && !choiceSteps(state, verb, selection).slice(1).length);
+  const canConfirm = resolved.allowed && Boolean(step?.key === 'remove' && !choiceSteps(state, verb, selection, findChoice).slice(1).length);
   const title = step && ({ give: () => t('chooseSacrifice'), pick: () => t('chooseOffered'),
     remove: () => t('chooseRemove', step.index + 1), upgrade: () => t('chooseTune', step.index + 1) })[step.key]();
   return { title, canConfirm, options: options.filter(option => viable(option.selection)), reason: reasonText(resolved, t) };
 }
 
-function effectsText(state, locale, effects, choice) {
+export function effectsText(state, locale, effects, choice, custom = false) {
   const t = eraTranslator(locale);
-  const defs = catalog(state);
+  const gold = n => custom && locale !== 'zh' ? `${n}G` : t('goldShort', n);
+  const defs = eraCardCatalog(state);
   const { print } = cardPrinter(state, locale, defs);
   const item = id => itemView(id, locale, defs);
   const card = (id, upgraded) => print({ id, cardId: id, upgraded }).name;
@@ -141,7 +145,7 @@ function effectsText(state, locale, effects, choice) {
   return effects.flatMap(effect => {
     const { amount, type } = effect;
     switch (type) {
-      case 'gold': return `${amount < 0 ? '−' : '+'}${t('goldShort', Math.abs(amount))}`;
+      case 'gold': return `${amount < 0 ? '−' : '+'}${gold(Math.abs(amount))}`;
       case 'lose-hp': return t('aidHp', amount).replace(/ · $/, '');
       case 'heal': case 'full-heal': return t('healed', amount);
       case 'max-hp': return t('maxHPGain', amount, effect.maxHP);
@@ -159,11 +163,11 @@ function effectsText(state, locale, effects, choice) {
       case 'give': case 'salvage': case 'exchange': {
         const output = effect.outputs[0] && defOf(ERA_RELICS, effect.outputs[0]);
         return [give(effect.give), ...(output ? [t('tradeReward', t(output.faction), rarity(locale, output.rarity), effect.outputs.length)] : []),
-          ...(effect.gold ? [`+${t('goldShort', effect.gold)}`] : [])];
+          ...(effect.gold ? [`+${gold(effect.gold)}`] : [])];
       }
       case 'linked': return [effect.take && give(effect.take), effect.removed && t('removeExact', card(FREQUENCY_JAM.id)),
         effect.removed ? t('reservedLabReward') : effect.outputs.map(id => t('receive', item(id).name)).join(' · '),
-        effect.removed && `${t('decodedTapes')} · ${t('permanentSeat')}`,
+        effect.removed && (custom ? t('decodedTapes') : `${t('decodedTapes')} · ${t('permanentSeat')}`),
         effect.card && t('receive', print(effect.card).name) + (effect.card.combatsRemaining ? ` · ${t('hungoverCount', effect.card.combatsRemaining)}` : ''),
         effect.outputs.includes(CLASP) && t('claspRule')].filter(Boolean);
       case 'aid': return effect.cardId ? [`${t('floorBound')} · ${t(effect.cardId)}`,
@@ -184,7 +188,7 @@ export function eraForecast(state, locale, verb, result) {
   if (!result.allowed) return [result.params?.quote && deliveryLine(t, result.params.quote), reasonText(result, t)].filter(Boolean);
   if (result.readOnly) return [t(verb === 'talk' ? 'talkForecast' : 'observeForecast')];
   const { attack, quote, freight, offer, event, warning, service, upgrade, heal, arrival } = result.params;
-  const defs = catalog(state);
+  const defs = eraCardCatalog(state);
   const world = sceneWorld(state);
   if (attack) {
     const { enemies } = attack.encounter;
@@ -228,10 +232,11 @@ function combatReason(locale, reason) {
   return key ? eraTranslator(locale)(key) : translateReason(locale, reason);
 }
 
-export function eraCombatPreview(state, card, targetId, locale) {
+export function eraCombatPreview(state, card, targetId, locale,
+  preview = (state, id, target) => previewEraPlay(state.scene, id, target, state.items)) {
   const t = eraTranslator(locale);
   const { scene } = state;
-  const trace = previewEraPlay(scene, card.id, ['none', 'all-enemies'].includes(card.targetMode) ? null : targetId, state.items);
+  const trace = preview(state, card.id, ['none', 'all-enemies'].includes(card.targetMode) ? null : targetId);
   if (!trace.playable) return { lineText: combatReason(locale, trace.reason), tone: 'neutral', targetDeltas: {} };
   const parts = [];
   const formatted = formatPreview({ ...trace, blockGain: trace.blockGain - trace.claspBlock }, locale);
@@ -261,6 +266,26 @@ export function eraCombatPreview(state, card, targetId, locale) {
   targetDeltas.player = delta(player, clasp || formatted.targets.player, player.hpLoss ? 'danger' : 'positive');
   return { lineText: parts.join(' · ') || formatted.summary, compactText: clasp || undefined,
     tone: player.hpLoss ? 'danger' : trace.targets.some(foe => foe.lethal) ? 'lethal' : 'normal', targetDeltas };
+}
+
+export function paintDelta(node, delta) {
+  const badge = node.querySelector('[data-preview]');
+  const ghost = node.querySelector('[data-hp-ghost]');
+  badge.hidden = !delta?.badgeText;
+  node.toggleAttribute('data-forecast', !badge.hidden);
+  if (!badge.hidden) {
+    const parts = delta.badgeText.split(' · ');
+    badge.textContent = node.dataset.targetId === 'player' && delta.lethal ? parts.slice(0, 2).join(' ') : parts[0];
+    badge.title = delta.badgeText;
+    badge.dataset.tone = delta.tone;
+  }
+  ghost.hidden = !delta || delta.hpAfter >= delta.hpBefore;
+  if (!ghost.hidden) {
+    const maxHp = Number(ghost.dataset.maxHp);
+    ghost.style.setProperty('--hp-after', `${delta.hpAfter / maxHp * 100}%`);
+    ghost.style.setProperty('--hp-loss', `${(delta.hpBefore - delta.hpAfter) / maxHp * 100}%`);
+    ghost.dataset.tone = delta.tone;
+  }
 }
 
 function handFor(state, vm, subhand) {
@@ -314,7 +339,7 @@ function handFor(state, vm, subhand) {
   if (node?.type === 'shop') {
     if (!groups[subhand]) return [...Object.entries(groups).map(([id, [, key]]) => fixed(id, t(key), { group: id })), ...discovery];
     return [back, ...eraStock(state).filter(entry => entry.kind === groups[subhand][0]).map(entry => {
-      const view = !entry.id ? null : entry.kind === 'card' ? vm.print({ id: entry.slot, cardId: entry.id }) : itemView(entry.id, locale, catalog(state));
+      const view = !entry.id ? null : entry.kind === 'card' ? vm.print({ id: entry.slot, cardId: entry.id }) : itemView(entry.id, locale, eraCardCatalog(state));
       const reason = entry.sold ? t('soldStockSlot') : !entry.id ? t('emptyStockSlot') : null;
       return describe(`buy-${entry.slot}`, reason?.split(' · ')[0] ?? view.name, 'buy', entry.slot,
         { ...view, id: `buy-${entry.slot}`, name: reason?.split(' · ')[0] ?? view.name, price: entry.price,
@@ -326,17 +351,45 @@ function handFor(state, vm, subhand) {
   return [];
 }
 
+export function eraBattleModel(state, vm, { battleEvent, defs, pileZones }) {
+  const { locale, world, print } = vm;
+  const { scene } = state;
+  const { combat } = scene;
+  const t = eraTranslator(locale);
+  const hero = getHeroClass(state.heroId);
+  const actor = (raw, name, image) => ({ ...raw, name, ...image, statuses: statusesOf(raw, locale) });
+  const cards = combat.hand.map(instance => {
+    const card = print(instance);
+    const first = inspectEraPlay(scene, card.id, null, state.items);
+    const checked = card.targetMode === 'single-enemy' && first.legalTargets.length ?
+      inspectEraPlay(scene, card.id, first.legalTargets[0], state.items) : first;
+    const reason = instance.cardId === FREQUENCY_JAM.id && !first.legalTargets.length ?
+      t('noJamTarget') : combatReason(locale, checked.reason);
+    return { ...card, playable: checked.reason === null, disabledReason: card.unplayable ?? reason,
+      legalTargets: checked.reason ? [] : card.targetMode === 'none' ? ['player'] : checked.legalTargets,
+      // Jam must never arm by merely lifting it toward an illegal creature.
+      explicitTarget: instance.cardId === FREQUENCY_JAM.id, repeatable: card.targetMode !== 'single-enemy' };
+  });
+  return { ...vm, cards, handDensity: 'normal', battle: { type: 'combat', name: eraText(battleEvent?.title, locale) ?? t(world),
+    turn: combat.turn, ...backdrop(world) }, player: actor(combat.player, worldCopy(locale, hero), artSlot('player', hero)),
+    enemies: combat.enemies.filter(e => e.hp > 0).map(e => {
+      const def = e.definition, person = defOf(battleEvent?.cast, def.id);
+      const original = enemyIntentView(e, combat.player, combat.summons, defs, locale);
+      return { ...actor(e, eraText(person?.name, locale) ?? worldCopy(locale, def), artSlot(person?.icon ?? 'combat', person, def)),
+        intent: scene.sidecar.stunTarget === e.id ? { icon: 'wait', name: t('stunned'), compact: t('stunned'), original } : original };
+    }), piles: pileZones.map(zone => ({ ...zone, name: label(locale, 'pile', zone.id) })) };
+}
+
 export function eraModel(state, locale, { subhand, dismissed } = {}) {
   const t = eraTranslator(locale);
-  const { scene, heroId } = state;
+  const { scene } = state;
   const { kind, combat, address } = scene;
-  const hero = getHeroClass(heroId);
   const world = sceneWorld(state), stars = state.visits[scene.visit]?.star ?? state.stars[world];
   const node = currentEraNode(state);
   const battleEvent = combat && eraEventOnNode(node);
   const assistDef = combat?.cards.find(def => def.id.startsWith('assist-'));
   const ally = assistDef && { ...battleEvent.cast.find(person => assistDef.id === `assist-${battleEvent.id}-${person.id}`), assistDef };
-  const defs = [...new Map([...catalog(state), ...(combat?.cards ?? [])].map(def => [def.id, def])).values()];
+  const defs = [...new Map([...eraCardCatalog(state), ...(combat?.cards ?? [])].map(def => [def.id, def])).values()];
   const { print, zone } = cardPrinter(state, locale, defs, ally);
   const pileZones = combat ? piles.map(id => zone(id, combat[id])) : [];
   const outcome = dismissed === state.revision ? null : eraOutcome(state);
@@ -348,29 +401,7 @@ export function eraModel(state, locale, { subhand, dismissed } = {}) {
   const vm = { locale, phase, band, world, stars, node, service, event, outcome, palette: world ?? kind,
     floor: floors[world] ?? (kind === 'previewBoundary' ? 23 : 20), maxHp: state.maxHP, print, cards: [], entities: [],
     inspectorZones: [zone('run', state.deck), inspectorZone('items', state.items.map(id => itemView(id, locale, defs)), t('items')), ...pileZones] };
-  if (combat) {
-    const actor = (raw, name, image) => ({ ...raw, name, ...image, statuses: statusesOf(raw, locale) });
-    const cards = combat.hand.map(instance => {
-      const card = print(instance);
-      const first = inspectEraPlay(scene, card.id, null, state.items);
-      const checked = card.targetMode === 'single-enemy' && first.legalTargets.length ?
-        inspectEraPlay(scene, card.id, first.legalTargets[0], state.items) : first;
-      const reason = instance.cardId === FREQUENCY_JAM.id && !first.legalTargets.length ?
-        t('noJamTarget') : combatReason(locale, checked.reason);
-      return { ...card, playable: checked.reason === null, disabledReason: card.unplayable ?? reason,
-        legalTargets: checked.reason ? [] : card.targetMode === 'none' ? ['player'] : checked.legalTargets,
-        // Jam must never arm by merely lifting it toward an illegal creature.
-        explicitTarget: instance.cardId === FREQUENCY_JAM.id, repeatable: card.targetMode !== 'single-enemy' };
-    });
-    return { ...vm, cards, handDensity: 'normal', battle: { type: 'combat', name: eraText(battleEvent?.title, locale) ?? t(world),
-      turn: combat.turn, ...backdrop(world) }, player: actor(combat.player, worldCopy(locale, hero), artSlot('player', hero)),
-      enemies: combat.enemies.filter(e => e.hp > 0).map(e => {
-        const def = e.definition, person = defOf(battleEvent?.cast, def.id);
-        const original = enemyIntentView(e, combat.player, combat.summons, defs, locale);
-        return { ...actor(e, eraText(person?.name, locale) ?? worldCopy(locale, def), artSlot(person?.icon ?? 'combat', person, def)),
-          intent: scene.sidecar.stunTarget === e.id ? { icon: 'wait', name: t('stunned'), compact: t('stunned'), original } : original };
-      }), piles: pileZones.map(zone => ({ ...zone, name: label(locale, 'pile', zone.id) })) };
-  }
+  if (combat) return eraBattleModel(state, vm, { battleEvent, defs, pileZones });
   const site = service || (node?.type === 'endpoint' ? EXPEDITION_WORLDS[world].endpoint : null);
   const fixture = ERA_ROW_FIXTURES[node?.type];
   const targets = !room ? [] : event ? [...event.cast.map(person => ({ ...person, entityKind: 'character' })),
@@ -442,10 +473,11 @@ export function eraMarkup(state, vm, { page, narrative }) {
   });
   const onward = () => fixed('next-floor', t('nextF22'), 'next-floor');
   const title = heading(vm.title);
+  const pack = vm.node || state.scene.address ? sourceBadge(`f${vm.floor}-${vm.stars}`) : '';
   const paragraphs = (vm.paragraphs ?? []).map(p).join('');
   const scene = (body, cls = '') => `<main class="stage ${cls}" data-testid="stage">${bg}${body}</main>`;
   if (vm.phase === 'combat') return `${hud}<main class="stage" data-testid="stage"><div class="stage-content">
-    <div class="worlds-duel-rating">${stars}</div>${stage(vm)}</div></main>
+    <div class="worlds-duel-rating">${stars} ${pack}</div>${stage(vm)}</div></main>
     <section class="tray worlds-tray" data-testid="tray" aria-label="${esc(t('cardTray'))}">${tray(vm, page, true)}</section>`;
   if (vm.phase === 'map') return `${hud}${scene(`<div class="climb-map-heading">${title}${stars}</div>${routeMarkup(state, vm, t)}`)}${nav(extract())}`;
   if (vm.phase === 'base' || vm.phase === 'previewBoundary') return `${hud}${scene(`<div class="stage-content era-overview">${title}${paragraphs}
@@ -473,7 +505,7 @@ export function eraMarkup(state, vm, { page, narrative }) {
   const navigation = state.scene.kind === 'district' ? [fixed('all-addresses', t('districtBack'), 'address'), onward(), extract()] :
     vm.phase === 'outcome' ? [button('continue-outcome', esc(t('continueRoute'))), extract()] : state.scene.kind === 'junction' ?
       [...travel(true), extract()] : [vm.node?.r !== 11 && fixed('pass', t('leaveNode')), extract()].filter(Boolean);
-  return `${hud}<div class="climb-arrival worlds-arrival" data-testid="worlds-arrival"><span>${esc(arrival)}</span>${rating(true)}</div>
+  return `${hud}<div class="climb-arrival worlds-arrival" data-testid="worlds-arrival"><span>${esc(arrival)} ${pack}</span>${rating(true)}</div>
     ${scene(`<div class="climb-story-heading">${title}${button('read-story', icon('observe'),
       `aria-haspopup="dialog" aria-label="${esc(t(vm.outcome ? 'readOutcome' : 'readStory'))}"`)}</div>
       <div class="climb-story" tabindex="0" role="region" aria-label="${esc(t(vm.outcome ? 'committedOutcome' : 'storyRegion'))}">${paragraphs}

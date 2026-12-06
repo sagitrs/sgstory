@@ -15,9 +15,10 @@ import { attackDetails, boundCount, button, campaignLinks, combatContext, foreca
   storyLocale, targetName, travelerChoices, worldsMarkup, worldsModel } from './worlds-view.js';
 import { openWorldsEraSlot, worldsEraCodec, WORLDS_SAVE_KEY } from './worlds-era-storage.js';
 import { climbForecast, climbMarkup, climbModel, pickerOptions } from './worlds-climb-view.js';
-import { eraCombatPreview, eraForecast, eraMarkup, eraModel, eraPickerOptions } from './worlds-era-view.js';
+import { eraCombatPreview, eraForecast, eraMarkup, eraModel, eraPickerOptions, paintDelta } from './worlds-era-view.js';
 import { eraDiscovery, eraOutcome } from './worlds-era-story.js';
 import { eraTranslator } from './worlds-era-copy.js';
+import { floorPackButton, floorPackMarkup, floorPackTitle, storyPackInfo } from './floor-pack-view.js';
 
 const root = document.querySelector('#game');
 let storage;
@@ -78,7 +79,7 @@ function render() {
   vm = native() ? (era() ? eraModel : climbModel)(state, locale, { subhand, dismissed }) : worldsModel(state, locale);
   root.toggleAttribute('data-era', era());
   document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
-  document.title = t('campaign');
+  document.title = `SGStory — ${eraTranslator(locale)('storyMode')}`;
   root.dataset.phase = bands.dataset.phase = vm.phase;
   root.dataset.world = vm.palette;
   bands.dataset.band = vm.band;
@@ -241,7 +242,7 @@ modal.addEventListener('close', () => {
 function settings() {
   sheet('preferences', t('settings'), `<div class="settings-languages">${['zh', 'en'].map(id => button(
     `lang-${id}`, id === 'zh' ? '中文' : 'English', `lang="${id === 'zh' ? 'zh-CN' : 'en'}" aria-pressed="${locale === id}"`)).join('')}</div>
-    ${paragraph(state ? t('seedLabel', state.seed) : t('noSeed'))}${campaignLinks(t)}
+    ${paragraph(state ? t('seedLabel', state.seed) : t('noSeed'))}${campaignLinks(locale)}${floorPackButton(locale)}
     ${state || recovery ? button('new-campaign', esc(t('newCampaign')), failed ? 'disabled' : '') : ''}
     ${['sceneCombat', 'fight'].includes(state?.scene.kind) ? paragraph(t('allyExtract') + t('carryCap', state.scene.entryHP)) : ''}
     ${vm.phase === 'combat' ? button('extract-combat', esc(t('extract'))) : ''}`, closeButton(), control('settings'));
@@ -369,26 +370,6 @@ function combatPreview(card, targetId) {
   if (!previews.has(key)) previews.set(key, era() ? eraCombatPreview(state, card, targetId, locale) :
     describeConnectionPreview(combatContext(state), card.id, targetId, locale));
   return previews.get(key);
-}
-
-function paintDelta(node, delta) {
-  const badge = node.querySelector('[data-preview]');
-  const ghost = node.querySelector('[data-hp-ghost]');
-  badge.hidden = !delta?.badgeText;
-  node.toggleAttribute('data-forecast', !badge.hidden);
-  if (!badge.hidden) {
-    const parts = delta.badgeText.split(' · ');
-    badge.textContent = node.dataset.targetId === 'player' && delta.lethal ? parts.slice(0, 2).join(' ') : parts[0];
-    badge.title = delta.badgeText;
-    badge.dataset.tone = delta.tone;
-  }
-  ghost.hidden = !delta || delta.hpAfter >= delta.hpBefore;
-  if (!ghost.hidden) {
-    const maxHp = Number(ghost.dataset.maxHp);
-    ghost.style.setProperty('--hp-after', `${delta.hpAfter / maxHp * 100}%`);
-    ghost.style.setProperty('--hp-loss', `${(delta.hpBefore - delta.hpAfter) / maxHp * 100}%`);
-    ghost.dataset.tone = delta.tone;
-  }
 }
 
 const center = ({ left, right, top, bottom }) => ({ x: (left + right) / 2, y: (top + bottom) / 2 });
@@ -660,6 +641,7 @@ root.addEventListener('click', event => {
   }
   switch (id) {
     case 'settings': settings(); break;
+    case 'floor-pack': sheet('floor-pack', floorPackTitle(locale), floorPackMarkup(locale, storyPackInfo(state, vm)), closeButton(), clicked); break;
     case 'close-sheet': modal.close(); break;
     case 'new-campaign':
       if (!failed) sheet('new-campaign', t('newCampaign'), paragraph(t(recovery ? 'recoverReplace' : 'replace')) +

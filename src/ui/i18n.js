@@ -1,10 +1,12 @@
 export const LOCALE_KEY = 'sgstory.locale.v1';
+export const modeNames = Object.freeze({ story: ['Story Mode', '故事模式'], custom: ['Custom Mode', '自定义模式'] });
 const isLocale = locale => locale === 'zh' || locale === 'en';
 export const otherLocale = locale => locale === 'zh' ? 'en' : 'zh';
 
 export function loadLocale(storage, navigatorLike) {
   try {
     const stored = storage?.getItem(LOCALE_KEY);
+    if (stored === 'zh-CN') return 'zh';
     if (isLocale(stored)) return stored;
   } catch { /* The browser preference is still available. */ }
   return /^zh/i.test(navigatorLike?.language ?? '') ? 'zh' : 'en';

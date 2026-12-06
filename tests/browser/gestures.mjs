@@ -19,7 +19,7 @@ await mkdir(shots);
 let browser, command, evaluate, until, key, input, checked, pointer, point, tap, tapAt, read;
 const chromiumErrors = [];
 async function open() {
-  browser = await openChromium(binary, { profileDir: out, touchPoints: 2 });
+  browser = await openChromium(binary, { entryPath: '/classic.html', profileDir: out, touchPoints: 2 });
   ({ command, evaluate, until, key } = browser);
   input = await rcInput(browser);
   ({ checked, pointer, point, tap, tapAt, read } = input);

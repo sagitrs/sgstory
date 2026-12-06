@@ -108,6 +108,7 @@ function render() {
   document.title = `SGStory — ${eraTranslator(locale)('storyMode')}`;
   root.dataset.phase = bands.dataset.phase = vm.phase;
   root.dataset.world = vm.palette;
+  root.toggleAttribute('data-act3', Boolean(vm.act3));
   bands.dataset.band = vm.band;
   const options = { seed, page, recovery, narrative: echoText(storyLocale(locale)) };
   bands.innerHTML = hamlet() ? (tower() ? towerMarkup : hamletMarkup)(session, vm, options) :
@@ -460,17 +461,24 @@ function paintArrow(gesture, origin, active, preview, combat) {
   return { placed, thumb };
 }
 
+function towerCostText(card, preview) {
+  if (!card) return '';
+  if (card.hpForecast) return preview?.costLine || preview?.lineText || [card.hpForecast,
+    card.playable && card.targetMode === 'single-enemy' && t('aimForEffects')].filter(Boolean).join(' · ');
+  if (card.tidalMode === 'stance' || card.scaled) return preview?.lineText || card.scaled;
+  return '';
+}
+
 function paintToolbar(card, dragging, armed, preview, arrowPlacement) {
   const toolbar = bands.querySelector('.tray-toolbar');
   const summary = toolbar.querySelector('.toolbar-summary');
   const costDock = bands.querySelector('.tower-cost-forecast');
-  const costText = card?.tidalMode === 'lethal' ? card.disabledReason :
-    card?.tidalMode === 'blood' ? preview?.lineText || `${card.bloodPay} · ${t('aimForEffects')}` :
-      card?.tidalMode === 'stance' ? preview?.lineText : '';
+  const costText = towerCostText(card, preview);
   if (costDock) {
     costDock.hidden = !costText;
     costDock.textContent = costText || '';
-    costDock.dataset.tone = preview?.tone ?? (card?.tidalMode !== 'stance' ? 'danger' : 'positive');
+    costDock.dataset.tone = card?.tidalMode === 'lethal' ? 'danger' :
+      preview?.tone ?? (card?.tidalMode === 'blood' || card?.tidalMode === 'hp' ? 'danger' : 'neutral');
   }
   toolbar.querySelector('.toolbar-idle').hidden = !!card && !costText;
   toolbar.querySelector('.armed-prompt').hidden = !armed || !!costText;
@@ -499,7 +507,7 @@ function paint(gesture = idleGesture()) {
   const drops = dropStates(gesture, vm);
   const activeId = dragging ? gesture.activeId : null;
   const single = card?.legalTargets.length === 1 || card?.targetMode === 'all-enemies';
-  let preview = combat ? combatPreview(card, dragging && !card?.temper && !card?.tidalMode ? activeId : activeId ?? (single ? card.legalTargets[0] : null)) : null;
+  let preview = combat ? combatPreview(card, dragging && !card?.temper && !card?.tidalMode && !card?.scaled ? activeId : activeId ?? (single ? card.legalTargets[0] : null)) : null;
   if (!combat && activeId) {
     preview = { lineText: `${card.name} → ${displayedTarget(activeId)}`, tone: card.verb === 'attack' ? 'danger' : 'neutral' };
   }
@@ -529,7 +537,7 @@ function paint(gesture = idleGesture()) {
     if (tower() && combat) {
       const temper = preview?.temperTargets?.includes(node.dataset.cardId);
       node.toggleAttribute('data-temper-target', Boolean(temper));
-      const description = temper ? t('temperTarget') : selected && (preview?.lineText || card.disabledReason || card.bloodPay);
+      const description = temper ? t('temperTarget') : selected && (preview?.lineText || towerCostText(card, preview) || card.disabledReason);
       if (description) node.setAttribute('aria-description', description);
       else node.removeAttribute('aria-description');
     }
@@ -537,7 +545,7 @@ function paint(gesture = idleGesture()) {
   if (vm.entities.length) paintRoomForecast(card, gesture.hoveredId ?? forecastTarget(card));
   // Show the prompt before measuring protected ink; neither forecast dock affects layout.
   if (combat) bands.querySelector('.armed-prompt').hidden = !gesture.armed;
-  const placement = paintArrow(gesture, origin, active, card?.tidalMode ? null : preview, combat);
+  const placement = paintArrow(gesture, origin, active, card?.tidalMode || card?.scaled ? null : preview, combat);
   if (combat) paintToolbar(card, dragging, gesture.armed, preview, placement);
 }
 
@@ -553,7 +561,7 @@ function paintRoomForecast(card, entityId, origin) {
   const narrative = fight?.roster ?? (plan && lines ? lines[0] : plan?.kind === 'duel' ? `${beat} · ${t('noAlly')}` : beat);
   const mechanics = lines ? lines.slice(plan ? 1 : 0).join(' · ') : fight ? fight.mechanics.join('\n') :
     result ? forecast(state, card.verb, entityId, result, t, locale) : card ?
-      card.disabledReason || card.forecast?.join(' · ') || card.micro || t('aimTarget') : idleForecast(vm, t);
+      card.disabledReason || card.forecast?.join(' · ') || card.micro || t('aimTarget') : vm.stillness ? t('restHint') : idleForecast(vm, t);
   bands.querySelector('.worlds-forecast').toggleAttribute('data-fight', !!fight);
   for (const node of bands.querySelectorAll('.worlds-target')) {
     const id = node.dataset.targetId;
@@ -598,8 +606,9 @@ const input = bindInteraction(root, {
       sheet('entity', name, paragraph(`${t('healthLabel', hp, maxHp)} · ${t('blockAmount', block)}`) +
         (intent ? `<p>${icon(intent.icon)} ${esc(intent.compact)}</p>` : '') +
         (intent?.original ? paragraph(t('originalIntent', `${intent.original.name} · ${intent.original.label}`)) : '') +
-        statuses.map(({ label, amount }) => paragraph(`${label} ${amount}`)).join('') +
-        (id === 'player' ? (vm.energyCue?.detail ?? []).map(paragraph).join('') : ''), closeButton());
+        statuses.map(({ id, label, amount }) => paragraph(id === 'morning-rite' ? `☀ ${label} ${amount} · ${t('riteRule')}` :
+          `${label} ${amount}`)).join('') +
+        (id === 'player' ? (vm.statusCue?.detail ?? []).map(paragraph).join('') : ''), closeButton());
     } else {
       const entity = vm.entities.find(entity => entity.id === id);
       sheet('entity', entityTitle(id), paragraph(t(entity.entityKind)) + paragraph(t('inspectTarget')), closeButton());
@@ -628,7 +637,7 @@ function details() {
   });
   sheet('details', t('cardDetails'), `<div class="selected-card-detail">${cardDetail(card)}${era() && card.unplayable ? '' : paragraph(card.unplayable ?? t('energyAmount', card.cost))}
     <dl>${card.keywordDetails.map(({ name, text }) => `<dt>${esc(name)}</dt><dd>${esc(text)}</dd>`).join('')}</dl>
-    ${lines.join('')}</div>`, closeButton(), verbNode(card.id));
+    ${lines.length ? lines.join('') : card.hpForecast ? paragraph(card.hpForecast) : ''}</div>`, closeButton(), verbNode(card.id));
 }
 
 function openDestinations(origin) {

@@ -164,7 +164,7 @@ function readOrigin(root, { readPage, legacyMaxPageBytes }) {
 }
 
 // Replay uses the caller's act gate, never a permission in the wire payload.
-function rebuild(root, { readPage, maxPageBytes = TOWER_LEDGER_PAGE_LIMIT, legacyMaxPageBytes, requireSealed = false, maxAct = 2 } = {}) {
+function rebuild(root, { readPage, maxPageBytes = TOWER_LEDGER_PAGE_LIMIT, legacyMaxPageBytes, requireSealed = false, maxAct = 3 } = {}) {
   data(root); pageLimit(maxPageBytes);
   num(maxAct, 1, 3);
   fields(root, 'schema', 'rules', 'mode', 'origin', 'campaignId', 'seed', 'heroId', 'revision', 'ledgerHead');
@@ -221,7 +221,7 @@ export const validateTower = (state, options) => { serializeTower(state, options
 export function deserializeTower(snapshot, options) {
   return rebuild(JSON.parse(bounded(snapshot, TOWER_SNAPSHOT_LIMIT)), options);
 }
-export function decodeWorldsV7Snapshot(snapshot, { readPage, maxPageBytes, legacyMaxPageBytes, maxAct = 2 } = {}) {
+export function decodeWorldsV7Snapshot(snapshot, { readPage, maxPageBytes, legacyMaxPageBytes, maxAct = 3 } = {}) {
   const raw = JSON.parse(bounded(snapshot, TOWER_SNAPSHOT_LIMIT));
   if (raw?.schema === TOWER_SCHEMA) return { state: rebuild(raw, { readPage, maxPageBytes, legacyMaxPageBytes, requireSealed: true, maxAct }) };
   const { state, ...rest } = decodeWorldsV6Snapshot(snapshot, { readPage, maxPageBytes: legacyMaxPageBytes });

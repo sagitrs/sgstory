@@ -504,8 +504,8 @@
 }
 .worlds[data-tower] [data-tower-act2] :is(h3, button:first-of-type) { grid-column: 1 / -1; }
 .worlds[data-tower] [data-tower-act2] > button { padding: 4px 7px; line-height: 1.2; }
-.worlds[data-tower] .tower-act2-endpoint .climb-story { font-size: .875rem; line-height: 19px; }
-.worlds[data-tower] .tower-act2-endpoint .climb-story p + p { margin-block-start: 4px; }
+.worlds[data-tower] .tower-authored-endpoint .climb-story { font-size: .875rem; line-height: 19px; }
+.worlds[data-tower] .tower-authored-endpoint .climb-story p + p { margin-block-start: 4px; }
 .worlds[data-tower] .tower-faction {
   display: inline-flex; align-items: center; justify-content: center; gap: 3px;
   padding: 1px 4px; border: 1px solid #84b7a8; border-radius: 5px;
@@ -547,5 +547,67 @@
 .worlds[data-tower] .card[data-tidal-mode="stance"] .card-micro { color: #d2fbff; background: #193b43; }
 .worlds[data-tower] .card:is([data-tidal-mode="blood"], [data-tidal-mode="lethal"]) .card-micro { color: #ffdbe4; background: #482430; }
 .worlds[data-tower] .card[data-tidal-mode="lethal"] .card-face { border-style: dashed; border-color: #e9a1ad; }
-.worlds[data-tower] .tower-act2-scene ~ .worlds-hand[data-count="5"] { --columns: 3; }
-.worlds[data-tower] .tower-act2-scene ~ .worlds-hand[data-count="5"] .card { height: 72px; }
+.worlds[data-tower] .tower-authored-scene ~ .worlds-hand[data-count="5"] { --columns: 3; }
+.worlds[data-tower] .tower-authored-scene ~ .worlds-hand[data-count="5"] .card { height: 72px; }
+/* Authored five-card rooms stay compact even above the narrow-hand breakpoint. */
+@container (width >= 380px) {
+  .worlds[data-tower] .tower-authored-scene ~ .worlds-hand[data-count="5"] {
+    & .card-face { gap: 2px; padding: 3px; }
+    & .card-visual {
+      position: relative; border-radius: 5px;
+      background: radial-gradient(ellipse, var(--surface), var(--panel));
+    }
+    & .card-head { position: absolute; inset: 2px 3px auto; width: auto; z-index: 1; pointer-events: none; }
+    & .card-visual .art { background: transparent; }
+    & .card-visual:has(.price) .art { align-self: flex-start; width: calc(100% - 56px); }
+    & .card-face .emblem { font-size: clamp(16px, 65cqh, 24px); }
+  }
+}
+
+/* Banner & Bell: pack art supplies the backdrop; geometric marks identify the sides. */
+#game.worlds[data-act3][data-world="kiln"] { --bg: #2c211e; --surface: #503932; --accent: #e9b78d; }
+#game.worlds[data-act3][data-world="spire"] { --bg: #222334; --surface: #3b384e; --accent: #dfc2ea; }
+.worlds[data-tower] .tower-faction[data-faction="humans"] { background: #48352a; color: #ffe3bb; border-color: #c8a279; }
+.worlds[data-tower] .tower-faction[data-faction="demons"] { background: #3b2d47; color: #f4daff; border-color: #c19dce; }
+.worlds[data-tower] [data-tower-act3] { border-color: #b89abd; background: #382c3c; }
+.worlds[data-tower] .drawer-content:has([data-tower-act3]) :is([data-tower-act1], [data-tower-act2], [data-tower-act3]) {
+  grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; padding: 6px;
+}
+.worlds[data-tower] .drawer-content:has([data-tower-act3]) [data-tower-act2] > button:first-of-type { grid-column: auto; }
+.worlds[data-tower] [data-tower-act3] > h3,
+.worlds[data-tower] [data-tower-act3] > button:only-of-type,
+.worlds[data-tower] [data-tower-act1] [data-destination^="kiln:epilogue"] { grid-column: 1 / -1; }
+.worlds[data-tower] .drawer-content:has([data-tower-act3]) { gap: 7px; padding-block: 9px; }
+.worlds[data-tower] .drawer-content:has([data-tower-act3]) .hamlet-panel h3 { font-size: .9rem; line-height: 1.15; }
+.worlds[data-tower] .drawer-content:has([data-tower-act3]) [data-destination] { padding: 3px 5px; font-size: .76rem; line-height: 1.12; }
+.worlds[data-tower] .drawer-content:has([data-tower-act3]) [data-tower-side] {
+  grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: 5px 8px;
+}
+.tower-complete {
+  display: grid; gap: 1px; padding: 6px 9px; border: 1px solid #bfa979; border-inline-start-width: 3px;
+  border-radius: 7px; color: #ffe2a7; background: #3b3224; font-size: .84rem; line-height: 1.25;
+}
+.tower-complete p { color: var(--text); }
+.worlds[data-act3] .tower-act3-cue { color: #ffe4c7; }
+.worlds[data-act3] :is([data-testid="curse-ward"], [data-testid="cork-bracer-fired"]) { color: #b9f4dc; }
+.worlds[data-act3] [data-band="combat"] .card-visual { min-height: 20px; }
+.worlds[data-act3] [data-testid="doubt-next"] { color: #f5c9ef; }
+.worlds[data-tower] :is(.chip, .intent)[data-morning-rite] { color: #ffe6a4; }
+.worlds[data-tower] .chip[data-morning-rite] { background: #49391e; border-color: #c09857; }
+.worlds[data-tower] .card[data-tidal-mode="hp"] .card-micro { color: #ffdbe4; background: #482430; }
+.worlds[data-tower] .tower-cost-forecast[data-tone="danger"] { color: #ffe0e8; border-color: #eb9bac; background: #552534; }
+.worlds[data-act3] .tray-toolbar :is([data-control="end-turn"], [data-control="details"]) { font-size: .83rem; padding-inline: 4px; }
+.worlds[data-act3] .hamlet-combat-nav [data-control="hamlet-recall"] { font-size: .86rem; }
+.worlds[data-act3] .worlds-targets[data-target-count="4"] .worlds-target:not(:has(.tower-faction)) {
+  grid-template: 18px auto / minmax(0, 1fr); justify-items: center; text-align: center; gap: 2px;
+}
+.worlds[data-act3] .worlds-targets[data-target-count="4"] .worlds-target .art { border: 0; background: transparent; }
+.worlds[data-act3] .worlds-targets[data-target-count="4"] .worlds-target .emblem { font-size: 16px; }
+.worlds[data-act3] .worlds-targets[data-target-count="4"] .tower-faction { font-size: 9.5px; gap: 2px; padding: 1px 3px; }
+.worlds[data-act3] .worlds-targets[data-target-count="4"] .tower-faction svg { width: 12px; height: 12px; }
+.worlds[data-act3] .tower-stillness-hand .card-name { font-size: .88rem; }
+.worlds[data-act3] .tower-stillness-hand .card-micro { white-space: normal; line-height: 1.22; }
+.worlds[data-act3] .tower-stillness-hand [data-control="stillness"] .card-face {
+  border-color: #8ebba5; background: linear-gradient(155deg, #2c4a43, #232f2e);
+}
+.worlds[data-act3] .tower-stillness-hand [data-control="stillness"] .card-micro { color: #d0ffe3; }

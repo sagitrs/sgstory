@@ -222,8 +222,12 @@ for (const hero of heroes) test(`${hero}: three Duels and three 0G Deliveries un
     }
     assert.equal(s.act2Complete, true);
     assert.equal(s.milestones.length, originalMilestones + 3);
-    assert.ok(s.unlockedDepths.includes('tower:27') && !towerDestinations(s).includes('tower:27'));
-    assert.equal(resolveTowerVerb(s, 'embark', 'tower:27').reasonKey, 'unimplementedDepth');
+    assert.ok(s.unlockedDepths.includes('tower:27') && towerDestinations(s).includes('tower:27'));
+    assert.equal(resolveTowerVerb(s, 'embark', 'tower:27').allowed, true);
+    for (const maxAct of [1, 2]) {
+      assert.ok(!towerDestinations(s, { maxAct }).includes('tower:27'));
+      assert.equal(resolveTowerVerb(s, 'embark', 'tower:27', undefined, { maxAct }).reasonKey, 'unimplementedDepth');
+    }
     assert.deepEqual(s.stars, start.stars);
     assert.equal(s.epilogueRouteId, start.epilogueRouteId);
     assert.deepEqual(s.base.keepsakes, start.base.keepsakes);

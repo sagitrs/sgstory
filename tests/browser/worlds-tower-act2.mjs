@@ -155,11 +155,10 @@ async function layout(p, scope, ink = '') {
 const combatInk = '.battle-heading, .actor-name, .tower-faction, .intent > span, .tower-tidal-chips .chip, .tower-energy-cue, ' +
   '.hand :is(.card-name, .card-micro, .card-rule), .tower-cost-forecast, .tray-toolbar button, .hamlet-combat-nav [data-control="hamlet-recall"]';
 const sceneInk = '.climb-story p:first-child, .worlds-target :is(strong, .tower-faction), .worlds-hand :is(.card-name, .card-micro)';
-const boundary = '[data-testid="act3-boundary"]';
 const cost = '[data-testid="tower-cost-forecast"]';
 const energyCue = '[data-testid="next-turn-energy"]';
 const noDoor = p => p.evaluate(() => ![...document.querySelectorAll('dialog[open] :is([data-destination], button, a)')]
-  .some(el => ['preview', 'tower:27', 'tower:28', 'tower:29'].includes(el.dataset.destination) || /\bF2[789]\b/.test(el.textContent)));
+  .some(el => ['preview', 'tower:30'].includes(el.dataset.destination) || /\bF30\b/.test(el.textContent)));
 async function discovery(p, state, verb, id, lang) {
   await choose(p, verb, id);
   assert.equal(await text(p, '.climb-reader'), [...currentTowerEvent(state).cast, ...currentTowerEvent(state).fixtures].find(x => x.id === id).lore[lang]);
@@ -240,18 +239,14 @@ try {
       await pick(p, 'hamlet-embark');
       assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('[data-tower-act2] button:enabled')].map(el => el.innerText)),
         en ? ['F24 Tide-Root Crossing', 'F25 Inverted Canopy', 'F26 Dreamtide Well'] : ['F24 潮根渡', 'F25 倒悬林', 'F26 梦潮井']);
-      assert.equal(await text(p, boundary), en ? 'Act III (F27–F29) coming next — this build ends after Act II.' : '本版止于第二幕，第三幕（F27–F29）即将开放。');
-      assert.equal(await exists(p, `${boundary} :is(button, a, input, select, textarea, [tabindex], [role="button"], [contenteditable])`), false);
+      assert.equal(await text(p, '[data-tower-act3] [data-destination="tower:27"]:enabled'), en ? 'F27 Stitched-Banner Bridge' : 'F27 缝旗桥');
+      assert.equal(await exists(p, '[data-testid="act3-boundary"], [data-destination="tower:28"]'), false);
       assert.ok(await noDoor(p));
       for (const [i, title] of (en ? ['Tide-Root Crossing', 'Inverted Canopy', 'Dreamtide Well'] : ['潮根渡', '倒悬林', '梦潮井']).entries()) {
         const id = i + 24;
         assert.equal(await text(p, `[data-hamlet-destination="commission"][data-destination="act2:f${id}"]`), `F${id} · ${title}`);
       }
-      await layout(p, `${modal} button`, '[data-hamlet-destination] strong, [data-hamlet-destination] small, [data-testid="act3-boundary"] p');
-      assert.ok(await p.evaluate(sel => {
-        const el = document.querySelector(sel);
-        return el.getBoundingClientRect().bottom <= el.closest('.drawer-content').getBoundingClientRect().bottom;
-      }, boundary), 'Act III boundary fully visible next to the destination set');
+      await layout(p, `${modal} button`, '[data-hamlet-destination] strong, [data-hamlet-destination] small');
       await capture('destinations-act2'); await closeModal(p); await untouched(p, bytes);
 
       for (const [i, rawLegacy] of migration.entries()) {
@@ -260,7 +255,8 @@ try {
         assert.equal(migrated.kilnMode, 'legacy-era');
         await pick(p, 'hamlet-embark');
         assert.equal((await p.evaluate(() => [...document.querySelectorAll('[data-tower-act1] button')].map(el => el.dataset.destination))).join(','), `kiln:epilogue${i * 6}`);
-        assert.ok(await exists(p, '[data-tower-act2] [data-destination="tower:24"]:enabled')); assert.ok(await noDoor(p));
+        assert.ok(await exists(p, '[data-tower-act2] [data-destination="tower:24"]:enabled'));
+        assert.equal(await exists(p, '[data-destination="tower:27"]'), false); assert.ok(await noDoor(p));
         await closeModal(p); await untouched(p, bytes);
         await embarkUI(p, 'tower:24'); await ready(p, 'junction');
         const opened = await saved(p);

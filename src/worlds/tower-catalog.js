@@ -5,6 +5,7 @@ import { ERA_COUNTDOWN_CURSES, ERA_RELICS, FREQUENCY_JAM } from './era-items.js'
 import { ERA_PACKS } from './era-rules.js';
 import { floorCardPack, storyPackId } from './floor-card-packs.js';
 import { classifyHamletCard, classifyHamletRelic, hamletCardDefinition, isTrainingCard } from './hamlet-rules.js';
+import { ACT2_BOUND_SKILLS, ACT2_FLOORS, ACT2_LOCAL_CARDS, ACT2_RELICS } from './tower-act2.js';
 import { TOWER_CARDS, TOWER_CURSES, TOWER_RELICS } from './tower-keywords.js';
 
 export const TOWER_SCHEMA = 'worlds/7';
@@ -29,13 +30,23 @@ const kilnRoute = (routeId, depthId, star) => ({ routeId: `kiln:${routeId}`, dep
   title: floorCardPack(storyPackId('kiln', star)).title });
 const kiln = [kilnRoute('year0', 21, 3), kilnRoute('year10', 22, 2), kilnRoute('year20', 23, 1),
   kilnRoute('rebel1', 22, 4), kilnRoute('rebel2', 23, 5), kilnRoute('epilogue0', 23, 0), kilnRoute('epilogue6', 23, 6)];
-export const TOWER_ROUTES = deepFreeze(Object.fromEntries([...kiln, {
+const act2Routes = ACT2_FLOORS.map(({ routeId, depthId, sourcePackId, world, title }) => ({ routeId, depthId, sourcePackId, world, title }));
+const act2Packs = new Map(ACT2_FLOORS.map(pack => [pack.id, pack]));
+export const towerAct2Pack = id => act2Packs.get(id);
+export const towerFloorPack = id => towerAct2Pack(id) ?? floorCardPack(id);
+export const TOWER_ROUTES = deepFreeze(Object.fromEntries([...kiln, ...act2Routes, {
   routeId: 'side:marsh', depthId: 'side:marsh', sourcePackId: storyPackId('marsh', 3), world: 'marsh', star: 3,
   title: TOWER_DEPTHS['side:marsh'].title,
 }].map(route => [route.routeId, route])));
 export const TOWER_CATALOG = deepFreeze({ version: TOWER_CATALOG_VERSION, depths: TOWER_DEPTHS, routes: TOWER_ROUTES });
 
+// Acts shipped to the live client remain distinct from opt-in engine content.
+export const towerDepthImplemented = (id, maxAct = 1) => TOWER_DEPTHS[id]?.implemented === true ||
+  (maxAct >= 2 && act2Routes.some(route => route.depthId === id));
+
 export function towerRoute(depthId, branch, marshStar = 3) {
+  const act2 = act2Routes.find(route => route.depthId === depthId);
+  if (act2) return act2;
   if (depthId === 'side:marsh' && Number.isInteger(marshStar) && marshStar >= 0 && marshStar <= 6) {
     const route = TOWER_ROUTES[depthId];
     return marshStar === 3 ? route : deepFreeze({ ...route, star: marshStar, sourcePackId: storyPackId('marsh', marshStar) });
@@ -56,18 +67,21 @@ const art = {
   'relief-guard-shield': 'shield-wall', overheat: 'cinder-burn', pain: 'greed-debt', doubt: 'dazed',
 };
 const towerCards = new Map(deepFreeze([...TOWER_CARDS, ...TOWER_CURSES].map(def =>
-  [def.id, { ...def, art: `./assets/art/cards/${art[def.id]}.webp` }])));
+  [def.id, { ...def, art: `./assets/art/cards/${art[def.id]}.webp` }]).concat(ACT2_LOCAL_CARDS.map(def => [def.id, def]))));
 const specialty = new Map([...CURSE_CARDS, ...STATUS_CARDS, FREQUENCY_JAM, ...ERA_COUNTDOWN_CURSES.map(c => c.card)]
   .map(def => [def.id, def]));
 export const thinAnvilOffer = deepFreeze({ ...TOWER_RELICS.find(def => def.id === 'thin-anvil-plate'),
   world: 'kiln', faction: 'furnace-kin' });
-const newRelics = new Map(TOWER_RELICS.map(def => [def.id, def.id === thinAnvilOffer.id ? thinAnvilOffer : def]));
+const newRelics = new Map([...TOWER_RELICS, thinAnvilOffer, ...ACT2_RELICS].map(def => [def.id, def]));
+export const towerAct2Skill = id => ACT2_BOUND_SKILLS.find(skill => skill.card.id === id);
+export const towerFloorSkill = id => towerAct2Skill(id) ?? floorSkill(id);
 export const towerCardDefinition = (id, heroId) => towerCards.get(id) ?? hamletCardDefinition(id, heroId) ??
-  specialty.get(id) ?? floorSkill(id)?.card;
+  specialty.get(id) ?? towerFloorSkill(id)?.card;
 export const towerRelicDefinition = id => newRelics.get(id) ?? ERA_RELICS.find(def => def.id === id);
 export const isMasterworkCard = id => towerCards.get(id)?.masterwork === true;
 export function classifyTowerCard(instance, heroId) {
   if (!isTrainingCard(instance)) {
+    if (towerAct2Skill(instance?.cardId)) return 'floor-bound';
     const def = towerCards.get(instance?.cardId);
     if (def) return def.combatOnly ? 'combat-curse' : 'ordinary';
   }
@@ -85,9 +99,13 @@ export function isTowerCardUpgradable(instance, heroId) {
 }
 
 const additions = ['scale-fold', 'thousand-forge-chisel', 'proofing-hammer'];
-export const towerLocalCards = (world, depthId) => world !== 'kiln' || !depthId ? ERA_PACKS[world].cards :
-  [...ERA_PACKS.kiln.cards, ...additions.slice(0, depthId === 'tower:21' ? 2 : 3).map(id => towerCards.get(id))];
-export const towerRelicAdditions = (world, depthId) => world === 'kiln' && ['tower:22', 'tower:23'].includes(depthId) ? [thinAnvilOffer] : [];
+export function towerLocalCards(world, depthId) {
+  if (world === 'act2') return towerAct2Pack(towerRoute(depthId)?.sourcePackId).cardIds.map(id => towerCards.get(id));
+  return world !== 'kiln' || !depthId ? ERA_PACKS[world].cards :
+    [...ERA_PACKS.kiln.cards, ...additions.slice(0, depthId === 'tower:21' ? 2 : 3).map(id => towerCards.get(id))];
+}
+export const towerRelicAdditions = (world, depthId) => world === 'act2' ? ACT2_RELICS :
+  world === 'kiln' && ['tower:22', 'tower:23'].includes(depthId) ? [thinAnvilOffer] : [];
 
 // Layer intent changes over the resolved Story encounter (its star scaling and aid are already applied).
 // Only public enemy intents can introduce Overheat; it is never an opening modifier.

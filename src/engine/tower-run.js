@@ -3,23 +3,26 @@ import { allOwnedRelicIds, buyInfirmaryAid, commitLoanConsumption, createHamletB
   upgradeTrack, vaultSpoils } from './hamlet-base.js';
 import { quoteReturn as quoteHamletReturn, returnReason } from './hamlet-return.js';
 import { resolveCardDefinition } from './effects.js';
-import { attackPlan, eventPlan, legalEraSelection } from './pack-event-plan.js';
-import { restoreRng } from './rng.js';
+import { addCard, attackPlan, eventPlan, legalEraSelection } from './pack-event-plan.js';
+import { createRng, restoreRng } from './rng.js';
 import { check, COMBAT_PHASES, deepFreeze, shape } from './types.js';
 import { carriedTowerHP, endTowerTurn, playTowerCard, previewTowerPlay as forecastPlay, previewTowerEndTurn, startTowerCombat } from './tower-combat.js';
 import { eraDraft, eraNodeRng, eraVictoryOffer, generateEraShop } from './world-era-map.js';
-import { floorSkill, MAX_WORLD_REVISION, quoteEndpoint, validCampaignId, validWorldSeed, worldAid } from './world-expedition.js';
+import { makeEraAssist } from './world-era-combat.js';
+import { MAX_WORLD_REVISION, quoteEndpoint, validCampaignId, validWorldSeed, worldAid } from './world-expedition.js';
 import { BOX, countEraCurses, FREQUENCY_JAM, ORDINARY_ERA_RELICS, RING } from '../worlds/era-items.js';
 import { CIPHER_STRIP, DELIVERY_GOODS, DISTRICT_ADDRESSES, DRAFT_WEIGHTS, ERA_PRICES, ERA_ROW_FIXTURES, ERA_RULES, FIRST_KILN_PAY,
-  eraPeacefulSite, isContestedEra, LOCAL_FACTIONS, MAX_ERA_INPUTS, TIERS, VICTORY_GOLD } from '../worlds/era-rules.js';
+  ERA_ROWS, eraPeacefulSite, isContestedEra, LOCAL_FACTIONS, MAX_ERA_INPUTS, TIERS, VICTORY_GOLD } from '../worlds/era-rules.js';
 import { EXPEDITION_LORE, EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
 import { floorCardPack, storyPackId } from '../worlds/floor-card-packs.js';
 import { commissionLogistics, commissionNodeId, commissionRng } from '../worlds/hamlet-commission-cards.js';
 import { ACTIVE_KEEPSAKES, appraisalAllows, CARD_SALVAGE_PRICES, HAMLET_TRACKS, instructionAllows,
   hamletCardDefinition, isTrainingCard, MAX_EMBARK_PRINCIPAL, RELIC_SALVAGE_PRICES, restHeal, smithHeal } from '../worlds/hamlet-rules.js';
+import { ACT2_BOUND_SKILLS, ACT2_FACTIONS, ACT2_FLOORS, ACT2_LOCAL_CARDS, act2Modifiers } from '../worlds/tower-act2.js';
 import { classifyTowerCard, classifyTowerRelic, isMasterworkCard, isTowerCardUpgradable, kilnRouteForStar, thinAnvilOffer,
-  towerCardDefinition, TOWER_CATALOG_VERSION, TOWER_DEPTHS, towerEncounter, towerEpilogue, towerLocalCards,
-  TOWER_MODE, towerRelicAdditions, towerRelicDefinition, towerRoute, TOWER_RULES, TOWER_SCHEMA } from '../worlds/tower-catalog.js';
+  towerAct2Pack, towerCardDefinition, TOWER_CATALOG_VERSION, towerDepthImplemented, towerEncounter, towerEpilogue, towerFloorPack,
+  towerFloorSkill, towerLocalCards, TOWER_MODE, towerRelicAdditions, towerRelicDefinition, towerRoute, TOWER_ROUTES,
+  TOWER_RULES, TOWER_SCHEMA } from '../worlds/tower-catalog.js';
 import { masterworkLoanFace, masterworkRank } from '../worlds/tower-keywords.js';
 import { getHeroClass } from '../worlds/heroes.js';
 
@@ -34,7 +37,12 @@ const freshRoute = packId => ({ packId, rows: [], routeFreight: null, aids: [], 
 const routeOf = ({ activeLeg: leg, chronicleLedger, openCommission }) => !leg?.packId ? null :
   isEcho(leg) ? openCommission : chronicleLedger.routes[leg.routeKey];
 const rowOf = state => routeOf(state)?.rows.at(-1);
-const packOf = state => floorCardPack(state.activeLeg?.packId);
+const packOf = state => towerFloorPack(state.activeLeg?.packId);
+const factionsFor = world => world === 'act2' ? Object.keys(ACT2_FACTIONS) : LOCAL_FACTIONS[world];
+const freightFor = pack => pack.freight ?? DELIVERY_GOODS[pack.world];
+const act2Rng = (seed, packId, ...domain) => createRng(JSON.stringify([TOWER_RULES, seed, packId, ...domain]));
+const act2Worlds = deepFreeze({ act2: { boundSkills: ACT2_BOUND_SKILLS } });
+const enabledLeg = (state, maxAct) => state.activeLeg?.world !== 'act2' || maxAct >= 2;
 const wallet = leg => leg.principalLeft + leg.earnedLeft;
 const owned = state => [...new Set([...allOwnedRelicIds(state.base, state.activeLeg),
   ...(state.activeLeg?.newCargo ?? []).filter(spoil => spoil.kind === 'relic').map(spoil => spoil.relicId)])];
@@ -69,13 +77,15 @@ export function projectTowerBoundary(boundary) {
       ...(act1Complete ? ['tower:24'] : [])], milestones: [], act1Complete,
     epilogueRouteId: act1Complete ? kilnRouteForStar(boundary.stars.kiln).routeId : null });
 }
-export const towerDestinations = state => [...state.unlockedDepths.filter(id => TOWER_DEPTHS[id]?.implemented &&
+export const towerDestinations = (state, { maxAct = 1 } = {}) => [...state.unlockedDepths.filter(id => towerDepthImplemented(id, maxAct) &&
   !(id === 'tower:21' && state.kilnMode === 'legacy-era' && state.act1Complete)),
   ...(state.epilogueRouteId ? [state.epilogueRouteId] : [])];
 export const towerEmbarkRoute = (state, id) => state.kilnMode === 'legacy-era' && id === 'tower:21' ?
   kilnRouteForStar(state.stars.kiln) : towerRoute(id, state.kilnBranch, state.stars.marsh);
-export const towerCommissionPacks = state => state.openCommission ? [state.openCommission.packId] :
-  [...state.chronicleLedger.unlockedPacks];
+export const towerCommissionPacks = (state, { maxAct = 1 } = {}) => state.openCommission ?
+  [state.openCommission.packId].filter(id => maxAct >= 2 || !towerAct2Pack(id)) :
+  [...state.chronicleLedger.unlockedPacks, ...ACT2_FLOORS.filter(pack =>
+    towerDepthImplemented(pack.depthId, maxAct) && state.unlockedDepths.includes(pack.depthId)).map(pack => pack.id)];
 export const towerDistrictSlots = state => state.stars.kiln === 0 ?
   DISTRICT_ADDRESSES.map(address => ({ address, used: Object.hasOwn(state.districtUses, address) })) : [];
 export const hasTowerKilnSenateSeat = state => state.stars.kiln === 0 && state.base.keepsakes.includes(CIPHER_STRIP);
@@ -83,10 +93,33 @@ export const hasTowerKilnSenateSeat = state => state.stars.kiln === 0 && state.b
 // Memoization is keyed by immutable route identity, not by combat inputs or custody.
 // A plain-data reload derives exactly the same private deal.
 const dealtRoutes = new WeakMap();
+function dealAct2Floor(seed, pack, commissionNo) {
+  const echo = commissionNo !== undefined;
+  const rng = (...domain) => echo ? commissionRng(seed, commissionNo, pack.id, ...domain) : act2Rng(seed, pack.id, ...domain);
+  const id = (r, col) => echo ? commissionNodeId(commissionNo, pack.id, r, col) : `${pack.id}:${r}:${col}`;
+  const doors = echo ? commissionLogistics(seed, commissionNo, pack.id) : rng('doors').shuffle(pack.events);
+  const reprise = fight => ({ ...fight, enemies: fight.enemies.map(enemy => ({ ...enemy, intents: [pack.fights.repeatIntent, ...enemy.intents] })) });
+  const normals = [0, 1].flatMap(bag => rng('normal-bag', bag).shuffle(pack.fights.normal).map(fight => bag ? reprise(fight) : fight));
+  const lateElite = reprise(pack.fights.elite);
+  let door = 0, normal = 0;
+  return deepFreeze({ addresses: [], rows: ERA_ROWS.map((types, i) => types.map((type, col) => ({
+    id: id(i + 1, col), r: i + 1, col, type, world: pack.world,
+    card: type === 'normal' ? normals[normal++] : type === 'elite' ? (i === 1 ? pack.fights.elite : lateElite) :
+      type === 'endpoint' ? pack.fights.boss : null,
+    event: type === 'event' ? doors[door++] : null,
+    next: ERA_ROWS[i + 1]?.map((_, c) => id(i + 2, c)) ?? [],
+  }))) });
+}
 function floorFor(seed, route) {
   const cached = dealtRoutes.get(route);
-  if (cached?.seed === seed && cached) return cached.floor;
+  if (cached && cached.seed === seed) return cached.floor;
   const { packId, commissionNo } = route;
+  const act2 = towerAct2Pack(packId);
+  if (act2) {
+    const floor = dealAct2Floor(seed, act2, commissionNo);
+    dealtRoutes.set(route, { seed, floor });
+    return floor;
+  }
   const { world, star } = floorCardPack(packId);
   const echo = commissionNo !== undefined;
   const rules = echo ? CUSTOM_DEAL_RULES : ERA_RULES;
@@ -146,9 +179,11 @@ export function towerStock(state) {
 
 function nodeRng(state, node, ...domain) {
   return isEcho(state.activeLeg) ? commissionRng(state.seed, state.openCommission.commissionNo, state.activeLeg.packId,
-    domain[0], node.r, node.col, ...domain.slice(1)) : eraNodeRng(state, node, ...domain);
+    domain[0], node.r, node.col, ...domain.slice(1)) : node.world === 'act2' ?
+    act2Rng(state.seed, state.activeLeg.packId, node.r, node.col, ...domain) : eraNodeRng(state, node, ...domain);
 }
-const themedDepth = state => state.kilnMode === 'tower' && state.activeLeg.world === 'kiln' ? state.activeLeg.depthId : null;
+const themedDepth = ({ activeLeg, kilnMode }) => activeLeg.world === 'act2' || kilnMode === 'tower' && activeLeg.world === 'kiln' ?
+  activeLeg.depthId : null;
 const cardPools = (state, world) => [getHeroClass(state.heroId).classCards,
   towerLocalCards(world, themedDepth(state)).filter(card => !masterworkOwned(state, card.id))];
 function weightedCard(pool, excluded, weights, rng) {
@@ -156,13 +191,13 @@ function weightedCard(pool, excluded, weights, rng) {
   return rng.pick(rng.pickWeighted(buckets.map((item, i) => ({ item, weight: item.length ? weights[i] : 0 }))));
 }
 function relicOffers(state, node, faction, tier, excluded, ...domain) {
-  const additions = domain[0] === 'event-effect' ? [] : towerRelicAdditions(node.world, themedDepth(state));
+  const additions = domain[0] === 'event-effect' && node.world !== 'act2' ? [] : towerRelicAdditions(node.world, themedDepth(state));
   return nodeRng(state, node, ...domain).shuffle([...ORDINARY_ERA_RELICS, ...additions].filter(relic =>
     relic.world === node.world && relic.faction === faction && relic.rarity === tier)).filter(relic => !excluded.includes(relic.id));
 }
 function pickRelic(state, node, faction, tier, excluded, domain, sameTier = false) {
   for (const rarity of [tier, ...(sameTier ? [] : [...TIERS].reverse().filter(other => other !== tier))]) {
-    for (const maker of [faction, ...LOCAL_FACTIONS[node.world].filter(other => other !== faction)]) {
+    for (const maker of [faction, ...factionsFor(node.world).filter(other => other !== faction)]) {
       const [relic] = relicOffers(state, node, maker, rarity, excluded, ...domain);
       if (relic) return relic;
     }
@@ -175,7 +210,10 @@ function makeDraft(state, node) {
   const ids = [];
   const third = nodeRng(state, node, 'draft-source', 2).nextInt(0, 1);
   for (const [slot, pool] of [0, 1, third].entries()) {
-    ids.push(weightedCard(pools[pool], ids, DRAFT_WEIGHTS[node.type], nodeRng(state, node, 'draft', slot)).id);
+    // At most one Heavy; two other local rares keep endpoint drafts varied.
+    const candidates = node.world === 'act2' && ids.some(id => towerCardDefinition(id, state.heroId).heavy) ?
+      pools[pool].filter(card => !card.heavy) : pools[pool];
+    ids.push(weightedCard(candidates, ids, DRAFT_WEIGHTS[node.type], nodeRng(state, node, 'draft', slot)).id);
   }
   return ids;
 }
@@ -183,14 +221,15 @@ function makeShop(state, node) {
   const excluded = [...owned(state)];
   if (!isEcho(state.activeLeg) && !themedDepth(state)) return generateEraShop({ ...state, items: excluded }, node);
   const rng = (...domain) => nodeRng(state, node, ...domain);
+  const { id, price } = freightFor(packOf(state));
   return [
-    { slot: 'good', kind: 'good', ...DELIVERY_GOODS[node.world] },
+    { slot: 'good', kind: 'good', id, price },
     ...cardPools(state, node.world).map((pool, i) => {
       const slot = i === 0 ? 'class-card' : 'local-card';
       const card = weightedCard(pool, [], DRAFT_WEIGHTS.normal, rng('shop-card', slot));
       return { slot, kind: 'card', id: card.id, tier: card.rarity, price: ERA_PRICES.card[TIERS.indexOf(card.rarity)] };
     }),
-    ...LOCAL_FACTIONS[node.world].map((faction, i) => {
+    ...factionsFor(node.world).map((faction, i) => {
       const slot = i === 0 ? 'relic-a' : 'relic-b';
       const roll = rng('shop-tier', slot).nextInt(1, 4);
       const rank = i === 0 ? Number(roll > 2) : 1 + Number(roll > 3);
@@ -212,12 +251,13 @@ function quotesFor(state, deck) {
   if (!leg || leg.peaceful) return null;
   const pack = packOf(state);
   const { world, star } = pack;
-  const def = EXPEDITION_WORLDS[world];
-  const aid = worldAid(deck, world);
+  const act2 = world === 'act2';
+  const def = act2 ? pack : EXPEDITION_WORLDS[world];
+  const aid = worldAid(deck, world, act2 ? act2Worlds : undefined);
   const duel = { ...quoteEndpoint(def, 'order', aid), championId: def.endpoint.targets[0].id };
   if (world === 'kiln') duel.hp += 28 * Math.abs(3 - star);
   const deliver = quoteEndpoint(def, 'chaos', aid);
-  const freight = leg.routeFreight === deliver.itemId ? 0 : DELIVERY_GOODS[world].price;
+  const freight = leg.routeFreight === deliver.itemId ? 0 : freightFor(pack).price;
   return { aid, duel, deliver: { ...deliver, freight, total: deliver.gold + freight }, transit: leg.transit };
 }
 export const towerQuotes = state => quotesFor(state, state.activeLeg?.deck);
@@ -230,15 +270,17 @@ function eventContext(state, node) {
       [...owned(state), ...next.items], 'event-effect', choice, index),
     boundId: `bound-${id.replaceAll(':', '-')}`, quotes: next => quotesFor(state, next.deck),
     maxHPCap: getHeroClass(state.heroId).maxHp + 24, lockedTarget: state.activeLeg.transit ? null : rowOf(state)?.attack,
-    endpoint: type === 'endpoint' ? aid => resolveFloorCard(card, { aid }) : null };
+    endpoint: type !== 'endpoint' ? null : world === 'act2' ? aid => ({ ...card, enemies: [
+      { ...card.enemies[0], maxHp: quoteEndpoint(packOf(state), 'order', aid).hp }, ...card.enemies.slice(1),
+    ] }) : aid => resolveFloorCard(card, { aid }) };
 }
 
 export function towerPriorHostility(state, world, star, group) {
-  if (!group || isEcho(state.activeLeg ?? {})) return [];
+  if (!group || world === 'act2' || isEcho(state.activeLeg ?? {})) return [];
   // Route insertion order is Chronicle admission order, including paused routes.
   const result = [];
   for (const route of Object.values(state.chronicleLedger.routes)) {
-    const pack = floorCardPack(route.packId);
+    const pack = towerFloorPack(route.packId);
     if (pack.world === world && pack.star === star) break;
     if (pack.world !== world || pack.star <= star || pack.star > 3) continue;
     for (const { attack, r, col } of route.rows) {
@@ -258,7 +300,7 @@ const serviceAt = state => {
 function targetsFor(state, node, event) {
   if (event) return [...event.cast.map(target => ({ ...target, entityKind: 'character' })),
     ...event.fixtures.map(target => ({ ...target, entityKind: 'object' }))];
-  if (node?.type === 'endpoint') return EXPEDITION_WORLDS[node.world].endpoint.targets;
+  if (node?.type === 'endpoint') return (node.world === 'act2' ? packOf(state) : EXPEDITION_WORLDS[node.world]).endpoint.targets;
   const fixture = ERA_ROW_FIXTURES[node?.type];
   return serviceAt(state)?.targets ?? (fixture ? [fixture] : []);
 }
@@ -270,9 +312,10 @@ const eventSalvageGold = { common: 100, uncommon: 180, rare: 300 };
 
 // Keep the authored ordering and RNG domains. Delegate effects that don't
 // depend on the Tower catalog, including linked keepsakes and story card pools.
-function towerEventPlan(state, context, choice, target, selection) {
+function towerEventPlan(state, context, choice, target, selection, victory = false) {
   const effects = [...(choice.cost ?? []), ...(choice.effects ?? [])];
-  if (!effects.some(({ type }) => ['upgrade', 'remove', 'give', 'salvage', 'exchange', 'charity'].includes(type))) {
+  const act2 = context.sourceWorld === 'act2';
+  if (!act2 && !effects.some(({ type }) => ['upgrade', 'remove', 'give', 'salvage', 'exchange', 'charity'].includes(type))) {
     return eventPlan(state, context, choice, target, selection);
   }
   const { give, remove, upgrade, pick } = selection ?? {};
@@ -282,7 +325,26 @@ function towerEventPlan(state, context, choice, target, selection) {
   let next = { ...state };
   for (const [i, effect] of effects.entries()) {
     const { type } = effect;
-    switch (type) {
+    // Act II's aid/card catalog is not part of the legacy event engine.
+    switch (act2 && ['aid', 'card'].includes(type) ? `act2-${type}` : type) {
+      case 'act2-aid': {
+        const side = effect.side ?? target?.aidSide;
+        const skill = ACT2_BOUND_SKILLS.find(skill => skill.aid === side);
+        const id = context.boundId;
+        const granted = skill && next.deck.filter(card => towerFloorSkill(card.cardId)).length < 2 && !next.deck.some(card => card.id === id);
+        if (!granted && !victory) return deny('unavailableAid');
+        const before = context.quotes(next);
+        if (granted) next.deck = [...next.deck, { id, cardId: skill.card.id, upgraded: false }];
+        forecast.push({ type, side, cardId: granted ? skill.card.id : null, before, after: context.quotes(next) });
+        break;
+      }
+      case 'act2-card': {
+        if (!ordinaryCard({ cardId: effect.cardId }, heroId)) return deny('unknownEventCard');
+        next.deck = [...next.deck];
+        addCard(next, effect.cardId);
+        forecast.push({ type, cardId: effect.cardId });
+        break;
+      }
       case 'upgrade': {
         const eligible = next.deck.filter(card => isTowerCardUpgradable(card, heroId));
         const count = effect.count ?? 1;
@@ -327,7 +389,7 @@ function towerEventPlan(state, context, choice, target, selection) {
         const outputs = type === 'exchange' ? context.relicOffers(next, effect.outputFaction ?? relic.faction, tier, choice.id, i)
           .slice(0, count).map(item => item.id) : [];
         if (type === 'exchange' && outputs.length !== count) return deny('notEnoughDistinctRelics');
-        const gold = type === 'salvage' ? eventSalvageGold[relic.rarity] : 0;
+        const gold = type === 'salvage' ? (act2 ? RELIC_SALVAGE_PRICES : eventSalvageGold)[relic.rarity] : 0;
         next.items = [...next.items.filter(id => id !== give), ...outputs];
         next.gold += gold;
         forecast.push({ type, give, outputs, gold });
@@ -346,7 +408,7 @@ function towerEventPlan(state, context, choice, target, selection) {
         const result = eventPlan(next, { ...context,
           rng: (id, _, ...domain) => context.rng(id, i, ...domain),
           relicOffers: (view, faction, tier, id) => context.relicOffers(view, faction, tier, id, i),
-        }, { id: choice.id, effects: [op] }, target, selectsCard && pick !== undefined ? { pick } : null);
+        }, { id: choice.id, effects: [op] }, target, selectsCard && pick !== undefined ? { pick } : null, victory);
         if (!result.allowed) return result;
         forecast.push(...result.forecast);
         next = { ...next, ...result.economy };
@@ -362,7 +424,27 @@ function towerEventPlan(state, context, choice, target, selection) {
   return { allowed: true, forecast, economy: { hp, maxHP, gold, deck, nextCardId, items }, outcomeKey: choice.outcomeKey ?? choice.id };
 }
 
-function planUpstairs(state, verb, entity, selection) {
+function towerAttackPlan(state, node, event, entity) {
+  const view = economy(state), context = eventContext(state, node);
+  if (node.world !== 'act2') return attackPlan(view, context, event, entity);
+  if (context.lockedTarget && entity !== context.lockedTarget) return deny('lockedAttackTarget');
+  if (context.endpoint) {
+    const { aid, duel: quote, transit } = context.quotes(view);
+    return entity === quote.championId ? { allowed: true, encounter: context.endpoint(aid), targetId: entity,
+      assistDef: null, quote, transit } : deny('wrongTarget');
+  }
+  const target = event?.cast.find(person => person.id === entity && person.combatProfile);
+  if (!target) return deny('wrongTarget');
+  const enemies = event.cast.filter(person => person.combatProfile && person.group === target.group).map(person => person.combatProfile);
+  const ally = event.cast.find(person => person.aidSide && event.hostileEdges.some(([from, to]) => from === target.group && to === person.group));
+  const outcomeKey = target.victoryOutcomeKey;
+  const effects = [...(event.outcomes[outcomeKey]?.effects ?? []), ...(ally ? [{ type: 'aid' }] : [])];
+  return { ...towerEventPlan(view, context, { id: outcomeKey, effects }, ally, null, true),
+    targetId: entity, encounter: { id: event.id, enemies }, enemyCount: enemies.length,
+    totalHP: enemies.reduce((sum, enemy) => sum + enemy.maxHp, 0), ally: ally ?? null, assistDef: makeEraAssist(event.id, ally) };
+}
+
+function planUpstairs(state, verb, entity, selection, maxAct) {
   const leg = state.activeLeg;
   const { scene, peaceful, transit } = leg;
   const { kind } = scene;
@@ -370,9 +452,9 @@ function planUpstairs(state, verb, entity, selection) {
   if ((verb === 'recall' || verb === 'return') && entity === null && plain) return allow({ quote: quoteReturn(state) }, true);
   // Movement between floors checks in at F20 first. The next loadout is a
   // separate embark, so transit cannot bypass or renew outbound principal.
-  if (verb === 'next-floor' && plain && leg.routeKind === 'chronicle' && ['junction', 'district'].includes(kind)) {
+  if (verb === 'next-floor' && plain && leg.world !== 'act2' && leg.routeKind === 'chronicle' && ['junction', 'district'].includes(kind)) {
     const destination = leg.world === 'kiln' ? sideDepth : 'tower:21';
-    return (entity === null || entity === destination) && towerDestinations(state).includes(destination) ?
+    return (entity === null || entity === destination) && towerDestinations(state, { maxAct }).includes(destination) ?
       allow({ quote: quoteReturn(state), destination }, true) : deny('lockedDestination');
   }
   if (kind === 'fight') return deny('fightPending');
@@ -405,7 +487,7 @@ function planUpstairs(state, verb, entity, selection) {
   if (verb === 'attack' || verb === 'duel') {
     if (peaceful) return deny('peacefulStop');
     if (!plain || (!event && node?.type !== 'endpoint') || (verb === 'duel' && node?.type !== 'endpoint')) return deny('wrongScene');
-    const attack = attackPlan(economy(state), eventContext(state, node), event, entity);
+    const attack = towerAttackPlan(state, node, event, entity);
     return attack.allowed ? allow({ attack: { ...attack, encounter: towerEncounter(attack.encounter, themedDepth(state)) } }, true) : attack;
   }
   if (peaceful && ['freight', 'deliver'].includes(verb)) return deny('peacefulStop');
@@ -528,7 +610,7 @@ function salvageVault(base, kind, id, heroId) {
   entry: { kind: 'salvage', itemKind: kind, id, ...(card ? { cardId: card.cardId } : { relicId: id }), gold, treasuryAfter } };
 }
 
-function embarkPlan(state, entity, selection) {
+function embarkPlan(state, entity, selection, maxAct) {
   shape(selection ?? {}, [], ['routeKind', 'loadout', 'principal'], path);
   const { routeKind = 'chronicle', loadout = {}, principal } = selection ?? {};
   need(loadout && [Object.prototype, null].includes(Object.getPrototypeOf(loadout)), 'invalid loadout');
@@ -537,19 +619,20 @@ function embarkPlan(state, entity, selection) {
   const carrying = principal === undefined ? loadout : { ...loadout, principal };
   if (routeKind !== 'chronicle' && routeKind !== 'commission') return deny('unknownRouteKind');
   const echo = routeKind === 'commission';
-  if (!echo && state.unlockedDepths.includes(entity) && TOWER_DEPTHS[entity]?.implemented === false) return deny('unimplementedDepth');
-  if (!(echo ? towerCommissionPacks(state) : towerDestinations(state)).includes(entity)) return deny('lockedDestination');
-  const route = echo ? (floorCardPack(entity).world === 'kiln' ? kilnRouteForStar(floorCardPack(entity).star) :
-    towerRoute(sideDepth, null, floorCardPack(entity).star)) : towerEmbarkRoute(state, entity);
+  if (!echo && state.unlockedDepths.includes(entity) && !towerDepthImplemented(entity, maxAct)) return deny('unimplementedDepth');
+  if (!(echo ? towerCommissionPacks(state, { maxAct }) : towerDestinations(state, { maxAct })).includes(entity)) return deny('lockedDestination');
+  const pack = echo && towerFloorPack(entity);
+  const route = !echo ? towerEmbarkRoute(state, entity) : pack.world === 'act2' ? TOWER_ROUTES[entity] :
+    pack.world === 'kiln' ? kilnRouteForStar(pack.star) : towerRoute(sideDepth, null, pack.star);
   need(route, 'unknown route');
   const { depthId, routeId, sourcePackId: packId, world } = route;
   const loans = checkoutLoadoutLoans(state.base, state.heroId, carrying);
   return allow({ routeKind, packId, world, depthId, routeId, loans }, true);
 }
 
-function plan(state, verb, entity, selection) {
-  if (state.activeLeg) return planUpstairs(state, verb, entity, selection);
-  if (verb === 'embark') return embarkPlan(state, entity, selection);
+function plan(state, verb, entity, selection, maxAct) {
+  if (state.activeLeg) return enabledLeg(state, maxAct) ? planUpstairs(state, verb, entity, selection, maxAct) : deny('unimplementedDepth');
+  if (verb === 'embark') return embarkPlan(state, entity, selection, maxAct);
   if (selection != null) return deny('invalidSelection');
   const base = state.base;
   switch (verb) {
@@ -561,9 +644,9 @@ function plan(state, verb, entity, selection) {
   }
 }
 
-export function resolveTowerVerb(state, verbId, entityId = null, selection) {
+export function resolveTowerVerb(state, verbId, entityId = null, selection, { maxAct = 1 } = {}) {
   let result;
-  try { result = plan(state, verbId, entityId, selection); }
+  try { result = plan(state, verbId, entityId, selection, maxAct); }
   catch (error) { return { ...deny(error.message), command: null }; }
   if (!result.allowed || result.readOnly) return { ...result, command: null };
   const { camp, loans, node, attack, bargain, ...params } = result.params;
@@ -623,13 +706,13 @@ function unlockPacks(next, ...packs) {
 }
 function embark({ next, audit }, { routeKind, packId, world, depthId, routeId, loans }) {
   const echo = routeKind === 'commission';
-  const pack = floorCardPack(packId);
+  const pack = towerFloorPack(packId);
   const routeKey = echo ? `echo:${next.nextCommissionNo}:${packId}` : packId ?? 'preview';
   const route = echo ? next.openCommission ?? { ...freshRoute(packId), commissionNo: next.nextCommissionNo } :
     next.chronicleLedger.routes[routeKey] ?? freshRoute(packId);
   const { deck, combatItems, ownedLoans, lockedLoadout, principal, base } = loans;
   const transit = pack.layout === 'climb11' && route.clear !== null;
-  const revisit = transit && !echo && world === 'kiln' && next.kilnMode === 'tower';
+  const revisit = transit && !echo && (world === 'act2' || world === 'kiln' && next.kilnMode === 'tower');
   const peaceful = pack.layout !== 'climb11' || revisit;
   next.base = base;
   next.activeLeg = { legId: `leg-${next.revision + 1}`, routeKind, routeKey, packId, sourcePackId: packId, depthId, routeId,
@@ -640,7 +723,7 @@ function embark({ next, audit }, { routeKind, packId, world, depthId, routeId, l
     scene: revisit ? { kind: 'revisit' } : pack.layout === 'district4' ? { kind: 'district', address: null } :
       route.rows.length && !transit ? { kind: 'map' } : { kind: 'junction' } };
   if (pack) setRoute(next, route);
-  if (!echo && !peaceful) unlockPacks(next, packId);
+  if (!echo && !peaceful && world !== 'act2') unlockPacks(next, packId);
   audit(loans.entry);
 }
 
@@ -788,7 +871,7 @@ function applyEvent(tx, bargain, node) {
   }), ...after.deck.filter(card => !priorCards.has(card.id))];
   const curses = leg.deck.filter(card => classifyTowerCard(card, next.heroId) === 'countdown-curse');
   next.base = { ...next.base, curses };
-  if (!leg.peaceful) patchRoute(next, { aids: leg.deck.filter(card => floorSkill(card.cardId)) });
+  if (!leg.peaceful) patchRoute(next, { aids: leg.deck.filter(card => towerFloorSkill(card.cardId)) });
 }
 
 // quoteHamletReturn owns the retention, insurance and HP rules. The first
@@ -827,7 +910,7 @@ function settleReturn(state, claim) {
   }
   if (commissionClear) entries.push({ kind: 'commission-clear', commissionNo: state.openCommission.commissionNo, packId: leg.packId, outcome: reason });
   const localCard = card => card && !hamletCardDefinition(card.cardId, state.heroId);
-  const localRelic = id => id === thinAnvilOffer.id;
+  const localRelic = id => id === thinAnvilOffer.id || towerRelicDefinition(id)?.world === 'act2';
   const towerSpoils = kept.filter(spoil => localCard(spoil.card) || localRelic(spoil.relicId) ||
     spoil.kind === 'upgradeDelta' && localCard(base.vaultCards.find(card => card.id === spoil.instanceId)));
   const hamletSpoils = kept.filter(spoil => !towerSpoils.includes(spoil));
@@ -864,6 +947,7 @@ function settleReturn(state, claim) {
   entries.push({ kind: 'return', ...lastReturn, principalSpent: leg.lockedLoadout.principal - principalReturned,
     earnedLost: leg.earnedLeft - (earnedReturned - firstKilnPay), treasuryAfter: nextBase.treasury });
   const next = { ...state, activeLeg: { ...leg } };
+  if (leg.world === 'act2' && routeOf(next).aids.length) patchRoute(next, { aids: [] });
   if (!commissionClear && (leg.scene.kind === 'reward' || leg.scene.kind === 'clear' && leg.scene.draft.length)) {
     patchRow(next, { done: true, draft: finalDraftCardId });
   }
@@ -882,7 +966,18 @@ function markClear(tx, node, outcome, draft = []) {
   const { next } = tx;
   const leg = next.activeLeg;
   let firstKilnClear = false;
-  if (!isEcho(leg)) {
+  if (node.world === 'act2') {
+    if (!isEcho(leg)) {
+      need(!leg.transit && !next.milestones.some(seal => seal.depthId === leg.depthId), 'repeated floor clear');
+      const floor = ACT2_FLOORS.indexOf(packOf(next));
+      next.milestones = [...next.milestones, { depthId: leg.depthId, branch: 'act2', outcome }];
+      next.unlockedDepths = [...next.unlockedDepths, ACT2_FLOORS[floor + 1]?.depthId ?? 'tower:27'];
+      if (floor === ACT2_FLOORS.length - 1) next.act2Complete = true;
+    }
+    leg.deck = leg.deck.filter(card => !towerFloorSkill(card.cardId));
+    leg.routeFreight = null;
+    patchRoute(next, { clear: outcome, aids: [], routeFreight: null });
+  } else if (!isEcho(leg)) {
     const { world, star } = node;
     const first = !next.chronicleLedger.cleared[world];
     firstKilnClear = first && world === 'kiln';
@@ -903,8 +998,7 @@ function markClear(tx, node, outcome, draft = []) {
         next.firstPay = true;
         tx.audit({ kind: 'first-pay', amount: FIRST_KILN_PAY, treasuryAfter });
       }
-      const onward = towerRoute(nextDepth, branch) ?? towerEpilogue(branch);
-      newStar = onward.star;
+      newStar = towerRoute(nextDepth, branch)?.star ?? towerEpilogue(branch).star;
     }
     if (world === 'kiln') {
       if (firstKilnClear) unlockDepth(sideDepth);
@@ -921,7 +1015,7 @@ function markClear(tx, node, outcome, draft = []) {
       ...(firstKilnClear && isContestedEra(next.stars.marsh) ? [storyPackId('marsh', next.stars.marsh)] : []));
   } else patchRoute(next, { clear: outcome, aids: [] });
   const excluded = owned(next);
-  const commissionRelics = isEcho(leg) ? LOCAL_FACTIONS[node.world].flatMap(faction => {
+  const commissionRelics = isEcho(leg) ? factionsFor(node.world).flatMap(faction => {
     const [relic] = relicOffers(next, node, faction, 'common', excluded, 'clear-relic', faction);
     return relic ? [relic.id] : [];
   }) : [];
@@ -948,7 +1042,7 @@ function settleFight(tx, node, record) {
   leg.hp = carriedTowerHP(fight.entryHP, fight.combat);
   if (!leg.transit) patchRow(next, { won: true });
   if (type === 'event') {
-    const bargain = attackPlan(economy(next), eventContext(next, node), node.event, fight.origin.targetId);
+    const bargain = towerAttackPlan(next, node, node.event, fight.origin.targetId);
     need(bargain.allowed, 'invalid victory reward');
     applyEvent(tx, bargain, node);
     advance(next, ['event-win', fight.origin.targetId]);
@@ -956,7 +1050,7 @@ function settleFight(tx, node, record) {
   }
   if (leg.transit) return markClear(tx, node, 'duel-win');
   const rowOneCache = !isEcho(leg) && node.r === 1 && !Object.values(next.chronicleLedger.routes).some(route =>
-    route.packId !== leg.packId && floorCardPack(route.packId).world === node.world && route.rows[0]?.won);
+    route.packId !== leg.packId && towerFloorPack(route.packId).world === node.world && route.rows[0]?.won);
   const excluded = owned(next);
   let offer;
   if (!isEcho(leg) && !towerRelicAdditions(node.world, themedDepth(next)).length) {
@@ -964,7 +1058,7 @@ function settleFight(tx, node, record) {
   }
   else {
     const rng = (...domain) => nodeRng(next, node, ...domain);
-    const [a, b] = LOCAL_FACTIONS[node.world];
+    const [a, b] = factionsFor(node.world);
     const gold = rng('payout', 0).nextInt(...VICTORY_GOLD[type]);
     const relic = type === 'normal' ? rowOneCache ? pickRelic(next, node, a, 'common', excluded, ['drop', 0], true) : null :
       type === 'endpoint' ? pickRelic(next, node, b, 'rare', excluded, ['drop', 0]) :
@@ -984,13 +1078,18 @@ function settleFight(tx, node, record) {
   return tx.publish();
 }
 
+// Definitions follow the loan, not the current world; only aid is floor-bound.
+function combatOptions(leg) {
+  return { cards: ACT2_LOCAL_CARDS, modifiers: act2Modifiers(leg.combatItems),
+    ...(leg.world === 'act2' && { boundCards: ACT2_BOUND_SKILLS.map(skill => skill.card) }) };
+}
 function beginFight(tx, node, encounter, record, targetId = null, assistDef = null) {
   const { next } = tx;
   const origin = { nodeId: node.id, encounter, targetId, assistDef };
   const leg = next.activeLeg;
   // Story checks see every keepsake; combat sees only the active loadout.
   const scene = startTowerCombat({ ...economy(next), items: leg.combatItems }, node, encounter, {
-    visit: leg.routeKey, targetId, assistDef, startRng: nodeRng(next, node, 'combat', targetId) }, record);
+    ...combatOptions(leg), visit: leg.routeKey, targetId, assistDef, startRng: nodeRng(next, node, 'combat', targetId) }, record);
   leg.scene = { ...scene, col: node.col, origin };
   return settleFight(tx, node, record);
 }
@@ -1002,7 +1101,7 @@ export function replayTowerFight(state, record) {
   const node = currentNode(state);
   const { encounter, targetId, assistDef } = scene.origin;
   let fight = startTowerCombat({ ...economy(state), hp: scene.entryHP, items: leg.combatItems }, node, encounter,
-    { visit: leg.routeKey, targetId, assistDef, startRng: restoreRng(scene.startRng) }, record);
+    { ...combatOptions(leg), visit: leg.routeKey, targetId, assistDef, startRng: restoreRng(scene.startRng) }, record);
   for (const [op, instanceId, target] of scene.inputs) {
     fight = op === 'end' ? endTowerTurn(fight, record) : playTowerCard(fight, instanceId, target, leg.combatItems, record);
   }
@@ -1035,7 +1134,10 @@ function commitVerb(state, { verbId, entityId, selection }, params, record) {
       if (type === 'shop') Object.assign(row, { stock: makeShop(next, node), sold: [] });
       patchRoute(next, { rows: [...routeOf(next).rows, row] });
     }
-    if (type === 'normal' || type === 'elite') return beginFight(tx, node, towerEncounter(resolveFloorCard(node.card), themedDepth(next)), record);
+    if (type === 'normal' || type === 'elite') {
+      const encounter = node.world === 'act2' ? node.card : towerEncounter(resolveFloorCard(node.card), themedDepth(next));
+      return beginFight(tx, node, encounter, record);
+    }
     leg.scene = { kind: type, r, col };
     return tx.publish();
   }
@@ -1103,8 +1205,9 @@ function commitVerb(state, { verbId, entityId, selection }, params, record) {
 }
 
 const stampFields = ['type', 'campaignId', 'revision'];
-function reduceTower(state, command, record) {
+function reduceTower(state, command, record, maxAct) {
   need(schemaOk(state), 'wrong schema or rules');
+  need(enabledLeg(state, maxAct), 'unimplementedDepth');
   need(command?.campaignId === state.campaignId && command.revision === state.revision, 'stale revision');
   need(state.revision < MAX_WORLD_REVISION, 'revision exhausted');
   if (command.type === 'RETURN') {
@@ -1115,7 +1218,7 @@ function reduceTower(state, command, record) {
   }
   if (command.type === 'VERB') {
     shape(command, [...stampFields, 'verbId', 'entityId'], ['selection', 'confirmed'], path);
-    const result = plan(state, command.verbId, command.entityId, command.selection);
+    const result = plan(state, command.verbId, command.entityId, command.selection, maxAct);
     need(result.allowed && !result.readOnly, result.reasonKey ?? 'discovery is read-only');
     need(!result.requiresConfirm || command.confirmed === true, 'confirmation required');
     return commitVerb(state, command, result.params, record);
@@ -1138,8 +1241,9 @@ function reduceTower(state, command, record) {
 
 // The native writer stores a replay journal. Economic receipts stay alongside
 // the action that created them, so the codec can verify every custody change.
-export function dispatchTower(state, command, record) {
-  const next = reduceTower(state, command, record);
+// The caller's act policy is deliberately not part of the command or journal.
+export function dispatchTower(state, command, record, { maxAct = 1 } = {}) {
+  const next = reduceTower(state, command, record, maxAct);
   // An explicitly undefined optional property is equivalent to omission.
   const canonicalCommand = Object.fromEntries(Object.entries(command).filter(([, value]) => value !== undefined));
   const action = { kind: 'action', revision: next.revision, command: structuredClone(canonicalCommand) };
@@ -1147,7 +1251,7 @@ export function dispatchTower(state, command, record) {
     pendingEntries: [...next.ledgerHead.pendingEntries, action] } });
 }
 export const dispatchWorldsV7 = dispatchTower;
-export function commitReturn(state, claim) {
+export function commitReturn(state, claim, options) {
   shape(claim, ['legId', 'revision', 'reason'], ['keptIds', 'finalDraftCardId', 'commissionRelicId'], path);
-  return dispatchTower(state, { ...claim, type: 'RETURN', campaignId: state.campaignId, confirmed: true });
+  return dispatchTower(state, { ...claim, type: 'RETURN', campaignId: state.campaignId, confirmed: true }, undefined, options);
 }

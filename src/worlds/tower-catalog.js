@@ -21,7 +21,7 @@ export const TOWER_DEPTHS = deepFreeze(Object.fromEntries([
   ['Tide-Root Crossing', '潮根渡'], ['Inverted Canopy', '倒悬林'], ['Dreamtide Well', '梦潮井'],
   ['Stitched-Banner Bridge', '缝旗桥'], ['Relief-Guard Keep', '换岗城'], ['Final Belfry', '末钟楼'],
 ].map(([en, zh], i) => [`tower:${21 + i}`, { depthId: `tower:${21 + i}`, floor: 21 + i, act: 1 + Math.floor(i / 3),
-  implemented: i < 6, introduction: ['temper-plate', 'temper', 'overheat', 'energized', 'overload', 'blood-cost',
+  implemented: i < 9, introduction: ['temper-plate', 'temper', 'overheat', 'energized', 'overload', 'blood-cost',
     'morning-rite', 'hp-loss-count', 'curse-pressure'][i], title: title(en, zh) }]).concat([
   ['side:marsh', { depthId: 'side:marsh', floor: null, act: null, implemented: true, title: title('Glass Marsh Side-Route', '旁路 · 玻璃沼泽') }],
 ])));
@@ -43,10 +43,9 @@ export const TOWER_ROUTES = deepFreeze(Object.fromEntries([...kiln, ...authoredR
 }].map(route => [route.routeId, route])));
 export const TOWER_CATALOG = deepFreeze({ version: TOWER_CATALOG_VERSION, depths: TOWER_DEPTHS, routes: TOWER_ROUTES });
 
-// Act III is engine-only behind explicit opt-in; the public depth flags stay dark.
-export function towerDepthImplemented(id, maxAct = 2) {
+export function towerDepthImplemented(id, maxAct = 3) {
   const depth = TOWER_DEPTHS[id];
-  return Boolean(depth && (depth.implemented || depth.act === 3 && maxAct >= 3) &&
+  return Boolean(depth?.implemented &&
     (depth.act === null || depth.act <= maxAct));
 }
 

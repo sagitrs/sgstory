@@ -28,7 +28,7 @@ const healthy = (state, reserve = 0) => {
 test('frozen independent catalog; all Tower card art reuses shipped WebPs; 2180G Hamlet cost', () => {
   assert.equal(TOWER_CATALOG.version, 'tower-catalog/1');
   assert.ok(Object.isFrozen(TOWER_CATALOG.routes['kiln:year20']));
-  assert.deepEqual(Object.values(TOWER_DEPTHS).filter(d => !d.implemented).map(d => d.floor), [27, 28, 29]);
+  assert.deepEqual(Object.values(TOWER_DEPTHS).filter(d => !d.implemented), []);
   for (const [depth, branch, pack] of [[f21, null, 'f21-3'], [f22, 'duel', 'f21-2'], [f22, 'deliver', 'f21-4'],
     [f23, 'duel', 'f21-1'], [f23, 'deliver', 'f21-5'], [marsh, null, 'f22-3']]) {
     assert.equal(towerRoute(depth, branch).sourcePackId, pack);

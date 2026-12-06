@@ -83,12 +83,12 @@ export function projectTowerBoundary(boundary) {
       ...(act1Complete ? ['tower:24'] : [])], milestones: [], act1Complete,
     epilogueRouteId: act1Complete ? kilnRouteForStar(boundary.stars.kiln).routeId : null });
 }
-export const towerDestinations = (state, { maxAct = 2 } = {}) => [...state.unlockedDepths.filter(id => towerDepthImplemented(id, maxAct) &&
+export const towerDestinations = (state, { maxAct = 3 } = {}) => [...state.unlockedDepths.filter(id => towerDepthImplemented(id, maxAct) &&
   !(id === 'tower:21' && state.kilnMode === 'legacy-era' && state.act1Complete)),
   ...(state.epilogueRouteId ? [state.epilogueRouteId] : [])];
 export const towerEmbarkRoute = (state, id) => state.kilnMode === 'legacy-era' && id === 'tower:21' ?
   kilnRouteForStar(state.stars.kiln) : towerRoute(id, state.kilnBranch, state.stars.marsh);
-export function towerCommissionPacks(state, { maxAct = 2 } = {}) {
+export function towerCommissionPacks(state, { maxAct = 3 } = {}) {
   if (state.openCommission) {
     const { packId } = state.openCommission;
     const pack = towerAuthoredPack(packId);
@@ -662,7 +662,7 @@ function plan(state, verb, entity, selection, maxAct) {
   }
 }
 
-export function resolveTowerVerb(state, verbId, entityId = null, selection, { maxAct = 2 } = {}) {
+export function resolveTowerVerb(state, verbId, entityId = null, selection, { maxAct = 3 } = {}) {
   let result;
   try { result = plan(state, verbId, entityId, selection, maxAct); }
   catch (error) { return { ...deny(error.message), command: null }; }
@@ -1281,7 +1281,7 @@ function reduceTower(state, command, record, maxAct) {
 // The native writer stores a replay journal. Economic receipts stay alongside
 // the action that created them, so the codec can verify every custody change.
 // The caller's act policy is deliberately not part of the command or journal.
-export function dispatchTower(state, command, record, { maxAct = 2 } = {}) {
+export function dispatchTower(state, command, record, { maxAct = 3 } = {}) {
   const next = reduceTower(state, command, record, maxAct);
   // An explicitly undefined optional property is equivalent to omission.
   const canonicalCommand = Object.fromEntries(Object.entries(command).filter(([, value]) => value !== undefined));

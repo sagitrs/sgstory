@@ -127,7 +127,7 @@ const common = ['/src/ui/styles/main.css', '/assets/icon.svg',
 const hamletModules = [...js('engine', 'hamlet-base hamlet-return hamlet-run hamlet-serialize'),
   ...js('worlds', 'hamlet-rules hamlet-commission-cards'), ...js('ui', 'hamlet-storage hamlet-copy hamlet-view')];
 const towerModules = [...js('engine', 'tower-combat tower-run tower-serialize'),
-  ...js('worlds', 'tower-catalog tower-keywords tower-act2'), ...js('ui', 'tower-storage tower-copy tower-view')];
+  ...js('worlds', 'tower-catalog tower-keywords tower-act2 tower-act3'), ...js('ui', 'tower-storage tower-copy tower-view')];
 const storyModules = [
     ...common, ...hamletModules, ...towerModules, '/src/ui/styles/worlds.css',
     ...js('engine', `world-expedition world-expedition-serialize world-pool world-pool-serialize world-v3 world-v3-serialize
@@ -144,7 +144,7 @@ const paths = {
   '/': new Set(['/', ...launcher]),
   '/index.html': new Set(['/index.html', ...launcher]),
   '/worlds.html': new Set(['/worlds.html', ...storyModules,
-    ...images('cards', 'comet-pulse first-spark meteor-ray mirror-prism orbit-guard'),
+    ...images('cards', 'comet-pulse first-spark greed-debt meteor-ray mirror-prism orbit-guard'),
     ...images('enemies', 'celestial-arbiter far-parallax near-parallax orrery-hound void-sentinel'),
     ...images('relics', 'brass-ephemeris falling-pin morning-lens')]),
   '/custom.html': new Set(['/custom.html', ...storyModules.filter(path => !storyOnly.has(path)),

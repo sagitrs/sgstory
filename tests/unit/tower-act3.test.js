@@ -62,7 +62,7 @@ function assertQuote(s) {
   assert.equal(deliver.itemId, ACT3_FREIGHT.id);
   return { aid, duel, deliver };
 }
-test('frozen Act III registry: dark depths, authored bilingual encounters and lore, safe drafts and shipped art', () => {
+test('frozen Act III registry: live depths, authored bilingual encounters and lore, safe drafts and shipped art', () => {
   const copy = { en: new Set(), 'zh-CN': new Set() }, ids = new Set(), archetypes = new Set(), art = new Set(), seen = new Set();
   const inspect = value => {
     if (!value || typeof value !== 'object' || seen.has(value)) return;
@@ -84,7 +84,7 @@ test('frozen Act III registry: dark depths, authored bilingual encounters and lo
   assert.deepEqual(ACT3_FLOORS.map(pack => pack.fights.boss.enemies[0].maxHp), [120, 134, 148]);
   const selfCosts = new Set(), injected = new Set();
   for (const { id, depthId, events, fights, cardIds } of ACT3_FLOORS) {
-    assert.equal(TOWER_DEPTHS[depthId].implemented, false);
+    assert.equal(TOWER_DEPTHS[depthId].implemented, true);
     assert.equal(towerRoute(depthId).sourcePackId, id);
     assert.equal(floorCardPack(id), undefined);
     assert.equal(fights.normal.length, 3);
@@ -146,7 +146,7 @@ test('frozen Act III registry: dark depths, authored bilingual encounters and lo
   }
 });
 
-for (const star of [0, 6]) test(`settled ${star}★ save: continue via Act II, then opt into F27 without replaying Kiln`, () => {
+for (const star of [0, 6]) test(`settled ${star}★ save: continue via Act II, then enter F27 without replaying Kiln`, () => {
   const imported = projectSafeBridge6(decodeWorldsV7Snapshot(read(`settled-${star}`)).state);
   const completed = readyForAct3(imported.seed, imported.heroId, imported);
   assert.equal(completed.act2Complete, true);
@@ -154,14 +154,14 @@ for (const star of [0, 6]) test(`settled ${star}★ save: continue via Act II, t
   assert.deepEqual(completed.milestones.map(seal => seal.depthId), ['tower:24', 'tower:25', 'tower:26']);
   const camp = deserializeTower(serializeTower(completed)); // historical save has no Act III action to reject
   assert.deepEqual(camp, completed);
-  assert.ok(!towerDestinations(camp).includes('tower:27') && !towerCommissionPacks(camp).includes('act3:f27'));
-  assert.ok(towerDestinations(camp, opt).includes('tower:27') && towerCommissionPacks(camp, opt).includes('act3:f27'));
-  assert.equal(resolveTowerVerb(camp, 'embark', 'tower:27').reasonKey, 'unimplementedDepth');
+  assert.ok(!towerDestinations(camp, dark).includes('tower:27') && !towerCommissionPacks(camp, dark).includes('act3:f27'));
+  assert.ok(towerDestinations(camp).includes('tower:27') && towerCommissionPacks(camp).includes('act3:f27'));
+  assert.equal(resolveTowerVerb(camp, 'embark', 'tower:27', undefined, dark).reasonKey, 'unimplementedDepth');
   assert.throws(() => dispatchTower(camp, stamp(camp, verb('embark', 'tower:27')), undefined, dark), /unimplementedDepth/);
   const leg = embark(camp, 'tower:27');
   assert.deepEqual(towerMap(leg).map(row => row.map(node => node.type)), ERA_ROWS);
   assert.ok(towerMap(leg).flat().every(node => !('event' in node || 'card' in node)));
-  assert.equal(resolveTowerVerb(leg, 'recall').reasonKey, 'unimplementedDepth');
+  assert.equal(resolveTowerVerb(leg, 'recall', null, undefined, dark).reasonKey, 'unimplementedDepth');
   roundTrip(leg, [], true);
 });
 
@@ -170,7 +170,8 @@ for (const hero of heroes) test(`${hero}: direct F20 unlock, 0G freight/tribute 
   for (const deliver of [true, false]) {
     let s = camp;
     for (const [i, depth] of depths.entries()) {
-      assert.ok(towerDestinations(s, opt).includes(depth));
+      assert.ok(towerDestinations(s).includes(depth));
+      assert.equal(resolveTowerVerb(s, 'embark', depth).allowed, true);
       if (depths[i + 1]) assert.equal(resolve(s, 'embark', depths[i + 1]).reasonKey, 'lockedDestination');
       const arrival = embark(s, depth, loadoutFor(s));
       assert.equal(assertQuote(arrival).aid, 0);
@@ -253,8 +254,8 @@ for (const hero of heroes) test(`${hero}: Act III Supply Echo uses only the four
   assert.ok(drills > 0);
   assert.deepEqual(doors.sort(), SUPPLY_ECHO_LOGISTICS.map(card => card.id).sort());
   const paused = act(s, 'recall');
-  assert.deepEqual(towerCommissionPacks(paused, opt), ['act3:f27']);
-  assert.deepEqual(towerCommissionPacks(paused), []);
+  assert.deepEqual(towerCommissionPacks(paused), ['act3:f27']);
+  assert.deepEqual(towerCommissionPacks(paused, dark), []);
   assert.deepEqual(paused.openCommission.aids, []);
   assert.equal(resolve(paused, 'embark', 'act2:f26', { routeKind: 'commission' }).reasonKey, 'lockedDestination');
   const clear = toCamp(s, { deliver: true });

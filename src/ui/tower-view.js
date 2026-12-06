@@ -7,10 +7,11 @@ import { eraNodesAt } from '../engine/world-era-map.js';
 import { ERA_EVENTS, ERA_ROWS, ERA_ROW_FIXTURES, eraPeacefulSite } from '../worlds/era-rules.js';
 import { EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
 import { ACT2_BOUND_SKILLS, ACT2_FACTIONS, ACT2_FREIGHT, ACT2_LOCAL_CARDS, ACT2_RELICS } from '../worlds/tower-act2.js';
+import { ACT3_BOUND_SKILLS, ACT3_FACTIONS, ACT3_FREIGHT, ACT3_LOCAL_CARDS, ACT3_RELICS } from '../worlds/tower-act3.js';
 import { FREQUENCY_JAM } from '../worlds/era-items.js';
 import { ACTIVE_KEEPSAKES, HAMLET_BUILDINGS, HAMLET_TRACKS, isTrainingCard, upgradeRequirementHint } from '../worlds/hamlet-rules.js';
 import { classifyTowerCard, classifyTowerRelic, isMasterworkCard, isTowerCardUpgradable, TOWER_DEPTHS,
-  towerAct2Pack, towerCardDefinition, towerFloorPack, towerRelicDefinition } from '../worlds/tower-catalog.js';
+  towerAuthoredPack, towerCardDefinition, towerFloorPack, towerRelicDefinition } from '../worlds/tower-catalog.js';
 import { masterworkLoanFace, TOWER_CARDS, TOWER_CURSES, TOWER_STATUSES } from '../worlds/tower-keywords.js';
 import { getHeroClass } from '../worlds/heroes.js';
 import { art, cardTile, esc, icon } from './components/primitives.js';
@@ -35,23 +36,31 @@ const fixed = (id, name, verb, entity = null, disabled = false) => button(id, es
 const panel = (title, body, key) => `<section class="hamlet-panel"${key ? ` data-${key}` : ''}><h3>${esc(title)}</h3>${body}</section>`;
 const floors = { kiln: 21, marsh: 22 };
 const depthOf = pack => TOWER_DEPTHS[pack?.depthId];
-const factionName = (id, locale) => eraText(ACT2_FACTIONS[id]?.name, locale);
+const factions = { ...ACT2_FACTIONS, ...ACT3_FACTIONS };
+const freightRules = { [ACT2_FREIGHT.id]: 'tideFlaskRule', [ACT3_FREIGHT.id]: 'bellClapperRule' };
+const authoredRelics = { act2: ACT2_RELICS, act3: ACT3_RELICS };
+const boundSkills = [...ACT2_BOUND_SKILLS, ...ACT3_BOUND_SKILLS];
+const factionName = (id, locale) => eraText(factions[id]?.name, locale);
 const factionPaths = {
   'leaf-vein': 'M4 20C2 9 9 3 21 3c0 12-6 19-17 17Zm-1 1L16 8M8 16l-1-5m5 1 5 1',
   'broken-ring': 'M19 7a9 9 0 0 0-13-2l2 3M4 9a9 9 0 1 0 17 1l-4 2',
+  'stitched-banner': 'M4 3h16M6 3v17l6-3 6 3V3M12 5v2m0 2v2m0 2v2',
+  'horned-bell': 'M9 7C5 7 3 5 3 3c0 4 0 7 4 8m8-4c4 0 6-2 6-4 0 4 0 7-4 8M4 18l3-4v-3a5 5 0 0 1 10 0v3l3 4ZM10 20a2 2 0 0 0 4 0',
 };
 function factionMark(id, locale) {
-  const faction = ACT2_FACTIONS[id];
+  const faction = factions[id];
   if (!faction) return '';
   return `<span class="tower-faction" data-faction="${faction.id}"><svg viewBox="0 0 24 24" aria-hidden="true"
     data-emblem="${faction.emblem}"><path d="${factionPaths[faction.emblem]}"/></svg>${esc(factionName(id, locale))}</span>`;
 }
 const act2Statuses = ['energized', 'overload', 'blood-cost'];
-const towerBackdrop = vm => vm.act2 ? artSlot('portal', vm.pack) : backdrop(vm.palette);
-const act2StatusText = (t, id, amount) => `${TOWER_STATUSES[id].icon} ${t(id, amount)}`;
+const rite = 'morning-rite';
+const authoredStatuses = [...act2Statuses, rite];
+const towerBackdrop = vm => vm.authored ? artSlot('portal', vm.pack) : backdrop(vm.palette);
+const towerStatusText = (t, id, amount) => `${TOWER_STATUSES[id].icon} ${t(id, amount)}`;
 const glyphs = { normal: 'combat', elite: 'elite', shop: 'shop', rest: 'rest', endpoint: 'boss', talk: 'talk',
   observe: 'observe', attack: 'combat', deliver: 'treasure', heal: 'rest', upgrade: 'anvil', back: 'advance',
-  goods: 'treasure', cards: 'skill', relics: 'relic' };
+  goods: 'treasure', cards: 'skill', relics: 'relic', stillness: 'blessing' };
 
 const groupsOfCards = cards => {
   const stacks = new Map();
@@ -196,6 +205,7 @@ export function towerForecast(state, vm, verb, result) {
     ...towerEffectsText(vm, bargain.forecast, findChoice(state, verb))].filter(Boolean);
   if (service) return [`−${t('goldShort', service.cost)} · ${t('healed', service.heal)}`];
   if (upgrade) return [upgradeDetail(vm, byId(leg.deck, upgrade)), t('healed', heal)];
+  if (verb === 'stillness') return [t('healed', heal), t('stillnessWard')];
   return heal != null ? [t('healed', heal)] : [t('farewell')];
 }
 const delivery = (t, quote) => quote.freight ? t('freightTotal', t(quote.itemId), t('goldShort', quote.freight), t('goldShort', quote.gold), t('goldShort', quote.total)) :
@@ -215,25 +225,24 @@ export function towerPackInfo(state) {
   return { ids: [id], from: state.activeLeg.transit ? 11 : last ? last.r + Number(last.done || state.activeLeg.scene.kind === 'reward') : 1 };
 }
 
-// Act II is not part of the Era deal table. Reuse the Tower lookup for the
+// Authored Tower floors are not part of the Era deal table. Reuse the Tower lookup for the
 // already visited row, without opening any new doors or changing the journal.
 function visitedTowerEvent(state, { r, col }) {
   const leg = state.activeLeg;
-  return leg.world === 'act2' ? currentTowerEvent({ ...state, activeLeg: { ...leg, scene: { kind: 'event', r, col } } }) :
+  return towerAuthoredPack(leg.packId) ? currentTowerEvent({ ...state, activeLeg: { ...leg, scene: { kind: 'event', r, col } } }) :
     eraEventOnNode(eraNodesAt(state.seed, leg.world, towerFloorPack(leg.packId).star, r)[col]);
 }
 
 export function towerPackMarkup(state, locale) {
   const { ids, from = 1, services } = towerPackInfo(state);
-  const legacy = ids.filter(id => !towerAct2Pack(id));
+  const legacy = ids.filter(id => !towerAuthoredPack(id));
   const t = towerTranslator(locale);
   return (legacy.length || !ids.length ? floorPackMarkup(locale, { ids: legacy, from, services }) : '') +
-    ids.filter(towerAct2Pack).map(id => {
-      const pack = towerAct2Pack(id), { fights, events, cardIds } = pack;
-      const slots = ERA_ROWS.slice(from - 1);
+    ids.map(towerAuthoredPack).filter(Boolean).map(pack => {
+      const { fights, events, cardIds, world } = pack;
       return `<section class="floor-pack-summary"><h3>${esc(commissionLabel(pack, locale))}</h3>
-        ${p(t('act2PackCounts', fights.normal.length, 1, events.length, 1))}${p(t('act2Pool', cardIds.length, ACT2_RELICS.length))}
-        ${state.activeLeg ? p(`${t('act2Slots')}: ${slots.length}`) : ''}</section>`;
+        ${p(t('authoredPackCounts', fights.normal.length, 1, events.length, 1))}${p(t('authoredPool', cardIds.length, authoredRelics[world].length))}
+        ${state.activeLeg ? p(`${t('authoredSlots')}: ${ERA_ROWS.length - from + 1}`) : ''}</section>`;
     }).join('');
 }
 
@@ -279,7 +288,7 @@ function handFor(state, vm, subhand) {
       const hp = cost.find(effect => effect.type === 'lose-hp'), price = cost.find(effect => effect.type === 'gold');
       const label = eraText(choice.label, locale);
       const [name, logisticsCost] = state.activeLeg.routeKind === 'commission' ? label.split(' · ') :
-        [vm.act2 && price ? label.split(' · ')[0] : label];
+        [vm.authored && price ? label.split(' · ')[0] : label];
       return describe(id, name, id, target, { price: price && -price.amount,
         ...(logisticsCost && artSlot(({ splint: 'rest', drill: 'combat', repair: 'anvil' })[id] ?? 'advance')),
         micro: logisticsCost || (hp ? hp.perRemoval ? t('perCardHP', hp.amount) : t('aidHp', hp.amount).replace(/ · $/, '') : '') },
@@ -306,8 +315,13 @@ function handFor(state, vm, subhand) {
         { ...face, id: `buy-${entry.slot}`, name, price: entry.price, micro: face?.scopeLabel ?? face?.micro });
     })];
   }
-  if (scene.kind === 'rest') return [describe('heal', t('heal'), 'rest', null,
-    { micro: t('healed', resolveTowerVerb(state, 'rest').params.heal) }), describe('upgrade', t('upgrade'), 'rest', null, {}, true), ...discovery];
+  if (scene.kind === 'rest') {
+    const rest = describe('heal', t(vm.act3 ? 'rest' : 'heal'), 'rest', null,
+      { micro: t('healed', resolveTowerVerb(state, 'rest').params.heal) });
+    const smith = describe('upgrade', t(vm.act3 ? 'smith' : 'upgrade'), 'rest', null, {}, true);
+    return [rest, smith, ...(vm.stillness ? [describe('stillness', t('stillness'), 'stillness', null,
+      { micro: t('stillnessRule') })] : discovery)];
+  }
   return discovery;
 }
 
@@ -315,12 +329,13 @@ export function towerModel(state, locale, { subhand, dismissed } = {}) {
   const t = towerTranslator(locale), view = hamletScene(state), leg = state.activeLeg;
   const { scene } = view, { kind, combat, address } = scene;
   const pack = towerFloorPack(leg?.packId), world = leg?.world, stars = pack?.star;
-  const act2 = world === 'act2', depth = depthOf(pack);
+  const authored = Boolean(towerAuthoredPack(pack?.id)), act3 = world === 'act3', depth = depthOf(pack);
+  const stillness = act3 && kind === 'rest' && !leg.stillnessUsed;
   const node = currentTowerNode(state), event = currentTowerEvent(state), battleEvent = combat && leg.routeKind === 'chronicle' && node?.type === 'event' &&
     visitedTowerEvent(state, node);
   const assistDef = combat?.cards.find(def => def.id.startsWith('assist-'));
   const person = assistDef && battleEvent?.cast.find(person => assistDef.id === `assist-${battleEvent.id}-${person.id}`);
-  const ally = person && { ...person, assistDef: act2 ? { ...assistDef, art: undefined } : assistDef,
+  const ally = person && { ...person, assistDef: authored ? { ...assistDef, art: undefined } : assistDef,
     assistName: person.assistName ?? person.name };
   const defs = [...new Map([...eraCardCatalog(view), ...(combat?.cards ?? []), ...towerDefinitions].map(def => [def.id, def])).values()];
   const { print, zone } = towerPrinter(view, locale, defs, ally);
@@ -331,27 +346,29 @@ export function towerModel(state, locale, { subhand, dismissed } = {}) {
   const phase = combat ? 'combat' : outcome && kind === 'map' ? 'outcome' : ['event', 'shop', 'rest', 'endpoint'].includes(kind) ? 'node' : kind === 'clear' ? 'reward' : kind;
   const room = ['node', 'outcome'].includes(phase) || service || Boolean(address) || (kind === 'junction' && !!node);
   const vm = { locale, phase, band: !leg ? 'hamlet-base' : combat ? 'combat' : room ? 'climb-node' : `climb-${phase}`,
-    world, stars, node, event, service, outcome, pack, view, act2,
-    palette: act2 ? pack.art.endsWith('/f22-marsh.webp') ? 'marsh' : 'spire' : world === 'preview' ? 'previewBoundary' : world ?? 'base',
-    floor: act2 ? depth.floor : leg?.routeKind === 'chronicle' && world === 'kiln' ? TOWER_DEPTHS[leg.depthId].floor : floors[world] ?? 20,
+    world, stars, node, event, service, outcome, pack, view, authored, act3, stillness,
+    palette: authored ? pack.art.endsWith('/f22-marsh.webp') ? 'marsh' : pack.art.endsWith('/f21-kiln.webp') ? 'kiln' : 'spire' :
+      world === 'preview' ? 'previewBoundary' : world ?? 'base',
+    floor: authored ? depth.floor : leg?.routeKind === 'chronicle' && world === 'kiln' ? TOWER_DEPTHS[leg.depthId].floor : floors[world] ?? 20,
     maxHp: view.maxHP, print, item, cards: [], entities: [],
     inspectorZones: [zone('run', view.deck), inspectorZone('items', view.items.map(item), t('items')), ...pileZones] };
   if (!leg) return vm;
   if (combat) return towerBattleModel(state, vm, battleEvent, defs, pileZones);
-  const site = service || (node?.type === 'endpoint' ? (act2 ? pack : EXPEDITION_WORLDS[world]).endpoint : null);
+  const site = service || (node?.type === 'endpoint' ? (authored ? pack : EXPEDITION_WORLDS[world]).endpoint : null);
   const targets = phase === 'outcome' || !room ? [] : event ? [...event.cast.map(person => ({ ...person, entityKind: 'character' })),
     ...event.fixtures.map(prop => ({ ...prop, entityKind: 'object' }))] : site?.targets ?? [ERA_ROW_FIXTURES[node?.type]].filter(Boolean);
   const bossArt = { colossus: 'piston-colossus', sovereign: 'sovereign-of-shards' };
   vm.entities = targets.map(entity => ({ ...entity,
     name: eraText(entity.name, locale) ?? t(({ 'shop-counter': 'shopCounter', 'rest-bench': 'restBench' })[entity.id] ?? entity.id),
-    ...artSlot(entity.icon ?? (entity.entityKind === 'character' ? 'player' : 'observe'), act2 && entity.faction ? null : entity,
+    ...artSlot(entity.icon ?? (entity.entityKind === 'character' ? 'player' : 'observe'), authored && entity.faction ? null : entity,
       bossArt[entity.id] && { art: `./assets/art/enemies/${bossArt[entity.id]}.webp` }) }));
   vm.spent = kind === 'district' && Object.hasOwn(state.districtUses, address);
   vm.title = eraText((event ?? outcome?.event)?.title, locale) ?? t(({ junction: service ? world === 'kiln' ? 'newOrder' : stars === 0 ? 'marshOrder' : 'marshChaos' :
     node ? world === 'kiln' ? 'foundry' : 'shoal' : 'chooseRoute', district: 'reconstruction', previewBoundary: 'threshold', map: 'climbMap',
     clear: 'clearReceipt', reward: 'draftTitle', endpoint: world === 'kiln' ? 'foundry' : 'shoal' })[kind] ?? kind);
-  if (act2 && ['junction', 'map', 'endpoint'].includes(kind) && !outcome) vm.title = eraText(pack.title, locale);
-  vm.paragraphs = outcome ? storyParagraphs(eraText(outcome.text, locale)) : act2 && kind === 'endpoint' ? [t(`act2F${depth.floor}`)] : eraStory(view, vm);
+  if (authored && ['junction', 'map', 'endpoint'].includes(kind) && !outcome) vm.title = eraText(pack.title, locale);
+  vm.paragraphs = outcome ? storyParagraphs(eraText(outcome.text, locale)) : authored && kind === 'endpoint' ?
+    [t(`${world}F${depth.floor}`)] : stillness ? [t('stillnessIntro')] : eraStory(view, vm);
   vm.quotes = !leg.peaceful && (node?.type === 'endpoint' || node?.r === 10 && phase === 'node') ? (() => {
     const { duel, deliver } = towerQuotes(state);
     return [t('duelQuote', duel.hp), delivery(t, deliver), deliver.total > view.gold && t('goldShortfall', t('goldShort', deliver.total - view.gold))].filter(Boolean);
@@ -383,13 +400,15 @@ export function towerMarkup(state, vm, { page, narrative }) {
   const onward = (leg.peaceful || leg.transit) && resolveTowerVerb(state, 'next-floor').allowed &&
     fixed('next-floor', t('onwardCamp'), 'next-floor');
   const hud = worldsHud(view, vm, t);
-  const badge = vm.act2 ? `<span class="floor-pack-badge">F${vm.floor}</span>` : sourceBadge(pack?.id);
-  const rating = `<span class="worlds-rating"${vm.act2 ? '' : ` data-chaos="${vm.stars}"`}>${esc(vm.act2 ? t('act2') : eraRating(locale, vm.world, vm.stars, true))}</span>`;
+  const badge = vm.authored ? `<span class="floor-pack-badge">F${vm.floor}</span>` : sourceBadge(pack?.id);
+  const rating = `<span class="worlds-rating"${vm.authored ? '' : ` data-chaos="${vm.stars}"`}>${esc(vm.authored ? t(vm.world) : eraRating(locale, vm.world, vm.stars, true))}</span>`;
   const echo = leg.routeKind === 'commission' ? `<span class="hamlet-echo-badge">${esc(t('commission'))}</span>` : '';
   const block = (body, cls = '') => `<main class="stage ${cls}" data-testid="stage">${art(towerBackdrop(vm), 'backdrop')}${body}</main>`;
   if (phase === 'combat') return `${hud}<main class="stage" data-testid="stage"><div class="stage-content">
     <div class="worlds-duel-rating hamlet-combat-nav"><div>${rating} ${badge} ${echo}
-      ${vm.energyCue ? `<span class="tower-energy-cue" data-testid="next-turn-energy" title="${esc(vm.energyCue.detail.join(' · '))}">${esc(vm.energyCue.line)}</span>` : ''}
+      ${vm.statusCue ? `<span class="tower-energy-cue${vm.act3 ? ' tower-act3-cue' : ''}" data-testid="${vm.act3 ? 'tower-status-cue' : 'next-turn-energy'}"
+        title="${esc(vm.statusCue.detail.join(' · '))}">${vm.statusCue.line.map(({ text, id }) =>
+          id ? `<span data-testid="${id}">${esc(text)}</span>` : esc(text)).join(' · ')}</span>` : ''}
     </div>${recall}</div>${towerBattle(vm)}</div></main>
     <section class="tray worlds-tray${vm.costDock ? ' tower-cost-tray' : ''}" data-testid="tray" aria-label="${esc(t('cardTray'))}">
       ${vm.costDock ? '<div class="tower-cost-forecast forecast-dock" data-testid="tower-cost-forecast" hidden></div>' : ''}${towerTray(vm, page)}</section>`;
@@ -402,7 +421,7 @@ export function towerMarkup(state, vm, { page, narrative }) {
       `data-world-fixed="address" data-era-entity="${address}"`)).join('')}</div>
     ${hasTowerKilnSenateSeat(state) ? `<aside class="era-seat">${p(t('decodedTapes'))}${p(t('permanentSeat'))}</aside>` : ''}</div>`)}${nav(onward, recall)}`;
   if (kind === 'revisit') return `${hud}${block(`<div class="stage-content era-overview">${heading(floorLabel(leg.depthId, locale))}${rating}${p(t('revisit'))}</div>`)}${nav(recall)}`;
-  const hand = `<div class="hand worlds-hand" data-testid="hand" data-count="${vm.cards.length}" style="--wide-columns:${Math.max(1, vm.cards.length)}">
+  const hand = `<div class="hand worlds-hand${vm.stillness ? ' tower-stillness-hand' : ''}" data-testid="hand" data-count="${vm.cards.length}" style="--wide-columns:${Math.max(1, vm.cards.length)}">
     <div class="card-row">${vm.cards.map(card => {
       const tile = cardTile(card, { locale, lod: card.lod, microOnly: !card.lod });
       return card.direct ? tile.replace('data-card-id=', 'data-control=').replace(' aria-pressed="false"', '') : tile;
@@ -410,7 +429,7 @@ export function towerMarkup(state, vm, { page, narrative }) {
   if (phase === 'reward') return `${hud}${block(`<div class="stage-content">${title}${rating}${echo}${p(t(kind === 'clear' ? 'clearReturn' : 'draftHint'))}</div>`)}
     <section class="tray worlds-tray" aria-label="${esc(t('cardTray'))}">${kind === 'reward' ? hand : ''}${nav(
       kind === 'reward' && button('skip-draft', esc(t('skipDraft'))), recall)}</section>`;
-  const arrival = [vm.act2 ? eraText(pack.title, locale) : leg.world === 'kiln' && state.kilnMode === 'tower' && leg.routeKind === 'chronicle' && !leg.peaceful ? floorLabel(leg.depthId, locale) : t(vm.world), scene.r && t('climbRow', scene.r), vm.spent && t('spentAddress')].filter(Boolean).join(' · ');
+  const arrival = [vm.authored ? eraText(pack.title, locale) : leg.world === 'kiln' && state.kilnMode === 'tower' && leg.routeKind === 'chronicle' && !leg.peaceful ? floorLabel(leg.depthId, locale) : t(vm.world), scene.r && t('climbRow', scene.r), vm.spent && t('spentAddress')].filter(Boolean).join(' · ');
   const logistics = echo && vm.event;
   const actions = kind === 'district' ? [fixed('all-addresses', t('districtBack'), 'address'), onward] : phase === 'outcome' ?
     [button('continue-outcome', esc(t('continueRoute')))] : [
@@ -421,13 +440,13 @@ export function towerMarkup(state, vm, { page, narrative }) {
       `aria-haspopup="dialog" aria-label="${esc(t(vm.outcome ? 'readOutcome' : 'readStory'))}"`)}</div>
       <div class="climb-story" tabindex="0" role="region" aria-label="${esc(t('storyRegion'))}">${paragraphs}
         ${vm.quotes.length ? `<p class="climb-quotes">${vm.quotes.map(line => `<span>${esc(line)}</span>`).join('')}</p>` : ''}</div>
-      <div class="worlds-targets" style="--targets:${Math.max(1, vm.entities.length)}">${vm.entities.map(entity =>
+      <div class="worlds-targets" data-target-count="${vm.entities.length}" style="--targets:${Math.max(1, vm.entities.length)}">${vm.entities.map(entity =>
     `<button type="button" class="actor worlds-target" data-target-id="${esc(entity.id)}" data-testid="target-${esc(entity.id)}">
       ${factionName(entity.faction, locale) ? `<span class="tower-target-faction"><strong>${esc(entity.name)}</strong>${factionMark(entity.faction, locale)}</span>` :
         `${art(entity)}<span><strong>${esc(entity.name)}</strong><small>${esc(t(entity.entityKind))}</small></span>`}</button>`).join('')}</div>`,
-    `climb-story-stage${vm.act2 ? ' tower-act2-scene' : ''}${vm.act2 && kind === 'endpoint' ? ' tower-act2-endpoint' : ''}${logistics ? ' hamlet-logistics' : ''}`)}
+    `climb-story-stage${vm.authored ? ' tower-authored-scene' : ''}${vm.authored && kind === 'endpoint' ? ' tower-authored-endpoint' : ''}${logistics ? ' hamlet-logistics' : ''}`)}
     <div class="worlds-forecast" data-testid="worlds-forecast"><div data-forecast-lane="narrative" data-testid="forecast-narrative">${esc(narrative)}</div>
-      <div data-forecast-lane="mechanics" data-testid="forecast-mechanics">${esc(vm.entities.length ? t('gesture') : '')}</div></div>
+      <div data-forecast-lane="mechanics" data-testid="forecast-mechanics">${esc(vm.stillness ? t('restHint') : vm.entities.length ? t('gesture') : '')}</div></div>
     ${hand}${nav(...actions, recall)}`;
 }
 
@@ -443,7 +462,7 @@ function destinationLabel(state, kind, id, locale) {
   const route = towerEmbarkRoute(state, id);
   if (id === 'side:marsh') return t('sideRoute');
   if (id.startsWith('kiln:epilogue')) return branchLabel(route, t);
-  if (route.world === 'act2') return floorLabel(id, locale);
+  if (towerAuthoredPack(route.sourcePackId)) return floorLabel(id, locale);
   if (state.kilnMode === 'legacy-era') return `${t('legacyEra')} · ${eraRating(locale, 'kiln', route.star)}`;
   return `${floorLabel(id, locale)} · ${branchLabel(route, t)}`;
 }
@@ -454,18 +473,26 @@ export function towerDestinationMarkup(state, locale) {
     `<strong>${esc(name)}</strong>${note ? `<small>${esc(note)}</small>` : ''}`,
     `data-hamlet-destination="${kind}" data-destination="${esc(id)}"`);
   const ids = towerDestinations(state);
-  const act2 = ids.filter(id => TOWER_DEPTHS[id]?.act === 2);
-  const main = ids.filter(id => id !== 'side:marsh' && TOWER_DEPTHS[id]?.act !== 2).map(id =>
+  const section = act => {
+    const depths = ids.filter(id => TOWER_DEPTHS[id]?.act === act);
+    return depths.length ? panel(t(`act${act}`), depths.map(id => pick('chronicle', id, floorLabel(id, locale))).join(''), `tower-act${act}`) : '';
+  };
+  const main = ids.filter(id => id !== 'side:marsh' && (TOWER_DEPTHS[id]?.act ?? 1) === 1).map(id =>
     state.kilnMode === 'tower' && id.startsWith('tower:') ?
       pick('chronicle', id, floorLabel(id, locale), branchLabel(towerEmbarkRoute(state, id), t)) :
       pick('chronicle', id, destinationLabel(state, 'chronicle', id, locale), id === state.epilogueRouteId ? t('epilogue') : null));
   return panel(t('act1'), main.join(''), 'tower-act1') +
     (ids.includes('side:marsh') ? panel(t('sideRoute'), pick('chronicle', 'side:marsh', t('embark'),
       eraRating(locale, 'marsh', state.stars.marsh)), 'tower-side') : '') +
-    (act2.length ? panel(t('act2'), act2.map(id => pick('chronicle', id, floorLabel(id, locale))).join(''), 'tower-act2') : '') +
-    (state.act2Complete ? `<aside class="tower-boundary" data-testid="act3-boundary">${p(t('act3Boundary'))}</aside>` : '') +
+    section(2) + section(3) + (state.act3Complete ? completionSummary(state, t) : '') +
     panel(t('commission'), p(t('echoLine')) + towerCommissionPacks(state).map(id =>
       pick('commission', id, destinationLabel(state, 'commission', id, locale), state.openCommission && t('resumeEcho'))).join(''));
+}
+
+function completionSummary(state, t) {
+  const { outcome } = state.milestones.find(seal => seal.depthId === 'tower:29');
+  return `<aside class="tower-complete" data-testid="act3-complete"><strong>${esc(t('towerComplete'))}</strong>
+    ${p(t('finalSeal', t(outcome === 'duel-win' ? 'finalDuel' : 'finalDeliver')))}</aside>`;
 }
 
 export const embarkQuote = (state, { kind, id, loadout }) =>
@@ -477,11 +504,11 @@ const branchOffer = (t, branches, locale) => `<div class="tower-boundary">${p(t(
 function endpointForecast(state, { locale, world, stars }, direction, nextStop) {
   const t = towerTranslator(locale), leg = state.activeLeg;
   if (leg.routeKind === 'commission') return [t('echoLine')];
-  if (world === 'act2') {
+  if (towerAuthoredPack(leg.packId)) {
     const next = TOWER_DEPTHS[`tower:${TOWER_DEPTHS[leg.depthId].floor + 1}`];
     const quote = towerQuotes(state);
     return [direction < 0 ? t('duelQuote', quote.duel.hp) : null,
-      next.implemented ? t('nextFloor', floorLabel(next.depthId, locale)) : t('act2Sealed')].filter(Boolean);
+      next ? t('nextFloor', floorLabel(next.depthId, locale)) : t('sealFinal')].filter(Boolean);
   }
   if (world === 'kiln' && state.kilnMode === 'tower') {
     if (nextStop) return [t('branchLock'), eraText(nextStop, locale), t('firstUnlock', '60G'), t('sideUnlocked')];
@@ -511,9 +538,11 @@ const relicHint = (base, id, locale, counts) => id === 'thin-anvil-plate' ? towe
 
 function towerItem(id, locale, defs) {
   const t = towerTranslator(locale), def = towerRelicDefinition(id);
-  if (id === ACT2_FREIGHT.id) return { ...artSlot('treasure'), category: 'cargo', type: 'cargo', definitionId: id,
-    stackKey: `cargo:${id}`, name: t(id), typeLabel: t('cargo'), displayRarity: 'none', description: t('tideFlaskRule'), hooks: [] };
-  if (def?.world === 'act2') return { ...inspectorModifier({ ...def, name: def.name.en }, 24, 'relic', defs, locale),
+  if (Object.hasOwn(freightRules, id)) return { ...artSlot('treasure'), category: 'cargo', type: 'cargo', definitionId: id,
+    stackKey: `cargo:${id}`, name: t(id), typeLabel: t('cargo'), displayRarity: 'none', description: t(freightRules[id]), hooks: [] };
+  if (authoredRelics[def?.world]) return { ...inspectorModifier({ ...def, name: def.name.en,
+    // Custom status labels are not in the shared relic formatter; use authored prose.
+    hooks: def.id === 'names-in-brass' ? {} : def.hooks }, def.world === 'act3' ? 27 : 24, 'relic', defs, locale),
     name: eraText(def.name, locale), displayRarity: def.rarity, description: eraText(def.description, locale),
     scopeLabel: `${factionName(def.faction, locale)} · ${label(locale, 'rarity', def.rarity)}` };
   if (id !== 'thin-anvil-plate') return itemView(id, locale, defs);
@@ -522,7 +551,7 @@ function towerItem(id, locale, defs) {
     scopeLabel: `${t(def.faction)} · ${label(locale, 'rarity', def.rarity)}`, description: t('anvilRule') };
 }
 
-function copyCard(def, instance, defs, locale, heroId) {
+function copyCard(def, instance, defs, locale, heroId, hpLossCount) {
   const t = towerTranslator(locale);
   const view = { ...cardView(def, instance.id, defs, locale, heroId),
     name: locale === 'zh' ? `${def['zh-CN']}${def.flags.upgraded ? '+' : ''}` : def.name };
@@ -538,17 +567,26 @@ function copyCard(def, instance, defs, locale, heroId) {
   if (def.temper) return { ...view, micro: t('temper', def.temper), rules: `${base} · ${t('temper', def.temper)}. ${t('temperRule')}` };
   if (plate) return { ...view, micro: t('plateShort', plate.amount), rules: `${base} · ${t('plate', plate.amount)}. ${t('plateRule')}` };
   if (def.id === 'overheat') return { ...view, micro: t('overheatMicro'), rules: t('overheatRule') };
-  const tidal = def.effects.filter(effect => act2Statuses.includes(effect.status));
-  const descriptions = tidal.map(effect => t(effect.status, effect.amount));
-  const body = tidal.length ? formatCardRules({ ...def, effects: def.effects.filter(effect => !tidal.includes(effect)) }, defs, locale) : view.rules;
-  const skill = ACT2_BOUND_SKILLS.find(skill => skill.card.id === def.id);
-  if (tidal.length || def.heavy || skill) return { ...view,
-    rules: [body, ...descriptions, def.heavy && t('stanceRule'), def.id === 'borrow-the-vein' && t('bloodRule'),
-      skill && t('destruction')].filter(Boolean).join(' · '),
-    micro: [...descriptions, skill && t('floorBound')].filter(Boolean).join(' · ') || view.micro };
+  if (def.id === 'pain' || def.id === 'doubt') return { ...view,
+    micro: t(def.id === 'pain' ? 'painCost' : 'doubtNext', 1), rules: t(`${def.id}Rule`) };
+  const custom = def.effects.filter(effect => authoredStatuses.includes(effect.status));
+  const descriptions = custom.map(effect => t(effect.status, effect.amount));
+  const skill = boundSkills.find(skill => skill.card.id === def.id);
+  const self = def.selfHpCost;
+  const scale = def.hpLossScale, damage = scale && def.effects.find(effect => effect.type === 'attack').amount;
+  const scaled = hpLossCount != null && scale && t('scaledFace', damage, hpLossCount);
+  const body = def.effects.filter(effect => !custom.includes(effect) && !(scale && effect.type === 'attack'));
+  const baseDamage = scale && (damage - scale * Math.min(hpLossCount ?? 0, 4));
+  if (custom.length || def.heavy || skill || self || scale) return { ...view, scaled,
+    rules: [self && t('selfCost', self), scaled, scale && t('hpScale', baseDamage, scale),
+      body.length && formatCardRules({ ...def, effects: body }, defs, locale),
+      ...descriptions,
+      custom.some(effect => effect.status === rite) && t('riteRule'), def.heavy && t('stanceRule'),
+      def.id === 'borrow-the-vein' && t('bloodRule'), skill && t('destruction')].filter(Boolean).join(' · '),
+    micro: [self && t('selfShort', self), scaled, ...descriptions, skill && t('floorBound')].filter(Boolean).join(' · ') || view.micro };
   return view;
 }
-const towerDefinitions = [...TOWER_CARDS, ...TOWER_CURSES, ...ACT2_LOCAL_CARDS, ...ACT2_BOUND_SKILLS.map(skill => skill.card)]
+const towerDefinitions = [...TOWER_CARDS, ...TOWER_CURSES, ...ACT2_LOCAL_CARDS, ...ACT3_LOCAL_CARDS, ...boundSkills.map(skill => skill.card)]
   .map(def => towerCardDefinition(def.id));
 const towerIds = new Set(towerDefinitions.map(def => def.id));
 const localCard = id => towerIds.has(id);
@@ -578,15 +616,15 @@ function towerEffectsText(vm, effects, choice) {
   return effects.flatMap(effect => {
     if (effect.type === 'remove') return effect.cards.map(instance => t('removeExact', `${print(instance).name} · #${instance.id.split('-').at(-1)}`));
     if (effect.type === 'upgrade') return effect.cards.map(entry => upgradeDetail(vm, byId(view.deck, entry.instanceId)));
-    if (effect.type === 'aid' && effect.after?.deliver.itemId === ACT2_FREIGHT.id) return effect.cardId ? [
+    if (effect.type === 'aid' && Object.hasOwn(freightRules, effect.after?.deliver.itemId)) return effect.cardId ? [
       `${t('floorBound')} · ${print({ id: effect.cardId, cardId: effect.cardId }).name}`,
       t('duelQuote', effect.after.duel.hp), delivery(t, effect.after.deliver)] : [t('noExtraSkill')];
     if (['card', 'card-offer'].includes(effect.type) && localCard(effect.cardId)) {
       return [t('receive', print({ id: effect.cardId, cardId: effect.cardId }).name)];
     }
-    if (effect.type === 'relic' && towerRelicDefinition(effect.itemId)?.world === 'act2') return [t('receive', item(effect.itemId).name)];
+    if (effect.type === 'relic' && authoredRelics[towerRelicDefinition(effect.itemId)?.world]) return [t('receive', item(effect.itemId).name)];
     if (['give', 'salvage', 'exchange'].includes(effect.type) && [effect.give, ...effect.outputs].some(id =>
-      id === 'thin-anvil-plate' || towerRelicDefinition(id)?.world === 'act2')) {
+      id === 'thin-anvil-plate' || authoredRelics[towerRelicDefinition(id)?.world])) {
       return [t('giveExact', item(effect.give).name), ...effect.outputs.map(id => t('receive', item(id).name)),
         ...(effect.gold ? [`+${t('goldShort', effect.gold)}`] : [])];
     }
@@ -641,7 +679,8 @@ const reasonText = (result, t) => t(result.reasonKey?.split(': ').at(-1) ?? 'inv
 
 function towerIntent(enemy, combat, defs, locale) {
   const intent = getEnemyIntent(enemy);
-  const towerEffect = effect => ['temper-plate', ...act2Statuses].includes(effect.status) || effect.cardId === 'overheat';
+  const injects = effect => ['overheat', 'pain', 'doubt'].includes(effect.cardId);
+  const towerEffect = effect => ['temper-plate', ...authoredStatuses].includes(effect.status) || injects(effect);
   if (!intent.effects.some(towerEffect)) return enemyIntentView(enemy, combat.player, combat.summons, defs, locale);
   const t = towerTranslator(locale);
   // Use the shared formatter for the original public intent effects.
@@ -649,51 +688,68 @@ function towerIntent(enemy, combat, defs, locale) {
     { ...intent, effects: intent.effects.filter(effect => !towerEffect(effect)) },
   ] } };
   const original = enemyIntentView(stub, combat.player, combat.summons, defs, locale);
-  const parts = intent.effects.filter(towerEffect).map(effect => effect.cardId === 'overheat' ?
-    t('overheatInject') : effect.status === 'temper-plate' ? t('plate', effect.amount) : act2StatusText(t, effect.status, effect.amount));
-  const hasTidal = intent.effects.some(effect => act2Statuses.includes(effect.status));
+  const parts = intent.effects.filter(towerEffect).map(effect => injects(effect) ? t('curseDiscard', t(effect.cardId)) :
+    effect.status === 'temper-plate' ? t('plate', effect.amount) : towerStatusText(t, effect.status, effect.amount));
+  const hasAuthored = intent.effects.some(effect => authoredStatuses.includes(effect.status) || ['pain', 'doubt'].includes(effect.cardId));
   const join = values => values.filter(Boolean).join(' · ');
-  return { ...original, name: hasTidal ? (locale === 'zh' ? intent.nameZh : intent.name) : join([original.name, ...parts]),
-    compact: join([(!hasTidal || stub.definition.intents[0].effects.length) && original.compact, ...parts]),
-    label: join([(!hasTidal || stub.definition.intents[0].effects.length) && original.label, ...parts]) };
+  const keepOriginal = !hasAuthored || stub.definition.intents[0].effects.length;
+  return { ...original, name: hasAuthored ? (locale === 'zh' ? intent.nameZh : intent.name) : join([original.name, ...parts]),
+    compact: join([keepOriginal && original.compact, ...parts]), label: join([keepOriginal && original.label, ...parts]),
+    morningRite: intent.effects.some(effect => effect.status === rite) };
 }
 
-function energyCue(state, t) {
-  const { player } = state.activeLeg.scene.combat;
+function combatCues(state, vm, t, tidal) {
+  const { tower, combat } = state.activeLeg.scene;
+  const { player } = combat;
   const { maxEnergy, statuses } = player;
   const blood = Boolean(statuses['blood-cost']);
-  const { nextTurnEnergy, energized, overload, offsetBlock } = previewTowerRunEndTurn(state);
+  const { nextTurnEnergy, energized, overload, offsetBlock, doubtWeak } = vm.authored || tidal || combat.hand.some(c => c.cardId === 'doubt') ?
+    previewTowerRunEndTurn(state) : {};
   const energy = nextTurnEnergy != null && (statuses.energized || statuses.overload || energized || overload || nextTurnEnergy !== maxEnergy)
     ? t('nextEnergy', nextTurnEnergy, energized || overload ? `(${maxEnergy}+${energized}−${overload})` : '').trim() : '';
   const pod = offsetBlock && t('podBlock', offsetBlock);
-  const line = [pod && energy ? t('nextEnergy', nextTurnEnergy, '').trim() : energy, pod,
-    blood && (pod ? '♦' : t('bloodActive'))].filter(Boolean).join(' · ');
-  const detail = [energy, energy && t('nextEnergyRule'), pod, blood && t('bloodActive'), blood && t('bloodRule')].filter(Boolean);
-  return line ? { line, detail } : null;
+  const doubtCue = doubtWeak ? t('doubtNext') : '';
+  const core = [vm.act3 && { id: 'hp-lost', text: t('hpLost', tower.hpLossCount) },
+    tower.curseImmunity && { id: 'curse-ward', text: t('curseWard') }, doubtCue && { id: 'doubt-next', text: doubtCue }].filter(Boolean);
+  const tides = vm.act3 ? [energy && `${nextTurnEnergy}⚡`, pod && `+${offsetBlock}▱`, blood && '♦'] :
+    [pod && energy ? t('nextEnergy', nextTurnEnergy, '').trim() : energy, pod, blood && (pod ? '♦' : t('bloodActive'))];
+  const bracer = vm.act3 && tower.usedRelics.includes('cork-bracer') && t('corkBracer');
+  const line = [...core, ...(bracer && !doubtCue && !energy && !pod && !blood ? [{ id: 'cork-bracer-fired', text: bracer }] : []),
+    ...tides.filter(Boolean).map(text => ({ text }))];
+  const detail = [vm.act3 && t('hpLost', tower.hpLossCount), vm.act3 && t('hpLostRule'), bracer,
+    tower.curseImmunity && `${t('curseWard')}: ${t('stillnessWard')}`, doubtCue,
+    energy, energy && t('nextEnergyRule'), pod, blood && t('bloodActive'), blood && t('bloodRule')].filter(Boolean);
+  return { doubtCue, statusCue: line.length ? { line, detail } : null };
 }
 
 function towerBattle(vm) {
   let html = stage(vm);
-  if (vm.act2) {
+  if (vm.authored) {
     let i = 0;
     html = html.replaceAll('<span class="portrait">', marker => factionMark(vm.enemies[i++].faction, vm.locale) + marker);
+    for (const { id, intent } of vm.enemies) if (intent.morningRite) {
+      html = html.replace(`data-testid="intent-${esc(id)}"`, `data-testid="intent-${esc(id)}" data-morning-rite`);
+    }
   }
   if (vm.tidalChips.length) {
     // Keep the shared hero's one existing status strip; prioritize the tidal
     // counters here and leave the full status list in the actor inspector.
     const chips = vm.tidalChips.map(({ id, label, short, amount }) =>
       `<span class="chip" data-tidal-status="${id}" aria-label="${esc(label)} ${amount}" title="${esc(label)}">${esc(vm.tidalChips.length > (vm.locale === 'zh' ? 2 : 1) ?
-        TOWER_STATUSES[id].icon : short)}${id === 'blood-cost' ? '' : ` ${amount}`}</span>`).join('');
+        (TOWER_STATUSES[id]?.icon ?? short) : short)}${id === 'blood-cost' ? '' : ` ${amount}`}</span>`).join('');
     html = html.replace(/(<span class="self-effect">[\s\S]*?)<span class="status-list">[\s\S]*?<\/span><\/span><\/button>/,
       `$1<span class="status-list tower-tidal-chips">${chips}</span></span></button>`);
   }
-  return html;
+  const riteLabel = TOWER_STATUSES[rite][hamletLocale(vm.locale)] ?? TOWER_STATUSES[rite].name;
+  return html.replaceAll(`class="chip" aria-label="${esc(riteLabel)} `, `class="chip" data-morning-rite aria-label="${esc(riteLabel)} `);
 }
 
 function towerTray(vm, page) {
   const accents = new Map(vm.cards.filter(card => card.tidalMode).map(card => [esc(card.id), card.tidalMode]));
-  return tray(vm, page, true).replaceAll(/data-card-id="([^"]+)"/g, (attr, id) =>
+  const html = tray(vm, page, true).replaceAll(/data-card-id="([^"]+)"/g, (attr, id) =>
     accents.has(id) ? `${attr} data-tidal-mode="${accents.get(id)}"` : attr);
+  return vm.doubtCue ? html.replace('data-control="end-turn"',
+    `data-control="end-turn" aria-description="${esc(vm.doubtCue)}" title="${esc(vm.doubtCue)}"`) : html;
 }
 
 function towerBattleModel(state, vm, battleEvent, defs, pileZones) {
@@ -704,41 +760,53 @@ function towerBattleModel(state, vm, battleEvent, defs, pileZones) {
     const def = TOWER_STATUSES[status.id];
     if (!def) return status;
     const name = def[hamletLocale(locale)] ?? def.name;
-    return { ...status, label: name, short: def.id === 'temper-plate' ? def.icon : `${def.icon} ${name}` };
+    return { ...status, label: name, short: def.id === 'temper-plate' ? def.icon : `${def.icon} ${def.id === rite ? t('riteShort') : name}` };
   }) });
   const player = actor(combat.player, worldCopy(locale, hero), artSlot('player', hero));
   const tidalChips = act2Statuses.flatMap(id => player.statuses.filter(status => status.id === id));
+  const riteChip = player.statuses.find(status => status.id === rite);
+  const cues = combatCues(state, vm, t, tidalChips.length);
+  if (riteChip && tidalChips.length) tidalChips.unshift(riteChip);
+  else if (riteChip && player.statuses.length > 2) {
+    // The shared strip prioritizes common counters. Keep Rite visible and
+    // use the actor inspector for the full breakdown.
+    tidalChips.push(riteChip, player.statuses.find(status => status.id !== rite));
+  }
   const cards = combat.hand.map(instance => {
     const first = inspectTowerPlay(scene, instance.id, null, combatItems);
     const checked = first.targetMode === 'single-enemy' && first.legalTargets.length ?
       inspectTowerPlay(scene, instance.id, first.legalTargets[0], combatItems) : first;
     const def = resolveTowerCardDef(scene, instance);
-    const card = localCard(def.id) ? copyCard({ ...def, art: byId(defs, def.id)?.art }, instance, defs, locale, heroId) :
+    const card = localCard(def.id) ? copyCard({ ...def, art: byId(defs, def.id)?.art }, instance, defs, locale, heroId, scene.tower.hpLossCount) :
       print(scene.tower.temperUpgrades.includes(instance.id) ? { ...instance, upgraded: true } : instance);
     const stance = checked.mode === 'stance';
-    const { bloodHp, hpAfter, selfHp, painHp, blockedByLethal } = checked.hpCostBreakdown;
+    const { bloodHp, hpBefore, hpAfter, selfHp, painHp, blockedByLethal } = checked.hpCostBreakdown;
     const hpNeeded = bloodHp + selfHp + painHp + 1;
-    const bloodBlocked = bloodHp && blockedByLethal ? t('bloodBlocked', hpNeeded, bloodHp) : null;
-    return { ...card, cost: checked.cost, targetMode: checked.targetMode, playable: checked.reason === null,
-      ...(stance ? { tidalMode: 'stance', micro: t('stanceFace'), rules: `${t('stanceFace')}. ${t('stanceRule')}` } :
-        bloodHp ? { tidalMode: bloodBlocked ? 'lethal' : 'blood', bloodPay: !bloodBlocked && t('bloodPay', bloodHp, hpAfter),
-          micro: bloodBlocked ? t('bloodNeeds', hpNeeded) : t('bloodFace', bloodHp) } : {}),
-      disabledReason: bloodBlocked || card.unplayable || (def.id === FREQUENCY_JAM.id && !first.legalTargets.length ?
+    const legacyBlood = bloodHp && !vm.act3 && !selfHp && !painHp;
+    const parts = [bloodHp && t('bloodPart', bloodHp), selfHp && t('selfShort', selfHp), painHp && t('painCost', painHp)].filter(Boolean);
+    const hpForecast = !parts.length ? '' : legacyBlood && blockedByLethal ? t('bloodBlocked', hpNeeded, bloodHp) :
+      blockedByLethal ? t('hpRefusal', hpBefore, parts) : checked.reason ? t('hpUnpaid', hpBefore, parts) :
+        legacyBlood ? t('bloodPay', bloodHp, hpAfter) : t('hpPayment', hpBefore, parts, hpAfter);
+    return { ...card, cost: checked.cost, targetMode: checked.targetMode, playable: checked.reason === null, hpForecast, legacyBlood,
+      ...(stance ? { micro: t('stanceFace'), rules: `${t('stanceFace')}. ${t('stanceRule')}` } : {}),
+      tidalMode: blockedByLethal ? 'lethal' : stance ? 'stance' : bloodHp ? 'blood' : parts.length ? 'hp' : undefined,
+      ...(blockedByLethal ? { micro: t('bloodNeeds', hpNeeded) } : bloodHp ? { micro: t('bloodFace', bloodHp) } : {}),
+      disabledReason: blockedByLethal && hpForecast || card.unplayable || (def.id === FREQUENCY_JAM.id && !first.legalTargets.length ?
         t('noJamTarget') : translateReason(locale, checked.reason)),
       legalTargets: checked.reason ? [] : checked.targetMode === 'none' ? ['player'] : checked.legalTargets,
       explicitTarget: def.id === FREQUENCY_JAM.id, repeatable: checked.targetMode !== 'single-enemy',
       temper: def.temper };
   });
-  return { ...vm, handDensity: 'normal', energyCue: (vm.act2 || tidalChips.length) && energyCue(state, t), tidalChips,
-    costDock: vm.act2 || cards.some(card => card.tidalMode),
-    battle: { type: 'combat', name: eraText(battleEvent?.title, locale) ?? (vm.act2 ? eraText(vm.pack.title, locale) :
+  return { ...vm, ...cues, handDensity: 'normal', tidalChips,
+    costDock: vm.authored || cards.some(card => card.tidalMode || card.scaled),
+    battle: { type: 'combat', name: eraText(battleEvent?.title, locale) ?? (vm.authored ? eraText(vm.pack.title, locale) :
       world === 'kiln' && vm.floor > 21 ? floorLabel(`tower:${vm.floor}`, locale) : t(world)), turn: combat.turn, ...towerBackdrop(vm) },
     player,
     enemies: combat.enemies.filter(enemy => enemy.hp > 0).map(enemy => {
       const def = enemy.definition, person = byId(battleEvent?.cast ?? [], def.id);
       const original = towerIntent(enemy, combat, defs, locale);
-      const name = eraText(person?.name, locale) ?? (vm.act2 && locale === 'zh' ? def.nameZh : worldCopy(locale, def));
-      const portrait = vm.act2 && (person || state.activeLeg.scene.r === 11) ? artSlot('combat') : artSlot(person?.icon ?? 'combat', person, def);
+      const name = eraText(person?.name, locale) ?? (vm.authored && locale === 'zh' ? def.nameZh : worldCopy(locale, def));
+      const portrait = vm.authored && (person || state.activeLeg.scene.r === 11) ? artSlot('combat') : artSlot(person?.icon ?? 'combat', person, def);
       return { ...actor(enemy, name, portrait), faction: def.faction,
         intent: scene.sidecar.stunTarget === enemy.id ? { icon: 'wait', name: t('stunned'), compact: t('stunned'), original } : original };
     }),
@@ -752,22 +820,25 @@ export function towerCombatPreview(state, vm, card, targetId) {
   // The shared Era presentation handles the common trace. Format Tower
   // statuses here, where the Classic label registry intentionally has no entry.
   const playerStatusesApplied = { ...trace.playerStatusesApplied };
-  const tidal = act2Statuses.flatMap(id => playerStatusesApplied[id] ? [act2StatusText(t, id, playerStatusesApplied[id])] : []);
+  const custom = authoredStatuses.flatMap(id => playerStatusesApplied[id] ? [towerStatusText(t, id, playerStatusesApplied[id])] : []);
   const plate = playerStatusesApplied['temper-plate'];
-  for (const id of ['temper-plate', ...act2Statuses]) delete playerStatusesApplied[id];
+  for (const id of ['temper-plate', ...authoredStatuses]) delete playerStatusesApplied[id];
   const common = eraCombatPreview(view, card, targetId, locale, () => ({ ...trace, playerStatusesApplied }));
   if (trace.playable && trace.mode === 'stance') {
-    const lineText = t('stancePlay', trace.blockGain);
+    const lineText = [card.hpForecast, t('stancePlay', trace.blockGain)].filter(Boolean).join(' · ');
     return { ...common, lineText, compactText: lineText };
   }
   const names = trace.temperTargets.map(id => vm.cards.find(instance => instance.id === id).name);
-  const extra = [plate && t('plate', plate), ...tidal,
+  const extra = [plate && t('plate', plate), ...custom,
     card.temper && (names.length ? t('temperPreview', names.join(locale === 'zh' ? '、' : ', ')) : t('temperNone'))].filter(Boolean);
-  if (trace.playable && trace.hpCostBreakdown.bloodHp) {
+  if (trace.playable && card.hpForecast) {
     const effects = trace.targets.filter(foe => foe.hits).flatMap(foe => Object.entries(foe.statusesApplied)
       .map(([id, amount]) => `${label(locale, 'status', id)} ${amount}`));
-    const lineText = [card.bloodPay, common.lineText, ...effects, ...extra].filter(Boolean).join(' · ');
-    return { ...common, lineText, compactText: lineText, temperTargets: trace.temperTargets };
+    const lineText = [card.hpForecast, common.lineText, ...effects, ...extra].filter(Boolean).join(' · ');
+    const damages = trace.targets.filter(foe => foe.hits).map(foe => foe.totalDamage);
+    const costLine = card.legacyBlood ? lineText : [card.hpForecast, damages.length && t('damage', damages.join(' / ')),
+      trace.blockGain && t('blockAmount', trace.blockGain)].filter(Boolean).join(' · ');
+    return { ...common, lineText, costLine, compactText: lineText, temperTargets: trace.temperTargets };
   }
   return { ...common, lineText: [common.lineText, ...extra].join(' · '),
     compactText: [common.compactText || common.lineText, ...extra].join(' · '), temperTargets: trace.temperTargets };

@@ -5,13 +5,16 @@ import { createEra, currentEraEvent, currentEraNode, eraDoorHints, eraQuotes, er
 import { inspectEraPlay, previewEraPlay } from '../../src/engine/world-era-combat.js';
 import { eraNodesAt } from '../../src/engine/world-era-map.js';
 import { serializeEra } from '../../src/engine/world-era-serialize.js';
+import { createHamlet, currentHamletEvent, hamletQuotes, hamletStock, resolveHamletVerb } from '../../src/engine/hamlet-run.js';
+import { serializeHamlet } from '../../src/engine/hamlet-serialize.js';
+import { act as hamletAct, embark as hamletEmbark, policy as hamletPolicy, recall as hamletRecall, step as hamletStep } from '../fixtures/hamlet-policy.js';
 import { BOX, CLASP, LAB_RARES, ordinaryEraRelic, RING, RING_RARES } from '../../src/worlds/era-items.js';
 import { WORLDS_SAVE_KEY } from '../../src/ui/worlds-era-storage.js';
 import { icon } from '../../src/ui/components/primitives.js';
 import { eraAction, eraFightAction, end, step, verb } from '../fixtures/world-era-policy.js';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
 import { openChromium } from './chromium.mjs';
-import { assetCount, assertOtherSlots, card, closeModal, control, encode, install, live, modal, monitor, navigate,
+import { assetCount, assertOtherSlots, card, carried, closeModal, control, embarkUI, encode, install, live, modal, monitor, navigate,
   playFightAction, press, raw, ready, reload, saved, shots, target, text, viewport, waitModal, watch, writes } from './worlds.mjs';
 
 const clock = performance.now();
@@ -130,10 +133,12 @@ function checkpoints() {
 let nonce = 0;
 async function load(p, state, lang, phase = state.scene.kind === 'fight' ? 'combat' : state.scene.kind) {
   const bytes = encode(serializeEra(state), `12-23-34-${++nonce}`);
-  await install(p, bytes, lang); await reload(p, phase);
+  const projected = carried(state);
+  await install(p, bytes, lang); await reload(p, projected.mode === 'hamlet' ? 'base' : phase);
   assert.equal(await raw(p), bytes);
   assert.deepEqual(await writes(p), []);
   assert.equal(await p.evaluate(() => document.documentElement.lang), lang === 'zh' ? 'zh-CN' : 'en');
+  return projected;
 }
 async function openChoice(p, id) {
   if (!await has(p, control(id))) await press(p, control('event-choices'));
@@ -141,18 +146,25 @@ async function openChoice(p, id) {
   await press(p, control(id)); await waitModal(p);
 }
 async function ui(p, state, action) {
+  const modern = state.mode === 'hamlet';
+  if (action.type === 'RETURN' && modern) {
+    await press(p, control('hamlet-recall'));
+    if (action.finalDraftCardId) await press(p, `${modal} input[name="finalDraftCardId"][value="${action.finalDraftCardId}"]`);
+    await press(p, control('hamlet-confirm-return'));
+    return p.settled();
+  }
   if (action.type !== 'VERB') {
     if (action.type === 'PLAY_CARD') await showCard(p, action.cardInstanceId);
-    return playFightAction(p, state, action);
+    return playFightAction(p, modern ? state.activeLeg : state, action);
   }
   if (await has(p, control('continue-outcome'))) await press(p, control('continue-outcome'));
   const { verbId: id, entityId, selection } = action;
-  const result = resolveEraVerb(state, id, entityId, selection);
+  const result = (modern ? resolveHamletVerb : resolveEraVerb)(state, id, entityId, selection);
   assert.ok(result.allowed, `${id}: ${result.reasonKey}`);
   if (id === 'select-node') await press(p, control(`select-node-${entityId}`));
   else if (id === 'draft') await press(p, control(selection ?? 'skip-draft'));
   else if (id === 'buy') {
-    const offer = eraStock(state).find(entry => entry.slot === entityId);
+    const offer = (modern ? hamletStock : eraStock)(state).find(entry => entry.slot === entityId);
     const group = { good: 'goods', card: 'cards', relic: 'relics' }[offer.kind];
     if (await has(p, control('back'))) await press(p, control('back'));
     await press(p, control(group)); await press(p, control(`buy-${entityId}`));
@@ -163,7 +175,7 @@ async function ui(p, state, action) {
   } else if (['pass', 'enter', 'next-floor', 'extract'].includes(id)) await press(p, control(id));
   else {
     await openChoice(p, id);
-    if (selection) for (const op of currentEraEvent(state).choices.find(choice => choice.id === id).effects) {
+    if (selection) for (const op of (modern ? currentHamletEvent : currentEraEvent)(state).choices.find(choice => choice.id === id).effects) {
       const key = ['exchange', 'salvage', 'give'].includes(op.type) ? 'give' : op.type === 'card-offer' ? 'pick' : op.type;
       for (const id of [selection[key]].flat().filter(Boolean)) await pick(p, id);
     }
@@ -197,7 +209,8 @@ async function race(p, b, expected, act, prepare = async () => {}) {
   assert.deepEqual(await b.evaluate(() => race.writes), []);
   assert.deepEqual(mutations(await writes(p)).slice(baseline.length), [['storage', 'setItem', WORLDS_SAVE_KEY], ['idb', 'put', WORLDS_SAVE_KEY]]);
   assert.deepEqual(mutations(await writes(b)), loserBaseline);
-  assert.equal(JSON.parse(published).snapshot, serializeEra(expected), 'exactly one cost, prize and terminal receipt');
+  assert.equal(JSON.parse(published).snapshot, (expected.mode === 'hamlet' ? serializeHamlet : serializeEra)(expected),
+    'exactly one cost, prize and terminal receipt');
   assert.deepEqual(await announcements(b), []);
   await focus(b, '.save-conflict[open] [data-reload-save]');
   await b.key('Escape'); assert.ok(await has(b, '.save-conflict[open]'));
@@ -267,7 +280,7 @@ async function drag(p, from, to, { event = false, cancel = false, verify = async
 }
 
 async function discover(p, state, verbId, entityId, shotName, keyboard = false) {
-  const outcome = resolveEraVerb(state, verbId, entityId);
+  const outcome = (state.mode === 'hamlet' ? resolveHamletVerb : resolveEraVerb)(state, verbId, entityId);
   assert.equal(outcome.command, null);
   const count = await writes(p), before = await raw(p);
   if (keyboard) {
@@ -312,14 +325,17 @@ async function inspectCountdown(p, state, lang, id, shotName) {
 }
 
 async function checkButtons(p, height) {
+  const notice = await p.evaluate(() => document.querySelector('.hamlet-bridge').getBoundingClientRect().height);
+  assert.ok(notice > 0);
+  height -= notice;
   assert.deepEqual(await p.evaluate(() => {
     const boxes = Array.from(document.querySelector('.bands').children, c => c.getBoundingClientRect());
     const stage = document.querySelector('.climb-story-stage');
     const story = document.querySelector('.climb-story');
     return [boxes.map(b => b.height), boxes.slice(1).map((b, i) => b.top - boxes[i].bottom),
-      getComputedStyle(stage).gridTemplateRows, getComputedStyle(story).fontSize, getComputedStyle(story).lineHeight,
+      [...stage.querySelectorAll(':scope > :not(.backdrop)')].map(node => node.getBoundingClientRect().height), getComputedStyle(story).fontSize, getComputedStyle(story).lineHeight,
       story.querySelectorAll('p').length, document.querySelectorAll('[role="tab"]').length];
-  }), [[54, 32, height - 402, 92, 150, 44], [6, 6, 6, 6, 6], `32px ${height - 510}px 64px`, '16px', '24px', 1, 0]);
+  }), [[54, 32, height - 402, 92, 150, 44], [6, 6, 6, 6, 6], [32, height - 510, 64], '16px', '24px', 1, 0]);
 }
 
 async function verifyJam(p, data, lang, label) {
@@ -409,19 +425,26 @@ async function organic(p) {
   await p.evaluate(() => { const seed = document.querySelector('#worlds-seed'); seed.value = '0'; seed.dispatchEvent(new Event('input', { bubbles: true })); });
   await p.tap(control('start-warrior')); await ready(p, 'base');
   let s = await saved(p);
-  assert.deepEqual(s, createEra({ seed: '0', campaignId: s.campaignId }));
-  // From the brief through a funded clear and into Marsh, with only browser inputs.
-  for (let n = 0; n < 160; n++) {
-    if (s.scene.kind === 'fight' && world(s) === 'marsh') break;
-    const action = s.stars.kiln === 4 && s.scene.kind === 'junction' && s.scene.world === 'kiln' ?
-      verb('travel', 'marsh') : eraAction(s, { policy: 'deliver' });
-    if (action.verbId === 'travel') { await press(p, control('next-floor')); await p.settled(); }
-    else await ui(p, s, action);
-    s = step(s, action);
+  assert.deepEqual(s, createHamlet({ seed: '0', campaignId: s.campaignId }));
+  // The live flow is now Hamlet: a funded Chronicle clear, check in at F20,
+  // and embark for Marsh. Continue to compare every path with the rules.
+  await embarkUI(p, 'kiln', 99);
+  s = hamletEmbark(s, 'kiln', { principal: 99 });
+  for (let n = 0; n < 160 && s.activeLeg; n++) {
+    const action = hamletPolicy(s, { deliver: true });
+    await ui(p, s, action); s = hamletStep(s, action);
   }
   assert.deepEqual(await settle(p), s);
-  assert.equal(world(s), 'marsh'); assert.equal(s.stars.kiln, 4);
-  assert.equal(s.scene.entryHP, s.maxHP);
+  assert.equal(s.lastReturn.reason, 'deliver');
+  assert.equal(s.stars.kiln, 4);
+  await embarkUI(p, 'marsh');
+  const arrived = hamletEmbark(s, 'marsh');
+  const admission = verb('select-node', 'marsh:3:1:0');
+  await ui(p, arrived, admission);
+  s = hamletStep(arrived, admission);
+  assert.deepEqual(await settle(p), s);
+  assert.equal(s.activeLeg.world, 'marsh');
+  assert.equal(s.activeLeg.scene.entryHP, s.base.maxHP);
   await assertOtherSlots(p);
 }
 
@@ -557,11 +580,20 @@ try {
     return tile.getBoundingClientRect().height === 72 && priced.querySelectorAll('.card').length === 5;
   }), true);
 
-  await load(p, data.district, 'en');
+  const districtCamp = await load(p, data.district, 'en');
+  assert.equal(districtCamp.origin.kind, 'carry5');
+  assert.deepEqual(districtCamp.origin.boundary, data.district);
+  assert.equal(districtCamp.base.treasury, data.district.gold);
+  const districtRelic = districtCamp.base.vaultRelics.find(id => ordinaryEraRelic(id)?.faction === 'furnace-kin' && ordinaryEraRelic(id).rarity === 'common');
+  assert.ok(districtRelic);
+  await press(p, control('hamlet-embark')); await press(p, control('hamlet-destination-kiln'));
+  await press(p, `${modal} input[name="relicIds"][value="${districtRelic}"]`);
+  await p.evaluate(n => { document.querySelector('#hamlet-principal').value = n; }, Math.min(200, districtCamp.base.treasury));
+  await press(p, control('hamlet-review')); await press(p, control('hamlet-depart')); await ready(p, 'district');
   assert.equal(await p.evaluate(() => document.querySelectorAll('.era-addresses button').length), 4);
   assert.equal(await p.evaluate(() => document.querySelectorAll('[data-address-used="false"]').length), 4);
-  assert.match(await text(p, control('next-floor')), /Next Floor → F22/);
-  assert.ok(await has(p, control('extract')));
+  assert.match(await text(p, control('next-floor')), /via F20 for the next floor/);
+  assert.ok(await has(p, control('hamlet-recall')));
   await shot.capture(p, 'four-addresses');
   await press(p, control('items'));
   for (const id of [BOX, CLASP, RING]) assert.match(await text(p, `[data-inspector-stack*="${id}"]`), /(Dwarven|Furnace-kin) · Special/);
@@ -572,11 +604,13 @@ try {
   await openChoice(p, 'anvil-rare');
   assert.equal(await p.evaluate(() => document.querySelectorAll('[data-control^="era-pick-"]').length), 3);
   assert.ok((await text(p, content)).includes('+')); await closeModal(p);
-  assert.deepEqual((await saved(p)).visits, data.district.visits);
+  assert.deepEqual((await saved(p)).origin.boundary.visits, data.district.visits);
+  assert.deepEqual((await saved(p)).districtUses, {});
   await press(p, control('all-addresses')); await p.settled();
   await press(p, control('address-central-lab')); await p.settled();
   const lab = await saved(p);
-  assert.deepEqual(lab.visits, anvil.visits);
+  assert.deepEqual(lab.origin, anvil.origin);
+  assert.deepEqual(lab.districtUses, anvil.districtUses);
   assert.equal(await text(p, '.climb-arrival .worlds-rating'), '0 ★ · Year +30');
   async function warning(id, pattern, picker) {
     const bytes = await raw(p), count = await writes(p);
@@ -586,14 +620,14 @@ try {
     await shot.capture(p, `${id}-custody-warning`); await closeModal(p);
     assert.equal(await raw(p), bytes); assert.deepEqual(await writes(p), count);
   }
-  await warning('ordinary-lab', /no longer hand it in here.*Give up/s, factionHeld(lab, 'furnace-kin'));
-  const decoded = step(lab, choice(lab, 'decode'));
+  await warning('ordinary-lab', /no longer hand it in here.*Give up/s, districtRelic);
+  const decoded = hamletAct(lab, 'decode', currentHamletEvent(lab).choices.find(c => c.id === 'decode').target);
   await openChoice(p, 'decode');
   assert.match(await text(p, content), /Remove Frequency Jam.*Two distinct.*Senate/s);
   await race(p, b, decoded, confirm, page => openChoice(page, 'decode'));
-  assert.equal(decoded.items.includes(BOX), false);
-  assert.equal(decoded.deck.some(c => c.cardId === 'frequency-jam'), false);
-  assert.equal(decoded.items.filter(id => LAB_RARES.includes(id)).length, 2);
+  assert.equal(decoded.base.keepsakes.includes(BOX), false);
+  assert.equal(decoded.activeLeg.deck.some(c => c.cardId === 'frequency-jam'), false);
+  assert.equal(decoded.base.vaultRelics.filter(id => LAB_RARES.includes(id)).length, 2);
   assert.match(await text(p, story), /hissing gives way to voices/);
   await shot.capture(p, 'lab-decode-outcome');
   await reload(p, 'district'); assert.deepEqual(await writes(p), []);
@@ -602,42 +636,49 @@ try {
   assert.equal(await p.evaluate(() => document.querySelectorAll('[data-address-used="true"]').length), 1);
   await press(p, control('address-junk-shop')); await p.settled();
   const junk = await saved(p);
-  assert.ok(resolveEraVerb(junk, 'observe', 'ironback-statue').hostility.length);
+  assert.ok(resolveHamletVerb(junk, 'observe', 'ironback-statue').hostility.length);
   await discover(p, junk, 'observe', 'ironback-statue'); await discover(p, junk, 'talk', 'young-shopkeeper', 'junk-prior-hostility');
   await warning('shop-uncommon', /Copper Ring.*no longer hand it in here/s);
-  const memorial = step(junk, choice(junk, 'return-ring'));
+  const memorial = hamletAct(junk, 'return-ring', currentHamletEvent(junk).choices.find(c => c.id === 'return-ring').target);
   await openChoice(p, 'return-ring');
   await race(p, b, memorial, confirm, page => openChoice(page, 'return-ring'));
-  assert.equal(memorial.items.includes(RING), false);
-  assert.ok(RING_RARES.every(id => memorial.items.includes(id)));
-  assert.equal(memorial.hp, memorial.maxHP);
+  assert.equal(memorial.base.keepsakes.includes(RING), false);
+  assert.ok(RING_RARES.every(id => memorial.base.vaultRelics.includes(id)));
+  assert.equal(memorial.activeLeg.hp, memorial.base.maxHP);
   assert.match(await text(p, story), /Seven does not move/);
   await shot.capture(p, 'junk-ring-outcome');
   await press(p, control('all-addresses')); await p.settled();
   assert.match(await text(p, '.era-seat'), /Tapes decoded.*Permanent Furnace-kin seat/s);
   await shot.capture(p, 'district-senate-seat');
   await press(p, control('items'));
-  for (const id of [...LAB_RARES, ...RING_RARES].filter(id => memorial.items.includes(id))) {
+  for (const id of [...LAB_RARES, ...RING_RARES].filter(id => memorial.base.vaultRelics.includes(id))) {
     const badge = `${id === 'last-bearing' ? 'Furnace-kin' : 'Dwarven'} · Rare`;
     assert.ok((await text(p, `[data-inspector-stack*="${id}"]`)).includes(badge));
   }
   assert.ok(await has(p, '[data-card-category="cargo"][data-inspector-stack*="furnace-cipher-log"]:not([data-rarity])'));
   await shot.capture(p, 'district-reserved-rares'); await p.key('Escape');
-  await press(p, control('next-floor')); await ready(p, 'junction');
-  assert.equal((await saved(p)).scene.world, 'marsh');
+  const beforeOnward = await saved(p);
+  await press(p, control('next-floor')); await waitModal(p);
+  assert.match(await text(p, content), /Peaceful visit complete/);
+  await press(p, control('hamlet-confirm-return')); await ready(p, 'base');
+  assert.deepEqual(await saved(p), hamletRecall(beforeOnward));
+  await embarkUI(p, 'marsh'); await ready(p, 'junction');
+  assert.equal((await saved(p)).activeLeg.world, 'marsh');
 
   for (const [state, star, lang] of [[data.upper, 4, 'en'], [data.upper5, 5, 'zh']]) {
     await load(p, state, lang);
-    assert.equal(await text(p, '.worlds-rating'), `${star} ★ · ${lang === 'zh' ? '叛军补给线' : 'Rebel Supply Route'}`);
-    assert.equal(await text(p, `.era-nav ${control('enter')} small`), `${star} ★ · ${lang === 'zh' ? '补给线' : 'Supply'}`);
-    assert.ok(await has(p, `${control('next-floor')}:enabled`));
-    assert.ok(await p.evaluate(() => [...document.querySelectorAll('.era-nav button small')].every(node => {
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      const [text, wrap] = range.getClientRects();
-      const button = node.closest('button').getBoundingClientRect();
-      return text && !wrap && text.left > button.left && text.right < button.right && text.top > button.top && text.bottom < button.bottom;
-    })), 'travel badges fit within the 44px navigation buttons');
+    await press(p, control('hamlet-embark'));
+    assert.ok((await text(p, control('hamlet-destination-kiln'))).includes(`${star} ★ · ${lang === 'zh' ? '叛军补给线' : 'Rebel Supply Route'}`));
+    assert.ok(await has(p, `${control('hamlet-destination-marsh')}:enabled`));
+    await closeModal(p);
+    await embarkUI(p);
+    assert.equal(await text(p, '.worlds-rating'), `${star} ★ · ${lang === 'zh' ? '补给线' : 'Supply'}`);
+    assert.ok(await p.evaluate(() => {
+      const node = document.querySelector('.worlds-rating');
+      const range = document.createRange(); range.selectNodeContents(node);
+      const [ink, wrap] = range.getClientRects(), badge = node.getBoundingClientRect();
+      return ink && !wrap && ink.left > badge.left && ink.right < badge.right && ink.top > badge.top && ink.bottom < badge.bottom;
+    }), 'the carried route rating remains compact and unclipped');
     await shot.capture(p, `supply-${star}-junction`);
   }
   await load(p, data.supply, 'en');
@@ -646,22 +687,29 @@ try {
   await load(p, data.lastDelivery, 'zh');
   await select(p, 'deliver', 'crown-anvil'); await waitModal(p);
   assert.match(await text(p, content), /5 ★.*叛军补给线.*6 ★.*新序确立/s);
-  await confirm(p); await ready(p, 'junction'); assert.deepEqual(await saved(p), data.order);
+  await confirm(p); await ready(p, 'base'); assert.deepEqual(await saved(p), data.order);
+  await embarkUI(p);
+  const newOrder = hamletEmbark(carried(data.order), 'kiln');
+  assert.deepEqual(await saved(p), newOrder);
   assert.equal(await has(p, card('attack')), false);
   assert.ok(await has(p, `${control('next-floor')}:enabled`));
   await shot.capture(p, 'new-order');
-  await discover(p, data.order, 'talk', 'keeper');
+  await discover(p, newOrder, 'talk', 'keeper');
 
-  await load(p, data.reversed, 'en');
-  const quote = eraQuotes(data.reversed).deliver;
+  const reversed = await load(p, data.reversed, 'en');
+  const principal = Math.min(reversed.base.treasury, 200);
+  await embarkUI(p, 'kiln', principal);
+  const transit = hamletEmbark(reversed, 'kiln', { principal });
+  const quote = hamletQuotes(transit).deliver;
+  assert.equal(quote.freight, eraQuotes(data.reversed).deliver.freight);
   assert.equal(quote.freight, 30);
   await select(p, 'attack', 'colossus'); await waitModal(p);
   assert.match(await text(p, content), /3 ★.*2 ★.*no loot/s); await closeModal(p);
   await select(p, 'deliver', 'crown-anvil'); await waitModal(p);
   assert.match(await text(p, content), new RegExp(`30 G freight \\+ ${quote.gold} G tribute = ${quote.total} G total`)); await closeModal(p);
   await openChoice(p, 'freight'); assert.match(await text(p, content), /30 G/);
-  await confirm(p); await ready(p, 'node');
-  const freight = step(data.reversed, verb('freight', quote.itemId));
+  await confirm(p); await ready(p, 'junction');
+  const freight = hamletAct(transit, 'freight', quote.itemId);
   assert.deepEqual(await saved(p), freight);
   assert.equal(await has(p, control('freight')), false);
   assert.equal(await has(p, control('goods')), false);
@@ -670,22 +718,23 @@ try {
   assert.ok(await has(p, control('skip-travel-marsh')));
   await openChoice(p, 'skip-travel-marsh'); await closeModal(p);
   assert.deepEqual(await writes(p), []);
-  await openChoice(p, 'skip-travel-marsh'); await confirm(p); await ready(p, 'junction');
+  await openChoice(p, 'skip-travel-marsh'); await confirm(p); await ready(p, 'base');
   assert.deepEqual(await saved(p), step(data.firstDraft, verb('skip-travel', 'marsh')));
-  await press(p, control('extract')); await ready(p, 'base');
-  assert.match(await text(p, '[data-testid="campaign-summary"]'), /F21.*2 ★.*Year \+10.*F22/s);
+  await press(p, control('hamlet-embark'));
+  assert.match(await text(p, content), /F21.*2 ★.*Year \+10.*F22/s);
   await shot.capture(p, 'base-unlocked-f22');
 
   await load(p, data.marshEndpoint, 'en');
   await select(p, 'deliver', 'prism-socket'); await waitModal(p);
   assert.match(await text(p, content), /unlock the F23 preview/);
-  await confirm(p); await ready(p, 'junction');
-  await press(p, control('preview-floor')); await ready(p, 'previewBoundary');
+  await confirm(p); await ready(p, 'base');
+  await embarkUI(p, 'preview'); await ready(p, 'previewBoundary');
   assert.match(await text(p, '.era-overview'), /Floor 23 is not playable/);
   assert.equal(await has(p, '[data-node-id]'), false);
   await shot.capture(p, 'f23-preview');
-  await press(p, control('extract')); await ready(p, 'base');
-  assert.match(await text(p, '[data-testid="campaign-summary"]'), /F21.*F22.*F23 Preview/s);
+  await press(p, control('hamlet-recall')); await press(p, control('hamlet-confirm-return')); await ready(p, 'base');
+  await press(p, control('hamlet-embark'));
+  assert.match(await text(p, content), /F21.*F22.*F23 Preview/s);
   assert.equal(races, 4);
   for (const page of [p, b]) { await assertOtherSlots(page); assert.deepEqual(page.errors, []); }
   await assetCount(); await shot.finish();

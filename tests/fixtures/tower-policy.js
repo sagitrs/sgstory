@@ -161,7 +161,7 @@ export function forgeStarter(heroId, seed = 2) {
 }
 
 // Score using visible intents and the current card faces, never draw order or RNG.
-function fightAction({ scene, heroId, items }) {
+export function fightAction({ scene, heroId, items, act2 = false }) {
   const { combat } = scene;
   const { player } = combat;
   const foes = combat.enemies.filter(enemy => enemy.hp > 0);
@@ -178,15 +178,17 @@ function fightAction({ scene, heroId, items }) {
   let high = 0;
   for (const instance of combat.hand) {
     const def = resolveTowerCardDef(scene, instance);
-    if (def.cost === null || def.cost > player.energy) continue;
-    for (const target of def.targetMode === 'single-enemy' ? foes : [null]) {
+    if (def.cost === null || (!act2 && def.cost > player.energy)) continue;
+    const stance = act2 && def.heavy && inspectTowerPlay(scene, instance.id, null, items).mode === 'stance';
+    for (const target of !stance && def.targetMode === 'single-enemy' ? foes : [null]) {
       const plan = inspectTowerPlay(scene, instance.id, target?.id ?? null, items);
       if (plan.reason) continue;
       const impacts = foes.map(foe => ({ foe, damage: 0, poison: 0, weak: 0, vuln: 0 }));
-      let value = -def.cost * 2.1 + plan.temperTargets.length * Math.min(5, turns) * 1.3;
+      let value = -plan.cost * 2.1 + plan.temperTargets.length * Math.min(5, turns) * 1.3;
+      if (act2) value -= plan.hpCostBreakdown.bloodHp * (player.hp < 29 ? 2.1 : 1.25);
       let block = plan.claspBlock;
       if (plan.eraOp && target) value += incoming(target) * 0.7 + 2;
-      for (const effect of def.effects) {
+      for (const effect of stance ? [{ type: 'block', amount: 6 }] : def.effects) {
         const { type, amount, status } = effect;
         if (type === 'attack' || (type === 'status' && ['weak', 'vulnerable', 'poison'].includes(status))) {
           for (const impact of impacts.filter(({ foe }) => effect.target === 'all-enemies' ||
@@ -202,7 +204,16 @@ function fightAction({ scene, heroId, items }) {
         else if (type === 'draw') value += amount * (player.energy > def.cost ? 2.8 : 1.1);
         else if (type === 'retain-block' && !player.retainBlock) value += turns * 2;
         else if (status === 'temper-plate') { block += amount; value += Math.min(turns, amount) * 1.1; }
-        else if (type === 'status') value += amount * turns * ({ strength: 2.4, dexterity: heroId === 'rogue' ? 2 : 1.35,
+        else if (act2 && status === 'energized') value += Math.min(amount, 3 - statusAmount(player, status)) * 4;
+        else if (act2 && status === 'overload') value -= amount * 4;
+        else if (act2 && status === 'blood-cost') {
+          // Only cast into a visible card worth the payment; do not inspect draw order.
+          const heavy = combat.hand.some(other => {
+            const face = resolveTowerCardDef(scene, other);
+            return face.heavy && face.cost > player.energy && player.hp > face.cost * 3 + threat + 6;
+          });
+          value += heavy ? 19 : -1;
+        } else if (type === 'status') value += amount * turns * ({ strength: 2.4, dexterity: heroId === 'rogue' ? 2 : 1.35,
           ritual: 2.2, metallicize: 1.4, thorns: 1.1, frail: -0.5 }[status] ?? 0);
       }
       let prevented = 0;

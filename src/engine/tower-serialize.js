@@ -133,9 +133,9 @@ export function projectSafeBridge6(state) {
   if (!safe6(v6)) return state;
   return carryTower(v6);
 }
-export function dispatchWorldsV7Session(state, command, record) {
+export function dispatchWorldsV7Session(state, command, record, options) {
   const projected = projectSafeBridge6(state);
-  if (projected.mode !== 'bridge6') return dispatchTower(projected, command, record);
+  if (projected.mode !== 'bridge6') return dispatchTower(projected, command, record, options);
   const prior = projected.v6;
   const v6 = dispatchWorldsV6Session(prior, command, record);
   // An action reaching camp belongs to the old writer. Only its successor
@@ -162,7 +162,8 @@ function readOrigin(root, { readPage, legacyMaxPageBytes }) {
   return createTower(root);
 }
 
-function rebuild(root, { readPage, maxPageBytes = TOWER_LEDGER_PAGE_LIMIT, legacyMaxPageBytes, requireSealed = false } = {}) {
+// Replay uses the caller's act gate, never a permission in the wire payload.
+function rebuild(root, { readPage, maxPageBytes = TOWER_LEDGER_PAGE_LIMIT, legacyMaxPageBytes, requireSealed = false, maxAct = 1 } = {}) {
   data(root); pageLimit(maxPageBytes);
   fields(root, 'schema', 'rules', 'mode', 'origin', 'campaignId', 'seed', 'heroId', 'revision', 'ledgerHead');
   const { campaignId, revision, ledgerHead: head } = root;
@@ -181,7 +182,7 @@ function rebuild(root, { readPage, maxPageBytes = TOWER_LEDGER_PAGE_LIMIT, legac
     } else if (entry?.kind === 'action') {
       fields(entry, 'kind', 'revision', 'command');
       need(entry.revision === state.revision + 1 && entry.revision <= revision, 'journal revision is not contiguous');
-      const replay = dispatchTower({ ...state, ledgerHead: { ...state.ledgerHead, pendingEntries: [] } }, entry.command);
+      const replay = dispatchTower({ ...state, ledgerHead: { ...state.ledgerHead, pendingEntries: [] } }, entry.command, undefined, { maxAct });
       need(sameData([...receipts, entry], replay.ledgerHead.pendingEntries), 'receipts differ from journal replay');
       receipts = [];
       state = replay;
@@ -218,9 +219,9 @@ export const validateTower = (state, options) => { serializeTower(state, options
 export function deserializeTower(snapshot, options) {
   return rebuild(JSON.parse(bounded(snapshot, TOWER_SNAPSHOT_LIMIT)), options);
 }
-export function decodeWorldsV7Snapshot(snapshot, { readPage, maxPageBytes, legacyMaxPageBytes } = {}) {
+export function decodeWorldsV7Snapshot(snapshot, { readPage, maxPageBytes, legacyMaxPageBytes, maxAct = 1 } = {}) {
   const raw = JSON.parse(bounded(snapshot, TOWER_SNAPSHOT_LIMIT));
-  if (raw?.schema === TOWER_SCHEMA) return { state: rebuild(raw, { readPage, maxPageBytes, legacyMaxPageBytes, requireSealed: true }) };
+  if (raw?.schema === TOWER_SCHEMA) return { state: rebuild(raw, { readPage, maxPageBytes, legacyMaxPageBytes, requireSealed: true, maxAct }) };
   const { state, ...rest } = decodeWorldsV6Snapshot(snapshot, { readPage, maxPageBytes: legacyMaxPageBytes });
   if (state.mode === HAMLET_MODE) checked6.add(state);
   return { state: wrap(state), ...rest };

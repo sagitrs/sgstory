@@ -356,3 +356,104 @@
 .custom .battlefield { grid-template-rows: 22px minmax(0, 1fr) 66px; }
 .custom .actor[data-forecast] .portrait .art { visibility: visible; opacity: .45; }
 .custom .climb-story button:focus-visible { outline-offset: -2px; }
+
+/* Hamlet is Story-only. Keep the shared/Custom portrait tracks untouched. */
+.worlds:has(.hamlet-bridge:not([hidden])) { display: flex; flex-direction: column; }
+.hamlet-bridge {
+  flex: none; padding: 5px 12px; background: #29251b; color: #f6d69c;
+  border-bottom: 1px solid #866f48; font-size: .78rem; line-height: 1.28;
+}
+.worlds:has(.hamlet-bridge:not([hidden])) .bands { flex: 1; min-height: 0; }
+.worlds[data-hamlet] [data-band="hamlet-base"] { grid-template-rows: 54px minmax(0, 1fr) 60px; }
+.hamlet-hud { padding-inline: 10px; }
+.hamlet-hud .hamlet-treasury { display: flex; gap: 4px; align-items: baseline; }
+/* With quick aid visible, stack the treasury label rather than squeezing either touch target. */
+.hamlet-hud:has([data-control="hamlet-aid"]) .hamlet-treasury { display: grid; gap: 0; line-height: 1.1; }
+.hamlet-camp .backdrop img { object-position: 52% 40%; opacity: .72; }
+.worlds .hamlet-camp .backdrop::after { background: linear-gradient(#231a1588, #221b1799 50%, #22221e); }
+.hamlet-camp-content {
+  position: relative; height: 100%; display: grid; align-content: center; align-content: safe center;
+  gap: clamp(12px, 2.7cqh, 24px); padding: 16px; overflow: auto;
+}
+.hamlet-camp-heading { text-align: center; display: grid; gap: 5px; text-shadow: 0 2px 6px #15100b; }
+.hamlet-camp-heading .worlds-kicker { color: var(--target); }
+.hamlet-camp-heading .scene-heading h1 { font-family: Georgia, serif; }
+.hamlet-camp-heading p { color: var(--muted); font-size: .89rem; }
+.hamlet-buildings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.hamlet-building {
+  display: grid; justify-items: center; align-content: center; min-height: clamp(105px, 18cqh, 148px);
+  gap: 5px; padding: 8px 4px; color: var(--text); border: 1px solid #856e4c; border-radius: 12px;
+  background: radial-gradient(ellipse at 50% 0%, #584635, #30291f 75%); box-shadow: inset 0 0 0 3px #211b1866, 0 3px 12px #100c0a77;
+}
+.hamlet-building .icon { width: 28px; height: 28px; margin-block-end: 2px; color: var(--target); }
+.hamlet-building strong { font-size: .92rem; }
+.hamlet-key-stat { color: var(--target); background: #231e16; border-radius: 6px; padding: 3px 8px; }
+.hamlet-receipt {
+  padding: 8px 11px; color: var(--text); border: 1px solid var(--line); border-left: 3px solid var(--accent);
+  border-radius: 7px; background: var(--panel); font-size: .85rem; overflow-wrap: anywhere;
+}
+.hamlet-receipt strong { color: var(--target); }
+[data-band="hamlet-base"] > .era-nav { padding: 7px 12px 9px; background: var(--panel); }
+[data-band="hamlet-base"] > .era-nav button { font-size: .95rem; }
+[data-band="hamlet-base"] > .era-nav .icon { vertical-align: middle; }
+.worlds .worlds-sheet[data-sheet^="hamlet-"][open] { display: flex; flex-direction: column; overflow: hidden; }
+.worlds-sheet[data-sheet^="hamlet-"] .drawer-content { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 12px; }
+.worlds-sheet[data-sheet^="hamlet-"] :is(header, footer) { flex: none; }
+.worlds-sheet[data-sheet^="hamlet-"] footer {
+  flex-wrap: wrap; padding: 8px 10px; border-top: 1px solid var(--line); background: var(--surface);
+}
+.worlds-sheet[data-sheet^="hamlet-"] :is(button, input) { min-width: 44px; }
+.worlds-sheet[data-sheet^="hamlet-"] :is([data-control="hamlet-confirm-return"], [data-control="hamlet-depart"], [data-control="hamlet-review"]):enabled {
+  background: var(--target); color: #261b14;
+}
+.hamlet-panel, .hamlet-manifest {
+  display: grid; gap: 7px; border: 1px solid var(--line); border-radius: 9px;
+  background: color-mix(in srgb, var(--surface) 48%, var(--panel)); padding: 9px 10px;
+}
+.drawer-content .hamlet-panel h3 { margin: 0; color: var(--target); }
+.hamlet-panel > button { justify-self: stretch; }
+.hamlet-panel > button small { display: block; color: var(--target); }
+.hamlet-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; }
+.hamlet-row > small { grid-column: 1 / -1; }
+.hamlet-row :is(small, strong), .hamlet-field :is(strong, small) { display: block; }
+.hamlet-route-label { color: var(--target); font-size: .84rem; }
+.hamlet-slots { display: flex; gap: 5px; flex-wrap: wrap; }
+.hamlet-slots span { white-space: nowrap; background: var(--panel); border-radius: 5px; padding: 2px 5px; font-size: .86rem; }
+.hamlet-row small, .hamlet-field small { color: var(--muted); font-size: .8rem; }
+.hamlet-field {
+  display: grid; align-items: center; grid-template-columns: 44px minmax(0, 1fr); gap: 4px;
+  cursor: pointer; min-height: 44px; line-height: 1.26; padding-inline-end: 5px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 7px;
+}
+.worlds-sheet .hamlet-field input { min-width: 0; width: 18px; height: 18px; margin: auto; accent-color: var(--accent); }
+.hamlet-field:has(:checked), .hamlet-field[data-qualifies] { border-color: var(--accent); color: var(--target); }
+.hamlet-field[data-unavailable] { color: var(--muted); }
+.hamlet-principal { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) 86px auto; gap: 7px; }
+.hamlet-principal input {
+  width: 100%; min-height: 44px; padding: 5px 8px; color: var(--text); background: var(--panel);
+  border: 1px solid var(--accent); border-radius: 7px;
+}
+.hamlet-echo-badge { color: var(--target); font-weight: 750; font-size: .8rem; }
+.hamlet-map { position: relative; height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.hamlet-map .climb-map-heading p { color: var(--target); text-align: center; padding-inline: 6px; font-size: .8rem; }
+.hamlet-map .climb-route { grid-template-rows: repeat(11, minmax(44px, 1fr)); }
+.worlds[data-hamlet] .climb-story-stage { grid-template-rows: 46px minmax(0, 1fr) 64px; }
+.worlds[data-hamlet] .climb-story-heading button { height: 44px; }
+.worlds[data-hamlet] .hamlet-logistics { grid-template-rows: 46px minmax(0, 1fr); }
+.worlds[data-hamlet] .hamlet-logistics .climb-story { align-content: center; padding-inline: 16px; }
+.worlds[data-hamlet] [data-band="climb-node"]:has(.hamlet-logistics) { grid-template-rows: 54px 32px minmax(0, 1fr) 0 150px 44px; }
+.worlds[data-hamlet] [data-band="climb-node"]:has(.hamlet-logistics) .worlds-forecast { visibility: hidden; }
+.worlds[data-hamlet] [data-band="climb-reward"] .worlds-fixed { margin-block: 5px; }
+.worlds[data-hamlet] [data-band="combat"] { --stage-h: clamp(291px, calc(var(--remaining) * .43), 337px); }
+.hamlet-combat-nav { display: flex; align-items: center; justify-content: space-between; gap: 5px; height: 44px; }
+.hamlet-combat-nav [data-control="hamlet-recall"] {
+  flex: none; min-height: 44px; min-width: 66px; padding: 0 8px; border: 1px solid var(--accent); border-radius: 8px;
+  color: var(--target); background: var(--panel); font-weight: 750;
+}
+.worlds[data-hamlet] [data-band="combat"] .battlefield { grid-template-rows: 22px minmax(128px, 1fr) 66px; }
+.worlds[data-hamlet] .tray-toolbar :is([data-control="prev"], [data-control="next"]) { min-width: 44px; }
+.worlds[data-hamlet] .card-micro { max-width: 100%; overflow-wrap: anywhere; }
+@container (width < 380px) {
+  .worlds[data-hamlet] .worlds-hand:is([data-count="4"], [data-count="5"]) .card-visual { min-height: 21px; }
+  .worlds[data-hamlet] .worlds-hand:is([data-count="4"], [data-count="5"]) .card-name { line-height: 1.12; }
+}

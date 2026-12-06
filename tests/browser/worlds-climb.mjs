@@ -2,10 +2,11 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { climbReward, climbStock, resolveClimbVerb } from '../../src/engine/world-climb.js';
-import { dispatchWorldsV5, resolveEraVerb } from '../../src/engine/world-era.js';
+import { dispatchWorldsV5 } from '../../src/engine/world-era.js';
+import { act, embark, recall } from '../fixtures/hamlet-policy.js';
 import { fightAction } from '../fixtures/world-climb-policy.js';
 import { openChromium } from './chromium.mjs';
-import { assetCount, assertOtherSlots, card, closeModal, control, encode, install, modal, monitor, navigate,
+import { assetCount, assertOtherSlots, card, carried, closeModal, control, embarkUI, encode, install, modal, monitor, navigate,
   playFightAction, press, raw, ready, reload, saved, shots, target, text, waitModal, watch, writes } from './worlds.mjs';
 
 const clock = performance.now();
@@ -15,7 +16,7 @@ const count = watch(p);
 const wire = async page => JSON.parse(JSON.parse(await raw(page)).snapshot);
 const confirm = page => press(page, `${modal} ${control('confirm-verb')}`);
 const phases = { bridge: 'combat', 'mid-fight': 'combat', 'extracted-route': 'base', shop: 'node',
-  'pending-draft': 'reward', 'order-stop': 'district', preview: 'previewBoundary' };
+  'pending-draft': 'reward', 'order-stop': 'base', preview: 'base' };
 try {
   await monitor(p); await navigate(p); await ready(p, 'brief');
   for (const [i, [name, phase]] of Object.entries(phases).entries()) {
@@ -67,27 +68,32 @@ try {
     } else {
       assert.equal(checkpoint.origin.kind, 'carry4');
       assert.deepEqual(checkpoint.visits, []);
+      const camp = carried(checkpoint);
+      assert.equal(camp.origin.kind, 'carry5');
+      assert.deepEqual(camp.origin.boundary, checkpoint);
+      assert.equal(camp.base.treasury, checkpoint.gold);
+      const destination = name === 'order-stop' ? 'kiln' : 'preview';
+      await embarkUI(p, destination);
+      let expectedVisit = embark(camp, destination);
+      assert.deepEqual(await saved(p), expectedVisit);
       if (name === 'order-stop') {
         assert.match(await text(p, '.era-seat'), /Senate|永久席位/);
         await press(p, control('address-central-lab')); await p.settled();
+        expectedVisit = act(expectedVisit, 'address', 'central-lab');
         await reload(p, 'district');
-        const arrived = await saved(p);
+        assert.deepEqual(await saved(p), expectedVisit);
         await press(p, card('observe')); await press(p, target('tapes')); await waitModal(p); await closeModal(p);
         assert.deepEqual(await writes(p), []);
-        assert.deepEqual(arrived.visits, []);
-        assert.equal((await wire(p)).rules, 'w5.0');
-        expected = dispatchWorldsV5(arrived, resolveEraVerb(arrived, 'extract').command);
-      } else {
-        assert.match(await text(p, 'h1'), /Preview/);
-        expected = dispatchWorldsV5(checkpoint, resolveEraVerb(checkpoint, 'extract').command);
-      }
-      await press(p, control('extract')); await ready(p, 'base');
-      assert.equal((await wire(p)).rules, 'w5.0');
+        assert.deepEqual((await saved(p)).origin.boundary.visits, []);
+      } else assert.match(await text(p, 'h1'), /Preview/);
+      expected = recall(expectedVisit);
+      await press(p, control('hamlet-recall')); await press(p, control('hamlet-confirm-return')); await ready(p, 'base');
+      assert.equal((await wire(p)).rules, 'hamlet/1');
     }
     assert.deepEqual(await saved(p), expected, name);
     await assertOtherSlots(p);
     await shot.capture(p, name);
   }
   await assetCount(); await shot.finish(); assert.deepEqual(p.errors, []);
-  console.log(`Worlds climb: 7 real w4 captures, pinned continuation and safe w5 carry, ${count()} allowed requests, zero Chromium errors (${((performance.now() - clock) / 1000).toFixed(2)}s).`);
+  console.log(`Worlds climb: 7 real w4 captures, pinned continuation and safe w5→w6 carry, ${count()} allowed requests, zero Chromium errors (${((performance.now() - clock) / 1000).toFixed(2)}s).`);
 } finally { await p.close(); }

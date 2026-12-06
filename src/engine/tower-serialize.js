@@ -146,7 +146,8 @@ export function dispatchWorldsV7Session(state, command, record, options) {
 
 // Native saves keep the initial boundary and a receipt/command journal, not
 // two independently trusted snapshots of the same custody and live combat.
-// Replay also derives intents, RNG cursors, temporary upgrades and charges.
+// Replay also derives Act III milestones, the first-Rest choice, the pending
+// curse ward and the in-progress fight (including whether the ward fired).
 const wire = ({ schema, rules, mode, campaignId, seed, heroId, revision, origin, ledgerHead }) =>
   ({ schema, rules, mode, campaignId, seed, heroId, revision, origin, ledgerHead });
 function readOrigin(root, { readPage, legacyMaxPageBytes }) {
@@ -165,6 +166,7 @@ function readOrigin(root, { readPage, legacyMaxPageBytes }) {
 // Replay uses the caller's act gate, never a permission in the wire payload.
 function rebuild(root, { readPage, maxPageBytes = TOWER_LEDGER_PAGE_LIMIT, legacyMaxPageBytes, requireSealed = false, maxAct = 2 } = {}) {
   data(root); pageLimit(maxPageBytes);
+  num(maxAct, 1, 3);
   fields(root, 'schema', 'rules', 'mode', 'origin', 'campaignId', 'seed', 'heroId', 'revision', 'ledgerHead');
   const { campaignId, revision, ledgerHead: head } = root;
   need(root.schema === TOWER_SCHEMA && root.rules === TOWER_RULES && root.mode === TOWER_MODE && validCampaignId(campaignId) &&

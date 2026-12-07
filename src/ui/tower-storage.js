@@ -15,8 +15,8 @@ const need = (ok, why) => { if (!ok) throw new TypeError(`tower storage: ${why}`
 const nonce = snapshot => sha256Hex(snapshot).slice(0, 32).match(/.{8}/g).map(word => parseInt(word, 16)).join('-');
 const validNonce = value => typeof value === 'string' && /^\d{1,10}(-\d{1,10}){3}$/.test(value) &&
   value.split('-').every(part => Number(part) <= 0xffffffff);
-const envelopeFor = snapshot => JSON.stringify({ revision: nonce(snapshot), snapshot });
-function decodeRoot(raw, options) {
+export const towerEnvelopeFor = snapshot => JSON.stringify({ revision: nonce(snapshot), snapshot });
+export function decodeTowerRoot(raw, options) {
   need(typeof raw === 'string', 'missing root');
   const envelope = JSON.parse(raw);
   need(envelope && Object.getPrototypeOf(envelope) === Object.prototype && Object.keys(envelope).length === 2 &&
@@ -32,10 +32,10 @@ export function worldsTowerCodec(storage, options) {
   return Object.freeze({
     decode(raw) {
       if (typeof raw !== 'string') return { run: { state: null } };
-      try { return { run: decodeRoot(raw, optionsFor(storage, options)) }; }
+      try { return { run: decodeTowerRoot(raw, optionsFor(storage, options)) }; }
       catch { return { run: { state: null, recovery: true } }; }
     },
-    encode(state) { return envelopeFor(serializeWorldsV7Session(state, optionsFor(storage, options))); },
+    encode(state) { return towerEnvelopeFor(serializeWorldsV7Session(state, optionsFor(storage, options))); },
   });
 }
 
@@ -68,8 +68,8 @@ function continuation(prior, next) {
   }
 }
 
-async function checkedSlot(storage, open, options = {}) {
-  let prepared = null;
+async function checkedSlot(storage, open, options = {}, extension) {
+  let prepared = null, priorRaw;
   const txStorage = {
     getItem: key => storage.getItem(key),
     setItem(key, root) {
@@ -79,12 +79,12 @@ async function checkedSlot(storage, open, options = {}) {
       for (const [pageKey, bytes] of prepared.referenced) {
         need(storage.getItem(pageKey) === bytes, 'referenced page changed during commit');
       }
-      const pending = prepared.pages.filter(({ key: pageKey, bytes, referenced }) => {
+      const pending = prepared.pages.filter(({ key: pageKey, bytes, referenced, immutable }) => {
         const live = storage.getItem(pageKey);
         if (live === bytes) return false;
         // A page staged by either writer before a failed root write is
         // reclaimable only in the same verified campaign's unreferenced tail.
-        need(!referenced && (live === null || !prepared.recovery && prepared.sameCampaign),
+        need(!referenced && (live === null || !immutable && !prepared.recovery && prepared.sameCampaign),
           'cannot overwrite a referenced or unverified page');
         return true;
       });
@@ -93,17 +93,37 @@ async function checkedSlot(storage, open, options = {}) {
     },
   };
   const codec = worldsTowerCodec(storage, options);
-  const slot = await open(txStorage, { decode: codec.decode, encode(state) {
+  const slot = await open(txStorage, { decode(raw) {
+    if (!extension) return codec.decode(raw);
+    priorRaw = raw;
+    return extension.decode(raw);
+  }, encode(state) {
     need(prepared?.state === state, 'commit was not staged');
     return prepared.root;
   } });
   let prior = slot.run.state, busy = false;
-  return { ...slot, async commit(state, history, feedback, commitOptions) {
+  async function publish(state, verified, history, feedback, commitOptions) {
+    const result = await slot.commit(state, history, feedback, commitOptions);
+    if (result === 'saved') {
+      prior = verified;
+      if (extension) priorRaw = prepared.root;
+      slot.run.state = prior;
+      delete slot.run.recovery;
+      delete slot.run.migration;
+    }
+    return result;
+  }
+  return { ...slot, ...(extension && { readBaseline: () => priorRaw }), async commit(state, history, feedback, commitOptions) {
     if (busy || slot.unavailable) return 'failed';
     const replace = commitOptions?.replace === true;
     if (slot.run.recovery && !replace) return 'recovery';
     busy = true;
     try {
+      const extended = extension?.stage({ state, prior, priorRaw, replace, recovery: slot.run.recovery });
+      if (extended) {
+        prepared = extended;
+        return await publish(extended.state, extended.verified, history, feedback, commitOptions);
+      }
       need(campaign(state), 'missing state');
       if (!replace) continuation(prior, state);
       const current = campaign(state), old = campaign(prior);
@@ -131,29 +151,22 @@ async function checkedSlot(storage, open, options = {}) {
           const snapshot = serializeWorldsV7Session(final);
           return { snapshot, state: decodeWorldsV7Snapshot(snapshot, readOptions).state };
         })();
-      prepared = { state: final, root: envelopeFor(snapshot), pages, referenced, sameCampaign, recovery: slot.run.recovery };
-      const result = await slot.commit(final, history, feedback, commitOptions);
-      if (result === 'saved') {
-        prior = verified;
-        slot.run.state = prior;
-        delete slot.run.recovery;
-        delete slot.run.migration;
-      }
-      return result;
+      prepared = { state: final, root: towerEnvelopeFor(snapshot), pages, referenced, sameCampaign, recovery: slot.run.recovery };
+      return await publish(final, verified, history, feedback, commitOptions);
     } catch { return 'failed'; }
     finally { busy = false; prepared = null; }
   } };
 }
 
 // The live UI should decode read-only and open the guarded slot only for a commit.
-export const openWorldsTowerSlot = (storage, options) =>
-  checkedSlot(storage, (txStorage, codec) => openKeyedSlot(txStorage, WORLDS_SAVE_KEY, codec), options);
-export const openCoordinatedWorldsTowerSlot = (storage, exclusive, options) =>
-  checkedSlot(storage, (txStorage, codec) => openKeyedCoordinatedSlot(txStorage, exclusive, WORLDS_SAVE_KEY, codec), options);
+export const openWorldsTowerSlot = (storage, options, extension) =>
+  checkedSlot(storage, (txStorage, codec) => openKeyedSlot(txStorage, WORLDS_SAVE_KEY, codec), options, extension);
+export const openCoordinatedWorldsTowerSlot = (storage, exclusive, options, extension) =>
+  checkedSlot(storage, (txStorage, codec) => openKeyedCoordinatedSlot(txStorage, exclusive, WORLDS_SAVE_KEY, codec), options, extension);
 
 export function exportTowerBundle(storage, options) {
   const root = storage.getItem(WORLDS_SAVE_KEY), pages = [];
-  const { state } = decodeRoot(root, { ...options, readPage(id, i) {
+  const { state } = decodeTowerRoot(root, { ...options, readPage(id, i) {
     need(i === pages.length, 'out of order page read');
     const raw = storage.getItem(towerPageKey(id, i));
     need(typeof raw === 'string', 'missing ledger page');
@@ -168,7 +181,7 @@ export function verifyTowerBundle(bundle, options) {
     ['schema', 'rootKey', 'root', 'pages'].every(key => Object.hasOwn(bundle, key)) && bundle.schema === BUNDLE_SCHEMA &&
     bundle.rootKey === WORLDS_SAVE_KEY && Array.isArray(bundle.pages) && Reflect.ownKeys(bundle.pages).length === bundle.pages.length + 1,
   'invalid bundle');
-  const { state } = decodeRoot(bundle.root, { ...options, readPage(_, i) {
+  const { state } = decodeTowerRoot(bundle.root, { ...options, readPage(_, i) {
     need(Object.hasOwn(bundle.pages, i) && typeof bundle.pages[i] === 'string', 'missing bundle page');
     return bundle.pages[i];
   } });

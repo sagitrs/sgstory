@@ -4,6 +4,7 @@ import { allOwnedRelicIds, buyInfirmaryAid, commitLoanConsumption, createHamletB
 import { quoteReturn as quoteHamletReturn, returnReason } from './hamlet-return.js';
 import { resolveCardDefinition } from './effects.js';
 import { addCard, attackPlan, eventPlan, legalEraSelection } from './pack-event-plan.js';
+import { canAcquire, canEmbark, canOffer, storyCardDefinition } from './job-policy.js';
 import { createRng, restoreRng } from './rng.js';
 import { check, COMBAT_PHASES, deepFreeze, shape } from './types.js';
 import { carriedTowerHP, endTowerTurn, playTowerCard, previewTowerPlay as forecastPlay, previewTowerEndTurn, startTowerCombat } from './tower-combat.js';
@@ -26,6 +27,7 @@ import { classifyTowerCard, classifyTowerRelic, isMasterworkCard, isTowerCardUpg
   TOWER_RULES, TOWER_SCHEMA } from '../worlds/tower-catalog.js';
 import { masterworkLoanFace, masterworkRank } from '../worlds/tower-keywords.js';
 import { getHeroClass } from '../worlds/heroes.js';
+import { getTravelerJob } from '../worlds/traveler-jobs.js';
 
 export { returnReason };
 const path = 'tower run';
@@ -33,6 +35,9 @@ const need = (ok, reason) => check(ok, path, reason);
 const deny = reasonKey => ({ allowed: false, reasonKey });
 const allow = (params = {}, requiresConfirm = false) => ({ allowed: true, params, requiresConfirm });
 const schemaOk = state => state.schema === TOWER_SCHEMA && state.rules === TOWER_RULES && state.mode === TOWER_MODE;
+// Only the worlds/8 adapter supplies this field. Pinned writers keep their old pools and receipts.
+const jobOf = state => state.activeLeg?.jobId ?? state.equippedJobId;
+const acquire = (state, kind, worldId, id) => !jobOf(state) || canAcquire(jobOf(state), { kind, worldId }, { id });
 const isEcho = leg => leg.routeKind === 'commission';
 const freshRoute = packId => ({ packId, rows: [], routeFreight: null, aids: [], clear: null });
 const routeOf = ({ activeLeg: leg, chronicleLedger, openCommission }) => !leg?.packId ? null :
@@ -182,10 +187,14 @@ export function towerStock(state) {
   if (leg?.scene.kind !== 'shop') return [];
   const { stock, sold } = rowOf(state);
   const unavailable = new Set(owned(state));
-  return stock.map(offer => ({ ...offer, sold: sold.includes(offer.slot),
-    unavailable: offer.id === null || (offer.kind === 'card' && masterworkOwned(state, offer.id)) ||
-      (offer.kind === 'relic' && unavailable.has(offer.id)) ||
-      (offer.kind === 'good' && leg.routeFreight === offer.id) }));
+  return stock.map(offer => {
+    const jobLocked = offer.kind === 'card' && offer.id !== null && !acquire(state, 'shop', leg.world, offer.id);
+    return { ...offer, sold: sold.includes(offer.slot),
+      unavailable: jobLocked || offer.id === null || (offer.kind === 'card' && masterworkOwned(state, offer.id)) ||
+        (offer.kind === 'relic' && unavailable.has(offer.id)) ||
+        (offer.kind === 'good' && leg.routeFreight === offer.id),
+      ...(jobLocked && { unavailableReason: { en: 'Not available to this job', 'zh-CN': '此货位不适用当前职业' } }) };
+  });
 }
 
 function nodeRng(state, node, ...domain) {
@@ -195,8 +204,12 @@ function nodeRng(state, node, ...domain) {
 }
 const themedDepth = ({ activeLeg, kilnMode }) => authored(activeLeg.world) || kilnMode === 'tower' && activeLeg.world === 'kiln' ?
   activeLeg.depthId : null;
-const cardPools = (state, world) => [getHeroClass(state.heroId).classCards,
-  towerLocalCards(world, themedDepth(state)).filter(card => !masterworkOwned(state, card.id))];
+const cardPools = (state, worldId, kind) => {
+  const job = getTravelerJob(jobOf(state));
+  const pools = [job?.jobCards ?? getHeroClass(state.heroId).classCards,
+    towerLocalCards(worldId, themedDepth(state)).filter(card => !masterworkOwned(state, card.id))];
+  return job ? pools.map(pool => pool.filter(def => canOffer(job, { kind, worldId }, def))) : pools;
+};
 function weightedCard(pool, excluded, weights, rng) {
   const buckets = TIERS.map(tier => pool.filter(card => card.rarity === tier && !excluded.includes(card.id)));
   return rng.pick(rng.pickWeighted(buckets.map((item, i) => ({ item, weight: item.length ? weights[i] : 0 }))));
@@ -216,8 +229,8 @@ function pickRelic(state, node, faction, tier, excluded, domain, sameTier = fals
   return null;
 }
 function makeDraft(state, node) {
-  if (!isEcho(state.activeLeg) && !themedDepth(state)) return eraDraft(state, node);
-  const pools = cardPools(state, node.world);
+  if (!jobOf(state) && !isEcho(state.activeLeg) && !themedDepth(state)) return eraDraft(state, node);
+  const pools = cardPools(state, node.world, 'draft');
   const ids = [];
   const third = nodeRng(state, node, 'draft-source', 2).nextInt(0, 1);
   for (const [slot, pool] of [0, 1, third].entries()) {
@@ -234,12 +247,12 @@ function makeDraft(state, node) {
 }
 function makeShop(state, node) {
   const excluded = [...owned(state)];
-  if (!isEcho(state.activeLeg) && !themedDepth(state)) return generateEraShop({ ...state, items: excluded }, node);
+  if (!jobOf(state) && !isEcho(state.activeLeg) && !themedDepth(state)) return generateEraShop({ ...state, items: excluded }, node);
   const rng = (...domain) => nodeRng(state, node, ...domain);
   const { id, price } = freightFor(packOf(state));
   return [
     { slot: 'good', kind: 'good', id, price },
-    ...cardPools(state, node.world).map((pool, i) => {
+    ...cardPools(state, node.world, 'shop').map((pool, i) => {
       const slot = i === 0 ? 'class-card' : 'local-card';
       const card = weightedCard(pool, [], DRAFT_WEIGHTS.normal, rng('shop-card', slot));
       return { slot, kind: 'card', id: card.id, tier: card.rarity, price: ERA_PRICES.card[TIERS.indexOf(card.rarity)] };
@@ -259,7 +272,7 @@ function makeShop(state, node) {
 function economy(state) {
   const { activeLeg: leg, base } = state;
   return { heroId: state.heroId, seed: state.seed, hp: leg.hp, maxHP: base.maxHP, gold: wallet(leg),
-    deck: leg.deck, items: [...new Set([...leg.combatItems, ...base.keepsakes])], nextCardId: base.nextId };
+    ...(leg.jobId && { jobId: leg.jobId }), deck: leg.deck, items: [...new Set([...leg.combatItems, ...base.keepsakes])], nextCardId: base.nextId };
 }
 function quotesFor(state, deck) {
   const leg = state.activeLeg;
@@ -283,7 +296,14 @@ function eventContext(state, node) {
     relicOffers: (next, faction, tier, choice, index) => relicOffers(state, node, faction, tier,
       [...owned(state), ...next.items], 'event-effect', choice, index),
     boundId: `bound-${id.replaceAll(':', '-')}`, quotes: next => quotesFor(state, next.deck),
-    maxHPCap: getHeroClass(state.heroId).maxHp + 24, lockedTarget: state.activeLeg.transit ? null : rowOf(state)?.attack,
+    ...(jobOf(state) && { policy: {
+      classCards: getTravelerJob(jobOf(state)).jobCards,
+      localCards: towerLocalCards(world, themedDepth(state)),
+      canOfferCard: id => canOffer(jobOf(state), { kind: 'event', worldId: world }, { id }),
+      canAcquireCard: (kind, id) => acquire(state, kind, world, id),
+    } }),
+    maxHPCap: (getTravelerJob(jobOf(state)) ?? getHeroClass(state.heroId)).maxHp + 24,
+    lockedTarget: state.activeLeg.transit ? null : rowOf(state)?.attack,
     endpoint: type !== 'endpoint' ? null : authored(world) ? aid => ({ ...card, enemies: [
       { ...card.enemies[0], maxHp: quoteEndpoint(packOf(state), 'order', aid).hp }, ...card.enemies.slice(1),
     ] }) : aid => resolveFloorCard(card, { aid }) };
@@ -345,7 +365,8 @@ function towerEventPlan(state, context, choice, target, selection, victory = fal
         const side = effect.side ?? target?.aidSide;
         const skill = world.boundSkills.find(skill => skill.aid === side);
         const id = context.boundId;
-        const granted = skill && next.deck.filter(card => towerFloorSkill(card.cardId)).length < 2 && !next.deck.some(card => card.id === id);
+        const granted = skill && (context.policy?.canAcquireCard('aid', skill.card.id) ?? true) &&
+          next.deck.filter(card => towerFloorSkill(card.cardId)).length < 2 && !next.deck.some(card => card.id === id);
         if (!granted && !victory) return deny('unavailableAid');
         const before = context.quotes(next);
         if (granted) next.deck = [...next.deck, { id, cardId: skill.card.id, upgraded: false }];
@@ -353,7 +374,8 @@ function towerEventPlan(state, context, choice, target, selection, victory = fal
         break;
       }
       case 'authored-card': {
-        if (!ordinaryCard({ cardId: effect.cardId }, heroId)) return deny('unknownEventCard');
+        if (!ordinaryCard({ cardId: effect.cardId }, heroId) || !(context.policy?.canAcquireCard('event', effect.cardId) ?? true))
+          return deny('unknownEventCard');
         next.deck = [...next.deck];
         addCard(next, effect.cardId);
         forecast.push({ type, cardId: effect.cardId });
@@ -473,7 +495,8 @@ function planUpstairs(state, verb, entity, selection, maxAct) {
   }
   if (kind === 'fight') return deny('fightPending');
   if (kind === 'reward' || kind === 'clear') {
-    if (verb === 'draft' && entity === null && (plain || scene.draft.includes(selection))) {
+    if (verb === 'draft' && entity === null && (plain || scene.draft.includes(selection) &&
+        acquire(state, kind === 'clear' ? 'settlement' : 'draft', leg.world, selection))) {
       // A commission clear can also choose a common relic in its return claim.
       if (kind === 'clear' && scene.commissionRelics.length) return deny('useClearReturn');
       return allow({}, kind === 'clear');
@@ -570,7 +593,7 @@ const viableCard = (card, heroId) => {
 
 // Same physical slot and viability rules as F20 Hamlet, with the Masterwork
 // face chosen before Instruction checks. Originals never leave the vault.
-function checkoutLoadoutLoans(base, heroId, loadout) {
+function checkoutLoadoutLoans(base, heroId, loadout, jobId) {
   const { upgradedStarterIds = [], vaultCardIds = [], relicIds = [], activeKeepsake = null, principal = 0 } = loadout;
   const orderedIds = ids => Array.isArray(ids) && [...ids].every(id => typeof id === 'string' && id.length) && new Set(ids).size === ids.length;
   need([upgradedStarterIds, vaultCardIds, relicIds].every(orderedIds), 'invalidSelection');
@@ -583,7 +606,9 @@ function checkoutLoadoutLoans(base, heroId, loadout) {
   const rarity = card => towerCardDefinition(card.cardId, heroId).rarity;
   const eligible = card => card && instructionAllows(level, { rarity: rarity(card), upgraded: card.upgraded });
   const vault = vaultCardIds.map(id => base.vaultCards.find(card => card.id === id));
-  need(vault.every(card => classifyTowerCard(card, heroId) === 'ordinary'), 'invalidVaultCard');
+  const canLoan = card => !jobId || canEmbark(jobId, card);
+  need(vault.every(card => canLoan(card) && classifyTowerCard(card, heroId) === 'ordinary'), 'invalidVaultCard');
+  need(!jobId || base.core.every(card => canEmbark(jobId, card, { core: true })), 'invalidCore');
   const picks = vault.map(outbound);
   const extras = upgradedStarterIds.length + picks.length;
   const rare = picks.filter(card => card && rarity(card) === 'rare').length;
@@ -599,7 +624,7 @@ function checkoutLoadoutLoans(base, heroId, loadout) {
   const needsDamage = !originals.some(card => viableCard(card, heroId).damage);
   const shortfall = Math.max(0, 5 - originals.length, Number(needsDamage));
   if (shortfall > 0 && maxExtra - extras >= shortfall) {
-    const remaining = base.vaultCards.filter(card => !vaultCardIds.includes(card.id)).map(outbound).filter(eligible)
+    const remaining = base.vaultCards.filter(card => !vaultCardIds.includes(card.id) && canLoan(card)).map(outbound).filter(eligible)
       .map(card => viableCard(card, heroId));
     const possible = remaining.filter(card => !card.rare).length + Math.min(maxRare - rare, remaining.filter(card => card.rare).length);
     need(!(possible >= shortfall && (!needsDamage || remaining.some(card => card.damage && (!card.rare || rare < maxRare)))), 'needsVaultPick');
@@ -608,6 +633,8 @@ function checkoutLoadoutLoans(base, heroId, loadout) {
     cardId: i === 0 && needsDamage ? 'strike' : 'defend', upgraded: false, temporary: true }));
   const { linkedJamId, keepsakes } = base;
   const jam = linkedJamId === null ? [] : [{ id: linkedJamId, cardId: FREQUENCY_JAM.id, upgraded: false }];
+  need(!jobId || [...jam, ...base.curses, ...training].every(card => canEmbark(jobId, card, { linkedJamId, training: true })),
+    'invalidSpecialCard');
   const ownedLoans = { cardIds: originals.map(card => card.id), relicIds, keepsakeIds: keepsakes, linkedJamId };
   const treasuryAfter = base.treasury - principal;
   return { base: { ...base, treasury: treasuryAfter }, deck: [...originals, ...jam, ...base.curses, ...training],
@@ -616,9 +643,10 @@ function checkoutLoadoutLoans(base, heroId, loadout) {
     entry: { kind: 'loan', ownedLoans: structuredClone(ownedLoans), principal, treasuryAfter } };
 }
 
-function salvageVault(base, kind, id, heroId) {
+function salvageVault(base, kind, id, heroId, jobId) {
   const card = kind === 'card' && base.vaultCards.find(card => card.id === id);
-  const rarity = kind === 'card' ? (classifyTowerCard(card, heroId) === 'ordinary' && towerCardDefinition(card.cardId, heroId).rarity) :
+  const rarity = kind === 'card' ? (classifyTowerCard(card, jobId ? undefined : heroId) === 'ordinary' &&
+    (jobId ? storyCardDefinition(card.cardId) : towerCardDefinition(card.cardId, heroId))?.rarity) :
     base.vaultRelics.includes(id) && classifyTowerRelic(id).kind === 'ordinary' && classifyTowerRelic(id).rarity;
   const gold = (kind === 'card' ? CARD_SALVAGE_PRICES : RELIC_SALVAGE_PRICES)[rarity];
   need(gold && validGold(base.treasury + gold), 'notSalvageable');
@@ -644,7 +672,7 @@ function embarkPlan(state, entity, selection, maxAct) {
     pack.world === 'kiln' ? kilnRouteForStar(pack.star) : towerRoute(sideDepth, null, pack.star);
   need(route, 'unknown route');
   const { depthId, routeId, sourcePackId: packId, world } = route;
-  const loans = checkoutLoadoutLoans(state.base, state.heroId, carrying);
+  const loans = checkoutLoadoutLoans(state.base, state.heroId, carrying, jobOf(state));
   return allow({ routeKind, packId, world, depthId, routeId, loans }, true);
 }
 
@@ -655,7 +683,7 @@ function plan(state, verb, entity, selection, maxAct) {
   const base = state.base;
   switch (verb) {
     case 'upgrade-track': return allow({ camp: upgradeTrack(base, entity) }, true);
-    case 'salvage-card': return allow({ camp: salvageVault(base, 'card', entity, state.heroId) }, true);
+    case 'salvage-card': return allow({ camp: salvageVault(base, 'card', entity, state.heroId, jobOf(state)) }, true);
     case 'salvage-relic': return allow({ camp: salvageVault(base, 'relic', entity, state.heroId) }, true);
     case 'infirmary-aid': return entity === null ? allow({ camp: buyInfirmaryAid(base) }, true) : deny('wrongTarget');
     default: return deny('wrongScene');
@@ -734,12 +762,15 @@ function embark({ next, audit }, { routeKind, packId, world, depthId, routeId, l
   const transit = pack.layout === 'climb11' && route.clear !== null;
   const revisit = transit && !echo && (authored(world) || world === 'kiln' && next.kilnMode === 'tower');
   const peaceful = pack.layout !== 'climb11' || revisit;
+  const jobId = jobOf(next);
+  const aids = transit ? [] : route.aids;
+  need(!jobId || aids.every(card => canEmbark(jobId, card, { worldId: world, aidIds: aids.map(aid => aid.id) })), 'invalidRouteAid');
   next.base = base;
-  next.activeLeg = { legId: `leg-${next.revision + 1}`, routeKind, routeKey, packId, sourcePackId: packId, depthId, routeId,
+  next.activeLeg = { ...(jobId && { jobId }), legId: `leg-${next.revision + 1}`, routeKind, routeKey, packId, sourcePackId: packId, depthId, routeId,
     world, peaceful, transit, ...(world === 'act3' && { stillnessUsed: false, curseImmunity: 0 }),
     lockedLoadout, ownedLoans, consumedLoans: [], newCargo: [], upgradeDeltas: [], autoVaultedStoryRares: [],
     nextSpoil: 1, principalLeft: principal, earnedLeft: 0, scheduledWinsThisLeg: 0,
-    routeFreight: route.routeFreight, hp: base.hp, deck: [...deck, ...(transit ? [] : route.aids)], combatItems,
+    routeFreight: route.routeFreight, hp: base.hp, deck: [...deck, ...aids], combatItems,
     scene: revisit ? { kind: 'revisit' } : pack.layout === 'district4' ? { kind: 'district', address: null } :
       route.rows.length && !transit ? { kind: 'map' } : { kind: 'junction' } };
   if (pack) setRoute(next, route);
@@ -771,6 +802,7 @@ function addSpoil({ next, audit }, spoil, node, sourceKind) {
   audit({ kind: 'loot', spoil: cargo });
 }
 function cardLoot(tx, card, node, from) {
+  need(acquire(tx.next, from, node.world, card.cardId), 'invalidJobGrant');
   need(!masterworkOwned(tx.next, card.cardId), 'duplicate Masterwork');
   card = withRank(card);
   addSpoil(tx, { kind: 'card', card }, node, from);
@@ -897,6 +929,7 @@ function applyEvent(tx, bargain, node) {
 // quoteHamletReturn owns the retention, insurance and HP rules. The first
 // Tower stipend is credited at the clear, even if a final draft is pending.
 export function quoteReturn(state, reason = returnReason(state), { finalDraftCardId = null } = {}) {
+  need(finalDraftCardId === null || acquire(state, 'settlement', state.activeLeg?.world, finalDraftCardId), 'invalidJobGrant');
   need(!masterworkOwned(state, finalDraftCardId), 'duplicate Masterwork draft');
   const paidAtClear = state.activeLeg.scene.firstKilnClear && state.kilnMode === 'tower';
   const quote = quoteHamletReturn(paidAtClear ? { ...state, firstPay: false } : state, reason, { finalDraftCardId });

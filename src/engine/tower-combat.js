@@ -7,11 +7,13 @@ import { check, COMBAT_PHASES } from './types.js';
 import { carriedEraHP, permanentEraCards } from './world-era-combat.js';
 import { eraNodeRng } from './world-era-map.js';
 import { CURSE_CARDS, STATUS_CARDS } from '../worlds/affliction-cards.js';
+import { ERA_PACKS } from '../worlds/era-rules.js';
 import { EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
 import { eraFaction } from '../worlds/era-factions.js';
 import { CLASP, ERA_COUNTDOWN_CURSES, eraModifiers, FREQUENCY_JAM } from '../worlds/era-items.js';
 import { isTrainingCard } from '../worlds/hamlet-rules.js';
 import { getHeroClass } from '../worlds/heroes.js';
+import { getTravelerJob } from '../worlds/traveler-jobs.js';
 import {
   clampTowerEnergy, isTowerCurse, masterworkRank, TOWER_CARDS, TOWER_CURSES, TOWER_RELICS, TOWER_STATUSES,
 } from '../worlds/tower-keywords.js';
@@ -52,9 +54,12 @@ export function resolveTowerCardDef(fight, instance) {
 }
 
 function towerSetup(state, node, encounter, options) {
-  const { heroId, items = [] } = state;
-  const { maxEnergy, drawPerTurn, maxHandSize } = { ...getHeroClass(heroId), ...options.player };
-  const catalog = [...permanentEraCards(heroId), ...CURSE_CARDS, ...ERA_COUNTDOWN_CURSES.map(curse => curse.card), jamCard,
+  const { heroId, jobId, items = [] } = state;
+  const job = getTravelerJob(jobId);
+  const { maxEnergy, drawPerTurn, maxHandSize } = { ...(job?.combat ?? getHeroClass(heroId)), ...options.player };
+  const permanent = job ? [...job.starterCards, ...job.jobCards, ...Object.values(ERA_PACKS).flatMap(pack => pack.cards)] :
+    permanentEraCards(heroId);
+  const catalog = [...permanent, ...CURSE_CARDS, ...ERA_COUNTDOWN_CURSES.map(curse => curse.card), jamCard,
     ...(options.boundCards ?? EXPEDITION_WORLDS[node.world]?.boundSkills.map(skill => skill.card) ?? []),
     ...TOWER_CARDS, ...(options.cards ?? [])];
   const owned = new Set(state.deck.map(instance => instance.cardId));

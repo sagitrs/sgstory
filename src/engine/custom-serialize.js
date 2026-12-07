@@ -2,6 +2,8 @@ import { createCustomRun, customCommands, CUSTOM_SCHEMA, dispatchCustom, isCusto
 import { CUSTOM_DEAL_RULES, isCanonicalPackIds, isValidCustomSelection } from './floor-pack-deal.js';
 import { array, check, integer, sameData, shape } from './types.js';
 import { normalizeLab } from './lab-run-policy.js';
+import { normalizeSandboxPool, SANDBOX_DEAL_RULES, SANDBOX_SCHEMA } from './sandbox-deal.js';
+import { ENCOUNTER_CATALOG_VERSION, ENCOUNTER_KINDS } from '../worlds/encounter-catalog.js';
 import { CUSTOM_LAB_RULES, CUSTOM_LAB_SCHEMA, LAB_CATALOG_VERSION } from '../worlds/lab-catalog.js';
 import { FLOOR_PACK_VERSION } from '../worlds/floor-card-packs.js';
 
@@ -10,7 +12,8 @@ const path = 'custom snapshot';
 const need = (ok, reason) => check(ok, path, reason);
 const eraIdentity = ['schema', 'rules', 'catalog', 'runId', 'heroId', 'seed', 'packIds'];
 const labIdentity = ['schema', 'rules', 'catalog', 'labCatalog', 'runId', 'heroId', 'seed', 'packIds', 'lab'];
-const identity = wire => wire?.schema === CUSTOM_LAB_SCHEMA ? labIdentity : eraIdentity;
+const sandboxIdentity = ['schema', 'rules', 'catalog', 'labCatalog', 'runId', 'heroId', 'seed', 'pool', 'lab'];
+const identity = wire => wire?.schema === SANDBOX_SCHEMA ? sandboxIdentity : wire?.schema === CUSTOM_LAB_SCHEMA ? labIdentity : eraIdentity;
 
 function checkSize(snapshot) {
   need(typeof snapshot === 'string' && snapshot.length <= CUSTOM_SNAPSHOT_LIMIT &&
@@ -23,8 +26,11 @@ function checkSize(snapshot) {
 // One latest entry per identity, bounded by insertion order, never by time.
 const prefixes = new Map();
 const maxPrefixes = 8;
-const keyOf = wire => JSON.stringify(identity(wire).map(field => field === 'lab' ?
-  [wire.lab.mechanicIds, wire.lab.openingSamples, wire.lab.curseStress] : wire[field]));
+const keyOf = wire => JSON.stringify(identity(wire).flatMap(field => {
+  if (field === 'pool') return ENCOUNTER_KINDS.map(kind => wire.pool[kind]);
+  if (field === 'lab') return [wire.lab === null ? null : [wire.lab.mechanicIds, wire.lab.openingSamples, wire.lab.curseStress]];
+  return [wire[field]];
+}));
 function remember(key, state, commands) {
   prefixes.delete(key);
   prefixes.set(key, { state, commands: Object.freeze(commands) });
@@ -44,11 +50,18 @@ export function deserializeCustom(snapshot, { cache = true } = {}) {
   const wire = JSON.parse(checkSize(snapshot));
   const isLab = wire?.schema === CUSTOM_LAB_SCHEMA;
   shape(wire, [...identity(wire), 'revision', 'commands'], [], path);
-  need(wire.catalog === FLOOR_PACK_VERSION && (isLab ? wire.rules === CUSTOM_LAB_RULES && wire.labCatalog === LAB_CATALOG_VERSION :
-    wire.schema === CUSTOM_SCHEMA && wire.rules === CUSTOM_DEAL_RULES), 'unknown schema, rules or catalog');
-  if (isLab) normalizeLab(wire.lab, { canonical: true });
-  array(wire.packIds, path, 1, 11);
-  need(isCanonicalPackIds(wire.packIds) && isValidCustomSelection(wire.packIds), 'invalid or noncanonical pack selection');
+  if (wire.schema === SANDBOX_SCHEMA) {
+    need(wire.rules === SANDBOX_DEAL_RULES && wire.catalog === ENCOUNTER_CATALOG_VERSION, 'unknown sandbox rules or catalog');
+    need(wire.labCatalog === (wire.lab === null ? null : LAB_CATALOG_VERSION), 'invalid sandbox Lab catalog');
+    if (wire.lab !== null) normalizeLab(wire.lab, { canonical: true });
+    normalizeSandboxPool(wire.pool, { canonical: true });
+  } else {
+    need(wire.catalog === FLOOR_PACK_VERSION && (isLab ? wire.rules === CUSTOM_LAB_RULES && wire.labCatalog === LAB_CATALOG_VERSION :
+      wire.schema === CUSTOM_SCHEMA && wire.rules === CUSTOM_DEAL_RULES), 'unknown schema, rules or catalog');
+    if (isLab) normalizeLab(wire.lab, { canonical: true });
+    array(wire.packIds, path, 1, 11);
+    need(isCanonicalPackIds(wire.packIds) && isValidCustomSelection(wire.packIds), 'invalid or noncanonical pack selection');
+  }
   array(wire.commands, path, 0, MAX_CUSTOM_COMMANDS);
   integer(wire.revision, path, 0, MAX_CUSTOM_COMMANDS);
   need(wire.revision === wire.commands.length, 'revision does not match command count');

@@ -45,7 +45,8 @@ const towerModules = [...js('engine', 'tower-combat tower-run tower-serialize'),
   ...js('worlds', 'tower-catalog tower-keywords tower-act2 tower-act3'), ...js('ui', 'tower-storage tower-copy tower-view')];
 const storyModules = [
     ...common, ...hamletModules, ...towerModules, '/src/ui/styles/worlds.css',
-    ...js('engine', 'custom-run custom-serialize lab-combat lab-run-policy'), ...js('worlds', 'lab-catalog lab-batch1'),
+    ...js('engine', 'custom-run custom-serialize lab-combat lab-run-policy sandbox-deal sandbox-events sandbox-policy'),
+    ...js('worlds', 'lab-catalog lab-batch1 encounter-catalog encounter-presets'),
     ...js('engine', `world-expedition world-expedition-serialize world-pool world-pool-serialize world-v3 world-v3-serialize
       world-climb world-climb-combat world-climb-map world-climb-events world-climb-serialize
       world-era world-era-combat world-era-events world-era-map world-era-serialize floor-pack-deal pack-event-plan`),

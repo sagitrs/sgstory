@@ -204,8 +204,8 @@ async function aim(p, state, capture, locale) {
   const hit = target(aimId);
   const board = '[data-testid="hud"], [data-testid="stage"], [data-testid="hand"], [data-testid="tray-toolbar"], [data-testid="worlds-forecast"], [data-testid="worlds-arrival"], .actor, .hand .card';
   const before = await rects(p, board);
-  const heights = await rects(p, '[data-testid="worlds-arrival"], [data-testid="worlds-forecast"], [data-testid="hand"], [data-testid="tray-toolbar"]');
-  assert.deepEqual(heights.map(r => r[5]), [32, 92, 44, 150]);
+  const heights = await rects(p, '.hud, .battle-header, .battlefield, .battle-bar, .battle-forecast, .hand, .battle-actions');
+  assert.deepEqual(heights.map(r => r[5]), [52, 44, 322, 48, 44, 150, 44]);
   const bytes = await customRaw(p);
   await clearWrites(p);
   const startPoint = await point(p, tile), endPoint = await point(p, hit);

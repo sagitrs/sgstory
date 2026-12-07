@@ -163,8 +163,8 @@ async function layout(p, controls, ink = '') {
       const outer = el.closest('.card-face, .actor-face, button, [data-testid="act3-boundary"], .hamlet-field, .hamlet-row') ?? el;
       if ([...range.getClientRects()].some(r => !inside(r, rect(outer)))) out.push(`clipped: ${el.textContent.trim()}`);
     }
-    const recall = document.querySelector('.hamlet-combat-nav [data-control="hamlet-recall"]');
-    if (recall) for (const el of document.querySelectorAll('.actor, .hand, .hud nav, .tray-toolbar, .hamlet-combat-nav > div')) {
+    const recall = document.querySelector('.battle-header [data-control="hamlet-recall"]');
+    if (recall) for (const el of document.querySelectorAll('.actor, .hand, .hud nav, .tray-toolbar, .battle-heading-group')) {
       const a = rect(recall), b = rect(el);
       if (!(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top)) out.push(`Recall overlap: ${name(el)}`);
     }
@@ -291,14 +291,40 @@ async function temperPreview(p, capture, lang) {
   await touch('touchMove', { x: from.x, y: from.y - 35 }); await stable();
   await touch('touchMove', to); await stable();
   assert.deepEqual(await highlighted(), trace.temperTargets);
-  assert.ok(await p.evaluate(() => {
+  // Chromium can deliver the final touch move on the next animation frame.
+  await p.until(() => document.querySelector('.hero')?.dataset.dropState === 'active');
+  const arrowGeometry = await p.evaluate(() => {
     const svg = document.querySelector('.targeting-arrow[style*="visible"]');
     const curve = svg?.querySelector('.arrow-curve');
-    if (!curve) return false;
-    const tip = curve.getPointAtLength(curve.getTotalLength());
-    const hero = document.querySelector('.hero').getBoundingClientRect();
-    return tip.y + svg.getBoundingClientRect().top > hero.bottom;
-  }), 'golden arrow points to the hero without painting through status text');
+    const hero = document.querySelector('.hero');
+    const aim = hero.querySelector('[data-stage-aim]');
+    const maskPath = svg?.querySelector('#arrow-label-mask path');
+    if (!curve || !aim || !maskPath) return { missing: { curve: !curve, aim: !aim, mask: !maskPath } };
+    const matrix = curve.getScreenCTM();
+    const tip = curve.getPointAtLength(curve.getTotalLength()).matrixTransform(matrix);
+    const chest = aim.getBoundingClientRect();
+    const contains = (rect, { x, y }) => rect.left <= x && x <= rect.right && rect.top <= y && y <= rect.bottom;
+    const visibleRects = selector => [...hero.querySelectorAll(selector)]
+      .filter(el => el.checkVisibility({ visibilityProperty: true }))
+      .map(el => el.getBoundingClientRect()).filter(rect => rect.width && rect.height);
+    const vitals = visibleRects('.vitals'), hp = visibleRects('.hp-bar'), chips = visibleRects('.chip');
+    const readouts = [...vitals, ...hp, ...chips], overhead = visibleRects('.actor-overhead');
+    const inverse = matrix.inverse();
+    return {
+      goldenCurve: getComputedStyle(curve).visibility === 'visible' && getComputedStyle(curve).stroke === 'rgb(255, 219, 133)',
+      chestHit: Math.hypot(tip.x - (chest.left + chest.right) / 2, tip.y - (chest.top + chest.bottom) / 2) < .05 &&
+        contains(hero.getBoundingClientRect(), tip),
+      tipClear: overhead.length > 0 && [...readouts, ...overhead].every(rect => !contains(rect, tip)),
+      maskApplied: getComputedStyle(maskPath).fill === 'rgb(0, 0, 0)' &&
+        curve.closest('[mask]')?.getAttribute('mask') === 'url(#arrow-label-mask)',
+      readoutsMasked: Boolean(vitals.length && hp.length && chips.length) &&
+        readouts.every(rect => [rect.left, (rect.left + rect.right) / 2, rect.right].every(x =>
+          [rect.top, (rect.top + rect.bottom) / 2, rect.bottom].every(y =>
+            maskPath.isPointInFill(new DOMPoint(x, y).matrixTransform(inverse))))),
+    };
+  });
+  assert.deepEqual(arrowGeometry, { goldenCurve: true, chestHit: true, tipClear: true, maskApplied: true, readoutsMasked: true },
+    'visible golden arrow lands on the Traveler’s chest and masks the vitals, HP bar, and status chips');
   assert.equal(await p.evaluate(() => getComputedStyle(document.querySelector('[data-temper-target] .card-face')).outlineStyle), 'solid');
   assert.equal(await exists(p, 'dialog[open]'), false);
   await capture('combat-temper');

@@ -6,7 +6,6 @@ import { getHeroClass } from '../worlds/heroes.js';
 import { FREQUENCY_JAM } from '../worlds/era-items.js';
 import { LAB_CATALOG, labCard } from '../worlds/lab-catalog.js';
 import { esc } from './components/primitives.js';
-import { stage, tray } from './components/screens.js';
 import { label, translateReason, translator, worldCopy } from './i18n.js';
 import { labLanguage, labTranslator } from './lab-copy.js';
 import { artSlot, cardView, enemyIntentView, smithDiff, statusesOf } from './viewmodel.js';
@@ -111,7 +110,7 @@ export function labBattleModel(state, vm, { battleEvent, defs, pileZones }) {
       explicitTarget: jam, repeatable: checked.targetMode !== 'single-enemy' };
   });
   const hero = getHeroClass(heroId);
-  return { ...vm, cards, enemies, stress: stressCue(scene, enemies, locale), handDensity: 'normal',
+  return { ...vm, cards, enemies, enemyRoster: combat.enemies, stress: stressCue(scene, enemies, locale), handDensity: 'normal',
     battle: { type: 'combat', name: eraText(battleEvent?.title, locale) ?? et(world), turn: combat.turn, ...backdrop(world) },
     player: actor(combat.player, worldCopy(locale, hero), artSlot('player', hero)),
     piles: pileZones.map(zone => ({ ...zone, name: label(locale, 'pile', zone.id) })) };
@@ -125,37 +124,10 @@ const doomState = (enemy, delta) => {
   const executes = delta ? Boolean(delta.doomExecuteAfterAction) : hpAfterPoison > 0 && doom >= hpAfterPoison;
   return { doom, executes, width: Math.min(hp, doom) / enemy.maxHp * 100 };
 };
-export function labStage(vm) {
-  const t = labTranslator(vm.locale);
-  // Keep the shared actor geometry. Doom owns a dedicated strip before the
-  // ordinary chips so it remains visible even when those chips overflow.
-  const markup = stage({ ...vm, enemies: vm.enemies.map(enemy => ({ ...enemy, statuses: enemy.statuses.filter(s => s.id !== 'doom') })) });
-  return markup.replaceAll(/<button type="button" class="actor enemy" data-target-id="([^"]+)"[\s\S]*?<\/button>/g, (html, id) => {
-    const enemy = vm.enemies.find(enemy => esc(enemy.id) === id);
-    const { doom, executes, width } = doomState(enemy);
-    return html.replace('<span class="hp-ghost"', `<span class="lab-doom-bar" style="width:${width}%"${doom ? '' : ' hidden'}></span><span class="hp-ghost"`)
-      .replace('<span class="status-list">', `<span class="lab-doom-strip"${doom ? '' : ' hidden'}>
-        <span class="chip lab-doom-chip">${esc(t('doom'))} ${doom}</span><span class="lab-executes"${executes ? '' : ' hidden'}>${esc(t('executes'))}</span>
-      </span><span class="status-list">`);
-  });
-}
-export function labTray(vm, page) {
-  const cards = new Map(vm.cards.map(card => [esc(card.id), card]));
-  return tray(vm, page, true).replaceAll(/(<button[^>]*data-card-id="([^"]+)"[\s\S]*?<\/button>)/g, (tile, _, id) => {
-    const { labId, accent } = cards.get(id);
-    // The compact face uses the badge. Keep full rules in the tile's
-    // accessible name and Details, without trying to fit both into 72 px.
-    const face = tile.includes('class="card-micro"') ? tile.replace(/<span class="card-rule">[^<]*<\/span>/, '') : tile;
-    return labId ? face.replace(`data-card-id="${id}"`, `data-card-id="${id}" data-lab-card="${esc(labId)}"${accent ? ` data-lab-accent="${accent}"` : ''}`) : face;
-  }).replace('data-control="end-turn"', `data-control="end-turn"${vm.stress?.penalty || vm.stress?.injection ?
-    ` aria-describedby="lab-end-preview"${vm.stress.lethal ? ' data-lab-lethal' : ''}` : ''}`);
-}
-export function labEndCue(vm) {
-  if (!vm.stress?.penalty && !vm.stress?.injection) return '';
-  const { lethal, penalty, injection } = vm.stress;
-  return `<div id="lab-end-preview"${lethal ? ' data-tone="danger"' : ''}>${penalty ? `<strong>${esc(penalty)}</strong>` : ''}
-    ${injection ? `<span>${esc(injection)}</span>` : ''}</div>`;
-}
+export const labBattleCues = vm => ({
+  stress: vm.stress,
+  enemies: new Map(vm.enemies.map(enemy => [enemy.id, { doom: doomState(enemy) }])),
+});
 
 export function labCombatPreview(state, vm, card, targetId) {
   const t = labTranslator(vm.locale);

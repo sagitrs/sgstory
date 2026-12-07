@@ -2,6 +2,7 @@ import { createCustomRun, currentCustomEvent, dispatchCustom, formatLabSummary, 
 import { LAB_CATALOG } from '../worlds/lab-catalog.js';
 import { CUSTOM_SAVE_KEY, openCoordinatedCustomSlot, readCustomSlot } from './custom-storage.js';
 import { deriveCombatImpact } from './combat-impact.js';
+import { aimBattleStage, mountBattleTiles, paintBattleForecast } from './battle-stage-view.js';
 import { mountCombatImpact } from './combat-impact-view.js';
 import { mountInspector } from './components/inspector.js';
 import { cardDetail, esc } from './components/primitives.js';
@@ -114,7 +115,7 @@ function render() {
   bands.innerHTML = setup ? customSetup(locale, { ids, hero, seed, panel: entry.panel, state, failed, lab, drawerOpen }) :
     customMarkup(state, vm, { page, narrative: narrative?.(t, locale) });
   if (scroll != null) bands.querySelector(scroller).scrollTop = scroll;
-  bands.querySelector('[data-testid="card-detail"]')?.removeAttribute('aria-live');
+  mountBattleTiles(bands, vm);
   notice.textContent = failed ? t('saveFailed') : '';
   notice.hidden = !failed;
 }
@@ -356,42 +357,20 @@ function paint(gesture, hoverCard, hoverTarget) {
     else delete node.dataset.armed;
     if (isLab) paintLabHeld(node, reactions?.find(reaction => reaction.instanceId === node.dataset.cardId));
   }
-  const lane = bands.querySelector('[data-forecast-lane="mechanics"]');
-  if (lane) lane.textContent = combat ? quote?.lineText || source?.disabledReason || source?.rules || t('aimTarget') :
-    roomForecast(card, activeId ?? gesture.hoveredId);
   if (combat) {
-    const toolbar = bands.querySelector('.tray-toolbar');
-    toolbar.querySelector('.armed-prompt').hidden = !gesture.armed;
-    toolbar.querySelector('.toolbar-idle').hidden = !!card;
-    toolbar.querySelector('[data-control="details"]').hidden = !selected;
+    paintBattleForecast(bands, { card: source, preview: quote, details: selected, armed: gesture.armed });
+    return aimBattleStage(bands, arrow, gesture, origin, active, quote);
   }
+  const lane = bands.querySelector('[data-forecast-lane="mechanics"]');
+  if (lane) lane.textContent = roomForecast(card, activeId ?? gesture.hoveredId);
   if (!dragging || !origin) return arrow.hide();
   const bounds = bands.querySelector('.stage').getBoundingClientRect();
-  const labels = [...bands.querySelectorAll(
-    '.actor :is(.intent,.actor-name,.vitals,.hp-bar,.preview,strong,small), ' +
-    '[data-card-lab] .actor :is(.status-list:has(.chip),.chip), ' +
-    '.energy, .piles, .worlds-arrival, .climb-story, [data-forecast-lane], .lab-doom-strip, #lab-end-preview')]
-    .filter(node => !node.closest('[hidden]'));
-  const avoid = labels.map(node => node.getBoundingClientRect());
-  const textRects = (node, i) => {
-    if (!node.matches('.preview, [data-forecast-lane]')) return [avoid[i]];
-    const range = document.createRange();
-    range.selectNodeContents(node);
-    return [...range.getClientRects()];
-  };
-  // Keep the pill out of the whole status row; mask the curve only at chips.
-  const ink = labels.flatMap((node, i) => node.matches('.status-list') ? [] : textRects(node, i));
+  const ink = [...bands.querySelectorAll('.worlds-arrival, .climb-story, [data-forecast-lane]')]
+    .filter(node => !node.closest('[hidden]')).map(node => node.getBoundingClientRect());
   const { x, y } = gesture.point;
-  const from = center(origin.getBoundingClientRect());
-  const to = active ? center(active.getBoundingClientRect()) : gesture.point;
   const pointer = { left: x - 26, right: x + 26, top: y - 26, bottom: y + 26 };
-  const placed = arrow.show(from, to, active && quote, bounds, [...avoid, pointer], ink);
-  if (!placed && isLab && active && quote?.compactText) {
-    // On tight boards the short callout may use empty status-grid cells, but
-    // each occupied chip remains an obstacle.
-    const tight = avoid.filter((_, i) => !labels[i].matches('.status-list'));
-    arrow.show(from, to, { ...quote, lineText: quote.compactText }, bounds, [...tight, pointer], ink);
-  }
+  arrow.show(center(origin.getBoundingClientRect()), active ? center(active.getBoundingClientRect()) : gesture.point,
+    null, bounds, [...ink, pointer], ink);
 }
 const input = bindInteraction(root, {
   getContext: () => vm, onChange: paint, inputBlocked: blocked, cancelOnSecondContact: true,
@@ -405,8 +384,9 @@ const input = bindInteraction(root, {
   },
   onUnavailableTarget(id, entity) {
     const lane = bands.querySelector('[data-forecast-lane="mechanics"]');
-    if (lane) lane.textContent = vm.phase === 'combat' ? preview(vm.cards.find(card => card.id === id), entity)?.lineText ?? '' :
-      roomForecast(vm.cards.find(card => card.id === id), entity);
+    const card = vm.cards.find(card => card.id === id);
+    if (vm.phase === 'combat') paintBattleForecast(bands, { card, preview: preview(card, entity), details: selected });
+    else if (lane) lane.textContent = roomForecast(card, entity);
   },
   onInspectActor(id) {
     const actor = vm.phase === 'combat' ? [vm.player, ...vm.enemies].find(actor => actor.id === id) : vm.entities.find(entity => entity.id === id);

@@ -6,6 +6,7 @@ import { validateEmbarkLoadout } from '../engine/hamlet-base.js';
 import { createTower, resolveTowerVerb } from '../engine/tower-run.js';
 import { dispatchWorldsV7Session, projectSafeBridge6 } from '../engine/tower-serialize.js';
 import { deriveCombatImpact } from './combat-impact.js';
+import { aimBattleStage, mountBattleTiles, paintBattleForecast } from './battle-stage-view.js';
 import { mountCombatImpact } from './combat-impact-view.js';
 import { mountInspector } from './components/inspector.js';
 import { cardDetail, esc, icon } from './components/primitives.js';
@@ -114,7 +115,13 @@ const impacts = mountCombatImpact(root);
 const arrow = mountTargetingArrow(root);
 const climbAim = root.querySelector('.climb-aim');
 const control = id => bands.querySelector(`[data-control="${id}"]`);
-const inspector = mountInspector(root.querySelector('.inspector'), () => vm, id => control(id)?.focus({ preventScroll: true }));
+const inspector = mountInspector(root.querySelector('.inspector'), () => vm, id => {
+  // The native dialog may already be closed before its queued close event.
+  // Don't steal keyboard focus if the player has since returned to the board.
+  if (!document.activeElement?.matches('.battle-tray [data-card-id], .battle-stage .actor')) {
+    control(id)?.focus({ preventScroll: true });
+  }
+});
 
 const storyFacts = () => ({
   hasStory: Boolean(snapshot), storyRecovery: recovery || storyRaw === undefined,
@@ -172,8 +179,7 @@ function render() {
     entry.kind === 'portal' ? storyPortal() :
     hamlet() ? (tower() ? towerMarkup : hamletMarkup)(session, vm, options) :
     (era() ? eraMarkup : native() ? climbMarkup : worldsMarkup)(state, vm, options);
-  // The shared combat tray also has a live preview; Worlds reserves live output for saved story beats.
-  bands.querySelector('[data-testid="card-detail"]')?.removeAttribute('aria-live');
+  mountBattleTiles(bands, vm);
   renderNotice();
 }
 
@@ -523,11 +529,10 @@ function combatPreview(card, targetId) {
 }
 
 const center = ({ left, right, top, bottom }) => ({ x: (left + right) / 2, y: (top + bottom) / 2 });
-const overlaps = (a, b) => a.bottom > b.top && a.top < b.bottom && a.right > b.left && a.left < b.right;
-function paintArrow(gesture, origin, active, preview, combat) {
+function paintArrow(gesture, origin, active, preview) {
   climbAim.setAttribute('hidden', '');
   if (!origin || gesture.mode !== 'dragging') return arrow.hide();
-  if (!combat && native()) {
+  if (native()) {
     arrow.hide();
     if (!active) return;
     // Route through the outer gutter and the two fixed 6px gaps. The arrow
@@ -549,27 +554,18 @@ function paintArrow(gesture, origin, active, preview, combat) {
   }
   const { x, y } = gesture.point;
   const thumb = { left: x - 26, right: x + 26, top: y - 26, bottom: y + 26 };
-  const labels = [...bands.querySelectorAll(combat ?
-    '.actor :is(.intent, .actor-name, .vitals, .hp-bar, .hp-ghost, .preview, .chip), .energy, .piles, .armed-prompt, .worlds-duel-rating, .tower-cost-forecast, .tower-faction' :
+  const labels = [...bands.querySelectorAll(
     '.worlds-target :is(strong, small), .worlds-kicker, .scene-heading, .worlds-rating, .worlds-arrival, .worlds-forecast [data-forecast-lane]'
   )].filter(node => !node.hidden);
   const rects = labels.map(node => node.getBoundingClientRect());
   const ink = labels.flatMap((node, i) => {
-    if (!node.matches('.preview, .worlds-arrival, .worlds-forecast [data-forecast-lane]')) return rects[i];
+    if (!node.matches('.worlds-arrival, .worlds-forecast [data-forecast-lane]')) return rects[i];
     const range = document.createRange();
     range.selectNodeContents(node);
     return [...range.getClientRects()];
   });
-  const hit = active?.getBoundingClientRect();
-  const aim = hit ? center(hit) : gesture.point;
-  if (tower() && combat && active?.dataset.targetId === 'player') {
-    // Point at the tile edge, not through the player's tiny Block/status text.
-    aim.y = hit.bottom + 3;
-    ink.push(hit);
-  }
-  const placed = arrow.show(center(origin.getBoundingClientRect()), aim,
+  arrow.show(center(origin.getBoundingClientRect()), active ? center(active.getBoundingClientRect()) : gesture.point,
     active ? preview : null, bands.querySelector('.stage').getBoundingClientRect(), [thumb, ...rects], ink);
-  return { placed, thumb };
 }
 
 function towerCostText(card, preview) {
@@ -580,35 +576,7 @@ function towerCostText(card, preview) {
   return '';
 }
 
-function paintToolbar(card, dragging, armed, preview, arrowPlacement) {
-  const toolbar = bands.querySelector('.tray-toolbar');
-  const summary = toolbar.querySelector('.toolbar-summary');
-  const costDock = bands.querySelector('.tower-cost-forecast');
-  const costText = towerCostText(card, preview);
-  if (costDock) {
-    costDock.hidden = !costText;
-    costDock.textContent = costText || '';
-    costDock.dataset.tone = card?.tidalMode === 'lethal' ? 'danger' :
-      preview?.tone ?? (card?.tidalMode === 'blood' || card?.tidalMode === 'hp' ? 'danger' : 'neutral');
-  }
-  toolbar.querySelector('.toolbar-idle').hidden = !!card && !costText;
-  toolbar.querySelector('.armed-prompt').hidden = !armed || !!costText;
-  toolbar.querySelector('[data-control="details"]').hidden = !card || dragging;
-  summary.hidden = !card || dragging || !!costText;
-  if (!summary.hidden) summary.innerHTML = `<span>${esc(card.disabledReason || card.rules)}</span>${preview?.lineText ?
-    `<span class="forecast-text" data-tone="${esc(preview.tone)}">${esc(preview.compactText || preview.lineText)}</span>` : ''}`;
-  const trayDock = toolbar.querySelector('[data-forecast-dock="toolbar"]');
-  const hudDock = bands.querySelector('[data-forecast-dock="hud"]');
-  const { placed, thumb } = arrowPlacement ?? {};
-  const dock = !costText && !placed && dragging && preview?.lineText && (thumb && overlaps(thumb, toolbar.getBoundingClientRect()) ? hudDock : trayDock);
-  for (const slot of [trayDock, hudDock]) {
-    slot.hidden = slot !== dock;
-    if (!slot.hidden) {
-      slot.textContent = preview.compactText || preview.lineText;
-      slot.dataset.tone = preview.tone;
-    }
-  }
-}
+
 
 function paint(gesture = idleGesture()) {
   const combat = vm.phase === 'combat';
@@ -654,10 +622,12 @@ function paint(gesture = idleGesture()) {
     }
   }
   if (vm.entities.length) paintRoomForecast(card, gesture.hoveredId ?? forecastTarget(card));
-  // Show the prompt before measuring protected ink; neither forecast dock affects layout.
-  if (combat) bands.querySelector('.armed-prompt').hidden = !gesture.armed;
-  const placement = paintArrow(gesture, origin, active, card?.tidalMode || card?.scaled ? null : preview, combat);
-  if (combat) paintToolbar(card, dragging, gesture.armed, preview, placement);
+  if (combat) {
+    const cost = towerCostText(card, preview);
+    paintBattleForecast(bands, { card, preview, cost, details: selectedCard, armed: gesture.armed,
+      tone: card?.tidalMode === 'lethal' ? 'danger' : preview?.tone });
+    aimBattleStage(bands, arrow, gesture, origin, active, cost ? null : preview);
+  } else paintArrow(gesture, origin, active, preview);
 }
 
 function paintRoomForecast(card, entityId, origin) {

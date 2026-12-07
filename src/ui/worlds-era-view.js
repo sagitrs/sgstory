@@ -9,7 +9,7 @@ import { ERA_EVENTS, ERA_ROWS, ERA_ROW_FIXTURES, eraPeacefulSite, FIRST_KILN_PAY
 import { EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
 import { getHeroClass } from '../worlds/heroes.js';
 import { art, cardTile, esc, icon } from './components/primitives.js';
-import { stage, tray } from './components/screens.js';
+import { battleStage } from './battle-stage-view.js';
 import { sourceBadge } from './floor-pack-view.js';
 import { label, translateReason, worldCopy } from './i18n.js';
 import { artSlot, cardView, enemyIntentView, formatPreview, inspectorCards, inspectorModifier, smithDiff, statusesOf } from './viewmodel.js';
@@ -375,7 +375,7 @@ export function eraBattleModel(state, vm, { battleEvent, defs, pileZones }) {
       // Jam must never arm by merely lifting it toward an illegal creature.
       explicitTarget: instance.cardId === FREQUENCY_JAM.id, repeatable: card.targetMode !== 'single-enemy' };
   });
-  return { ...vm, cards, handDensity: 'normal', battle: { type: 'combat', name: eraText(battleEvent?.title, locale) ?? t(world),
+  return { ...vm, cards, enemyRoster: combat.enemies, handDensity: 'normal', battle: { type: 'combat', name: eraText(battleEvent?.title, locale) ?? t(world),
     turn: combat.turn, ...backdrop(world) }, player: actor(combat.player, worldCopy(locale, hero), artSlot('player', hero)),
     enemies: combat.enemies.filter(e => e.hp > 0).map(e => {
       const def = e.definition, person = defOf(battleEvent?.cast, def.id);
@@ -481,9 +481,7 @@ export function eraMarkup(state, vm, { page, narrative }) {
   const pack = vm.node || state.scene.address ? sourceBadge(`f${vm.floor}-${vm.stars}`) : '';
   const paragraphs = (vm.paragraphs ?? []).map(p).join('');
   const scene = (body, cls = '') => `<main class="stage ${cls}" data-testid="stage">${bg}${body}</main>`;
-  if (vm.phase === 'combat') return `${hud}<main class="stage" data-testid="stage"><div class="stage-content">
-    <div class="worlds-duel-rating">${stars} ${pack}</div>${stage(vm)}</div></main>
-    <section class="tray worlds-tray" data-testid="tray" aria-label="${esc(t('cardTray'))}">${tray(vm, page, true)}</section>`;
+  if (vm.phase === 'combat') return battleStage(vm, { hud, job: state.heroId, page, narrative, meta: `${stars} ${pack}` });
   if (vm.phase === 'map') return `${hud}${scene(`<div class="climb-map-heading">${title}${stars}</div>${routeMarkup(state, vm, t)}`)}${nav(extract())}`;
   if (vm.phase === 'base' || vm.phase === 'previewBoundary') return `${hud}${scene(`<div class="stage-content era-overview">${title}${paragraphs}
     ${vm.phase === 'base' ? `<div class="worlds-route era-routes" data-testid="campaign-summary">${travel(false).join('')}</div>` : icon('portal')}</div>`)}

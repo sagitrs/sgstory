@@ -4,8 +4,10 @@ import { composePacks, resolveFloorCard } from '../engine/floor-pack-deal.js';
 import { CUSTOM_SELECTABLE_PACK_IDS, floorCardPack } from '../worlds/floor-card-packs.js';
 import { EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
 import { ERA_ROW_FIXTURES } from '../worlds/era-rules.js';
-import { art, cardTile, esc, icon, modeLinks } from './components/primitives.js';
+import { art, cardTile, esc, icon } from './components/primitives.js';
 import { stage, tray } from './components/screens.js';
+import { portalTranslator } from './portal-copy.js';
+import { portalMarkup } from './portal-view.js';
 import { customCustodyMicro, customTranslator } from './custom-copy.js';
 import { countLine, floorPackButton, packCounts, packTitle, sourceBadge } from './floor-pack-view.js';
 import { artSlot } from './viewmodel.js';
@@ -17,6 +19,8 @@ const p = value => `<p>${esc(value)}</p>`;
 const nav = (...items) => `<nav class="worlds-fixed era-nav">${items.join('')}</nav>`;
 const icons = { normal: 'combat', elite: 'elite', endpoint: 'boss', shop: 'shop', rest: 'rest', attack: 'attack',
   talk: 'talk', observe: 'observe', deliver: 'treasure', heal: 'rest', upgrade: 'anvil', back: 'advance' };
+const defaultPack = 'f21-3';
+const setupPacks = [defaultPack, ...CUSTOM_SELECTABLE_PACK_IDS.filter(id => id !== defaultPack)];
 const eventChoice = (state, id) => currentCustomEvent(state)?.choices.find(choice => choice.id === id);
 export const customPicker = (state, locale, verb, entity, selection) => eraPickerOptions(state, locale, verb, entity, selection, {
   findChoice: eventChoice,
@@ -28,17 +32,18 @@ export function setupSummary(ids, locale) {
   const counts = packCounts(ids.length > 1 ? composePacks(ids) : floorCardPack(ids[0]));
   return { counts: countLine(counts, locale), refusal: counts[0] ? '' : t(ids.length ? 'needCombat' : 'needPack') };
 }
-export function customSetup(locale, { ids, hero, seed, recovery, resumable, failed }) {
-  const t = customTranslator(locale);
+export function customSetup(locale, { ids, hero, seed, panel, state, failed }) {
+  const t = customTranslator(locale), pt = portalTranslator(locale);
   const summary = setupSummary(ids, locale);
-  return `${worldsHud(null, { floor: 21, phase: 'setup' }, t)}
-    <main class="custom-setup" aria-label="${esc(t('setup'))}">
-      ${heading(t('setup'))}${p(t('setupIntro'))}${recovery ? p(t('corrupt')) : ''}
-      <div class="custom-fields"><label>${esc(t('chooseHero'))}<select id="custom-hero">
+  const body = `${panel === 'resume' ? `<section class="portal-resume">${p(pt('savedExpedition', t(state.heroId), state.scene.r))}
+      ${button('resume-custom', esc(pt('resumeExpedition')))}</section>` : ''}
+    ${panel === 'recovery' && !failed ? p(t('corrupt')) : ''}
+    <section class="portal-custom-form"><h2>${esc(pt('configureExpedition'))}</h2>
+      <div class="custom-fields"><label>${esc(pt('hero'))}<select id="custom-hero">
         ${['warrior', 'rogue'].map(id => `<option value="${id}" ${hero === id ? 'selected' : ''}>${esc(t(id))}</option>`).join('')}
-        </select></label><label>${esc(t('optionalSeed'))}<input id="custom-seed" maxlength="128" value="${esc(seed)}" autocomplete="off"></label></div>
-      ${modeLinks(locale, 'custom')}
-      <div class="custom-pack-list">${CUSTOM_SELECTABLE_PACK_IDS.map(id => {
+        </select></label><label>${esc(pt('seed'))}<input id="custom-seed" maxlength="128" value="${esc(seed)}" autocomplete="off"></label></div>
+      <div class="portal-pack-heading"><h3>${esc(pt('floorPacks'))}</h3>${floorPackButton(locale)}</div>
+      <div class="custom-pack-list">${setupPacks.map(id => {
         const pack = floorCardPack(id);
         return `${id === 'f22-1' ? `<p class="custom-marsh-note">${esc(t('marshShared'))}</p>` : ''}
           ${button(`pack-${id}`, `<strong>${sourceBadge(id)} <span>${esc(packTitle(pack, locale))}</span></strong>
@@ -46,11 +51,13 @@ export function customSetup(locale, { ids, hero, seed, recovery, resumable, fail
             `<small>${esc(countLine(packCounts(pack), locale))}</small>`}`,
           `data-pack="${id}" aria-pressed="${ids.includes(id)}"`)}`;
       }).join('')}</div>
-    </main><footer class="custom-setup-footer" data-testid="setup-footer">
-      <div><strong>${esc(t('available'))}</strong><p data-testid="available-counts">${esc(summary.counts)}</p></div>
-      ${p(t('runSize'))}<p id="setup-refusal" data-testid="setup-refusal" role="status">${esc(summary.refusal)}</p>
-      ${nav(...(resumable ? [button('resume-custom', esc(t('resumeRun')))] : []), button('start-custom', esc(t('start')),
-        `aria-describedby="setup-refusal" ${failed || summary.refusal ? 'disabled' : ''}`))}</footer>`;
+    </section>`;
+  const footer = `<div class="portal-custom-summary" data-testid="setup-footer">
+    <div><strong>${esc(pt('availableCards'))}</strong><p data-testid="available-counts">${esc(summary.counts)}</p></div>
+    ${p(pt('runSize'))}<p id="setup-refusal" data-testid="setup-refusal" role="status">${esc(summary.refusal)}</p>
+    ${button('start-custom', esc(pt('startExpedition')),
+      `aria-describedby="setup-refusal" ${failed || summary.refusal ? 'disabled' : ''}`)}</div>`;
+  return portalMarkup({ activeSection: 'custom', locale, body, footer });
 }
 
 export function deliveryText(state, t) {
@@ -170,10 +177,6 @@ export function customMarkup(state, vm, { page, narrative }) {
   if (phase === 'combat') return `${hud}${arrival}<main class="stage" data-testid="stage"><div class="stage-content">${stage(vm)}</div></main>
     ${forecast(t('aimTarget'))}<section class="tray worlds-tray custom-combat-tray" data-testid="tray" aria-label="${esc(t('cardTray'))}">${tray(vm, page, true)}</section>`;
   if (phase === 'map') return `${hud}${block(`<div class="climb-map-heading">${heading(t('climbMap'))}${p(deliveryText(state, t))}${narrative ? p(narrative) : ''}</div>${routeMarkup(state, t)}`)}${nav(floorPackButton(locale))}`;
-  if (phase === 'result') return `${hud}${block(`<div class="stage-content custom-result"><p class="worlds-kicker">${esc(t('receipt'))}</p>
-    ${heading(t(state.scene.result))}${p(t('seedLabel', state.seed))}${p(t('rowReached', state.scene.r))}
-    <p>${state.packIds.map(sourceBadge).join(' ')}</p>${p(`♥ ${state.hp}/${state.maxHP} · ${t('goldShort', state.gold)}`)}
-    ${modeLinks(locale, 'custom')}</div>`)}${nav(button('new-custom', esc(t('newRun'))))}`;
   if (phase === 'reward') {
     const cache = customCache(state);
     if (cache.length) return `${hud}${arrival}${block(`<div class="stage-content custom-cache">${heading(t('cacheTitle'))}${p(t('cacheHint'))}

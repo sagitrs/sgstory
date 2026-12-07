@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { watch } from '../fixtures/portal-origin.mjs';
 import { openChromium } from './chromium.mjs';
 import { historicalCombat } from '../fixtures/compat.js';
 import { legacyKilnExchange } from '../fixtures/kiln.js';
@@ -39,12 +40,25 @@ export function carried(state) {
   return camp.mode === 'hamlet' && !camp.activeLeg && !camp.openCommission ? carryTower(camp) : camp;
 }
 export async function embarkUI(p, destination = 'tower:21', principal = 0) {
-  await press(p, control('hamlet-embark'));
+  await openPortal(p, /^(tower:|side:|kiln:)/.test(destination) ? 'chronicle' : 'echo');
   await press(p, control(`hamlet-destination-${destination}`));
   if (principal) await p.evaluate(n => { document.querySelector('#hamlet-principal').value = n; }, principal);
   await press(p, control('hamlet-review'));
   await press(p, control('hamlet-depart'));
   await p.settled();
+}
+export async function openPortal(p, section = 'chronicle') {
+  const current = await p.evaluate(() => document.querySelector('[data-portal-section]')?.dataset.portalSection);
+  if (!current) await press(p, control('camp-portal'));
+  if (section !== 'chronicle' || current && current !== section) {
+    const href = section === 'custom' ? './custom.html#portal/custom' : `./worlds.html#portal/${section}`;
+    await press(p, `.portal-nav [href="${href}"]`);
+    await p.until(section => !!document.querySelector(`[data-portal-section="${section}"]`), section);
+  }
+}
+export async function closePortal(p) {
+  await press(p, '.portal-back');
+  await p.until(() => !!document.querySelector('[data-portal-camp]'));
 }
 export const press = (p, selector) => p.evaluate(s => {
   const button = document.querySelector(s);
@@ -106,66 +120,11 @@ export async function install(p, bytes, locale = 'en') {
     if (value === null) localStorage.removeItem(key);
     else localStorage.setItem(key, value);
     localStorage.setItem(langKey, lang);
+    if (location.pathname.endsWith('/worlds.html')) history.replaceState(null, '', './worlds.html');
   }, KEY, bytes, LOCALE_KEY, locale, { [KILN_SAVE_KEY]: legacyKilnExchange, [SAVE_KEY]: historicalCombat.raw });
 }
 
-const js = (dir, names) => names.trim().split(/\s+/).map(n => `/src/${dir}/${n}.js`);
-const images = (dir, names) => names.trim().split(/\s+/).map(n => `/assets/art/${dir}/${n}.webp`);
-const common = ['/src/ui/styles/main.css', '/assets/icon.svg',
-  ...js('engine', 'combat effects rng run serialize topology types'),
-  ...js('worlds', 'affliction-cards builders floor20-base floor21-kiln floor22-marsh floor23-spire hero-rogue hero-warrior heroes index starter'),
-  ...js('ui', 'combat-impact combat-impact-view feedback i18n interaction overlay-arrow storage viewmodel'),
-  ...js('ui/components', 'inspector outcome primitives screens'), ...images('heroes', 'warrior rogue'),
-  ...images('worlds', 'f20-base f21-kiln f22-marsh f23-spire'),
-  ...images('relics', 'lodged-rivet safety-valve emberspoon mirror-bead reed-strainer opal-spindle'),
-  ...images('enemies', 'alchemist-construct amber-glasswing clinker-ochre clinker-red furnace-warden jade-glasswing mire-leech piston-colossus prism-toad shard-minion slag-runner sovereign-of-shards valve-keeper'),
-  ...images('cards', `acrobatics backstab barbed-mail bellows-stance blade-dance blade-flurry blur-step bouncing-venom brace brass-brace brass-buckler
-    breaching-blow caltrops cinder-burn clear-reflux cleave dagger-flurry dazed deadly-flask defend dew-draught evasive-roll fan-of-knives flash-boiler
-    focus footwork forge-tonic glass-darts grit heavy-hand hold-fast iron-shackle iron-skin kiln-brand kiln-tap leg-sweep marked-cut mirror-veil
-    neutralize noxious-cloud opal-shell opening plague-catalyst prism-lattice quick-shiv quick-strain riposte second-wind shadow-cloak shield-bash
-    shield-wall slag-bomb slag-gunk smoke-step steam-vent strike sundering-arc twin-cut venom-blade venom-flask viper-strike war-drum`)];
-const hamletModules = [...js('engine', 'hamlet-base hamlet-return hamlet-run hamlet-serialize'),
-  ...js('worlds', 'hamlet-rules hamlet-commission-cards'), ...js('ui', 'hamlet-storage hamlet-copy hamlet-view')];
-const towerModules = [...js('engine', 'tower-combat tower-run tower-serialize'),
-  ...js('worlds', 'tower-catalog tower-keywords tower-act2 tower-act3'), ...js('ui', 'tower-storage tower-copy tower-view')];
-const storyModules = [
-    ...common, ...hamletModules, ...towerModules, '/src/ui/styles/worlds.css',
-    ...js('engine', `world-expedition world-expedition-serialize world-pool world-pool-serialize world-v3 world-v3-serialize
-      world-climb world-climb-combat world-climb-map world-climb-events world-climb-serialize
-      world-era world-era-combat world-era-events world-era-map world-era-serialize floor-pack-deal pack-event-plan`),
-    ...js('worlds', `expedition-defs expedition-event-pools climb-afflictions climb-event-copy climb-events-kiln climb-events-marsh climb-relics climb-rules
-      era-event-copy era-events-kiln era-events-marsh era-factions era-items era-rules floor-card-packs`),
-    ...js('ui', `worlds-app worlds-view worlds-copy worlds-storage worlds-story worlds-climb-view worlds-climb-story
-      worlds-era-storage worlds-era-view worlds-era-story worlds-era-copy floor-pack-view`)];
-const launcher = ['/src/ui/styles/main.css', '/src/ui/styles/worlds.css', '/src/ui/mode-launcher.js', '/src/ui/i18n.js', '/assets/icon.svg', '/manifest.webmanifest'];
-const storyOnly = new Set([...hamletModules, ...towerModules, ...js('ui', 'worlds-app worlds-storage worlds-climb-view worlds-climb-story worlds-era-storage'),
-  ...js('engine', 'world-expedition-serialize world-pool-serialize world-v3-serialize world-climb-serialize world-era-serialize')]);
-const paths = {
-  '/': new Set(['/', ...launcher]),
-  '/index.html': new Set(['/index.html', ...launcher]),
-  '/worlds.html': new Set(['/worlds.html', ...storyModules,
-    ...images('cards', 'comet-pulse first-spark greed-debt meteor-ray mirror-prism orbit-guard'),
-    ...images('enemies', 'celestial-arbiter far-parallax near-parallax orrery-hound void-sentinel'),
-    ...images('relics', 'brass-ephemeris falling-pin morning-lens')]),
-  '/custom.html': new Set(['/custom.html', ...storyModules.filter(path => !storyOnly.has(path)),
-    ...js('ui', 'custom-app custom-view custom-copy custom-storage'), ...js('engine', 'custom-run custom-serialize')]),
-  '/kiln.html': new Set([...common, '/kiln.html', '/src/ui/styles/kiln.css', '/src/ui/styles/worlds.css', ...js('engine', 'kiln-contract kiln-serialize'),
-    ...js('worlds', 'kiln-contract-data'), ...js('ui', 'kiln-app kiln-view kiln-copy kiln-storage')]),
-};
-export function watch(p) {
-  const documents = new Map();
-  let requests = 0;
-  p.on('Network.requestWillBeSent', ({ loaderId, request, type, documentURL }) => {
-    const url = new URL(request.url);
-    if (type === 'Document') documents.set(loaderId, url.pathname);
-    const from = documents.get(loaderId) ?? new URL(documentURL).pathname;
-    assert.ok(url.origin === new URL(p.url).origin && !url.search && !url.hash && request.method === 'GET' && paths[from]?.has(url.pathname),
-      `Unexpected ${from} request: ${request.method} ${request.url}`);
-    requests++;
-  });
-  p.on('Network.loadingFailed', ({ blockedReason }) => assert.equal(blockedReason, undefined));
-  return () => requests;
-}
+export { watch };
 export const navigate = (p, pathname = '/worlds.html') => p.command('Page.navigate', { url: new URL(pathname, p.url).href });
 export const encode = (snapshot, revision = '1-2-3-4') => JSON.stringify({ revision, snapshot: typeof snapshot === 'string' ? snapshot : JSON.stringify(snapshot) });
 export const waitModal = p => p.until(() => !!document.querySelector('.worlds-sheet[open]'));
@@ -273,10 +232,10 @@ async function main() {
           await p.key('Escape');
         } else {
           if (present.scene.kind === 'previewBoundary') {
-            await press(p, control('hamlet-embark'));
+            await openPortal(p);
             assert.equal(await p.evaluate(() => !!document.querySelector('[data-destination="preview"], [data-destination="tower:27"]')), false);
             assert.match(await text(p, '[data-tower-act2] [data-destination="tower:24"]:enabled'), /F24.*(?:Tide-Root Crossing|潮根渡)/);
-            await closeModal(p);
+            await closePortal(p);
           }
           await embarkUI(p, camp.epilogueRouteId ?? 'tower:21');
         }
@@ -298,14 +257,14 @@ async function main() {
     }
     const corrupt = '{ not a worlds save';
     await install(p, corrupt);
-    await reload(p, 'brief');
+    await reload(p, 'base');
     assert.equal(await raw(p), corrupt);
     assert.deepEqual(await writes(p), []);
-    await p.tap(control('new-campaign'));
+    await p.tap(control('camp-recovery'));
     await p.tap(`${modal} ${control('close-sheet')}`);
     assert.equal(await raw(p), corrupt);
     assert.deepEqual(await writes(p), []);
-    await p.tap(control('new-campaign')); await p.tap(control('replace-rogue')); await ready(p, 'base');
+    await p.tap(control('camp-recovery')); await p.tap(control('replace-rogue')); await ready(p, 'base');
     assert.match(JSON.parse(await raw(p)).revision, /^\d+(?:-\d+){3}$/);
     assert.equal((await saved(p)).heroId, 'rogue');
     assert.equal((await saved(p)).base.treasury, 99);
@@ -324,11 +283,12 @@ async function main() {
     assert.deepEqual(await writes(p), []);
     await closeModal(p);
     await p.tap(control('settings'));
-    await p.tap(`${modal} [href="./custom.html"]`);
+    await p.tap(control('suspend-story')); await ready(p, 'base');
+    await openPortal(p, 'custom');
     await ready(p, 'setup');
     assert.deepEqual(await writes(p), []);
-    await p.tap('.custom-setup [href="./worlds.html"]');
-    await ready(p, 'junction');
+    await closePortal(p);
+    await p.tap(control('resume-story')); await ready(p, 'junction');
     assert.deepEqual(await writes(p), []);
     await navigate(p, '/kiln.html'); await ready(p, 'exchange');
     await p.tap(control('settings'));

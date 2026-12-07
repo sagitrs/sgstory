@@ -4,7 +4,7 @@ import { activeExpedition, currentRoom, dealRoom, floorSkill, legacyDealIds, per
 import { EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
 import { SCENE_EVENT_POOLS } from '../worlds/expedition-event-pools.js';
 import { getHeroClass, listHeroClasses } from '../worlds/heroes.js';
-import { art, cardTile, esc, icon, modeLinks } from './components/primitives.js';
+import { art, cardTile, esc, icon } from './components/primitives.js';
 import { stage, tray } from './components/screens.js';
 import { label, modeNames, worldCopy } from './i18n.js';
 import { artSlot, cardView, combatViews, enemyIntentView, inspectorCards, inspectorModifier, statusesOf } from './viewmodel.js';
@@ -49,7 +49,6 @@ const enemyArt = (glyph, file) => artSlot(glyph, file && { art: `./assets/art/en
 
 export const button = (id, content, attrs = '') =>
   `<button type="button" data-control="${id}" data-testid="${id}" ${attrs}>${content}</button>`;
-export const campaignLinks = locale => modeLinks(locale, 'story');
 export const isCombat = kind => ['duel', 'sceneCombat', 'fight'].includes(kind);
 export const combatContext = ({ scene, heroId }) => ({ phase: 'combat', combat: scene.combat, heroId });
 export const boundCount = state => state?.deck.filter(card => floorSkill(card.cardId)).length ?? 0;
@@ -288,24 +287,24 @@ function sceneMarkup(state, vm, t) {
         ${art(entity)}<strong>${esc(entity.name)}</strong><small>${esc(t(entity.entityKind))}</small></button>`).join('')}</div>`;
 }
 
-export function travelerChoices(t, locale, { seed, replacing = false } = {}) {
+export function travelerChoices(t, locale, { seed = '', replacing = false, registering = false } = {}) {
   const input = replacing ? 'replacement-seed' : 'worlds-seed';
-  return `<div class="seed-form"><label for="${input}">${esc(t('runSeed'))}</label>
+  return `<div class="seed-form"><label for="${input}">${esc(t(registering ? 'seed' : 'runSeed'))}</label>
     <input id="${input}" maxlength="128" value="${esc(seed)}" autocomplete="off" aria-describedby="${input}-hint">
     <span id="${input}-hint">${esc(t('randomSeed'))}</span></div>
     <div class="worlds-heroes">${listHeroClasses().map(hero => {
       const name = worldCopy(locale, hero);
       return button(`${replacing ? 'replace' : 'start'}-${hero.id}`,
         `${art(artSlot('player', hero))}<strong>${esc(name)}</strong><small>♥ ${hero.maxHp}</small>
-        ${replacing ? `<span class="worlds-confirm-traveler">${esc(t('confirm'))}</span>` : ''}`,
-        `aria-label="${esc(`${t(replacing ? 'newCampaign' : 'start')} · ${name}`)}"`);
+        ${replacing || registering ? `<span class="worlds-confirm-traveler">${esc(t(registering ? 'registerTraveler' : 'confirm'))}</span>` : ''}`,
+        `aria-label="${esc(`${t(replacing ? 'newCampaign' : registering ? 'registerTraveler' : 'start')} · ${name}`)}"`);
     }).join('')}</div>`;
 }
 
 function actionMarkup(state, vm, t, { seed, page, recovery, narrative }) {
   if (vm.phase === 'combat') return tray(vm, page);
   if (!state) return `<h2>${esc(t('chooseHero'))}</h2>${recovery ? button('new-campaign', esc(t('newCampaign'))) :
-    travelerChoices(t, vm.locale, { seed })}${campaignLinks(vm.locale)}`;
+    travelerChoices(t, vm.locale, { seed })}`;
   const fixed = (id, key = id) => button(id, esc(t(key)), `data-world-fixed="${id}"`);
   const extract = fixed('extract', vm.phase === 'previewBoundary' ? 'returnBoundary' : 'extract');
   const dock = forecastDock(vm, t, narrative);

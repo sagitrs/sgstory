@@ -17,7 +17,7 @@ import { act, at, chisel, embark, forgeStarter, loadoutFor, policy, recall, scen
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
 import { assetCount, assertOtherSlots, card, closeModal, control, embarkUI, encode as envelope, install, modal,
-  monitor, navigate, press, raw, ready, reload, saved, shots, target, text, viewport, watch, writes } from './worlds.mjs';
+  monitor, navigate, press, raw, ready, reload, saved, shots, target, text, viewport, watch, writes, openPortal, closePortal } from './worlds.mjs';
 
 const clock = performance.now();
 const screenshot = await shots('tower');
@@ -131,7 +131,6 @@ async function load(p, { bytes, pages }, lang, phase) {
 const pick = (p, id) => press(p, control(id));
 const chooseEndpoint = async (p, verb, id) => { await press(p, card(verb)); await press(p, target(id)); };
 const confirm = p => pick(p, 'confirm-verb');
-const destinations = p => pick(p, 'hamlet-embark');
 const exists = (p, selector) => p.evaluate(s => !!document.querySelector(s), selector);
 const sheet = `${modal} .drawer-content`;
 const preferences = `${modal}[data-sheet="preferences"]`;
@@ -349,7 +348,7 @@ async function race(a, b) {
 const p = await openChromium(process.env.CHROMIUM_BIN ?? 'chromium');
 try {
   const count = watch(p);
-  await monitor(p); await navigate(p); await ready(p, 'brief');
+  await monitor(p); await navigate(p); await ready(p, 'base');
   for (const [w, h, recallState, phase] of [[350, 740, recallMap, 'map'], [360, 640, recallCombat, 'combat'], [390, 844, recallEvent, 'node']]) {
     let englishBoxes;
     for (const lang of ['en', 'zh-CN']) {
@@ -369,9 +368,9 @@ try {
         assert.equal(await text(p, `${recallDialog} h2`), recallLabel(lang, true));
         await p.key('Escape'); await settingsFocused(p); assert.deepEqual(await writes(p), []);
       }
-      await loadState(first, 'base'); await destinations(p);
+      await loadState(first, 'base'); await openPortal(p);
       assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('[data-hamlet-destination="chronicle"]')].map(el => el.dataset.destination)), ['tower:21']);
-      assert.deepEqual(await writes(p), []); await closeModal(p);
+      assert.deepEqual(await writes(p), []); await closePortal(p);
       for (const [i, endpoint] of endpoints.entries()) {
         await loadState(endpoint, 'node');
         if (i === 0) {
@@ -385,7 +384,7 @@ try {
         await confirm(p); await ready(p, 'base');
         assert.deepEqual(await saved(p), deliver(endpoint));
         const commitWrites = await writes(p);
-        await destinations(p);
+        await openPortal(p);
         const ids = await p.evaluate(() => [...document.querySelectorAll('[data-hamlet-destination="chronicle"]')].map(el => el.dataset.destination));
         const expected = ['tower:21', ...(i < 1 ? [] : ['tower:22']), 'side:marsh'];
         if (i < 2) expected.splice(expected.length - 1, 0, `tower:${22 + i}`);
@@ -401,11 +400,11 @@ try {
         if (i === 2) {
           assert.match(await text(p, '[data-tower-act2]'), zh ? /第二幕.*F24 潮根渡/s : /Act II.*F24 Tide-Root Crossing/s);
           assert.match(await text(p, '[data-tower-act1]'), zh ? /炉口.*炉腹.*炉冠.*6★ 新序/s : /Kiln Mouth.*Kiln Belly.*Kiln Crown.*6★ New Order/s);
-          await layout(p, '[data-hamlet-destination="chronicle"], [data-control="close-sheet"]', ':is([data-tower-act1], [data-tower-act2]) :is(strong, small)');
+          await layout(p, '[data-hamlet-destination="chronicle"], .portal-back', ':is([data-tower-act1], [data-tower-act2]) :is(strong, small)');
           await capture('destinations');
         }
         assert.deepEqual(await writes(p), commitWrites);
-        await closeModal(p);
+        await closePortal(p);
         if (i < 2) {
           await embarkUI(p, `tower:${22 + i}`);
           const { activeLeg } = await saved(p);
@@ -413,17 +412,17 @@ try {
           assert.equal(activeLeg.sourcePackId, `f21-${i + 4}`);
         }
       }
-      await loadState(duelCamp, 'base'); await destinations(p);
+      await loadState(duelCamp, 'base'); await openPortal(p);
       assert.match(await text(p, '[data-tower-act1]'), zh ? /炉腹第10年.*炉冠第20年.*0★ 重建区/s :
         /Kiln BellyYear 10.*Kiln CrownYear 20.*0★ Reconstruction District/s);
-      assert.deepEqual(await writes(p), []); await closeModal(p);
+      assert.deepEqual(await writes(p), []); await closePortal(p);
       for (const [level, camp] of [[2, cp.lv2], [3, cp.lv3]]) {
         await loadState(camp, 'base');
         const item = chisel(camp.base.vaultCards);
         await pick(p, 'hamlet-vault');
         assert.match(await text(p, sheet), zh ? /千锻凿 \+[23].*授业 2 级.*r=0.*3 级/s : /Thousand-Forge Chisel \+[23].*Instruction Lv2.*r=0.*Lv3/s);
         if (level === 3) { await layout(p, `${modal} button`, '.hamlet-row small'); await capture('vault-masterwork'); }
-        await closeModal(p); await destinations(p); await pick(p, 'hamlet-destination-tower:22');
+        await closeModal(p); await openPortal(p); await pick(p, 'hamlet-destination-tower:22');
         const row = `.hamlet-field:has([value="${item.id}"])`;
         assert.match(await text(p, row), level === 2 ? /r=0/ : /r=3/);
         await press(p, `${row} input`); await layout(p, `${modal} button, ${row}, #hamlet-principal`, `${row} :is(strong, small)`);
@@ -462,11 +461,11 @@ try {
       assert.equal(pageOf(await raw(p)).schema, 'worlds/6');
       assert.deepEqual(await saved(p), boundary);
       const safeBytes = await raw(p);
-      await reload(p, 'base'); await destinations(p);
+      await reload(p, 'base'); await openPortal(p);
       assert.match(await text(p, '[data-tower-act1]'), zh ? /续走你的熔炉史/ : /Continue your Kiln history/);
       assert.equal(await p.evaluate(() => document.querySelectorAll('[data-tower-act1] button').length), 1);
       assert.equal(await raw(p), safeBytes); assert.deepEqual(await writes(p), []);
-      await closeModal(p); await embarkUI(p, 'tower:21');
+      await closePortal(p); await embarkUI(p, 'tower:21');
       const carried = await saved(p);
       assert.equal(carried.schema, 'worlds/7'); assert.deepEqual(carried.origin.boundary, boundary);
       assert.equal(carried.ledgerHead.headDigest, boundary.ledgerHead.headDigest);
@@ -494,9 +493,9 @@ try {
   await load(p, { bytes: codec6.encode(commission), pages: pageBytes6 }, 'en', 'base');
   assert.ok(await exists(p, '[data-testid="legacy-bridge"]:not([hidden])'));
   assert.equal(await exists(p, '#game[data-tower]'), false);
-  await destinations(p);
+  await openPortal(p, 'echo');
   assert.match(await text(p, control('hamlet-destination-f21-3')), /Resume open commission/);
-  assert.deepEqual(await writes(p), []); await closeModal(p);
+  assert.deepEqual(await writes(p), []); await closePortal(p);
   await pick(p, 'hamlet-building-training-hall'); await pick(p, 'hamlet-upgrade-card-case');
   await confirm(p); await ready(p, 'base');
   assert.equal(pageOf(await raw(p)).schema, 'worlds/6');

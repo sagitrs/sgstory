@@ -3,24 +3,26 @@ import { CUSTOM_SAVE_KEY, openCoordinatedCustomSlot, readCustomSlot } from './cu
 import { deriveCombatImpact } from './combat-impact.js';
 import { mountCombatImpact } from './combat-impact-view.js';
 import { mountInspector } from './components/inspector.js';
-import { cardDetail, esc, modeLinks } from './components/primitives.js';
+import { cardDetail, esc } from './components/primitives.js';
 import { customTranslator } from './custom-copy.js';
 import { customForecast, customMarkup, customModel, customPicker, customSetup, deliveryText, setupSummary } from './custom-view.js';
 import { floorPackButton, floorPackMarkup, floorPackTitle } from './floor-pack-view.js';
-import { loadLocale, saveLocale } from './i18n.js';
+import { LOCALE_KEY, loadLocale, saveLocale } from './i18n.js';
 import { bindInteraction, dropStates } from './interaction.js';
 import { mountTargetingArrow } from './overlay-arrow.js';
 import { eraCombatPreview, paintDelta } from './worlds-era-view.js';
 import { eraText } from './worlds-era-story.js';
 import { button, combatContext } from './worlds-view.js';
 
+import { portalTranslator } from './portal-copy.js';
+import { CAMP_HREF, CUSTOM_HREF, campReturnHref, resolveCustomEntry } from './portal-routes.js';
+
 const root = document.querySelector('#game');
 let storage;
 try { storage = window.localStorage; } catch { /* Report unavailable saving. */ }
-const boot = readCustomSlot(storage);
-let { state, recovery = false } = boot.run;
-let failed = boot.raw === undefined, saving = false, setup = !state, slot;
-let locale = loadLocale(storage, navigator), t = customTranslator(locale);
+let { raw: initialBytes, run: { state, recovery = false } } = readCustomSlot(storage);
+let failed = initialBytes === undefined, saving = false, departing = false, setup, slot, renderedHash, closingToSettings;
+let locale = loadLocale(storage, navigator), t = customTranslator(locale), pt = portalTranslator(locale);
 let ids = ['f21-3'], hero = 'warrior', seed = '', page = 0, group = false;
 let vm, selected, confirm, picker, opener, narrative, previewCache = new Map();
 
@@ -39,23 +41,69 @@ const impacts = mountCombatImpact(root);
 const arrow = mountTargetingArrow(root);
 const inspector = mountInspector(root.querySelector('.inspector'), () => vm, id => control(id)?.focus({ preventScroll: true }));
 const p = value => `<p>${esc(value)}</p>`;
-const blocked = () => saving || conflict.open;
+const blocked = () => saving || departing || conflict.open;
+const readBytes = () => {
+  try { return storage?.getItem(CUSTOM_SAVE_KEY); } catch { return undefined; }
+};
+const route = () => resolveCustomEntry({
+  hash: location.hash, runId: state?.runId, revision: state?.revision,
+  customStatus: recovery || initialBytes === undefined ? 'corrupt' :
+    state?.scene.kind === 'result' ? 'terminal' : state ? 'active' : 'empty',
+});
+
+function reverify({ localeChanged = false } = {}) {
+  if (blocked()) return;
+  const changed = readBytes() !== initialBytes;
+  if (!changed && !localeChanged && renderedHash === location.hash) return;
+  const focus = (modal.open ? opener : document.activeElement)?.dataset.control;
+  closingToSettings = false;
+  modal.close();
+  root.querySelector('.inspector').close();
+  confirm = picker = opener = null;
+  if (changed) {
+    ({ raw: initialBytes, run: { state, recovery = false } } = readCustomSlot(storage));
+    failed = initialBytes === undefined;
+    slot = undefined;
+    page = 0;
+    group = false;
+    narrative = undefined;
+    live.textContent = '';
+  }
+  if (localeChanged) locale = loadLocale(storage, navigator);
+  render();
+  focusBoard(focus);
+}
+
+function resume() {
+  history.replaceState(null, '', CUSTOM_HREF);
+  render();
+  focusBoard();
+}
 
 function render() {
+  const entry = route();
+  renderedHash = location.hash;
+  if (entry.kind === 'redirect') {
+    departing = true;
+    return location.replace(entry.href);
+  }
+  setup = entry.kind === 'portal';
   if (vm) input.clear();
   previewCache.clear();
   impacts.clear();
   arrow.hide();
   t = customTranslator(locale);
+  pt = portalTranslator(locale);
   document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
   document.title = `SGStory — ${t('campaign')}`;
   vm = customModel(setup ? null : state, locale, group);
   root.dataset.phase = bands.dataset.phase = vm.phase;
   bands.dataset.band = vm.band;
   root.dataset.world = vm.palette;
-  const scroller = setup ? '.custom-setup' : vm.phase === 'shop' ? '.climb-story' : null;
+  bands.toggleAttribute('data-f20-entry', setup);
+  const scroller = setup ? '.portal-body' : vm.phase === 'shop' ? '.climb-story' : null;
   const scroll = scroller && bands.querySelector(scroller)?.scrollTop;
-  bands.innerHTML = setup ? customSetup(locale, { ids, hero, seed, recovery, resumable: !!state, failed }) :
+  bands.innerHTML = setup ? customSetup(locale, { ids, hero, seed, panel: entry.panel, state, failed }) :
     customMarkup(state, vm, { page, narrative: narrative?.(t, locale) });
   if (scroll != null) bands.querySelector(scroller).scrollTop = scroll;
   bands.querySelector('[data-testid="card-detail"]')?.removeAttribute('aria-live');
@@ -67,25 +115,32 @@ function focusBoard(id) {
   if (heading) heading.tabIndex = -1;
   (id && control(id) && !control(id).disabled ? control(id) : heading)?.focus({ preventScroll: true });
 }
-function sheet(id, title, content, foot = '', origin) {
+function sheet(id, title, content, foot = '', origin, cancelLabel = t(foot ? 'cancel' : 'close')) {
   if (!modal.open) opener = origin ?? document.activeElement;
   input.clear();
   modal.dataset.sheet = id;
   modal.innerHTML = `<header><h2 id="worlds-sheet-title">${esc(title)}</h2></header><div class="drawer-content">${content}</div>
-    <footer>${button('close-sheet', esc(t(foot ? 'cancel' : 'close')), 'autofocus')}${foot}</footer>`;
+    <footer>${button('close-sheet', esc(cancelLabel), 'autofocus')}${foot}</footer>`;
   if (!modal.open) modal.showModal();
   else modal.querySelector('[autofocus]').focus({ preventScroll: true });
 }
 modal.addEventListener('close', () => {
   if (modal.open) return;
-  if (!conflict.open && opener?.isConnected) opener.focus({ preventScroll: true });
+  const origin = opener;
+  const restoreSettings = closingToSettings && !conflict.open;
+  closingToSettings = false;
   opener = confirm = picker = null;
+  if (restoreSettings) {
+    settings(origin);
+    modal.querySelector('[data-control="abandon"]').focus({ preventScroll: true });
+  } else if (!conflict.open && origin?.isConnected) origin.focus({ preventScroll: true });
 });
 const ask = (id, title, content, act, origin) => {
   confirm = act;
   sheet(id, title, content, button('confirm-custom', esc(t('confirm'))), origin);
 };
 function showConflict() {
+  closingToSettings = false;
   input.clear();
   modal.close();
   conflict.innerHTML = `<header><h2 id="save-conflict-title">${esc(t('saveConflictTitle'))}</h2></header>
@@ -95,7 +150,7 @@ function showConflict() {
 conflict.addEventListener('cancel', event => event.preventDefault());
 conflict.addEventListener('keydown', event => { if (event.key === 'Escape') event.preventDefault(); });
 for (const type of ['pointerdown', 'click', 'keydown', 'cancel']) root.addEventListener(type, event => {
-  if (!saving) return;
+  if (!saving && !departing) return;
   event.preventDefault();
   event.stopImmediatePropagation();
 }, true);
@@ -133,12 +188,20 @@ function openDatabase() {
   });
 }
 
+// Capture the exact bytes accepted by our writer, not a subsequent tab's
+// publication that might already be visible when its IDB turn completes.
+let publishedBytes;
+const writerStorage = storage && {
+  getItem: key => storage.getItem(key),
+  setItem(key, bytes) { storage.setItem(key, bytes); publishedBytes = bytes; },
+};
 async function persist(next, { replace = false, op, facts = [], text } = {}) {
   if (blocked()) return;
+  if (readBytes() !== initialBytes) return showConflict();
   saving = true;
   root.setAttribute('data-save-pending', '');
   try {
-    slot ??= await openCoordinatedCustomSlot(storage, exclusive, boot.raw);
+    slot ??= await openCoordinatedCustomSlot(writerStorage, exclusive, initialBytes);
     const saved = await slot.commit(next, undefined, undefined, { replace });
     if (saved === 'stale') return showConflict();
     if (saved !== 'saved') {
@@ -147,6 +210,12 @@ async function persist(next, { replace = false, op, facts = [], text } = {}) {
       notice.hidden = false;
       return;
     }
+    initialBytes = publishedBytes;
+    if (next.scene.kind === 'result') {
+      state = next;
+      departing = true;
+      return location.replace(campReturnHref(next.runId, next.revision));
+    }
     const wasCombat = state?.scene.kind === 'fight' && ['play', 'end'].includes(op?.[0]);
     const old = wasCombat && impacts.capture();
     const action = op?.[0] === 'end' ? { type: 'END_TURN' } : { type: 'PLAY_CARD', cardInstanceId: op?.[1], targetId: op?.[2] };
@@ -154,10 +223,12 @@ async function persist(next, { replace = false, op, facts = [], text } = {}) {
       phase: next.scene.result === 'defeat' ? 'defeat' : next.scene.result === 'withdrawn' ? 'result' : 'victory', player: { hp: next.hp },
     }, { action, facts });
     const focus = modal.open ? opener : document.activeElement;
+    closingToSettings = false;
     modal.close();
     opener = null;
     state = next;
-    setup = recovery = failed = group = false;
+    if (setup) history.replaceState(null, '', CUSTOM_HREF);
+    recovery = failed = group = false;
     page = 0;
     narrative = text;
     render();
@@ -167,6 +238,7 @@ async function persist(next, { replace = false, op, facts = [], text } = {}) {
   } finally {
     saving = false;
     root.removeAttribute('data-save-pending');
+    reverify({ localeChanged: locale !== loadLocale(storage, navigator) });
   }
 }
 function commit(op) {
@@ -190,15 +262,14 @@ function start(origin) {
     const resolved = typed ? (/^(?:0|-?[1-9]\d*)$/.test(typed) && Number.isSafeInteger(number) ? number : typed) : crypto.getRandomValues(new Uint32Array(1))[0];
     void persist(createCustomRun({ runId, heroId: hero, seed: resolved, packIds: ids }), { replace: !!state || recovery });
   };
-  if (state || recovery) ask('replace-custom', t('replaceRun'), p(t('replaceBody')), begin, origin);
+  if (state || recovery) ask('replace-custom', pt('replaceCustomTitle'), p(pt('replaceCustom')), begin, origin);
   else begin();
 }
 function settings(origin) {
   const languages = `<div class="settings-languages">${['zh', 'en'].map(id => button(`lang-${id}`, id === 'zh' ? '中文' : 'EN',
     `lang="${id === 'zh' ? 'zh-CN' : 'en'}" aria-pressed="${id === locale}"`)).join('')}</div>`;
-  sheet('preferences', t('settings'), languages + p(state ? t('seedLabel', state.seed) : t('noSeed')) + modeLinks(locale, 'custom') +
-    floorPackButton(locale) + (!setup ? button('new-custom', esc(t('newRun'))) : '') +
-    (!setup && state.scene.kind !== 'result' ? button('abandon', esc(t('abandon'))) : ''), '', origin);
+  sheet('preferences', t('settings'), languages + p(state ? t('seedLabel', state.seed) : t('noSeed')) + floorPackButton(locale) +
+    (!setup ? button('suspend-custom', esc(pt('suspendCustom'))) + button('abandon', esc(pt('abandonCustom')), 'aria-haspopup="dialog"') : ''), '', origin);
 }
 function floorPack(origin) {
   const info = setup ? { ids, ...(ids.length === 1 && ids[0] === 'f21-0' && { services: 4 }) } :
@@ -304,7 +375,7 @@ const input = bindInteraction(root, {
   },
 });
 for (const type of ['focusin', 'pointerover']) bands.addEventListener(type, event => {
-  if (blocked() || modal.open || event.buttons) return;
+  if (!vm || blocked() || modal.open || event.buttons) return;
   const target = event.target.closest('[data-target-id]');
   if (vm.phase === 'combat' && target && selected) {
     paint({ mode: 'idle', selectedId: selected.id });
@@ -322,7 +393,9 @@ root.addEventListener('click', event => {
   const clicked = event.target.closest('[data-control]'), id = clicked?.dataset.control;
   if (!id) return;
   if (id === 'reload-save') return location.reload();
-  if (blocked()) return;
+  if (!vm || blocked()) return;
+  if (renderedHash !== location.hash) return reverify();
+  if (readBytes() !== initialBytes) return showConflict();
   if (id.startsWith('lang-')) {
     locale = id.slice(5);
     saveLocale(storage, locale);
@@ -339,13 +412,15 @@ root.addEventListener('click', event => {
     if (option) choose(picker.spec, option.selection, clicked);
     return;
   }
-  if (id === 'new-custom') {
-    modal.close(); setup = true; ids = ['f21-3']; hero = state.heroId; seed = '';
-    render(); return focusBoard('start-custom');
+  if (id === 'suspend-custom' && !setup) return location.assign(CAMP_HREF);
+  if (id === 'abandon' && !setup && modal.open && modal.dataset.sheet === 'preferences') {
+    closingToSettings = true;
+    confirm = () => commit(['abandon']);
+    return sheet('abandon', pt('abandonCustom'), p(pt('abandonPrompt')),
+      button('confirm-custom', esc(pt('confirmAbandon'))), clicked, pt('keepPlaying'));
   }
-  if (id === 'abandon') return ask('abandon', t('abandon'), p(t('abandonBody')), () => commit(['abandon']), clicked);
   if (setup) {
-    if (id === 'resume-custom' && state) { setup = false; render(); focusBoard(); }
+    if (id === 'resume-custom' && route().panel === 'resume') return resume();
     if (id === 'start-custom') start(clicked);
     if (clicked.dataset.pack) {
       const pack = clicked.dataset.pack;
@@ -378,5 +453,13 @@ root.addEventListener('click', event => {
   if (card.group !== undefined) { group = card.group; render(); return focusBoard(group ? 'back' : 'event-choices'); }
   if (card.picker) return choose({ ...card.picker, title: card.name }, null, clicked);
   if (card.op) return propose(card.op, card.name, clicked);
+});
+window.addEventListener('storage', ({ key }) => {
+  if (key === null || key === CUSTOM_SAVE_KEY || key === LOCALE_KEY) reverify({ localeChanged: key !== CUSTOM_SAVE_KEY });
+});
+window.addEventListener('hashchange', () => reverify());
+window.addEventListener('pageshow', ({ persisted }) => {
+  if (persisted) departing = false;
+  reverify({ localeChanged: persisted });
 });
 render();

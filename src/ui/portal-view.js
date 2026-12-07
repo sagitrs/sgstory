@@ -107,7 +107,7 @@ export function campBuildingSheetMarkup({ buildingId, upgrades = '', locale, ...
   const action = camp.canRegisterTraveler ? button('camp-register', esc(t('registerTraveler'))) :
     camp.canResumeStory ? p(t('away')) : camp.identity === 'recovery' ? p(t('recoverReplace')) : '';
   return { title: campBuildingName(building, locale), body: `<div class="camp-building-sheet">
-    ${purpose}${aidAction}${camp.canUpgrade ? upgrades : action}</div>` };
+    ${aidAction}${purpose}${camp.canUpgrade ? upgrades : action}</div>` };
 }
 
 export function campMarkup(options = {}) {
@@ -118,7 +118,7 @@ export function campMarkup(options = {}) {
   const receipt = projectReturnsView({ storyState, locale, requestedReturn,
     customReceipt: requestedReturn != null ? options.customReceipt : null });
   const customReturn = receipt.notice || (receipt.custom ? `${receipt.custom.title} · ${receipt.custom.detail}` : '');
-  const status = customReturn || notice || (camp.canResumeStory ? t('away') : receipt.story?.title ?? t('campLine'));
+  const status = customReturn || notice || (camp.canResumeStory ? t('away') : receipt.story ? `${receipt.story.title} · ${receipt.story.detail}` : t('campLine'));
   const hud = camp.stats ? `<span class="health" aria-label="${esc(t('healthLabel', camp.stats.hp, camp.stats.maxHP))}">♥ ${esc(camp.stats.hp)}/${esc(camp.stats.maxHP)}</span>
     <span class="gold hamlet-treasury">${esc(t('treasury'))} <b>${esc(camp.stats.treasury)}G</b></span>` :
     `<span>${esc(camp.canRegisterTraveler ? t('campNoTraveler') : t(camp.canResumeStory ? 'awayShort' : 'recoveryShort'))}</span>`;
@@ -140,7 +140,7 @@ export function campMarkup(options = {}) {
         <span><strong>${esc(t('portal'))}</strong><small>${esc(portalSubtitle(storyState, locale, options))}</small></span>
         <span aria-hidden="true">›</span></button>
       <div class="hamlet-buildings">${buildingCards}</div>
-      <aside class="camp-status" role="status">${esc(status)}</aside>
+      <aside class="camp-status" role="status"${!customReturn && receipt.story && camp.identity === 'ready' ? ' data-testid="last-return"' : ''}>${esc(status)}</aside>
     </main>
     <footer class="camp-footer">${footerAction}${button('camp-returns', esc(t('returns')), dialog)}</footer>
   </div>`;

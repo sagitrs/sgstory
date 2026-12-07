@@ -1,4 +1,4 @@
-import { quoteInfirmaryAid, quoteSalvage, quoteUpgradeTrack, validateEmbarkLoadout } from '../engine/hamlet-base.js';
+import { quoteSalvage, quoteUpgradeTrack, validateEmbarkLoadout } from '../engine/hamlet-base.js';
 import { currentHamletEvent, currentHamletNode, hamletCommissionPacks, hamletDestinations, hamletDistrictSlots,
   hamletDraft, hamletMap, hamletQuotes, hamletReachable, hamletStock, hasHamletKilnSenateSeat, quoteReturn,
   resolveHamletVerb } from '../engine/hamlet-run.js';
@@ -7,9 +7,11 @@ import { ERA_EVENTS, ERA_ROW_FIXTURES, eraPeacefulSite } from '../worlds/era-rul
 import { EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
 import { floorCardPack, storyPackId } from '../worlds/floor-card-packs.js';
 import { FREQUENCY_JAM } from '../worlds/era-items.js';
-import { ACTIVE_KEEPSAKES, classifyHamletRelic, HAMLET_BUILDINGS, HAMLET_TRACKS, INFIRMARY_HEAL_COST,
+import { ACTIVE_KEEPSAKES, classifyHamletRelic, HAMLET_BUILDINGS, HAMLET_TRACKS,
   isTrainingCard, MAX_EMBARK_PRINCIPAL, upgradeRequirementHint } from '../worlds/hamlet-rules.js';
 import { art, cardTile, esc, icon } from './components/primitives.js';
+import { campBuildingName } from './portal-copy.js';
+import { campMarkup } from './portal-view.js';
 import { stage, tray } from './components/screens.js';
 import { packTitle, sourceBadge } from './floor-pack-view.js';
 import { hamletLocale, hamletTranslator, trackEffect } from './hamlet-copy.js';
@@ -42,44 +44,18 @@ export function hamletScene(state) {
       [...base.vaultRelics, ...base.keepsakes])], scene: leg?.scene ?? { kind: 'base' } };
 }
 
-const buildingArt = {
-  'training-hall': ['combat', 'card-case', 'trainingStat'], reliquary: ['relic', 'rack', 'rackStat'],
-  'waystone-depot': ['portal', 'packs', 'packStat'], 'hearth-infirmary': ['rest', 'cauldron', 'restStat'],
-};
-function campMarkup(state, locale, t) {
-  const { base, lastReturn } = state;
-  const aid = quoteInfirmaryAid(base);
-  const receipt = lastReturn && `<aside class="hamlet-receipt" data-testid="last-return"><strong>${esc(t(
-    lastReturn.reason === 'defeat' ? 'defeatReceipt' : ['deliver', 'duel-win'].includes(lastReturn.reason) ? 'clearReceipt' : 'returnReceipt'))}</strong>
-    ${p(t('receiptLine', lastReturn.principalReturned, lastReturn.earnedReturned, lastReturn.keptIds.length, lastReturn.hpAfterAid))}</aside>`;
-  return `<header class="hud hamlet-hud"><div class="hud-stats"><strong class="floor-chip">F20</strong>
-    <span class="health" aria-label="${esc(t('healthLabel', base.hp, base.maxHP))}">♥ ${base.hp}/${base.maxHP}</span>
-    <span class="gold hamlet-treasury">${esc(t('treasury'))} <b>${base.treasury}G</b></span></div><nav>
-    ${aid.heal ? button('hamlet-aid', esc(t('aid', aid.heal, INFIRMARY_HEAL_COST)), `aria-haspopup="dialog" ${aid.allowed ? '' : 'disabled'}`) : ''}
-    ${button('settings', icon('settings'), `aria-haspopup="dialog" aria-label="${esc(t('settings'))}"`)}</nav></header>
-    <main class="stage hamlet-camp" data-testid="stage">${art(backdrop('base'), 'backdrop')}<div class="hamlet-camp-content">
-      <div class="hamlet-camp-heading"><span class="worlds-kicker">F20 · ${esc(t('storyMode'))}</span>${heading(t('camp'))}${p(t('campLine'))}</div>
-      <div class="hamlet-buildings">${HAMLET_BUILDINGS.map(({ id, name }) => {
-        const [glyph, track, stat] = buildingArt[id];
-        return button(`hamlet-building-${id}`, `${icon(glyph)}<strong>${esc(name[hamletLocale(locale)])}</strong>
-          <small class="hamlet-key-stat">${esc(t(stat, cap(base, track)))}</small>`, 'class="hamlet-building" aria-haspopup="dialog"');
-      }).join('')}</div>${receipt || ''}</div></main>
-    ${nav(button('hamlet-vault', `${icon('treasure')} ${esc(t('vault'))}`, 'aria-haspopup="dialog"'),
-      button('hamlet-embark', `${icon('advance')} ${esc(t('embark'))}`, 'aria-haspopup="dialog"'))}`;
-}
-
 function unlockHint(base, kind, item, locale, counts) {
   const need = upgradeRequirementHint(kind, item, counts);
   if (!need || base.tracks[need.trackId] >= need.level) return '';
   const lang = hamletLocale(locale), track = HAMLET_TRACKS[need.trackId];
-  return hamletTranslator(locale)('unlock', byId(HAMLET_BUILDINGS, track.buildingId).name[lang], track.name[lang], need.level);
+  return hamletTranslator(locale)('unlock', campBuildingName(track.buildingId, locale), track.name[lang], need.level);
 }
 
 export function buildingSheet(state, locale, buildingId) {
   const building = byId(HAMLET_BUILDINGS, buildingId);
   if (!building) return null;
   const t = hamletTranslator(locale), lang = hamletLocale(locale);
-  return { title: building.name[lang], body: building.tracks.map(track => {
+  return { title: campBuildingName(building, locale), body: building.tracks.map(track => {
     const { allowed, fromLevel, toLevel, cost, remainingTreasury } = quoteUpgradeTrack(state.base, track.id);
     const from = trackEffect(track.id, fromLevel, locale);
     const label = `${track.name[lang]} · ${t('level', fromLevel)}`;
@@ -127,13 +103,13 @@ function destinationName(state, kind, id, locale) {
   if (kind === 'commission') return `F${floorCardPack(id).floor} · ${packTitle(floorCardPack(id), locale)}`;
   return id === 'preview' ? t('previewF23') : `F${floors[id]} · ${t(id)} · ${eraRating(locale, id, state.stars[id])}`;
 }
-export function destinationMarkup(state, locale) {
+export function destinationMarkup(state, locale, section) {
   const t = hamletTranslator(locale);
   const pick = (kind, id) => button(`hamlet-destination-${id}`,
     `<strong>${esc(destinationName(state, kind, id, locale))}</strong>${kind === 'commission' && state.openCommission ? `<small>${esc(t('resumeEcho'))}</small>` : ''}`,
     `data-hamlet-destination="${kind}" data-destination="${id}"`);
-  return panel(t('chronicle'), `${p(t('chronicleLine'))}${hamletDestinations(state).map(id => pick('chronicle', id)).join('')}`) +
-    panel(t('commission'), `${p(t('echoLine'))}${hamletCommissionPacks(state).map(id => pick('commission', id)).join('')}`);
+  return section === 'echo' ? panel(t('commission'), hamletCommissionPacks(state).map(id => pick('commission', id)).join('')) :
+    panel(t('chronicle'), hamletDestinations(state).map(id => pick('chronicle', id)).join(''));
 }
 
 export const newLoadout = () => ({ upgradedStarterIds: [], vaultCardIds: [], relicIds: [], activeKeepsake: null, principal: 0 });
@@ -413,7 +389,7 @@ function routeMarkup(state, vm, t) {
 
 export function hamletMarkup(state, vm, { page, narrative }) {
   const { locale, view, phase, pack } = vm, t = hamletTranslator(locale), leg = state.activeLeg;
-  if (!leg) return campMarkup(state, locale, t);
+  if (!leg) return campMarkup({ storyState: state, locale });
   const { scene } = leg, { kind } = scene;
   const recall = button('hamlet-recall', esc(t(kind === 'clear' ? 'finishReturn' : 'recall')), 'aria-haspopup="dialog"');
   const onward = hamletDestinations(state).includes(vm.world === 'kiln' ? 'marsh' : 'preview') &&

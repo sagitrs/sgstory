@@ -68,15 +68,17 @@ function stressCue(scene, enemies, locale) {
   return { lethal, penalty, injection };
 }
 
-export function labBattleModel(state, vm, { battleEvent, defs, pileZones }) {
+export function labBattleModel(state, vm, { battleEvent, defs, pileZones, intent = enemyIntentView,
+  liveCard = card => card, battleName, enemyName }) {
   const { scene, heroId, items } = state, { combat } = scene;
   const { locale, world, print } = vm, t = labTranslator(locale), et = eraTranslator(locale);
   const actor = (raw, name, image) => ({ ...raw, name, ...image, statuses: statusesOf(raw, locale).map(status => status.id === 'doom' ?
     { ...status, label: t('doom'), short: t('doom') } : status) });
   const enemies = combat.enemies.filter(enemy => enemy.hp > 0).map(enemy => {
     const def = enemy.definition, person = battleEvent?.cast.find(person => person.id === def.id);
-    const original = enemyIntentView(enemy, combat.player, combat.summons, defs, locale);
-    return { ...actor(enemy, eraText(person?.name, locale) ?? worldCopy(locale, def), artSlot(person?.icon ?? 'combat', person, def)),
+    const original = intent(enemy, combat.player, combat.summons, defs, locale);
+    const name = enemyName?.(person, def) ?? eraText(person?.name, locale) ?? worldCopy(locale, def);
+    return { ...actor(enemy, name, artSlot(person?.icon ?? 'combat', person, def)),
       intent: scene.sidecar.stunTarget === enemy.id ? { icon: 'wait', name: et('stunned'), compact: et('stunned'), original } : original };
   });
   const cards = combat.hand.map(instance => {
@@ -99,7 +101,7 @@ export function labBattleModel(state, vm, { battleEvent, defs, pileZones }) {
       signature === 'edgeBonus' ? t('edge', amount) :
       def.trigger === 'morph' && scene.lab.held[instance.id] ? t('morph', amount) : '';
     const jam = def.id === FREQUENCY_JAM.id;
-    return { ...view, cost: flywheel ? 'X' : bloodHp ? '♥' : checked.cost, targetMode: checked.targetMode,
+    return liveCard({ ...view, cost: flywheel ? 'X' : bloodHp ? '♥' : checked.cost, targetMode: checked.targetMode,
       micro: hpForecast || live || view.micro, live, hpForecast,
       rules: [hpForecast || live, view.rules].filter(Boolean).join(' · '),
       accent: signature === 'finale' ? 'finale' : signature === 'pickupCombo' ? 'combo' :
@@ -107,11 +109,11 @@ export function labBattleModel(state, vm, { battleEvent, defs, pileZones }) {
       playable: checked.reason === null, disabledReason: view.unplayable || (blockedByLethal && hpForecast) ||
         (jam && !first.legalTargets.length ? et('noJamTarget') : translateReason(locale, checked.reason)),
       legalTargets: checked.reason ? [] : checked.targetMode === 'none' ? ['player'] : checked.legalTargets,
-      explicitTarget: jam, repeatable: checked.targetMode !== 'single-enemy' };
+      explicitTarget: jam, repeatable: checked.targetMode !== 'single-enemy' }, instance, checked);
   });
   const hero = getHeroClass(heroId);
   return { ...vm, cards, enemies, enemyRoster: combat.enemies, stress: stressCue(scene, enemies, locale), handDensity: 'normal',
-    battle: { type: 'combat', name: eraText(battleEvent?.title, locale) ?? et(world), turn: combat.turn, ...backdrop(world) },
+    battle: { type: 'combat', name: battleName ?? eraText(battleEvent?.title, locale) ?? et(world), turn: combat.turn, ...backdrop(world) },
     player: actor(combat.player, worldCopy(locale, hero), artSlot('player', hero)),
     piles: pileZones.map(zone => ({ ...zone, name: label(locale, 'pile', zone.id) })) };
 }
@@ -129,9 +131,9 @@ export const labBattleCues = vm => ({
   enemies: new Map(vm.enemies.map(enemy => [enemy.id, { doom: doomState(enemy) }])),
 });
 
-export function labCombatPreview(state, vm, card, targetId) {
+export function labCombatPreview(state, vm, card, targetId, trace = previewCustomPlay(state, card.id,
+  ['none', 'all-enemies'].includes(card.targetMode) ? null : targetId)) {
   const t = labTranslator(vm.locale);
-  const trace = previewCustomPlay(state, card.id, ['none', 'all-enemies'].includes(card.targetMode) ? null : targetId);
   const targets = trace.targets.filter(foe => !foe.secondary).map(foe => {
     const { doom, ...statusesApplied } = foe.statusesApplied;
     return { ...foe, statusesApplied };

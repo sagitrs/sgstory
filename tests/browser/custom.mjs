@@ -44,10 +44,7 @@ const rects = (p, selector) => p.evaluate(selector => [...document.querySelector
   const r = el.getBoundingClientRect();
   return [r.left, r.top, r.right, r.bottom, r.width, r.height];
 }), selector);
-const reachPack = (p, id) => press(p, control(`pack-${id}`));
-async function seedInput(p, seed) {
-  await p.evaluate(value => { const input = document.querySelector('#custom-seed'); input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); }, String(seed));
-}
+const preset = (p, id, action = 'use') => press(p, control(`${action}-${id}`));
 async function noSpoilers(p, state, scope = '.bands') {
   const dom = await p.evaluate(scope => document.querySelector(scope).outerHTML, scope);
   for (const node of dealtRows(state).flat()) {
@@ -313,33 +310,27 @@ try {
     assert.deepEqual(await baseline(p), slots); assert.deepEqual(await writes(p), []);
     await openSandbox(p); await assertSandbox(p, locale);
     assert.deepEqual(await writes(p), []); await capture('setup-default');
-    const footer = await rects(p, '.portal-footer, [data-control="start-custom"]');
-    const packs = await rects(p, '[data-pack]');
-    assert.equal(packs.length, 11);
-    assert.ok(packs.every(r => r[0] === packs[0][0] && r[4] === packs[0][4] && r[5] >= 44));
-    assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('[data-pack][aria-pressed="true"]')].map(b => b.dataset.pack)), ['f21-3']);
-    await reachPack(p, 'f21-3'); await reachPack(p, 'f21-0');
+    assert.match(await text(p, '[data-current-preset]'), /F21-3★/);
+    await preset(p, 'f21-0');
     assert.equal(await p.evaluate(() => document.querySelector('[data-control="start-custom"]').disabled), true);
-    assert.equal(await text(p, '#setup-refusal'), locale === 'zh-CN' ? '请再选一个战斗卡包；这四处地点只提供事件。' : 'Add a combat pack; these four sites supply events only.');
-    assert.deepEqual(await rects(p, '.portal-footer, [data-control="start-custom"]'), footer);
+    assert.match(await text(p, '#setup-refusal'), locale === 'zh-CN' ? /普通战斗.*首领/ : /Normal.*Boss/);
     await capture('setup-peaceful-only');
-    await reachPack(p, 'f21-0'); await reachPack(p, 'f21-3'); await reachPack(p, 'f21-1');
-    assert.match(await text(p, '[data-testid="available-counts"]'), locale === 'zh-CN' ? /战斗 6.*精英 2.*事件 8.*首领 2/ : /Combat 6.*Elite 2.*Event 8.*Boss 2/);
+    await preset(p, 'f21-3'); await preset(p, 'f21-1', 'add');
+    assert.match(await text(p, '[data-testid="available-counts"]'), /6.*2.*8.*2/);
     await capture('setup-two-generations');
-    await reachPack(p, 'f22-1'); await reachPack(p, 'f22-5');
-    assert.match(await text(p, '[data-testid="available-counts"]'), locale === 'zh-CN' ? /战斗 9.*精英 3.*事件 12.*首领 3/ : /Combat 9.*Elite 3.*Event 12.*Boss 3/);
-    await reachPack(p, 'f22-1'); await reachPack(p, 'f22-5');
-    await settings(p); await sheetPack(p); await closeModal(p);
+    await preset(p, 'f22-1', 'add'); await preset(p, 'f22-5', 'add');
+    assert.match(await text(p, '[data-testid="available-counts"]'), /9.*3.*12.*3/);
     await fit(p); assert.deepEqual(await writes(p), []);
-    // The compact viewport also exercises the draft below; no third full run is needed.
     if (width === 360) continue;
+    // Cold-resume the original deterministic v1 journals; new v3 creation
+    // and the flagship cross-source path are covered by sandbox-pool.mjs.
     const mixed = width === 390 ? generationMix : districtMix;
     const seed = width === 390 ? 49 : 10;
-    if (mixed === districtMix) { await reachPack(p, 'f21-3'); await reachPack(p, 'f21-0'); }
-    await seedInput(p, seed);
-    await p.tap(control('start-custom')); await ready(p, 'map');
+    await setCustom(p, customCodec.encode(start(seed, mixed)));
+    await reload(p, 'setup');
+    await press(p, control('resume-custom')); await ready(p, 'map');
     let state = await saved(p);
-    assert.deepEqual([state.seed, state.packIds, state.revision, state.gold], [seed, mixed, 0, 99]);
+    assert.deepEqual([state.schema, state.seed, state.packIds, state.revision, state.gold], ['custom/1', seed, mixed, 0, 99]);
     assert.equal((await rects(p, '.climb-route li')).length, 11);
     assert.ok((await text(p, '.climb-map-heading p')).includes(locale === 'zh-CN' ? '30 金币' : '30G'));
     await noSpoilers(p, state); await capture('mixed-map');

@@ -1,0 +1,32 @@
+const copy = {
+  pool: ['Encounter Pool', '遭遇池'], runPool: ['Run Encounter Pool', '本局遭遇池'],
+  presets: ['Quick floor presets', '楼层预设'], edit: ['Edit encounter pool', '自选遭遇'],
+  use: ['Use this floor', '使用此层'], add: ['Add to pool', '并入'],
+  normal: ['Normal', '普通战斗'], elite: ['Elite', '精英'], event: ['Event', '事件'], boss: ['Boss', '首领'],
+  normalShort: ['Normal', '普通'], source: ['Source', '来源'], all: ['All sources', '所有来源'],
+  select: ['Select group', '全选本组'], clear: ['Clear group', '移除本组'],
+  details: ['Details', '详情'], shared: ['Shared face; no extra weight', '共享牌面，不增加权重'],
+  original: ['Original', '原版'], depth: ['Tower', '塔内'], base: ['Base', '基础'], reprise: ['Reprise', '再遇'],
+  variant: ['Variant', '变体'], formation: ['Enemy formation', '敌方编队'], cast: ['Event cast', '事件人物'],
+  fixtures: ['Objects', '物件'], peaceful: ['Peaceful district', '和平街区'],
+  contract: ['Endpoint contract', '终点合同'], duel: ['Duel', '决斗'], deliver: ['Deliver', '交付'],
+  freight: ['Freight', '货物'], tribute: ['Tribute', '贡金'], tributeBase: ['Base tribute', '基础贡金'],
+  shopPrice: ['Shop price', '商店价格'],
+  needBoth: ['Select at least one Normal and one Boss.', '至少选择一张普通战斗与一张首领牌。'],
+  needNormal: ['Select at least one Normal.', '至少选择一张普通战斗牌。'],
+  needBoss: ['Select at least one Boss.', '至少选择一张首领牌。'],
+  quiet: ['Event stops become Quiet passage.', '事件站将是平静路段。'],
+  move: ['Quiet passage', '平静路段'],
+  layers: ['Encounter Pool: who you meet. Card Lab: what cards you test.', '遭遇池决定遇见谁；Card Lab 决定试什么牌。'],
+  readOnly: ['Selected printings only. This list does not show the deal or reveal doors.', '仅列所选印次，不显示发牌或门后内容。'],
+  empty: ['None selected', '未选择'],
+  stop: [n => `Sandbox · Stop ${n}/11`, n => `沙盘 · 第 ${n}/11 站`],
+};
+export const sandboxLanguage = locale => locale === 'zh' ? 'zh-CN' : 'en';
+export const sandboxText = (value, locale) => value?.[sandboxLanguage(locale)];
+export const sandboxName = (def, locale) => sandboxText(def?.name, locale) ??
+  (locale === 'zh' ? def?.nameZh ?? def?.['zh-CN'] : null) ?? def?.name;
+export const sandboxTranslator = locale => (key, ...args) => {
+  const value = copy[key][locale === 'zh' ? 1 : 0];
+  return typeof value === 'function' ? value(...args) : value;
+};

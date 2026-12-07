@@ -1,4 +1,5 @@
 import { createCustomRun, currentCustomEvent, dispatchCustom, formatLabSummary, previewCustomPlay, resolveCustomDiscovery, resolveCustomOp, summarizeLabRun } from '../engine/custom-run.js';
+import { encounterPrinting } from '../worlds/encounter-catalog.js';
 import { LAB_CATALOG } from '../worlds/lab-catalog.js';
 import { CUSTOM_SAVE_KEY, openCoordinatedCustomSlot, readCustomSlot } from './custom-storage.js';
 import { deriveCombatImpact } from './combat-impact.js';
@@ -7,11 +8,14 @@ import { mountCombatImpact } from './combat-impact-view.js';
 import { mountInspector } from './components/inspector.js';
 import { cardDetail, esc } from './components/primitives.js';
 import { customTranslator } from './custom-copy.js';
-import { customForecast, customMarkup, customModel, customPicker, customSetup, deliveryText, setupSummary } from './custom-view.js';
+import { customForecast, customMarkup, customModel, customPicker, customSetup, deliveryText } from './custom-view.js';
 import { floorPackButton, floorPackMarkup, floorPackTitle } from './floor-pack-view.js';
 import { LOCALE_KEY, loadLocale, saveLocale } from './i18n.js';
 import { labLanguage, labTranslator } from './lab-copy.js';
 import { copyLabText, labCombatPreview, labToggleText, paintLabDoom, paintLabHeld } from './lab-view.js';
+import { applyPreset, canStartSandbox, encounterDetails, filterPool, initialPool, runPoolButton, runPoolMarkup, syncPool } from './sandbox-pool-view.js';
+import { sandboxText, sandboxTranslator } from './sandbox-pool-copy.js';
+import { isSandboxRun, sandboxCombatPreview } from './sandbox-run-view.js';
 import { bindInteraction, dropStates } from './interaction.js';
 import { mountTargetingArrow } from './overlay-arrow.js';
 import { eraCombatPreview, paintDelta } from './worlds-era-view.js';
@@ -27,7 +31,7 @@ try { storage = window.localStorage; } catch { /* Report unavailable saving. */ 
 let { raw: initialBytes, run: { state, recovery = false } } = readCustomSlot(storage);
 let failed = initialBytes === undefined, saving = false, departing = false, setup, slot, renderedHash, closingToSettings;
 let locale = loadLocale(storage, navigator), t = customTranslator(locale), pt = portalTranslator(locale);
-let ids = ['f21-3'], hero = 'warrior', seed = '', page = 0, group = false;
+let pool = initialPool(), hero = 'warrior', seed = '', page = 0, group = false;
 const lab = { mechanicIds: [], openingSamples: false, curseStress: false };
 let drawerOpen = false;
 let vm, selected, confirm, picker, opener, narrative, previewCache = new Map();
@@ -110,10 +114,20 @@ function render() {
   root.dataset.world = vm.palette;
   bands.toggleAttribute('data-f20-entry', setup);
   bands.toggleAttribute('data-card-lab', !setup && Boolean(state?.lab));
+  root.toggleAttribute('data-sandbox-run', !setup && isSandboxRun(state));
   const scroller = setup ? '.portal-body' : vm.phase === 'shop' ? '.climb-story' : null;
   const scroll = scroller && bands.querySelector(scroller)?.scrollTop;
-  bands.innerHTML = setup ? customSetup(locale, { ids, hero, seed, panel: entry.panel, state, failed, lab, drawerOpen }) :
+  const filterState = [...bands.querySelectorAll('[data-source-filter]')].map(select => select.value);
+  const folds = [...bands.querySelectorAll('.sandbox-picker details')].map(detail => detail.open);
+  bands.innerHTML = setup ? customSetup(locale, { pool, hero, seed, panel: entry.panel, state, failed, lab, drawerOpen }) :
     customMarkup(state, vm, { page, narrative: narrative?.(t, locale) });
+  if (setup) {
+    bands.querySelectorAll('.sandbox-picker details').forEach((detail, i) => { detail.open = Boolean(folds[i]); });
+    bands.querySelectorAll('[data-source-filter]').forEach((select, i) => {
+      if (filterState[i]) { select.value = filterState[i]; filterPool(select); }
+    });
+    updatePool();
+  }
   if (scroll != null) bands.querySelector(scroller).scrollTop = scroll;
   mountBattleTiles(bands, vm);
   notice.textContent = failed ? t('saveFailed') : '';
@@ -217,6 +231,7 @@ async function persist(next, { replace = false, op, facts = [], text } = {}) {
       failed = true;
       notice.textContent = t('saveFailed');
       notice.hidden = false;
+      if (setup) updatePool();
       return;
     }
     initialBytes = publishedBytes;
@@ -262,14 +277,14 @@ function commit(op) {
   void persist(dispatchCustom(state, result.command, fact => facts.push(fact)), { op, facts, text });
 }
 function start(origin) {
-  if (!setup || failed || setupSummary(ids, locale).refusal) return;
+  if (!setup || failed || !canStartSandbox(pool)) return;
   const begin = () => {
     // Resolve exactly once, after any replacement confirmation.
     const runId = crypto.getRandomValues(new Uint32Array(4)).join('-');
     const typed = seed.trim();
     const number = Number(typed);
     const resolved = typed ? (/^(?:0|-?[1-9]\d*)$/.test(typed) && Number.isSafeInteger(number) ? number : typed) : crypto.getRandomValues(new Uint32Array(1))[0];
-    void persist(createCustomRun({ runId, heroId: hero, seed: resolved, packIds: ids, lab }), { replace: !!state || recovery });
+    void persist(createCustomRun({ runId, heroId: hero, seed: resolved, pool, lab }), { replace: !!state || recovery });
   };
   if (state || recovery) ask('replace-custom', pt('replaceCustomTitle'), p(pt('replaceCustom')), begin, origin);
   else begin();
@@ -277,8 +292,8 @@ function start(origin) {
 function settings(origin) {
   const languages = `<div class="settings-languages">${['zh', 'en'].map(id => button(`lang-${id}`, id === 'zh' ? '中文' : 'EN',
     `lang="${id === 'zh' ? 'zh-CN' : 'en'}" aria-pressed="${id === locale}"`)).join('')}</div>`;
-  sheet('preferences', t('settings'), languages + p(state ? t('seedLabel', state.seed) : t('noSeed')) + floorPackButton(locale) +
-    (!setup ? (state.lab ? button('lab-summary', esc(labTranslator(locale)('summary')), 'aria-haspopup="dialog"') : '') +
+  sheet('preferences', t('settings'), languages + p(state ? t('seedLabel', state.seed) : t('noSeed')) +
+    (!setup ? (isSandboxRun(state) ? runPoolButton(locale) : floorPackButton(locale)) + (state.lab ? button('lab-summary', esc(labTranslator(locale)('summary')), 'aria-haspopup="dialog"') : '') +
       button('suspend-custom', esc(pt('suspendCustom'))) + button('abandon', esc(pt('abandonCustom')), 'aria-haspopup="dialog"') : ''), '', origin);
 }
 function labSummary(origin) {
@@ -296,8 +311,7 @@ async function copySummary() {
   status.textContent = lt(copied ? 'copied' : 'copyFailed');
 }
 function floorPack(origin) {
-  const info = setup ? { ids, ...(ids.length === 1 && ids[0] === 'f21-0' && { services: 4 }) } :
-    { ids: state.packIds, from: state.scene.kind === 'result' ? 12 : state.scene.r + Number(state.scene.kind === 'reward') };
+  const info = { ids: state.packIds, from: state.scene.kind === 'result' ? 12 : state.scene.r + Number(state.scene.kind === 'reward') };
   sheet('floor-pack', floorPackTitle(locale), floorPackMarkup(locale, info), '', origin);
 }
 function choose(spec, selection, origin) {
@@ -320,7 +334,7 @@ const center = rect => ({ x: (rect.left + rect.right) / 2, y: (rect.top + rect.b
 function preview(card, id) {
   if (!card?.playable || id == null) return null;
   const key = `${card.id}:${id}`;
-  if (!previewCache.has(key)) previewCache.set(key, state.lab ? labCombatPreview(state, vm, card, id) :
+  if (!previewCache.has(key)) previewCache.set(key, vm.sandbox ? sandboxCombatPreview(state, vm, card, id) : state.lab ? labCombatPreview(state, vm, card, id) :
     eraCombatPreview(state, card, id, locale, previewCustomPlay));
   return previewCache.get(key);
 }
@@ -358,7 +372,8 @@ function paint(gesture, hoverCard, hoverTarget) {
     if (isLab) paintLabHeld(node, reactions?.find(reaction => reaction.instanceId === node.dataset.cardId));
   }
   if (combat) {
-    paintBattleForecast(bands, { card: source, preview: quote, details: selected, armed: gesture.armed });
+    paintBattleForecast(bands, { card: source, preview: quote, cost: quote?.costLine || source?.hpForecast,
+      tone: quote?.tone, details: selected, armed: gesture.armed });
     return aimBattleStage(bands, arrow, gesture, origin, active, quote);
   }
   const lane = bands.querySelector('[data-forecast-lane="mechanics"]');
@@ -399,7 +414,7 @@ const input = bindInteraction(root, {
 for (const type of ['focusin', 'pointerover']) bands.addEventListener(type, event => {
   if (!vm || blocked() || modal.open || event.buttons) return;
   const target = event.target.closest('[data-target-id]');
-  if (vm.phase === 'combat' && state.lab) {
+  if (vm.phase === 'combat' && (state.lab || vm.sandbox)) {
     const tile = event.target.closest('.hand [data-card-id]');
     if (tile || target) paint({ mode: 'idle', selectedId: selected?.id },
       tile && vm.cards.find(card => card.id === tile.dataset.cardId), target?.dataset.targetId);
@@ -416,15 +431,26 @@ for (const type of ['focusin', 'pointerover']) bands.addEventListener(type, even
 });
 
 for (const type of ['focusout', 'pointerout']) bands.addEventListener(type, event => {
-  if (vm?.phase !== 'combat' || !state.lab || blocked() || modal.open || event.buttons || selected) return;
+  if (vm?.phase !== 'combat' || !(state.lab || vm.sandbox) || blocked() || modal.open || event.buttons || selected) return;
   const tile = event.target.closest('.hand [data-card-id]');
   if (tile && !tile.contains(event.relatedTarget)) paint({ mode: 'idle' });
 });
+const updatePool = () => syncPool(bands, pool, lab, locale, failed);
+function updatePrintings(kind, ids, enabled) {
+  pool = { ...pool, [kind]: enabled ? [...new Set([...pool[kind], ...ids])] : pool[kind].filter(id => !ids.includes(id)) };
+  updatePool();
+}
 root.addEventListener('input', event => { if (event.target.id === 'custom-seed') seed = event.target.value; });
 root.addEventListener('change', event => {
   if (event.target.id === 'custom-hero') hero = event.target.value;
-  const key = event.target.dataset.labSetting;
-  if (setup && Object.hasOwn(lab, key)) lab[key] = event.target.checked;
+  if (!setup || blocked()) return;
+  const { labSetting, sourceFilter, printing } = event.target.dataset;
+  if (Object.hasOwn(lab, labSetting)) {
+    lab[labSetting] = event.target.checked;
+    updatePool();
+  }
+  if (sourceFilter) filterPool(event.target);
+  if (printing) updatePrintings(encounterPrinting(printing).kind, [printing], event.target.checked);
 });
 bands.addEventListener('toggle', event => {
   if (event.target.matches('.lab-drawer')) drawerOpen = event.target.open;
@@ -445,7 +471,11 @@ root.addEventListener('click', event => {
   if (id === 'settings') return settings(clicked);
   if (id === 'lab-summary' && state?.lab) return labSummary(clicked);
   if (id === 'copy-lab' && modal.open && modal.dataset.sheet === 'lab-summary') return void copySummary();
-  if (id === 'floor-pack') return floorPack(clicked);
+  if (id === 'floor-pack' && !setup && !vm.sandbox) return floorPack(clicked);
+  if (id === 'run-encounter-pool' && !setup && vm.sandbox) {
+    if (modal.open && modal.dataset.sheet === 'preferences') closingToSettings = id;
+    return sheet(id, sandboxTranslator(locale)('runPool'), runPoolMarkup(state.pool, locale), '', clicked);
+  }
   if (id === 'close-sheet') return modal.close();
   if (id === 'confirm-custom' && modal.open) return confirm?.();
   if (id === 'pick-done' && modal.open && picker) return propose(picker.op, picker.spec.title, clicked);
@@ -474,16 +504,20 @@ root.addEventListener('click', event => {
       lab.mechanicIds = LAB_CATALOG.mechanicIds.filter(id => id === pack ? !selected : lab.mechanicIds.includes(id));
       clicked.setAttribute('aria-pressed', String(!selected));
       bands.querySelector('[data-lab-toggle]').textContent = labToggleText(lab, locale);
-      control('start-custom').textContent = lab.mechanicIds.length ? labTranslator(locale)('start') : pt('startExpedition');
+      updatePool();
     }
-    if (clicked.dataset.pack) {
-      const pack = clicked.dataset.pack;
-      ids = ids.includes(pack) ? ids.filter(id => id !== pack) : [...ids, pack];
-      clicked.setAttribute('aria-pressed', String(ids.includes(pack)));
-      const { counts, refusal } = setupSummary(ids, locale);
-      bands.querySelector('[data-testid="available-counts"]').textContent = counts;
-      bands.querySelector('[data-testid="setup-refusal"]').textContent = refusal;
-      control('start-custom').disabled = failed || !!refusal;
+    if (clicked.dataset.preset) {
+      pool = applyPreset(pool, clicked.dataset.preset, clicked.dataset.presetAction === 'add');
+      updatePool();
+    }
+    if (id === 'pool-select' || id === 'pool-clear') {
+      const group = clicked.closest('[data-pool-kind]');
+      const ids = [...group.querySelectorAll('[data-pool-source]:not([hidden]) [data-printing]')].map(input => input.dataset.printing);
+      updatePrintings(group.dataset.poolKind, ids, id === 'pool-select');
+    }
+    if (id === 'encounter-details') {
+      const printing = encounterPrinting(clicked.dataset.encounterDetails);
+      return sheet(id, sandboxText(printing.title, locale), encounterDetails(printing, locale), '', clicked);
     }
     return;
   }
@@ -501,7 +535,8 @@ root.addEventListener('click', event => {
   if (id.startsWith('draft-') || id === 'skip-draft') return commit(['draft', id === 'skip-draft' ? null : id.slice(6)]);
   if (clicked.dataset.stockSlot) return commit(['buy', clicked.dataset.stockSlot]);
   if (id === 'read-story') return sheet('story-reader', vm.title,
-    `<div class="climb-reader" tabindex="0">${(vm.phase === 'shop' ? [...vm.paragraphs, deliveryText(state, t)] : vm.paragraphs).map(p).join('')}</div>`, '', clicked);
+    `<div class="climb-reader" tabindex="0">${(vm.sandbox && ['shop', 'endpoint'].includes(vm.phase) ? [...vm.paragraphs, ...vm.endpointLines] :
+      vm.phase === 'shop' ? [...vm.paragraphs, deliveryText(state, t)] : vm.paragraphs).map(p).join('')}</div>`, '', clicked);
   const card = vm.cards.find(card => card.direct && card.id === id);
   if (!card?.playable) return;
   if (card.group !== undefined) { group = card.group; render(); return focusBoard(group ? 'back' : 'event-choices'); }

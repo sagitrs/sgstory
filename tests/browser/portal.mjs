@@ -187,11 +187,11 @@ async function ownerPath(p, identity, story, prefix, locale) {
   await untouched(p);
   assert.ok(!(await p.evaluate(() => window.reads)).includes(CUSTOM_SAVE_KEY), 'ordinary Camp boot reads no Custom slot');
   await openSandbox(p); await assertSandbox(p, locale);
-  await click(p, 'floor-pack'); await closeModal(p);
-  await click(p, 'pack-f21-1'); await click(p, 'pack-f21-1');
+  await click(p, 'use-f21-1'); await click(p, 'use-f21-3');
   await untouched(p);
   await p.tap(control('start-custom')); await ready(p, 'map');
   const created = await customState(p);
+  assert.equal(created.schema, 'custom/3');
   assert.equal(created.revision, 0);
   assert.equal(await locationOf(p), prefix + 'custom.html');
   await p.tap(control('node-1-0')); await ready(p, 'combat');
@@ -340,8 +340,7 @@ async function races(a, b) {
   await open(a, 'custom.html', '.bands[data-phase="combat"]'); await open(b, 'custom.html', '.bands[data-phase="combat"]');
   await abandonDialog(a);
   // History Back returns to an old active document whose slot has changed.
-  const oldRun = (await b.command('Page.getNavigationHistory'));
-  const oldEntry = oldRun.entries[oldRun.currentIndex].id;
+  assert.equal(await locationOf(b), '/sgstory/custom.html');
   const baseline = await isolated(a);
   await holdAdmission(a);
   await Promise.all([a, b].map(p => observeTurns(p, false, CUSTOM_SAVE_KEY)));
@@ -362,7 +361,10 @@ async function races(a, b) {
   if (beforeAbandon === customFight) { await conflicted(b); assert.equal(await publications(b), 0); }
   assert.deepEqual(await isolated(a), baseline);
   await open(b, 'worlds.html#camp', campSelector);
-  await b.command('Page.navigateToHistoryEntry', { entryId: oldEntry });
+  const { entries, currentIndex } = await b.command('Page.getNavigationHistory');
+  const back = entries[currentIndex - 1];
+  assert.equal(new URL(back.url).pathname, '/sgstory/custom.html');
+  await b.evaluate(() => history.back());
   await waitReceipt(b, racedTerminal, 'en'); await untouched(b);
   await openSandbox(b); await click(b, 'start-custom');
   await click(b, 'confirm-custom'); await ready(b, 'map');
@@ -525,10 +527,10 @@ async function matrix(p) {
     for (const id of LAB_CATALOG.mechanicIds) await click(p, `lab-pack-${id}`);
     assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.lab-drawer[open] [data-mechanic-pack][aria-pressed="true"]')]
       .map(el => el.dataset.mechanicPack)), LAB_CATALOG.mechanicIds);
-    const [[, bodyY, , bodyH], [, drawerY, , drawerH], [, packsY, , packsH]] =
-      await boxes(p, '.portal-body, .lab-drawer, .portal-pack-heading');
-    assert.ok(drawerY >= bodyY && drawerY + drawerH <= packsY && packsY + packsH <= bodyY + bodyH,
-      'expanded Card Lab drawer and Floor Packs heading must fit above the sticky footer');
+    const [[, bodyY, , bodyH], [, drawerY, , drawerH], [, poolY], [, footerY]] =
+      await boxes(p, '.portal-body, .lab-drawer, .sandbox-picker, .portal-footer');
+    assert.ok(drawerY >= bodyY && drawerY + drawerH <= poolY && bodyY + bodyH === footerY,
+      'Card Lab precedes Encounter Pool in the scroll track above the sticky footer');
     await snap('03-sandbox-building'); await untouched(p);
     if (auditOnly) continue;
 
@@ -560,13 +562,13 @@ async function matrix(p) {
     assert.equal(await p.evaluate(() => {
       const form = document.querySelector('.portal-custom-form'), drawer = form.querySelector('.lab-drawer');
       return !drawer.open && drawer.previousElementSibling.matches('.custom-fields') &&
-        drawer.nextElementSibling.matches('.portal-pack-heading');
+        drawer.nextElementSibling.matches('.sandbox-picker');
     }), true);
     await snap('08-sandbox-default');
-    await click(p, 'pack-f21-3'); await click(p, 'pack-f21-0');
+    await click(p, 'use-f21-0');
     assert.equal(await pHas(p, `${control('start-custom')}:disabled`), true);
-    assert.equal(await text(p, '#setup-refusal'), t('needCombat'));
-    assert.deepEqual(await boxes(p, footer), beforeInput);
+    assert.match(await text(p, '#setup-refusal'), locale === 'zh-CN' ? /普通战斗.*首领/ : /Normal.*Boss/);
+    assert.equal(await p.evaluate(() => document.querySelector('.portal-footer').getBoundingClientRect().bottom), h);
     await snap('09-sandbox-peaceful-refused'); await untouched(p);
     await load(injured, customFight, sandbox, '.portal-resume');
     await snap('10-portal-custom-resume');

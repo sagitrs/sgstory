@@ -96,7 +96,8 @@ export function choiceSteps(state, verb, selection, findChoice = namedChoice) {
 // Only offer picks with at least one legal completion. This is a search over
 // the tiny authored selection shape; final deck/custody validation is the resolver's.
 export function eraPickerOptions(state, locale, verb, entityId, selection = null,
-  { resolve = resolveEraVerb, findChoice = namedChoice, extraCards = [], formatCard, upgradeText = smithDiff } = {}) {
+  { resolve = resolveEraVerb, findChoice = namedChoice, extraCards = [], formatCard, upgradeText = smithDiff,
+    relicOf = id => defOf(ERA_RELICS, id), getItem = itemView, removable = eraRemovable, upgrade = eraUpgrade } = {}) {
   const t = eraTranslator(locale);
   const defs = eraCardCatalog(state, extraCards);
   const { print } = cardPrinter(state, locale, defs, undefined, { formatCard });
@@ -110,16 +111,16 @@ export function eraPickerOptions(state, locale, verb, entityId, selection = null
     let options;
     switch (key) {
       case 'give': options = state.items.filter(id => {
-        const relic = defOf(ERA_RELICS, id);
+        const relic = relicOf(id);
         return relic && (!effect.faction || effect.faction === relic.faction) && (!effect.tiers || effect.tiers.includes(relic.rarity));
       }).map(id => {
-        const item = itemView(id, locale, defs);
-        return { id, name: item.name, detail: [item.scopeLabel, hookText(item)].filter(Boolean).join(' · ') };
+        const item = getItem(id, locale, defs);
+        return { id, name: item.name, detail: [item.scopeLabel, item.description, hookText(item)].filter(Boolean).join(' · ') };
       }); break;
-      case 'remove': options = eraRemovable(state, effect.filter, extraCards).filter(card => absent(card.id)).map(card => ({ id: card.id,
+      case 'remove': options = removable(state, effect.filter, extraCards).filter(card => absent(card.id)).map(card => ({ id: card.id,
         name: print(card).name, detail: `${print(card).rules} · #${card.id.split('-').at(-1)}` })); break;
-      case 'upgrade': options = state.deck.filter(card => absent(card.id) && eraUpgrade(state, card.id, extraCards)).map(card => ({ id: card.id,
-        name: print(card).name, detail: upgradeText(defOf(defs, card.cardId), defs, locale) })); break;
+      case 'upgrade': options = state.deck.filter(card => absent(card.id) && upgrade(state, card.id, extraCards)).map(card => ({ id: card.id,
+        name: print(card).name, detail: upgradeText(defOf(defs, card.cardId), defs, locale, upgrade(state, card.id, extraCards)) })); break;
       case 'pick': options = (resolved.offers ?? []).map(def => {
         const card = print({ id: def.id, cardId: def.id, upgraded: effect.upgraded });
         return { id: def.id, name: card.name, detail: `${t('energyAmount', card.cost)} · ${card.rules}` };
@@ -139,15 +140,17 @@ export function eraPickerOptions(state, locale, verb, entityId, selection = null
 }
 
 export function effectsText(state, locale, effects, choice, custom = false,
-  { extraCards = [], formatCard, upgradeText = smithDiff } = {}) {
+  { extraCards = [], formatCard, upgradeText = smithDiff, getItem = itemView, formatEffect } = {}) {
   const t = eraTranslator(locale);
   const gold = n => custom && locale !== 'zh' ? `${n}G` : t('goldShort', n);
   const defs = eraCardCatalog(state, extraCards);
   const { print } = cardPrinter(state, locale, defs, undefined, { formatCard });
-  const item = id => itemView(id, locale, defs);
+  const item = id => getItem(id, locale, defs);
   const card = (id, upgraded) => print({ id, cardId: id, upgraded }).name;
   const give = id => [t('giveExact', item(id).name), hookText(item(id))].filter(Boolean).join(' · ');
   return effects.flatMap(effect => {
+    const custom = formatEffect?.(effect, { print, item });
+    if (custom != null) return custom;
     const { amount, type } = effect;
     switch (type) {
       case 'gold': return `${amount < 0 ? '−' : '+'}${gold(Math.abs(amount))}`;
@@ -157,7 +160,7 @@ export function effectsText(state, locale, effects, choice, custom = false,
       case 'heal-roll': return effect.outcomes.map(({ heal, probability, cardId }) =>
         [t('tinOdds', probability * 100, heal), cardId && t('receive', card(cardId))].filter(Boolean).join(' · '));
       case 'remove': return effect.cards.map(instance => t('removeExact', `${print(instance).name} · #${instance.id.split('-').at(-1)}`));
-      case 'upgrade': return effect.cards.map(entry => upgradeText(defOf(defs, entry.before.id), defs, locale));
+      case 'upgrade': return effect.cards.map(entry => upgradeText(defOf(defs, entry.before.id), defs, locale, entry));
       case 'card': case 'card-offer': return t('receive', card(effect.cardId, choice?.effects.some(op => op.type === 'card-offer' && op.upgraded)));
       case 'curse': return `${card(effect.cardId)} · ${t('hungoverCount', effect.combatsRemaining)}`;
       case 'relic': {
@@ -356,7 +359,8 @@ function handFor(state, vm, subhand) {
   return [];
 }
 
-export function eraBattleModel(state, vm, { battleEvent, defs, pileZones }) {
+export function eraBattleModel(state, vm, { battleEvent, defs, pileZones, inspect = inspectEraPlay,
+  intent = enemyIntentView, liveCard = card => card, battleName, enemyName }) {
   const { locale, world, print } = vm;
   const { scene } = state;
   const { combat } = scene;
@@ -365,22 +369,24 @@ export function eraBattleModel(state, vm, { battleEvent, defs, pileZones }) {
   const actor = (raw, name, image) => ({ ...raw, name, ...image, statuses: statusesOf(raw, locale) });
   const cards = combat.hand.map(instance => {
     const card = print(instance);
-    const first = inspectEraPlay(scene, card.id, null, state.items);
-    const checked = card.targetMode === 'single-enemy' && first.legalTargets.length ?
-      inspectEraPlay(scene, card.id, first.legalTargets[0], state.items) : first;
+    const first = inspect(scene, card.id, null, state.items);
+    const targetMode = first.targetMode ?? card.targetMode;
+    const checked = targetMode === 'single-enemy' && first.legalTargets.length ?
+      inspect(scene, card.id, first.legalTargets[0], state.items) : first;
     const reason = instance.cardId === FREQUENCY_JAM.id && !first.legalTargets.length ?
       t('noJamTarget') : combatReason(locale, checked.reason);
-    return { ...card, playable: checked.reason === null, disabledReason: card.unplayable ?? reason,
-      legalTargets: checked.reason ? [] : card.targetMode === 'none' ? ['player'] : checked.legalTargets,
+    return liveCard({ ...card, targetMode, playable: checked.reason === null, disabledReason: card.unplayable ?? reason,
+      legalTargets: checked.reason ? [] : targetMode === 'none' ? ['player'] : checked.legalTargets,
       // Jam must never arm by merely lifting it toward an illegal creature.
-      explicitTarget: instance.cardId === FREQUENCY_JAM.id, repeatable: card.targetMode !== 'single-enemy' };
+      explicitTarget: instance.cardId === FREQUENCY_JAM.id, repeatable: targetMode !== 'single-enemy' }, instance, checked);
   });
-  return { ...vm, cards, enemyRoster: combat.enemies, handDensity: 'normal', battle: { type: 'combat', name: eraText(battleEvent?.title, locale) ?? t(world),
+  return { ...vm, cards, enemyRoster: combat.enemies, handDensity: 'normal', battle: { type: 'combat', name: battleName ?? eraText(battleEvent?.title, locale) ?? t(world),
     turn: combat.turn, ...backdrop(world) }, player: actor(combat.player, worldCopy(locale, hero), artSlot('player', hero)),
     enemies: combat.enemies.filter(e => e.hp > 0).map(e => {
       const def = e.definition, person = defOf(battleEvent?.cast, def.id);
-      const original = enemyIntentView(e, combat.player, combat.summons, defs, locale);
-      return { ...actor(e, eraText(person?.name, locale) ?? worldCopy(locale, def), artSlot(person?.icon ?? 'combat', person, def)),
+      const original = intent(e, combat.player, combat.summons, defs, locale);
+      const name = enemyName?.(person, def) ?? eraText(person?.name, locale) ?? worldCopy(locale, def);
+      return { ...actor(e, name, artSlot(person?.icon ?? 'combat', person, def)),
         intent: scene.sidecar.stunTarget === e.id ? { icon: 'wait', name: t('stunned'), compact: t('stunned'), original } : original };
     }), piles: pileZones.map(zone => ({ ...zone, name: label(locale, 'pile', zone.id) })) };
 }

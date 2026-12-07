@@ -1,21 +1,44 @@
 // CHROMIUM_BIN=... FONTCONFIG_FILE=... node tests/browser/worlds-tower.mjs [/external/screenshots]
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { getEnemyIntent } from '../../src/engine/effects.js';
+import { dispatchEra, resolveEraVerb } from '../../src/engine/world-era.js';
+import { deserializeEra, serializeEra } from '../../src/engine/world-era-serialize.js';
 import { previewTowerPlay, towerQuotes, towerStock } from '../../src/engine/tower-run.js';
 import { sealTowerLedgerPages } from '../../src/engine/tower-serialize.js';
 import { CUSTOM_SAVE_KEY } from '../../src/ui/custom-storage.js';
 import { worldsHamletCodec } from '../../src/ui/hamlet-storage.js';
+import { LOCALE_KEY } from '../../src/ui/i18n.js';
 import { towerPageKey, WORLDS_SAVE_KEY, worldsTowerCodec } from '../../src/ui/tower-storage.js';
-import { act as oldAct, embark as oldEmbark, recall as oldRecall } from '../fixtures/hamlet-policy.js';
-import { act, at, chisel, embark, forgeStarter, loadoutFor, policy, sceneOf, start, step, toCamp, until, verb } from '../fixtures/tower-policy.js';
+import { act as oldAct, embark as oldEmbark, recall as oldRecall, until as oldUntil } from '../fixtures/hamlet-policy.js';
+import { act, at, chisel, embark, forgeStarter, loadoutFor, policy, recall, sceneOf, start, step, toCamp, until, verb } from '../fixtures/tower-policy.js';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
-import { assetCount, assertOtherSlots, card, closeModal, control, embarkUI, install, modal, monitor, navigate,
-  press, raw, ready, reload, saved, shots, target, text, viewport, watch, writes } from './worlds.mjs';
+import { assetCount, assertOtherSlots, card, closeModal, control, embarkUI, encode as envelope, install, modal,
+  monitor, navigate, press, raw, ready, reload, saved, shots, target, text, viewport, watch, writes } from './worlds.mjs';
 
 const clock = performance.now();
 const screenshot = await shots('tower');
+const settingsShots = process.env.SETTINGS_RECALL_SHOTS_DIR && resolve(process.env.SETTINGS_RECALL_SHOTS_DIR);
+const settingsPaths = [];
+if (settingsShots) {
+  const checkout = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
+  const check = path => {
+    const rel = relative(checkout, path);
+    assert.ok(isAbsolute(rel) || rel === '..' || rel.startsWith(`..${sep}`), 'Screenshots must be outside the checkout');
+  };
+  check(settingsShots);
+  await mkdir(settingsShots, { recursive: true });
+  check(await realpath(settingsShots));
+}
+async function captureSettings(p, label) {
+  if (!settingsShots) return;
+  const path = join(settingsShots, `settings-recall-${label}.png`);
+  await p.shot(path);
+  settingsPaths.push(path);
+}
 const custom = '{"untouched":"sgstory.custom.v1"}';
 const pageOf = value => JSON.parse(JSON.parse(value).snapshot);
 const bundle6 = JSON.parse(await readFile(new URL('../fixtures/worlds-v6/ledger-bundle.json', import.meta.url)));
@@ -84,11 +107,16 @@ function encode(state) {
   const pages = Object.fromEntries(sealedPages.map(p => [towerPageKey(p.campaignId, p.pageIndex), JSON.stringify(p)]));
   return { bytes: worldsTowerCodec({ getItem: key => pages[key] ?? null }).encode(sealed), pages };
 }
-let duelCamp = toCamp(embark(first, 'tower:21', loadoutFor(first)));
+const openingLeg = embark(first, 'tower:21', loadoutFor(first));
+const recallMap = until(openingLeg, s => at(s, 'map'));
+const recallCombat = until(recallMap, s => at(s, 'fight'));
+const recallEvent = until(recallCombat, s => at(s, 'event'));
+const duelClear = until(recallEvent, s => at(s, 'clear'));
+let duelCamp = toCamp(duelClear);
 assert.equal(duelCamp.kilnBranch, 'duel');
 for (const depth of ['tower:22', 'tower:23']) duelCamp = toCamp(embark(duelCamp, depth, loadoutFor(duelCamp)), { deliver: true });
 assert.equal(duelCamp.epilogueRouteId, 'kiln:epilogue0');
-const checkpoints = new Map([first, duelCamp, ...endpoints, ...Object.values(cp)].map(s => [s, encode(s)]));
+const checkpoints = new Map([first, duelCamp, duelClear, recallMap, recallCombat, recallEvent, ...endpoints, ...Object.values(cp)].map(s => [s, encode(s)]));
 async function load(p, { bytes, pages }, lang, phase) {
   await install(p, bytes, lang);
   await p.evaluate((pages, key, custom) => {
@@ -106,6 +134,10 @@ const confirm = p => pick(p, 'confirm-verb');
 const destinations = p => pick(p, 'hamlet-embark');
 const exists = (p, selector) => p.evaluate(s => !!document.querySelector(s), selector);
 const sheet = `${modal} .drawer-content`;
+const preferences = `${modal}[data-sheet="preferences"]`;
+const recallDialog = `${modal}[data-sheet="hamlet-recall"]`;
+const recallInSettings = `${preferences} ${control('hamlet-recall')}`;
+const legacyExtractCopy = /Return to F20 with no loot|返回第20层，不获战利品/;
 const boxSelectors = '.bands :is(button, .actor, .hand, .tray-toolbar, .stage, .hud)';
 const boxes = p => p.evaluate(s => Array.from(document.querySelectorAll(s), el => {
   const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height];
@@ -140,6 +172,100 @@ async function layout(p, controls, ink = '') {
     return out;
   }, controls, ink);
   assert.deepEqual(failures, [], 'all visible controls and card/intent text fit');
+}
+
+const recallLabel = (lang, clear = false) => clear ? (lang === 'en' ? 'Return to Camp' : '返回营地') :
+  (lang === 'en' ? 'Recall to F20' : '传回 F20');
+const settingsFocused = p => p.until(sel => !document.querySelector('dialog[open]') && document.activeElement.matches(sel), control('settings'));
+
+async function assertSettingsRecall(p, lang, clear = false) {
+  assert.equal(await text(p, recallInSettings), recallLabel(lang, clear));
+  assert.ok(await exists(p, `${recallInSettings}[aria-haspopup="dialog"]`));
+  assert.equal(await exists(p, `${preferences} ${control('extract-combat')}`), false);
+  await layout(p, `${preferences} button`, `${preferences} button`);
+  assert.ok(await p.evaluate(sel => [...document.querySelectorAll(sel)].every(el => el.scrollWidth <= el.clientWidth),
+    `${preferences}, ${preferences} .drawer-content`), 'Settings has no horizontal overflow');
+}
+
+async function testSettingsRecall(p, state, lang, phase, capture) {
+  const combat = phase === 'combat', zh = lang === 'zh-CN';
+  if (combat) await layout(p, boxSelectors); // Wait for fonts and art before taking the baseline.
+  const baseline = combat ? await boxes(p) : null, bytes = await raw(p);
+  const stable = async () => { if (combat) assert.deepEqual(await boxes(p), baseline, '0.00px unrounded hit-rect delta'); };
+  await pick(p, 'settings'); await assertSettingsRecall(p, lang); await stable();
+  assert.deepEqual(await writes(p), []);
+  if (combat) {
+    assert.doesNotMatch(await text(p, sheet), legacyExtractCopy);
+    for (const locale of [zh ? 'en' : 'zh-CN', lang]) {
+      await press(p, `${preferences} ${control(locale === 'en' ? 'lang-en' : 'lang-zh')}`);
+      await assertSettingsRecall(p, locale);
+      assert.equal(await p.evaluate(() => document.documentElement.lang), locale);
+      assert.doesNotMatch(await text(p, sheet), legacyExtractCopy);
+    }
+    // Explicit language changes save the preference; preview/cancel must not save anything.
+    assert.deepEqual(await writes(p), Array.from({ length: 2 }, () => ['storage', 'setItem', LOCALE_KEY]));
+    await stable();
+  }
+  const beforeWrites = await writes(p);
+  const readOnly = async () => { assert.equal(await raw(p), bytes); assert.deepEqual(await writes(p), beforeWrites); };
+  const preview = async () => {
+    await p.tap(recallInSettings);
+    await p.until(sel => !!document.querySelector(sel), recallDialog);
+    assert.equal(await exists(p, preferences), false);
+    assert.equal(await exists(p, `${recallDialog} .settings-languages`), false);
+    assert.equal(await text(p, `${recallDialog} h2`), recallLabel(lang));
+    assert.match(await text(p, `${recallDialog} .hamlet-manifest`), zh ? /自己的 \d+G 全带回。.*这趟新赚 \d+G，能带回 \d+G。.*回营生命：/s :
+      /Your \d+G principal returns in full\..*Of \d+G earned this leg, \d+G returns\..*Camp HP:/s);
+    await readOnly(); await stable();
+  };
+  await capture(`preferences-${phase}`);
+  await preview();
+  if (combat) {
+    assert.match(await text(p, sheet), zh ? /预定战斗胜利不足两次，新赚金币和新战利品均不带回/ :
+      /With fewer than two scheduled victories, no earned gold or new spoils return/);
+    await layout(p, `${recallDialog} button`, `${recallDialog} button`);
+    await capture('settlement');
+  }
+  assert.equal(await text(p, `${recallDialog} ${control('close-sheet')}`), zh ? '取消' : 'Cancel');
+  await p.tap(`${recallDialog} ${control('close-sheet')}`); await settingsFocused(p); await readOnly(); await stable();
+  if (!combat) return;
+  await pick(p, 'settings'); await preview(); await p.key('Escape'); await settingsFocused(p); await readOnly(); await stable();
+  await pick(p, 'settings'); await preview();
+  await press(p, `${recallDialog} ${control('hamlet-confirm-return')}`); await ready(p, 'base');
+  assert.equal(await exists(p, modal), false);
+  await p.until(() => document.querySelector('[data-testid="last-return"]')?.checkVisibility());
+  const returned = await saved(p);
+  assert.deepEqual(returned, recall(state));
+  const { earnedLeft, newCargo, upgradeDeltas } = state.activeLeg;
+  assert.ok(earnedLeft > 0 && newCargo.length > 0, 'early recall has rewards to lose');
+  assert.ok(returned.lastReturn.d <= 1);
+  assert.equal(returned.lastReturn.earnedReturned, 0);
+  assert.deepEqual(returned.lastReturn.keptIds, []);
+  assert.deepEqual(returned.lastReturn.lostIds, [...newCargo, ...upgradeDeltas].map(spoil => spoil.id));
+}
+
+async function legacySettingsExtract(p) {
+  const fixture = async name => deserializeEra(await readFile(new URL(`../fixtures/worlds-v5/${name}.json`, import.meta.url), 'utf8'));
+  const extracted = await fixture('extracted-route');
+  const map = dispatchEra(extracted, resolveEraVerb(extracted, 'enter', 'kiln').command);
+  const fight = await fixture('mid-fight');
+  assert.equal(map.scene.kind, 'map');
+  assert.equal(fight.scene.kind, 'fight');
+  for (const [state, phase] of [[map, 'map'], [fight, 'combat']]) {
+    await load(p, { bytes: envelope(serializeEra(state)), pages: {} }, 'en', phase);
+    assert.deepEqual(await saved(p), state);
+    await pick(p, 'settings');
+    assert.equal(await exists(p, recallInSettings), false);
+    assert.ok(await exists(p, `${preferences} ${control('extract-combat')}:enabled`));
+    assert.deepEqual(await writes(p), []);
+    const { command, requiresConfirm } = resolveEraVerb(state, 'extract');
+    // worlds/5 resolves Extract immediately; the new Settings entry uses that same verb.
+    assert.equal(requiresConfirm, false);
+    await press(p, `${preferences} ${control('extract-combat')}`); await ready(p, 'base');
+    assert.equal(await exists(p, modal), false);
+    assert.equal(pageOf(await raw(p)).schema, 'worlds/5');
+    assert.deepEqual(await saved(p), dispatchEra(state, command));
+  }
 }
 
 async function temperPreview(p, capture, lang) {
@@ -224,13 +350,25 @@ const p = await openChromium(process.env.CHROMIUM_BIN ?? 'chromium');
 try {
   const count = watch(p);
   await monitor(p); await navigate(p); await ready(p, 'brief');
-  for (const [w, h] of [[350, 740], [360, 640], [390, 844]]) {
+  for (const [w, h, recallState, phase] of [[350, 740, recallMap, 'map'], [360, 640, recallCombat, 'combat'], [390, 844, recallEvent, 'node']]) {
     let englishBoxes;
     for (const lang of ['en', 'zh-CN']) {
       const zh = lang !== 'en';
       const capture = label => screenshot.capture(p, `${w}x${h}-${lang}-${label}`);
       const loadState = (state, phase) => load(p, checkpoints.get(state), lang, phase);
       await viewport(p, w, h);
+      await loadState(first, 'base'); await pick(p, 'settings');
+      assert.equal(await exists(p, control('hamlet-recall')), false);
+      assert.deepEqual(await writes(p), []); await closeModal(p);
+      await loadState(recallState, phase);
+      await testSettingsRecall(p, recallState, lang, phase, label => captureSettings(p, `${w}x${h}-${lang}-${label}`));
+      if (phase === 'node') {
+        await loadState(duelClear, 'reward'); await pick(p, 'settings');
+        await assertSettingsRecall(p, lang, true);
+        await press(p, recallInSettings);
+        assert.equal(await text(p, `${recallDialog} h2`), recallLabel(lang, true));
+        await p.key('Escape'); await settingsFocused(p); assert.deepEqual(await writes(p), []);
+      }
       await loadState(first, 'base'); await destinations(p);
       assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('[data-hamlet-destination="chronicle"]')].map(el => el.dataset.destination)), ['tower:21']);
       assert.deepEqual(await writes(p), []); await closeModal(p);
@@ -339,6 +477,16 @@ try {
       await assertOtherSlots(p); assert.equal(await raw(p, CUSTOM_SAVE_KEY), custom);
     }
   }
+  await legacySettingsExtract(p);
+  const oldFight = oldUntil(oldLeg, s => s.activeLeg.scene.kind === 'fight');
+  await load(p, { bytes: codec6.encode(oldFight), pages: pageBytes6 }, 'en', 'combat');
+  assert.equal(pageOf(await raw(p)).schema, 'worlds/6');
+  await pick(p, 'settings'); await assertSettingsRecall(p, 'en');
+  assert.doesNotMatch(await text(p, sheet), legacyExtractCopy);
+  await press(p, recallInSettings);
+  assert.equal(await text(p, `${recallDialog} h2`), recallLabel('en'));
+  await p.key('Escape'); await settingsFocused(p); assert.deepEqual(await writes(p), []);
+
   // A parked Supply Echo still pins worlds/6 even with no active leg.
   const commission = oldRecall(oldEmbark(oldCamp, 'f21-3', {}, 'commission'));
   assert.equal(commission.activeLeg, null);
@@ -359,5 +507,9 @@ try {
   await race(p, b);
   for (const page of [p, b]) { await assertOtherSlots(page); assert.equal(await raw(page, CUSTOM_SAVE_KEY), custom); assert.deepEqual(page.errors, []); }
   await assetCount(); await screenshot.finish();
+  if (settingsShots) {
+    assert.equal(settingsPaths.length, 8);
+    await writeFile(join(settingsShots, 'paths.txt'), `${settingsPaths.join('\n')}\n`);
+  }
   console.log(`Worlds Tower: 6 portraits/locales, 0.00px hit-rect delta, one two-tab unlock, ${count() + countSecond()} allowed requests (${((performance.now() - clock) / 1000).toFixed(2)}s).`);
 } finally { await p.close(); }

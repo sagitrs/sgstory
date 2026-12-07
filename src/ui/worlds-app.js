@@ -278,8 +278,9 @@ function settings() {
     `lang-${id}`, id === 'zh' ? '中文' : 'English', `lang="${id === 'zh' ? 'zh-CN' : 'en'}" aria-pressed="${locale === id}"`)).join('')}</div>
     ${paragraph(state ? t('seedLabel', state.seed) : t('noSeed'))}${campaignLinks(locale)}${floorPackButton(locale)}
     ${state || recovery ? button('new-campaign', esc(t('newCampaign')), failed ? 'disabled' : '') : ''}
-    ${['sceneCombat', 'fight'].includes(state?.scene.kind) ? paragraph(t('allyExtract') + t('carryCap', state.scene.entryHP)) : ''}
-    ${vm.phase === 'combat' && !hamlet() ? button('extract-combat', esc(t('extract'))) : ''}`, closeButton(), control('settings'));
+    ${!hamlet() && ['sceneCombat', 'fight'].includes(state?.scene.kind) ? paragraph(t('allyExtract') + t('carryCap', state.scene.entryHP)) : ''}
+    ${hamlet() && session?.activeLeg ? button('hamlet-recall', esc(t(session.activeLeg.scene.kind === 'clear' ? 'finishReturn' : 'recallTitle')), 'aria-haspopup="dialog"') : ''}
+    ${!hamlet() && state && state.scene.kind !== 'base' && (vm.phase === 'combat' || resolveVerb()(state, 'extract').allowed) ? button('extract-combat', esc(t('extract'))) : ''}`, closeButton(), control('settings'));
 }
 
 const verbNode = id => bands.querySelector(`[data-card-id="${id}"]`);

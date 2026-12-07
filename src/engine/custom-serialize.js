@@ -1,12 +1,16 @@
 import { createCustomRun, customCommands, CUSTOM_SCHEMA, dispatchCustom, isCustomRun, MAX_CUSTOM_COMMANDS } from './custom-run.js';
 import { CUSTOM_DEAL_RULES, isCanonicalPackIds, isValidCustomSelection } from './floor-pack-deal.js';
 import { array, check, integer, sameData, shape } from './types.js';
+import { normalizeLab } from './lab-run-policy.js';
+import { CUSTOM_LAB_RULES, CUSTOM_LAB_SCHEMA, LAB_CATALOG_VERSION } from '../worlds/lab-catalog.js';
 import { FLOOR_PACK_VERSION } from '../worlds/floor-card-packs.js';
 
 export const CUSTOM_SNAPSHOT_LIMIT = 1024 * 1024;
 const path = 'custom snapshot';
 const need = (ok, reason) => check(ok, path, reason);
-const identity = ['schema', 'rules', 'catalog', 'runId', 'heroId', 'seed', 'packIds'];
+const eraIdentity = ['schema', 'rules', 'catalog', 'runId', 'heroId', 'seed', 'packIds'];
+const labIdentity = ['schema', 'rules', 'catalog', 'labCatalog', 'runId', 'heroId', 'seed', 'packIds', 'lab'];
+const identity = wire => wire?.schema === CUSTOM_LAB_SCHEMA ? labIdentity : eraIdentity;
 
 function checkSize(snapshot) {
   need(typeof snapshot === 'string' && snapshot.length <= CUSTOM_SNAPSHOT_LIMIT &&
@@ -19,7 +23,8 @@ function checkSize(snapshot) {
 // One latest entry per identity, bounded by insertion order, never by time.
 const prefixes = new Map();
 const maxPrefixes = 8;
-const keyOf = wire => JSON.stringify(identity.map(field => wire[field]));
+const keyOf = wire => JSON.stringify(identity(wire).map(field => field === 'lab' ?
+  [wire.lab.mechanicIds, wire.lab.openingSamples, wire.lab.curseStress] : wire[field]));
 function remember(key, state, commands) {
   prefixes.delete(key);
   prefixes.set(key, { state, commands: Object.freeze(commands) });
@@ -28,7 +33,7 @@ function remember(key, state, commands) {
 
 export function serializeCustom(state) {
   need(isCustomRun(state), 'expected an immutable Custom reducer state');
-  const wire = Object.fromEntries(identity.map(field => [field, state[field]]));
+  const wire = Object.fromEntries(identity(state).map(field => [field, state[field]]));
   const commands = customCommands(state);
   const snapshot = checkSize(JSON.stringify({ ...wire, revision: state.revision, commands }));
   remember(keyOf(wire), state, commands);
@@ -37,9 +42,11 @@ export function serializeCustom(state) {
 
 export function deserializeCustom(snapshot, { cache = true } = {}) {
   const wire = JSON.parse(checkSize(snapshot));
-  shape(wire, [...identity, 'revision', 'commands'], [], path);
-  need(wire.schema === CUSTOM_SCHEMA && wire.rules === CUSTOM_DEAL_RULES && wire.catalog === FLOOR_PACK_VERSION,
-    'unknown schema, rules or catalog');
+  const isLab = wire?.schema === CUSTOM_LAB_SCHEMA;
+  shape(wire, [...identity(wire), 'revision', 'commands'], [], path);
+  need(wire.catalog === FLOOR_PACK_VERSION && (isLab ? wire.rules === CUSTOM_LAB_RULES && wire.labCatalog === LAB_CATALOG_VERSION :
+    wire.schema === CUSTOM_SCHEMA && wire.rules === CUSTOM_DEAL_RULES), 'unknown schema, rules or catalog');
+  if (isLab) normalizeLab(wire.lab, { canonical: true });
   array(wire.packIds, path, 1, 11);
   need(isCanonicalPackIds(wire.packIds) && isValidCustomSelection(wire.packIds), 'invalid or noncanonical pack selection');
   array(wire.commands, path, 0, MAX_CUSTOM_COMMANDS);

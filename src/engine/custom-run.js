@@ -1,4 +1,6 @@
 import { composePacks, customRngForFloor, CUSTOM_DEAL_RULES, dealFloorFromPacks, resolveFloorCard } from './floor-pack-deal.js';
+import { endLabTurn, inspectLabPlay, playLabCard, previewLabPlay, startLabCombat } from './lab-combat.js';
+import { labExtraCards, labOpeningSamples, makeLabDraft, makeLabShop, normalizeLab } from './lab-run-policy.js';
 import { addCard, attackPlan, eraUpgrade, eventPlan, legalEraSelection } from './pack-event-plan.js';
 import { array, check, COMBAT_PHASES, deepFreeze, id } from './types.js';
 import { carriedEraHP, endEraTurn, inspectEraPlay, playEraCard, previewEraPlay, startEraCombat } from './world-era-combat.js';
@@ -8,6 +10,7 @@ import { DRAFT_WEIGHTS, ERA_PACKS, ERA_PRICES, ERA_ROW_FIXTURES, LOCAL_FACTIONS,
 import { EXPEDITION_LORE, EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
 import { floorCardPack, FLOOR_PACK_VERSION } from '../worlds/floor-card-packs.js';
 import { getHeroClass } from '../worlds/heroes.js';
+import { CUSTOM_LAB_RULES, CUSTOM_LAB_SCHEMA, LAB_CATALOG_VERSION, labCard } from '../worlds/lab-catalog.js';
 
 export const CUSTOM_SCHEMA = 'custom/1';
 export const MAX_CUSTOM_COMMANDS = 8320;
@@ -32,10 +35,11 @@ export function customCommands(state) {
 }
 
 const cardDefs = new Map(Object.values(ERA_PACKS).flatMap(pack => pack.cards.map(card => [card.id, card])));
-export function createCustomRun({ runId = 'custom', heroId = 'warrior', seed = 0, packIds = ['f21-3'] } = {}) {
+export function createCustomRun({ runId = 'custom', heroId = 'warrior', seed = 0, packIds = ['f21-3'], lab: labConfig } = {}) {
   const hero = getHeroClass(heroId);
   need(hero && validCampaignId(runId) && validWorldSeed(seed), 'invalid hero, run identity or seed');
   if (Object.is(seed, -0)) seed = 0;
+  const lab = normalizeLab(labConfig);
   const composed = composePacks(packIds);
   const rng = customRngForFloor(seed, composed.packIds);
   const deal = dealFloorFromPacks(composed, rng, CUSTOM_DEAL_RULES);
@@ -46,10 +50,20 @@ export function createCustomRun({ runId = 'custom', heroId = 'warrior', seed = 0
     cardPools: [hero.classCards, composed.rewardPool.worldCardIds.map(id => cardDefs.get(id))],
     relics: composed.rewardPool.ordinaryRelicIds.map(ordinaryEraRelic),
   };
-  return publish({ schema: CUSTOM_SCHEMA, rules: CUSTOM_DEAL_RULES, catalog: FLOOR_PACK_VERSION, runId, heroId, seed,
+  const state = { schema: CUSTOM_SCHEMA, rules: CUSTOM_DEAL_RULES, catalog: FLOOR_PACK_VERSION, runId, heroId, seed,
     packIds: composed.packIds, revision: 0, hp: hero.maxHp, maxHP: hero.maxHp, gold: STARTING_GOLD,
     deck: structuredClone(hero.starterDeck), nextCardId: hero.starterDeck.length + 1, items: [], route: [],
-    scene: { kind: 'map', r: 1 } }, floor);
+    scene: { kind: 'map', r: 1 } };
+  if (lab) {
+    Object.assign(state, { schema: CUSTOM_LAB_SCHEMA, rules: CUSTOM_LAB_RULES, labCatalog: LAB_CATALOG_VERSION, lab, fightCount: 0 });
+    floor.extraCards = labExtraCards(lab.mechanicIds);
+    floor.sampleIds = [];
+    if (lab.openingSamples) for (const cardId of labOpeningSamples(lab.mechanicIds)) {
+      addCard(state, cardId);
+      floor.sampleIds.push(state.deck.at(-1).id);
+    }
+  }
+  return publish(state, floor);
 }
 
 const floorOf = state => origins.get(state).floor;
@@ -116,8 +130,10 @@ function weightedCard(pool, used, weights, rng) {
   return rng.pick(rng.pickWeighted(buckets.map((item, i) => ({ item, weight: item.length ? weights[i] : 0 }))));
 }
 
-function makeDraft(state, { r, type }) {
-  const { rng, cardPools } = floorOf(state);
+function makeDraft(state, node) {
+  const { rng, cardPools, extraCards } = floorOf(state);
+  if (extraCards) return makeLabDraft(state, node, extraCards);
+  const { r, type } = node;
   const ids = [];
   for (const [slot, source] of [0, 1, rng('draft-source', r).nextInt(0, 1)].entries()) {
     ids.push(weightedCard(cardPools[source], ids, DRAFT_WEIGHTS[type], rng('draft', r, slot)).id);
@@ -148,16 +164,16 @@ function victoryRelic(state, { r, col, type, card: { sourceWorld } }) {
 }
 
 function makeShop(state) {
-  const { rng, cardPools, deal: { delivery }, relics } = floorOf(state);
+  const { rng, cardPools, deal: { delivery }, relics, extraCards } = floorOf(state);
   const excluded = new Set(state.items);
   const price = (kind, tier) => ERA_PRICES[kind][TIERS.indexOf(tier)];
   return [
     { slot: 'good', kind: 'good', id: delivery.itemId, price: delivery.price, sold: false },
-    ...cardPools.map((pool, i) => {
+    ...(extraCards ? makeLabShop(state, extraCards) : cardPools.map((pool, i) => {
       const slot = i ? 'local-card' : 'class-card';
       const def = weightedCard(pool, [], DRAFT_WEIGHTS.normal, rng('shop', slot, 'card'));
       return { slot, kind: 'card', id: def.id, tier: def.rarity, price: price('card', def.rarity), sold: false };
-    }),
+    })),
     ...['relic-a', 'relic-b'].map((slot, i) => {
       const roll = rng('shop', slot, 'tier').nextInt(1, 4);
       const tier = TIERS[i ? (roll <= 3 ? 1 : 2) : (roll <= 2 ? 0 : 1)];
@@ -176,7 +192,7 @@ function eventContext(state, node) {
   const eventRng = (choice, index, purpose) => floor.rng('event', r, col, variantKey, choice, index, purpose);
   return { sourceWorld, sourceStar, eventId, rng: eventRng, peaceful: site === 'peaceful',
     boundId: `bound-custom-${r}-${col}`, quotes: next => quotesFor(next, floor),
-    maxHPCap: getHeroClass(state.heroId).maxHp + 18,
+    maxHPCap: getHeroClass(state.heroId).maxHp + 18, extraCards: floor.extraCards,
     relicOffers: (next, faction, tier, choice, index) => eventRng(choice, index, 'relic')
       .shuffle(localRelics(sourceWorld, faction, tier)).filter(relic => !next.items.includes(relic.id)),
     endpoint: node.type === 'endpoint' ? aid => resolveFloorCard(card, { aid }) : null,
@@ -203,7 +219,7 @@ export function resolveCustomDiscovery(state, verb, targetId) {
 
 export function previewCustomPlay(state, instanceId, targetId = null) {
   need(state.scene.kind === 'fight', 'not in a fight');
-  return previewEraPlay(state.scene, instanceId, targetId, state.items);
+  return (state.lab ? previewLabPlay : previewEraPlay)(state.scene, instanceId, targetId, state.items);
 }
 
 const allow = (params = {}) => ({ allowed: true, params });
@@ -215,7 +231,7 @@ function plan(state, [verb, first, targetId, selection]) {
   if (kind === 'fight') {
     if (verb === 'end') return allow();
     if (verb !== 'play') return deny('fightPending');
-    const { reason } = inspectEraPlay(state.scene, first, targetId, state.items);
+    const { reason } = (state.lab ? inspectLabPlay : inspectEraPlay)(state.scene, first, targetId, state.items);
     return reason === null ? allow() : deny(reason);
   }
   if (kind === 'reward') {
@@ -248,7 +264,7 @@ function plan(state, [verb, first, targetId, selection]) {
   }
   if (verb === 'rest' && kind === 'rest') {
     if (first === null) return allow({ heal: Math.min(state.maxHP - state.hp, Math.ceil(0.30 * state.maxHP)) });
-    const upgrade = eraUpgrade(state, first);
+    const upgrade = eraUpgrade(state, first, floorOf(state).extraCards);
     return upgrade ? allow({ upgrade }) : deny('invalidUpgrade');
   }
   if (verb === 'deliver' && kind === 'endpoint') {
@@ -311,10 +327,11 @@ function settle(state, next, node, fight, record) {
 }
 
 function beginFight(state, next, node, encounter, record, targetId = null, assistDef = null) {
-  const { rng, boundCards } = floorOf(state);
-  const { visit, inputs, ...fight } = startEraCombat(state, node, encounter, {
-    targetId, assistDef, boundCards, startRng: rng('combat', node.r, node.col, targetId),
+  const { rng, boundCards, sampleIds } = floorOf(state);
+  const { visit, inputs, ...fight } = (state.lab ? startLabCombat : startEraCombat)(state, node, encounter, {
+    targetId, assistDef, boundCards, startRng: rng('combat', node.r, node.col, targetId), ...(state.lab && { sampleIds }),
   }, record);
+  if (state.lab) next.fightCount++;
   settle(state, next, node, { ...fight, col: node.col, targetId, inputCount: 0 }, record);
 }
 
@@ -334,7 +351,8 @@ function commit(state, next, [verb, first, targetId], params, record) {
       return beginFight(state, next, currentCustomNode(state), encounter, record, first, assistDef);
     }
     case 'play': case 'end': {
-      const fight = verb === 'play' ? playEraCard(scene, first, targetId, state.items, record) : endEraTurn(scene, record);
+      const fight = verb === 'play' ? (state.lab ? playLabCard : playEraCard)(scene, first, targetId, state.items, record) :
+        (state.lab ? endLabTurn : endEraTurn)(scene, record);
       fight.inputCount++;
       return settle(state, next, currentCustomNode(state), fight, record);
     }
@@ -382,4 +400,40 @@ export function dispatchCustom(state, op, record) {
   const next = { ...state, revision: state.revision + 1 };
   commit(state, next, command, result.params, record);
   return publish(next, origin.floor, { op: command, prev: origin.tail });
+}
+
+// Statistics are a projection of the journal, not a field in the run/save.
+export function summarizeLabRun(state) {
+  need(isCustomRun(state) && state.lab, 'expected a Card Lab run');
+  const { seed, packIds, lab, scene } = state;
+  const cardStats = {};
+  const stat = cardId => cardStats[cardId] ??= { plays: 0, triggers: {} };
+  const record = fact => {
+    if (fact.operation !== 'lab-trigger') return;
+    const { cardId, trigger, amount } = fact;
+    const { triggers } = stat(cardId);
+    triggers[trigger] = (triggers[trigger] ?? 0) + amount;
+  };
+  let replay = createCustomRun(state);
+  for (const command of customCommands(state)) {
+    if (command[0] === 'play') {
+      const { cardId } = replay.scene.combat.hand.find(card => card.id === command[1]);
+      if (labCard(cardId)) stat(cardId).plays++;
+    }
+    replay = dispatchCustom(replay, command, record);
+  }
+  return deepFreeze({ seed, packIds, ...lab, outcome: scene.result ?? 'in-progress', rowReached: scene.r, cardStats });
+}
+
+export function formatLabSummary(summary, locale = 'en') {
+  const zh = locale === 'zh-CN' || locale === 'zh';
+  const labels = zh ? ['种子', '楼层包', '机制包', '首手试牌', '诅咒压力', '结果', '抵达行', '打出'] :
+    ['Seed', 'Floor packs', 'Mechanics', 'Opening samples', 'Curse stress', 'Outcome', 'Row reached', 'Plays'];
+  const { seed, packIds, mechanicIds, openingSamples, curseStress, outcome, rowReached, cardStats } = summary;
+  const toggle = on => zh ? (on ? '开' : '关') : (on ? 'On' : 'Off');
+  const values = [seed, packIds.join(', '), mechanicIds.join(', '), toggle(openingSamples), toggle(curseStress), outcome, rowReached];
+  return [...values.map((value, i) => `${labels[i]}: ${value}`),
+    ...Object.entries(cardStats).map(([id, { plays, triggers }]) =>
+      `${labCard(id).names[zh ? 'zh-CN' : 'en']} — ${labels[7]}: ${plays}${Object.entries(triggers).map(([key, value]) => `; ${key}: ${value}`).join('')}`),
+  ].join('\n');
 }

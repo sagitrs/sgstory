@@ -2,6 +2,7 @@ import { sandboxPoolFromPreset } from '../engine/sandbox-deal.js';
 import { sandboxLabWarning } from '../engine/sandbox-policy.js';
 import { ENCOUNTER_CATALOG, ENCOUNTER_KINDS, encounterEndpoint, encounterPrinting, resolveEncounterPrinting } from '../worlds/encounter-catalog.js';
 import { DEFAULT_ENCOUNTER_PRESET_ID, FLOOR_PRESETS, FLOOR_PRESET_GROUPS, encounterPreset } from '../worlds/encounter-presets.js';
+import { getTravelerJob, TRAVELER_JOBS } from '../worlds/traveler-jobs.js';
 import { esc } from './components/primitives.js';
 import { printingBadge } from './floor-pack-view.js';
 import { labTranslator } from './lab-copy.js';
@@ -66,6 +67,21 @@ export function encounterPicker(pool, locale) {
     }).join('')}</div></section>`;
 }
 
+export const canStartMix = mix => !mix.enabled || mix.jobIds.length > 0;
+export function mixPicker(mix, locale) {
+  const t = sandboxTranslator(locale);
+  const toggle = (setting, text, active) => button(`mix-${setting}`, esc(text),
+    `data-mix-setting="${setting}" aria-pressed="${active}"${setting === 'enabled' ? ' aria-controls="sandbox-mix-options"' : ''}`);
+  return `<section class="sandbox-mix" aria-label="${esc(t('mix'))}">
+    ${toggle('enabled', t('mix'), mix.enabled)}
+    <fieldset id="sandbox-mix-options"${mix.enabled ? '' : ' hidden'}>
+      <legend>${esc(t('lootJobs'))}</legend>
+      <div class="sandbox-mix-jobs">${TRAVELER_JOBS.map(job =>
+        toggle(job.id, sandboxText(job.name, locale), mix.jobIds.includes(job.id))).join('')}</div>
+      ${toggle('includeLocal', t('includeLocal'), mix.includeLocal)}
+    </fieldset></section>`;
+}
+
 export function poolFooter(locale) {
   const t = sandboxTranslator(locale);
   return `<div class="portal-custom-summary sandbox-footer" data-testid="setup-footer">
@@ -76,7 +92,7 @@ export function poolFooter(locale) {
     ${button('start-custom', '', 'aria-describedby="sandbox-setup-notes"')}</div>`;
 }
 
-export function syncPool(scope, pool, lab, locale, failed) {
+export function syncPool(scope, pool, lab, locale, failed, mix) {
   const { n, line, refusal, quiet } = summary(pool, locale);
   const write = (selector, value) => {
     const node = scope.querySelector(selector);
@@ -89,12 +105,18 @@ export function syncPool(scope, pool, lab, locale, failed) {
   write('[data-current-preset]', match ? presetTitle(match, locale) : '');
   for (const kind of ENCOUNTER_KINDS) write(`[data-face-count="${kind}"]`, String(n[kind]));
   write('[data-testid="available-counts"]', line);
-  write('[data-testid="setup-refusal"]', refusal);
+  const mixRefusal = canStartMix(mix) ? '' : sandboxTranslator(locale)('needJob');
+  write('[data-testid="setup-refusal"]', [refusal, mixRefusal].filter(Boolean).join(' '));
+  scope.querySelector('#sandbox-mix-options').hidden = !mix.enabled;
+  for (const toggle of scope.querySelectorAll('[data-mix-setting]')) {
+    const key = toggle.dataset.mixSetting;
+    toggle.setAttribute('aria-pressed', String(Object.hasOwn(mix, key) ? mix[key] : mix.jobIds.includes(key)));
+  }
   write('[data-pool-quiet]', quiet);
   write('[data-pool-warning]', sandboxText(sandboxLabWarning(pool, lab), locale) ?? '');
   for (const input of scope.querySelectorAll('[data-printing]')) input.checked = ids.has(input.dataset.printing);
   const start = scope.querySelector('[data-control="start-custom"]');
-  start.disabled = failed || Boolean(refusal);
+  start.disabled = failed || Boolean(refusal || mixRefusal);
   start.textContent = lab.mechanicIds.length ? labTranslator(locale)('start') : portalTranslator(locale)('startExpedition');
 }
 
@@ -120,10 +142,13 @@ export function encounterDetails(printing, locale) {
 }
 
 export const runPoolButton = locale => button('run-encounter-pool', esc(sandboxTranslator(locale)('runPool')), 'aria-haspopup="dialog"');
-export function runPoolMarkup(pool, locale) {
+export function runPoolMarkup(pool, locale, loot) {
   const t = sandboxTranslator(locale), { n, line } = summary(pool, locale);
-  // Only the saved selection is passed in; never use even the public map here.
-  return `${paragraph(line)}${paragraph(t('readOnly'))}<div class="sandbox-folds sandbox-run-list">${ENCOUNTER_KINDS.map(kind =>
+  // Only the saved selections are passed in; never use even the public map here.
+  const mix = loot ? `<section class="sandbox-mix-summary"><h3>${esc(t('mix'))}</h3>
+    ${paragraph(`${t('lootJobs')}: ${loot.jobIds.map(id => sandboxText(getTravelerJob(id).name, locale)).join(' / ')}`)}
+    ${paragraph(`${t('includeLocal')}: ${t(loot.includeLocal ? 'on' : 'off')}`)}</section>` : '';
+  return `${paragraph(line)}${paragraph(t('readOnly'))}${mix}<div class="sandbox-folds sandbox-run-list">${ENCOUNTER_KINDS.map(kind =>
     `<details><summary><span>${esc(t(kind))}</span><strong>${n[kind]}</strong></summary>${pool[kind].length ?
       `<ul>${pool[kind].map(encounterPrinting).map(printing => `<li><strong>${esc(sandboxText(printing.title, locale))}</strong>${printingMeta(printing, locale)}</li>`).join('')}</ul>` : paragraph(t('empty'))}</details>`).join('')}</div>`;
 }

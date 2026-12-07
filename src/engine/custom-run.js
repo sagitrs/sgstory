@@ -1,3 +1,4 @@
+import { classifyCard } from './job-policy.js';
 import { composePacks, customRngForFloor, CUSTOM_DEAL_RULES, dealFloorFromPacks, resolveFloorCard } from './floor-pack-deal.js';
 import { endLabTurn, inspectLabPlay, playLabCard, previewLabEndTurn, previewLabPlay, startLabCombat } from './lab-combat.js';
 import { labExtraCards, labOpeningSamples, makeLabDraft, makeLabShop, normalizeLab } from './lab-run-policy.js';
@@ -8,7 +9,7 @@ import { sandboxCardPools, sandboxCombatOptions, sandboxDraft, sandboxLabEncount
 import { endTowerTurn, inspectTowerPlay, playTowerCard, previewTowerEndTurn, previewTowerPlay, startTowerCombat } from './tower-combat.js';
 import { ENCOUNTER_CATALOG_VERSION, encounterRewardProfile, resolveEncounterPrinting } from '../worlds/encounter-catalog.js';
 import { DEFAULT_ENCOUNTER_PRESET_ID } from '../worlds/encounter-presets.js';
-import { array, check, COMBAT_PHASES, deepFreeze, id } from './types.js';
+import { array, check, COMBAT_PHASES, deepFreeze, id, shape } from './types.js';
 import { carriedEraHP, endEraTurn, inspectEraPlay, playEraCard, previewEraPlay, startEraCombat } from './world-era-combat.js';
 import { floorSkill, purgeFloorBoundCards, quoteEndpoint, validCampaignId, validWorldSeed } from './world-expedition.js';
 import { countEraCurses, ordinaryEraRelic, ORDINARY_ERA_RELICS } from '../worlds/era-items.js';
@@ -17,8 +18,14 @@ import { EXPEDITION_LORE, EXPEDITION_WORLDS } from '../worlds/expedition-defs.js
 import { floorCardPack, FLOOR_PACK_VERSION } from '../worlds/floor-card-packs.js';
 import { getHeroClass } from '../worlds/heroes.js';
 import { CUSTOM_LAB_RULES, CUSTOM_LAB_SCHEMA, LAB_CATALOG_VERSION, labCard } from '../worlds/lab-catalog.js';
+import { getTravelerJob, TRAVELER_JOBS, TRAVELER_JOB_CATALOG } from '../worlds/traveler-jobs.js';
 
 export const CUSTOM_SCHEMA = 'custom/1';
+export const SANDBOX_MIX_SCHEMA = 'custom/4';
+export const SANDBOX_MIX_RULES = 'sandbox-job-mix/1';
+export const isSandboxRun = state => state?.schema === SANDBOX_SCHEMA || state?.schema === SANDBOX_MIX_SCHEMA;
+const mixRequested = config => config.schema === SANDBOX_MIX_SCHEMA || config.rules === SANDBOX_MIX_RULES ||
+  Object.hasOwn(config, 'loot') || Object.hasOwn(config, 'jobCatalog');
 export const MAX_CUSTOM_COMMANDS = 8320;
 const path = 'custom run';
 const need = (ok, reason) => check(ok, path, reason);
@@ -41,7 +48,9 @@ export function customCommands(state) {
 }
 
 const cardDefs = new Map(Object.values(ERA_PACKS).flatMap(pack => pack.cards.map(card => [card.id, card])));
-export function createCustomRun({ schema, runId = 'custom', heroId = 'warrior', seed = 0, packIds = ['f21-3'], pool, lab: labConfig } = {}) {
+export function createCustomRun(config = {}) {
+  if (mixRequested(config)) return createSandboxRun(config);
+  const { schema, runId = 'custom', heroId = 'warrior', seed = 0, packIds = ['f21-3'], pool, lab: labConfig } = config;
   if (schema === SANDBOX_SCHEMA || pool !== undefined) return createSandboxRun({ runId, heroId, seed, pool, lab: labConfig });
   const hero = getHeroClass(heroId);
   need(hero && validCampaignId(runId) && validWorldSeed(seed), 'invalid hero, run identity or seed');
@@ -73,18 +82,48 @@ export function createCustomRun({ schema, runId = 'custom', heroId = 'warrior', 
   return publish(state, floor);
 }
 
-export function createSandboxRun({ runId = 'custom', heroId = 'warrior', seed = 0,
-  pool = sandboxPoolFromPreset(DEFAULT_ENCOUNTER_PRESET_ID), lab: labConfig = null } = {}) {
-  const hero = getHeroClass(heroId);
+export function normalizeSandboxLoot(loot) {
+  shape(loot, ['jobIds', 'includeLocal'], [], path);
+  const { jobIds, includeLocal } = loot;
+  exactArray(jobIds, 1, TRAVELER_JOBS.length);
+  need(jobIds.every((id, i) => getTravelerJob(id) && (i === 0 || jobIds[i - 1] < id)),
+    'invalid or noncanonical loot.jobIds');
+  need(typeof includeLocal === 'boolean', 'expected boolean loot.includeLocal');
+  return { jobIds: [...jobIds], includeLocal };
+}
+
+export const sandboxJobCards = loot => loot.jobIds.flatMap(id => getTravelerJob(id).jobCards);
+const mixLootPool = (loot, locals, labCards = []) => [...new Map([
+  ...sandboxJobCards(loot), ...(loot.includeLocal ? locals.filter(def => {
+    const info = classifyCard(def);
+    return info?.role === 'ordinary' && info.category.startsWith('world:');
+  }) : []), ...labCards,
+].map(def => [def.id, def])).values()];
+
+export function createSandboxRun(config = {}) {
+  const mix = mixRequested(config);
+  let loot;
+  if (mix) {
+    shape(config, ['schema', 'rules', 'jobCatalog', 'loot'], ['catalog', 'labCatalog', 'runId', 'heroId', 'seed', 'pool', 'lab'], path);
+    need(config.schema === SANDBOX_MIX_SCHEMA && config.rules === SANDBOX_MIX_RULES &&
+      config.jobCatalog === TRAVELER_JOB_CATALOG, 'unknown sandbox mix schema, rules or job catalog');
+    if (Object.hasOwn(config, 'catalog')) need(config.catalog === ENCOUNTER_CATALOG_VERSION, 'unknown encounter catalog');
+    loot = normalizeSandboxLoot(config.loot);
+  }
+  const { runId = 'custom', heroId = 'warrior', seed: inputSeed = 0,
+    pool = sandboxPoolFromPreset(DEFAULT_ENCOUNTER_PRESET_ID), lab: labConfig = null } = config;
+  let seed = inputSeed;
+  const hero = mix ? getTravelerJob(heroId) : getHeroClass(heroId);
   need(hero && validCampaignId(runId) && validWorldSeed(seed), 'invalid hero, run identity or seed');
   if (Object.is(seed, -0)) seed = 0;
   const lab = labConfig === null ? null : normalizeLab(labConfig);
   const deal = dealSandbox(pool, seed);
   const cardPools = sandboxCardPools(deal.pool, heroId);
   const floor = { deal, boss: deal.boss, rng: sandboxRng(seed), cardPools, relics: cardPools.relics };
+  const deck = mix ? hero.starterDeck.map((cardId, i) => ({ id: `card-${i + 1}`, cardId, upgraded: false })) : structuredClone(hero.starterDeck);
   const state = { schema: SANDBOX_SCHEMA, rules: SANDBOX_DEAL_RULES, catalog: ENCOUNTER_CATALOG_VERSION,
     labCatalog: lab ? LAB_CATALOG_VERSION : null, runId, heroId, seed, pool: deal.pool, lab,
-    revision: 0, hp: hero.maxHp, maxHP: hero.maxHp, gold: STARTING_GOLD, deck: structuredClone(hero.starterDeck),
+    revision: 0, hp: hero.maxHp, maxHP: hero.maxHp, gold: STARTING_GOLD, deck,
     nextCardId: hero.starterDeck.length + 1, items: [], route: [], scene: { kind: 'map', r: 1 } };
   if (lab) {
     state.fightCount = 0;
@@ -95,10 +134,18 @@ export function createSandboxRun({ runId = 'custom', heroId = 'warrior', seed = 
       floor.sampleIds.push(state.deck.at(-1).id);
     }
   }
+  if (loot) {
+    if (Object.hasOwn(config, 'labCatalog')) need(config.labCatalog === state.labCatalog, 'invalid sandbox Lab catalog');
+    Object.assign(state, { schema: SANDBOX_MIX_SCHEMA, rules: SANDBOX_MIX_RULES, jobCatalog: TRAVELER_JOB_CATALOG, loot });
+    floor.lootCards = mixLootPool(loot, cardPools.cards, floor.extraCards);
+    // Lookup is broader than loot eligibility; all selected encounter cards
+    // remain usable (e.g. after an explicit event grant with includeLocal off).
+    cardPools.cards = [...cardPools.cards, ...sandboxJobCards(loot)];
+  }
   return publish(state, floor);
 }
 
-const isSandbox = state => state.schema === SANDBOX_SCHEMA;
+const isSandbox = isSandboxRun;
 const floorOf = state => origins.get(state).floor;
 const resolveCard = (state, card) => isSandbox(state) ? resolveEncounterPrinting(card) : resolveFloorCard(card);
 const eraKernel = { inspect: inspectEraPlay, preview: previewEraPlay, start: startEraCombat, play: playEraCard, end: endEraTurn };
@@ -170,9 +217,22 @@ function weightedCard(pool, used, weights, rng) {
   return rng.pick(rng.pickWeighted(buckets.map((item, i) => ({ item, weight: item.length ? weights[i] : 0 }))));
 }
 
+// Mixing changes only the card payout domain, not the encounter deal,
+// combat shuffle, relics, gold, or delivery contract.
+function mixDraw(floor, count, weights, ...domain) {
+  const used = [];
+  return Array.from({ length: count }, (_, slot) => {
+    const card = weightedCard(floor.lootCards, used, weights, floor.rng(SANDBOX_MIX_RULES, ...domain, slot));
+    used.push(card.id);
+    return card;
+  });
+}
+
 function makeDraft(state, node) {
-  if (isSandbox(state)) return sandboxDraft(state, node, floorOf(state));
-  const { rng, cardPools, extraCards } = floorOf(state);
+  const floor = floorOf(state);
+  if (floor.lootCards) return mixDraw(floor, 3, DRAFT_WEIGHTS[node.type], 'draft', node.r, node.col).map(card => card.id);
+  if (isSandbox(state)) return sandboxDraft(state, node, floor);
+  const { rng, cardPools, extraCards } = floor;
   if (extraCards) return makeLabDraft(state, node, extraCards);
   const { r, type } = node;
   const ids = [];
@@ -222,13 +282,15 @@ function makeShop(state) {
   const roll = (...domain) => isSandbox(state) ? rng('payout', ...domain) : rng(...domain);
   const excluded = new Set(state.items);
   const price = (kind, tier) => ERA_PRICES[kind][TIERS.indexOf(tier)];
+  const offer = (slot, { id, rarity: tier }) => ({ slot, kind: 'card', id, tier, price: price('card', tier), sold: false });
+  const cards = floor.lootCards ? mixDraw(floor, 2, DRAFT_WEIGHTS.normal, 'shop').map((def, i) => offer(`mix-card-${i + 1}`, def)) :
+    isSandbox(state) ? sandboxShopCards(state, floor) : extraCards ? makeLabShop(state, extraCards) : cardPools.map((pool, i) => {
+      const slot = i ? 'local-card' : 'class-card';
+      return offer(slot, weightedCard(pool, [], DRAFT_WEIGHTS.normal, rng('shop', slot, 'card')));
+    });
   return [
     { slot: 'good', kind: 'good', id: delivery.itemId, price: delivery.price, sold: false },
-    ...(isSandbox(state) ? sandboxShopCards(state, floor) : extraCards ? makeLabShop(state, extraCards) : cardPools.map((pool, i) => {
-      const slot = i ? 'local-card' : 'class-card';
-      const def = weightedCard(pool, [], DRAFT_WEIGHTS.normal, rng('shop', slot, 'card'));
-      return { slot, kind: 'card', id: def.id, tier: def.rarity, price: price('card', def.rarity), sold: false };
-    })),
+    ...cards,
     ...['relic-a', 'relic-b'].map((slot, i) => {
       const tierRoll = roll('shop', slot, 'tier').nextInt(1, 4);
       const tier = TIERS[i ? (tierRoll <= 3 ? 1 : 2) : (tierRoll <= 2 ? 0 : 1)];
@@ -240,8 +302,22 @@ function makeShop(state) {
   ];
 }
 
+export function customSandboxUpgrade(state, id) {
+  if (state.schema === SANDBOX_MIX_SCHEMA) {
+    const info = classifyCard({ id: state.deck.find(card => card.id === id)?.cardId });
+    if (info?.role === 'ordinary' && info.category.startsWith('job:')) {
+      return sandboxUpgrade({ ...state, heroId: info.category.slice(4) }, id);
+    }
+  }
+  return sandboxUpgrade(state, id);
+}
+
 function eventContext(state, node) {
-  if (isSandbox(state)) return sandboxEventContext(state, node, floorOf(state));
+  if (isSandbox(state)) {
+    const context = sandboxEventContext(state, node, floorOf(state));
+    if (state.schema === SANDBOX_MIX_SCHEMA) context.policy.upgrade = customSandboxUpgrade;
+    return context;
+  }
   const { r, col, card } = node;
   const { sourceWorld, sourceStar, eventId, site, variantKey } = card;
   const floor = floorOf(state);
@@ -330,7 +406,7 @@ function plan(state, [verb, first, targetId, selection]) {
   }
   if (verb === 'rest' && kind === 'rest') {
     if (first === null) return allow({ heal: Math.min(state.maxHP - state.hp, Math.ceil(0.30 * state.maxHP)) });
-    const upgrade = isSandbox(state) ? sandboxUpgrade(state, first) : eraUpgrade(state, first, floorOf(state).extraCards);
+    const upgrade = isSandbox(state) ? customSandboxUpgrade(state, first) : eraUpgrade(state, first, floorOf(state).extraCards);
     return upgrade ? allow({ upgrade }) : deny('invalidUpgrade');
   }
   if (verb === 'deliver' && kind === 'endpoint') {
@@ -401,7 +477,8 @@ function beginFight(state, next, node, encounter, record, targetId = null, assis
   const { rng, boundCards, sampleIds } = floor;
   const sandbox = isSandbox(state);
   const activeEncounter = sandbox && state.lab ? sandboxLabEncounter(encounter) : encounter;
-  const { visit, inputs, ...fight } = combatKernel(state).start(state, node, activeEncounter, {
+  const combatState = state.schema === SANDBOX_MIX_SCHEMA ? { ...state, jobId: state.heroId } : state;
+  const { visit, inputs, ...fight } = combatKernel(state).start(combatState, node, activeEncounter, {
     targetId, assistDef, ...(sandbox ? sandboxCombatOptions(state, floor) : { boundCards }),
     startRng: rng('combat', node.r, node.col, targetId), ...(state.lab && { sampleIds }),
   }, record);
@@ -489,7 +566,9 @@ export function summarizeLabRun(state) {
     const { triggers } = stat(cardId);
     triggers[trigger] = (triggers[trigger] ?? 0) + amount;
   };
-  let replay = createCustomRun(state);
+  const { schema, rules, jobCatalog, loot, heroId, runId } = state;
+  let replay = createCustomRun({ heroId, runId, seed, ...(pool ? { pool } : { packIds }), lab,
+    ...(schema === SANDBOX_MIX_SCHEMA ? { schema, rules, jobCatalog, loot } : {}) });
   for (const command of customCommands(state)) {
     if (command[0] === 'play') {
       const { cardId } = replay.scene.combat.hand.find(card => card.id === command[1]);
@@ -497,7 +576,7 @@ export function summarizeLabRun(state) {
     }
     replay = dispatchCustom(replay, command, record);
   }
-  return deepFreeze({ seed, ...(pool ? { pool } : { packIds }), ...lab, outcome: scene.result ?? 'in-progress', rowReached: scene.r, cardStats });
+  return deepFreeze({ seed, ...(pool ? { pool } : { packIds }), ...(loot ? { loot } : {}), ...lab, outcome: scene.result ?? 'in-progress', rowReached: scene.r, cardStats });
 }
 
 export function formatLabSummary(summary, locale = 'en') {
@@ -508,7 +587,11 @@ export function formatLabSummary(summary, locale = 'en') {
   const { seed, packIds, pool, mechanicIds, openingSamples, curseStress, outcome, rowReached, cardStats } = summary;
   const toggle = on => zh ? (on ? '开' : '关') : (on ? 'On' : 'Off');
   const values = [seed, (packIds ?? Object.values(pool).flat()).join(', '), mechanicIds.join(', '), toggle(openingSamples), toggle(curseStress), outcome, rowReached];
-  return [...values.map((value, i) => `${labels[i]}: ${value}`),
+  const mix = summary.loot && [
+    `${zh ? '混池职业' : 'Jobs in the loot pool'}: ${summary.loot.jobIds.map(id => getTravelerJob(id).name[zh ? 'zh-CN' : 'en']).join(' / ')}`,
+    `${zh ? '包含本地/世界卡' : 'Include local/world cards'}: ${toggle(summary.loot.includeLocal)}`,
+  ];
+  return [...values.map((value, i) => `${labels[i]}: ${value}`), ...(mix || []),
     ...Object.entries(cardStats).map(([id, { plays, triggers }]) =>
       `${labCard(id).names[zh ? 'zh-CN' : 'en']} — ${labels[7]}: ${plays}${Object.entries(triggers).map(([key, value]) => `; ${key}: ${value}`).join('')}`),
   ].join('\n');

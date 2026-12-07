@@ -887,3 +887,36 @@
   .drawer-content .traveler-outfit { gap: 3px; padding: 7px; }
   .worlds-sheet[data-sheet^="traveler-"] .drawer-content { gap: 6px; padding-block: 7px; }
 }
+
+/* Sandbox job mixing; the setup panel and run cues never style Story. */
+.sandbox-mix { display: grid; gap: 5px; min-width: 0; }
+.sandbox-mix fieldset {
+  min-width: 0; margin: 0; padding: 5px 7px 7px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--panel);
+}
+.sandbox-mix legend { color: var(--muted); font-size: .82rem; padding-inline: 4px; }
+.sandbox-mix-jobs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; margin-bottom: 5px; }
+.sandbox-mix button {
+  width: 100%; display: flex; align-items: center; gap: 7px; padding: 4px 8px;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--panel); text-align: start; font-size: .86rem;
+}
+.sandbox-mix button::before {
+  content: ''; flex: none; width: 17px; height: 17px; border: 1px solid var(--line); border-radius: 4px;
+}
+.sandbox-mix button[aria-pressed="true"] { background: var(--surface); border-color: var(--accent); color: var(--target); }
+.sandbox-mix button[aria-pressed="true"]::before {
+  background: var(--target); border-color: var(--target);
+  box-shadow: inset 0 0 0 3px var(--surface);
+}
+.sandbox-mix-summary {
+  padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font-size: .85rem;
+}
+.sandbox-mix-summary h3 { color: var(--target); font-size: .95rem; }
+.custom[data-sandbox-mix] .sandbox-loot-origin { color: var(--target); font-size: .71rem; font-weight: 700; }
+.custom[data-sandbox-mix] .custom-stock .sandbox-loot-origin { white-space: nowrap; }
+.custom[data-sandbox-mix] [data-phase="shop"] { grid-template-rows: 54px 32px minmax(0, 1fr) 44px 72px 44px; }
+.custom[data-sandbox-mix] [data-phase="shop"] :is(.worlds-forecast, .worlds-hand, .worlds-hand .card) { height: 100%; }
+.custom[data-sandbox-mix] [data-phase="shop"] .sandbox-quote { line-height: 1.4; }
+.custom[data-sandbox-mix] [data-phase="shop"] .sandbox-quote p + p { margin-block-start: 4px; }
+.custom[data-sandbox-mix] [data-phase="shop"] .worlds-forecast { grid-template-rows: 1fr; }
+.custom[data-sandbox-mix] [data-phase="shop"] .worlds-forecast [data-forecast-lane="narrative"]:empty { display: none; }

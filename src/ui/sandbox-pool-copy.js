@@ -20,6 +20,13 @@ const copy = {
   layers: ['Encounter Pool: who you meet. Card Lab: what cards you test.', '遭遇池决定遇见谁；Card Lab 决定试什么牌。'],
   readOnly: ['Selected printings only. This list does not show the deal or reveal doors.', '仅列所选印次，不显示发牌或门后内容。'],
   empty: ['None selected', '未选择'],
+  mixStop: [n => `Mix · Stop ${n}/11`, n => `混池 · 第 ${n}/11 站`],
+  startingJob: ['Starting job', '起始职业'],
+  mix: ['Mix job cards', '跨职混池'],
+  lootJobs: ['Jobs in the loot pool', '混池职业'],
+  includeLocal: ['Include local/world cards', '包含本地/世界卡'],
+  needJob: ['Select at least one job for mixed loot.', '跨职混池至少要选择一个职业。'],
+  on: ['On', '开'], off: ['Off', '关'],
   stop: [n => `Sandbox · Stop ${n}/11`, n => `沙盘 · 第 ${n}/11 站`],
 };
 export const sandboxLanguage = locale => locale === 'zh' ? 'zh-CN' : 'en';

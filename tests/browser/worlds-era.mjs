@@ -762,7 +762,7 @@ try {
   assert.equal(races, 4);
   for (const page of [p, b]) { await assertOtherSlots(page); assert.deepEqual(page.errors, []); }
   await assetCount(); await shot.finish();
-  console.log(`Worlds era: 4 locale/viewport combinations, 4 coordinated two-tab races, strict 0px pre-release delta, organic F21→F22, ${counters.reduce((sum, count) => sum + count(), 0)} allowed requests, 107 WebPs, zero Chromium errors (${((performance.now() - clock) / 1000).toFixed(2)}s).`);
+  console.log(`Worlds era: 4 locale/viewport combinations, 4 coordinated two-tab races, strict 0px pre-release delta, organic F21→F22, ${counters.reduce((sum, count) => sum + count(), 0)} allowed requests, 111 WebPs across both ledgers, zero Chromium errors (${((performance.now() - clock) / 1000).toFixed(2)}s).`);
 } catch (error) {
   if (p.errors.length) console.error(JSON.stringify(p.errors, null, 2));
   throw error;

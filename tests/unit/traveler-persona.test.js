@@ -97,7 +97,7 @@ test('four Traveler art keys keep job semantics and share only the respective pe
   const enemy = standee({ definition: { id: 'slag-runner' }, hasArt: true, artPath: './assets/art/enemies/slag-runner.webp' });
   assert.match(enemy, /data-standee="slag-runner" data-facing="left" data-feather[\s\S]*<img[^>]*data-mirror/);
   assert.doesNotMatch(enemy, /data-persona|data-art-key/);
-  assert.deepEqual(StandeeArt, {});
+  assert.ok(Object.isFrozen(StandeeArt)); assert.deepEqual(Object.keys(StandeeArt).sort(), ['traveler-female-rogue', 'traveler-female-warrior', 'traveler-male-rogue', 'traveler-male-warrior']);
 });
 
 function artMount() {

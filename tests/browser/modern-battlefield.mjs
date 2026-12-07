@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { openChromium } from './chromium.mjs';
-import { card, closeModal, control, monitor, navigate, raw, target, viewport, waitModal, writes } from './worlds.mjs';
+import { card, closeModal, control, monitor, navigate, pauseTravelerArt, raw, target, viewport, waitModal, waitTravelerArt, writes } from './worlds.mjs';
 import { portalOrigin, watch } from '../fixtures/portal-origin.mjs';
 import { comparison, locales, mountStageFixture, sizes, stageCase } from '../fixtures/battle-stage.mjs';
 import { CUSTOM_SAVE_KEY } from '../../src/ui/custom-storage.js';
@@ -53,6 +53,13 @@ const point = (p, selector) => p.evaluate(s => {
 const hitRects = p => p.evaluate(selectors => [...document.querySelectorAll(selectors)].map(el => el.getBoundingClientRect().toJSON()),
   '.actor, .hand .card, .battle-actions button, .battle-header button, .battle-bar button');
 const touch = (p, type, ...touchPoints) => p.command('Input.dispatchTouchEvent', { type, touchPoints });
+const hero = '.hero .standee';
+const mountArt = p => p.evaluate(async () => {
+  const { syncTravelerStandees } = await import('./src/ui/battle-standees.js');
+  syncTravelerStandees(document.querySelector('.battle-stage'), 'male');
+});
+const artGeometry = p => p.evaluate(() => [...document.querySelectorAll(
+  '.actor-face, .actor-footplate, .battle-bar, .targeting-arrow, [data-stage-aim]')].map(node => node.getBoundingClientRect().toJSON()));
 
 async function layout(p, w, h, lang, foes, cards) {
   const board = await p.evaluate(rows => {
@@ -76,6 +83,9 @@ async function layout(p, w, h, lang, foes, cards) {
         .filter(node => !node.closest('[hidden]') && !fits(box(node), box(el))).map(node => [node.className, node.textContent.trim(), box(node)])),
       touched: hit.every(el => { const r = box(el); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === el; }),
       pileSizes: all('.piles button').map(box).map(r => [r.width, r.height]),
+      invalid: document.querySelector('.bands').innerText.match(/\b(?:NaN|undefined)\b/g) ?? [],
+      small: all('.bands button').filter(el => el.checkVisibility({ visibilityProperty: true }))
+        .filter(el => box(el).width < 44 || box(el).height < 44).map(el => el.dataset.testid),
       handRows: all('.hand .card-row').map(r => [r.children.length, box(r).height]),
       documentOverflow: [document.documentElement, document.body, document.querySelector('#game'), document.querySelector('.bands')]
         .map(el => [el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight]),
@@ -107,6 +117,8 @@ async function layout(p, w, h, lang, foes, cards) {
     assert.match(board.status, /\+3/);
   }
   assert.deepEqual(board.collisions, []);
+  assert.deepEqual(board.small, []);
+  assert.deepEqual(board.invalid, []);
   assert.ok(board.pileSizes.length === 3 && board.pileSizes.every(([w, h]) => w >= 44 && h >= 44));
   assert.deepEqual(board.handRows, [[3, 72], [2, 72]]);
   assert.deepEqual(board.documentOverflow, [[0, 0], [0, 0], [0, 0], [0, 0]]);
@@ -156,6 +168,20 @@ try {
       await p.until(() => document.querySelector('dialog').open);
       await p.evaluate(() => document.querySelector('dialog').close());
       await p.key('Escape');
+      const artBefore = await artGeometry(p);
+      const gate = w === 360 && foes === 3 ? await pauseTravelerArt(p) : null;
+      await mountArt(p);
+      let pending;
+      if (gate) {
+        pending = await gate.take();
+        assert.equal(pending.path, '/assets/art/standees/traveler-male-warrior.webp');
+        assert.ok(await p.evaluate(s => {
+          const node = document.querySelector(s);
+          return node.querySelector('.standee-overlay').hidden && getComputedStyle(node.querySelector('svg')).visibility === 'visible';
+        }, hero));
+      } else await waitTravelerArt(p, hero, 'traveler-male-warrior');
+      assert.deepEqual(await artGeometry(p), artBefore);
+      assert.deepEqual(await hitRects(p), baseline);
       await capture(p, `${name}-idle`);
       const from = await point(p, strike), to = await point(p, enemy);
       const aim = async () => {
@@ -179,6 +205,16 @@ try {
         }), 'Gold arrow aims at the chest, outside the readouts');
       };
       await aim();
+      if (pending) {
+        const aimed = await artGeometry(p);
+        const curve = await p.evaluate(() => document.querySelector('.arrow-curve').getAttribute('d'));
+        await pending.resume();
+        await waitTravelerArt(p, hero, 'traveler-male-warrior');
+        assert.deepEqual(await artGeometry(p), aimed);
+        assert.deepEqual(await hitRects(p), baseline, 'Decode during drag causes 0.00px unrounded hit-rect shift');
+        assert.equal(await p.evaluate(() => document.querySelector('.arrow-curve').getAttribute('d')), curve);
+        await gate.stop();
+      }
       await capture(p, `${name}-aim`);
       await touch(p, 'touchCancel');
       assert.deepEqual(await hitRects(p), baseline);
@@ -203,21 +239,29 @@ try {
 
   const real = await p.newPage();
   try {
-    const count = watch(real);
+    const audit = [];
+    const count = watch(real, { audit });
     await monitor(real);
     await viewport(real, 390, 844);
     await navigate(real, '/custom.html');
     await real.until(() => !!document.querySelector('.bands[data-phase]'));
     for (const lang of locales) {
+      const page = lang === 'en' ? '/custom.html' : '/sgstory/custom.html';
+      const prefix = lang === 'en' ? '/' : '/sgstory/';
       const signature = [];
       for (const { heroId, seed, bytes, formation } of comparison()) {
+        const start = audit.length;
         await real.evaluate((slot, bytes, langKey, lang) => {
           localStorage.setItem(slot, bytes); localStorage.setItem(langKey, lang);
-          history.replaceState(null, '', '/custom.html');
+          history.replaceState(null, '', location.pathname);
           window.beforeReload = true;
         }, CUSTOM_SAVE_KEY, bytes, LOCALE_KEY, lang);
-        await real.command('Page.reload');
-        await real.until(() => !window.beforeReload && !!document.querySelector('.battlefield'));
+        if (await real.evaluate(() => location.pathname) === page) await real.command('Page.reload');
+        else await navigate(real, page);
+        await real.until(path => location.pathname === path && !window.beforeReload && !!document.querySelector('.battlefield'), page);
+        await waitTravelerArt(real, hero, `traveler-male-${heroId}`);
+        assert.deepEqual(audit.slice(start).filter(event => event.path.includes('/assets/art/standees/')).map(event => event.path),
+          [`${prefix}assets/art/standees/traveler-male-${heroId}.webp`]);
         await real.evaluate(async () => { await document.fonts.ready; await Promise.all([...document.images].map(img => img.decode())); });
         assert.equal(await real.evaluate(() => document.documentElement.lang), lang);
         assert.equal(await real.evaluate(() => document.querySelector('.hero .standee').dataset.standee), heroId);
@@ -231,7 +275,7 @@ try {
         await real.tap(control('floor-pack')); await waitModal(real); await closeModal(real);
         assert.equal(await raw(real, CUSTOM_SAVE_KEY), bytes);
         assert.deepEqual(await writes(real), []);
-        signature.push(await real.evaluate(() => document.querySelector('.hero .standee svg').innerHTML));
+        signature.push(await real.evaluate(() => document.querySelector('.hero .standee-overlay').currentSrc));
       }
       assert.notEqual(...signature);
     }

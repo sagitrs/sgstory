@@ -1,0 +1,138 @@
+{
+  "pillow": "12.1.1",
+  "webp": "1.5.0",
+  "entries": [
+    {
+      "path": "assets/art/standees/traveler-male-warrior.webp",
+      "key": "traveler-male-warrior",
+      "persona": "male",
+      "job": "warrior",
+      "source": "art-style-pilot-v2/traveler-warrior.png",
+      "anchor": "art-style-pilot-v2/traveler-mage.png",
+      "anchorRole": "sole reference",
+      "canvas": [
+        512,
+        640
+      ],
+      "format": "webp",
+      "alpha": true,
+      "facing": "right",
+      "bytes": 48734,
+      "sha256": "cc7a45b38fcb38e04d4be475bdea04b01db40336103510c7788d2ccae26b4eda",
+      "feet": [
+        0.441318,
+        0.96875
+      ],
+      "aim": [
+        0.533731,
+        0.233147
+      ],
+      "safeBounds": [
+        0.173828125,
+        0.01875,
+        0.826171875,
+        0.9796875
+      ],
+      "distribution": "generated original assets approved for SGStory repository distribution; no third-party IP"
+    },
+    {
+      "path": "assets/art/standees/traveler-male-rogue.webp",
+      "key": "traveler-male-rogue",
+      "persona": "male",
+      "job": "rogue",
+      "source": "art-style-pilot-v2/traveler-rogue.png",
+      "anchor": "art-style-pilot-v2/traveler-mage.png",
+      "anchorRole": "sole reference",
+      "canvas": [
+        512,
+        640
+      ],
+      "format": "webp",
+      "alpha": true,
+      "facing": "right",
+      "bytes": 61620,
+      "sha256": "7b92c7d81890d3b5908dab1f8423072d05624d34490a3b87f90337d282845452",
+      "feet": [
+        0.790309,
+        0.96875
+      ],
+      "aim": [
+        0.543617,
+        0.307652
+      ],
+      "safeBounds": [
+        0.044921875,
+        0.01875,
+        0.955078125,
+        0.96875
+      ],
+      "distribution": "generated original assets approved for SGStory repository distribution; no third-party IP"
+    },
+    {
+      "path": "assets/art/standees/traveler-female-warrior.webp",
+      "key": "traveler-female-warrior",
+      "persona": "female",
+      "job": "warrior",
+      "source": "art-style-pilot-female-jp/female-warrior.png",
+      "anchor": "art-style-pilot-female-jp/female-warrior.png",
+      "anchorRole": "independent master",
+      "canvas": [
+        512,
+        640
+      ],
+      "format": "webp",
+      "alpha": true,
+      "facing": "right",
+      "bytes": 49476,
+      "sha256": "ef8e1bea0738b07a6e3135b4af79e2f502acad475ae86513c3aaa66dbb699c64",
+      "feet": [
+        0.318625,
+        0.96875
+      ],
+      "aim": [
+        0.505709,
+        0.268195
+      ],
+      "safeBounds": [
+        0.21875,
+        0.01875,
+        0.78125,
+        0.96875
+      ],
+      "distribution": "generated original assets approved for SGStory repository distribution; no third-party IP"
+    },
+    {
+      "path": "assets/art/standees/traveler-female-rogue.webp",
+      "key": "traveler-female-rogue",
+      "persona": "female",
+      "job": "rogue",
+      "source": "art-style-pilot-female-jp/female-rogue.png",
+      "anchor": "art-style-pilot-female-jp/female-warrior.png",
+      "anchorRole": "sole reference",
+      "canvas": [
+        512,
+        640
+      ],
+      "format": "webp",
+      "alpha": true,
+      "facing": "right",
+      "bytes": 65508,
+      "sha256": "c83f4a4bb069e36e14143b94ec93b9b4c19420b45c29aa35dcd76f999263ab14",
+      "feet": [
+        0.842147,
+        0.96875
+      ],
+      "aim": [
+        0.58998,
+        0.406206
+      ],
+      "safeBounds": [
+        0.0234375,
+        0.096875,
+        0.9765625,
+        0.9703125
+      ],
+      "distribution": "generated original assets approved for SGStory repository distribution; no third-party IP"
+    }
+  ]
+}

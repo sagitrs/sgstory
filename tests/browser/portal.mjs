@@ -1,11 +1,11 @@
-// CHROMIUM_BIN=... FONTCONFIG_FILE=... node tests/browser/portal.mjs [/external/screenshots]
+// CHROMIUM_BIN=... FONTCONFIG_FILE=... node tests/browser/portal.mjs [--audit-only] [/external/18-png-audit]
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
-import { card, closeModal, control, install, modal, monitor, navigate, openPortal, press, raw,
+import { card, closeModal, control, install, modal, monitor, navigate, openPortal, openSandbox, assertSandbox, press, raw,
   ready, reload, target, text, viewport, waitModal, writes } from './worlds.mjs';
 import { portalOrigin, watch } from '../fixtures/portal-origin.mjs';
 import { at, crossMix, fight, inHand, serve, start, until } from '../fixtures/custom-policy.js';
@@ -13,10 +13,11 @@ import { act as towerAct, embark, recall, select, start as startTower, step as t
 import { readyForAct3 } from '../fixtures/tower-act3-policy.js';
 import { createCustomRun, dispatchCustom, resolveCustomOp } from '../../src/engine/custom-run.js';
 import { sealTowerLedgerPages } from '../../src/engine/tower-serialize.js';
+import { LAB_CATALOG } from '../../src/worlds/lab-catalog.js';
 import { MAX_ERA_INPUTS } from '../../src/worlds/era-rules.js';
 import { CUSTOM_SAVE_KEY, customCodec } from '../../src/ui/custom-storage.js';
 import { towerPageKey, WORLDS_SAVE_KEY, worldsTowerCodec } from '../../src/ui/tower-storage.js';
-import { campReturnHref } from '../../src/ui/portal-routes.js';
+import { campReturnHref, SANDBOX_HREF } from '../../src/ui/portal-routes.js';
 import { portalTranslator } from '../../src/ui/portal-copy.js';
 import { SAVE_KEY } from '../../src/ui/storage.js';
 import { KILN_SAVE_KEY } from '../../src/ui/kiln-storage.js';
@@ -46,7 +47,9 @@ async function outDirectory(arg) {
   external(real);
   return real;
 }
-const dir = await outDirectory(process.argv[2]);
+const auditOnly = process.argv[2] === '--audit-only';
+const dir = await outDirectory(process.argv[auditOnly ? 3 : 2]);
+assert.ok(!auditOnly || dir, '--audit-only requires an external output directory');
 const pngs = [];
 async function artifact(name) {
   const path = join(dir, name);
@@ -57,7 +60,8 @@ async function artifact(name) {
 
 const campSelector = '[data-portal-camp]';
 const receiptSelector = '.camp-status';
-const customPortal = 'custom.html#portal/custom';
+const sandbox = SANDBOX_HREF.slice(2);
+const auditStates = new Set(['01-camp-6-buildings', '02-portal-2-tabs', '03-sandbox-building']);
 const click = (p, id) => press(p, control(id));
 const settings = async p => { await click(p, 'settings'); await waitModal(p); };
 const saveCustom = p => raw(p, CUSTOM_SAVE_KEY);
@@ -126,21 +130,29 @@ async function assertCamp(p, identity, locale) {
   assert.deepEqual(await p.evaluate(() => {
     const root = document.querySelector('[data-portal-camp]'), main = root.querySelector('main');
     return [root.dataset.portalCamp, ...[...root.children].map(el => el.tagName), ...[...main.children].map(el => el.tagName)];
-  }), [identity, 'HEADER', 'MAIN', 'FOOTER', 'H1', 'BUTTON', 'DIV', 'ASIDE']);
+  }), [identity, 'HEADER', 'MAIN', 'FOOTER', 'H1', 'DIV', 'DIV', 'ASIDE']);
   assert.equal(await text(p, '.floor-chip'), 'F20');
   assert.equal(await text(p, 'h1'), t('camp'));
-  assert.match(await text(p, control('camp-portal')), new RegExp(t('portal')));
+  assert.deepEqual(await p.evaluate(() => [...document.querySelector('.camp-entrances').children]
+    .map(el => [el.tagName, el.dataset.control, el.getAttribute('href')])),
+  [['BUTTON', 'camp-portal', null], ['A', 'camp-sandbox', SANDBOX_HREF]]);
+  assert.equal(await text(p, '.camp-portal strong'), t('portal'));
+  assert.equal(await text(p, '.camp-sandbox strong'), t('sandbox'));
+  assert.equal(await text(p, '.camp-sandbox small'), t('sandboxSubtitle'));
   assert.equal(await p.evaluate(() => document.querySelectorAll('.hamlet-building').length), 4);
   if (locale === 'zh-CN') assert.match(await text(p, control('hamlet-building-hearth-infirmary')), /炉火医舍/);
   assert.equal(await p.evaluate(() => !!document.querySelector('.custom-result, [data-control="hamlet-embark"], .hamlet-hud [data-control="hamlet-aid"]')), false);
   if (identity !== 'ready') assert.equal(await p.evaluate(() => !!document.querySelector('.hud .health, .hud .hamlet-treasury')), false);
 }
-async function assertPortal(p) {
-  assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.portal-nav a')].map(a => [a.getAttribute('href'), a.getAttribute('aria-current')])),
-    [['./worlds.html#portal/chronicle', null], ['./worlds.html#portal/echo', null], ['./custom.html#portal/custom', 'page']]);
-  assert.equal(await p.evaluate(() => document.querySelector('.portal-back').getAttribute('href')), './worlds.html#camp');
-  assert.match(await text(p, '.portal-identity'), /^F20 · (Portal|传送门)$/);
-  assert.doesNotMatch(await text(p, '.portal-header'), /21\s*层|F21/);
+async function assertPortal(p, locale, section = 'chronicle') {
+  const zh = locale === 'zh-CN';
+  assert.equal(await text(p, '.portal-identity > strong'), zh ? 'F20 · 传送门' : 'F20 · Portal');
+  const links = await p.evaluate(() => [...document.querySelectorAll('.portal-nav a')]
+    .map(a => [a.textContent, a.getAttribute('href'), a.getAttribute('aria-current')]));
+  assert.deepEqual(links, [
+    [zh ? '高塔' : 'Tower', './worlds.html#portal/chronicle', section === 'chronicle' ? 'page' : null],
+    [zh ? '委托' : 'Echo', './worlds.html#portal/echo', section === 'echo' ? 'page' : null],
+  ]);
 }
 async function abandonDialog(p, locale = 'en') {
   const t = portalTranslator(locale);
@@ -174,9 +186,7 @@ async function ownerPath(p, identity, story, prefix, locale) {
   await assertCamp(p, identity, locale);
   await untouched(p);
   assert.ok(!(await p.evaluate(() => window.reads)).includes(CUSTOM_SAVE_KEY), 'ordinary Camp boot reads no Custom slot');
-  await p.tap(control('camp-portal'));
-  await p.tap('.portal-nav a[href="./custom.html#portal/custom"]');
-  await ready(p, 'setup'); await assertPortal(p);
+  await openSandbox(p); await assertSandbox(p, locale);
   await click(p, 'floor-pack'); await closeModal(p);
   await click(p, 'pack-f21-1'); await click(p, 'pack-f21-1');
   await untouched(p);
@@ -276,13 +286,15 @@ async function suspend(p) {
   await p.key('Escape'); await assertFocus(p, 'abandon'); await untouched(p);
   await click(p, 'suspend-custom');
   await p.until(() => !!document.querySelector('[data-portal-camp="away"]'));
-  await untouched(p); assert.equal(await saveCustom(p), bytes);
-  await openPortal(p, 'custom'); await ready(p, 'setup'); await assertPortal(p);
+  await untouched(p);
+  assert.ok(!(await p.evaluate(() => window.reads)).includes(CUSTOM_SAVE_KEY), 'suspending to Camp reads no Custom slot');
+  await openSandbox(p); await assertSandbox(p, 'en');
   assert.match(await text(p, '.portal-resume'), /Saved expedition: Warrior · Row 1\/11/);
   await focus(p, control('start-custom')); await click(p, 'start-custom');
   assert.match(await text(p, `${modal} .drawer-content`), /Replace the Custom save\? This cannot be undone\. Your Story save is unchanged\./);
   await closeModal(p); await assertFocus(p, 'start-custom'); await untouched(p);
   await click(p, 'resume-custom'); await ready(p, 'combat');
+  assert.equal(await locationOf(p), '/sgstory/custom.html');
   assert.deepEqual(await board(p), before); assert.equal(await saveCustom(p), bytes);
   assert.deepEqual(await customState(p), customFight); await untouched(p);
   assert.deepEqual(await isolated(p), story);
@@ -299,8 +311,8 @@ async function races(a, b) {
   for (const replace of [false, true]) {
     await seed(a, chronicle, replace ? customFight : null);
     const isolatedBefore = await isolated(a);
-    await open(a, customPortal, '[data-portal-section="custom"]');
-    await open(b, customPortal, '[data-portal-section="custom"]');
+    await open(a, sandbox, '[data-portal-section="custom"]');
+    await open(b, sandbox, '[data-portal-section="custom"]');
     const before = await saveCustom(a);
     if (replace) for (const p of [a, b]) await click(p, 'start-custom');
     await Promise.all([a, b].map(untouched));
@@ -314,7 +326,7 @@ async function races(a, b) {
     assert.deepEqual([...counts].sort(), [0, 1]);
     const [winnerPage, loserPage] = counts[0] ? [a, b] : [b, a];
     await ready(winnerPage, 'map'); await conflicted(loserPage);
-    assert.equal(await locationOf(loserPage), '/sgstory/' + customPortal);
+    assert.equal(await locationOf(loserPage), '/sgstory/' + sandbox);
     const winner = await customState(winnerPage);
     assert.equal(winner.revision, 0);
     assert.notEqual(winner.runId, customFight.runId);
@@ -352,7 +364,7 @@ async function races(a, b) {
   await open(b, 'worlds.html#camp', campSelector);
   await b.command('Page.navigateToHistoryEntry', { entryId: oldEntry });
   await waitReceipt(b, racedTerminal, 'en'); await untouched(b);
-  await openPortal(b, 'custom'); await click(b, 'start-custom');
+  await openSandbox(b); await click(b, 'start-custom');
   await click(b, 'confirm-custom'); await ready(b, 'map');
   await a.until(() => document.querySelector('.camp-status')?.textContent === 'This Custom record has been replaced.');
   await click(a, 'camp-returns');
@@ -424,7 +436,7 @@ async function reentry(p, other) {
 
   // Deliver external storage changes to already open controls. A dismissed
   // dialog cannot authorize a replacement or abandon on the refreshed slot.
-  await open(p, customPortal, '.portal-resume');
+  await open(p, sandbox, '.portal-resume');
   await click(p, 'start-custom'); await waitModal(p);
   const next = dispatchCustom(customFight, playStrike);
   await setCustom(other, next);
@@ -448,17 +460,17 @@ async function auditGeometry(p, label, w, h, locale) {
     await Promise.all([...document.images].map(image => image.decode().catch(() => {})));
     const visible = el => el.checkVisibility({ visibilityProperty: true }) && !el.closest('[hidden]');
     const describes = el => el.dataset.control || el.id || el.getAttribute('href') || el.textContent.trim().slice(0, 60);
-    const tiny = [...document.querySelectorAll('button, a[href], input:not([type="hidden"]), select')].filter(visible).flatMap(el => {
+    const tiny = [...document.querySelectorAll('button, a[href], summary, input:not([type="hidden"]), select')].filter(visible).flatMap(el => {
       const hit = el.matches('input:is([type="checkbox"], [type="radio"])') ? el.closest('label') : el;
       const { width, height } = hit.getBoundingClientRect();
-      return width < 43.9 || height < 43.9 ? [[describes(el), width, height]] : [];
+      return width < 44 || height < 44 ? [[describes(el), width, height]] : [];
     });
     return {
       viewport: [innerWidth, innerHeight, document.documentElement.lang], tiny,
       overflowing: [...document.querySelectorAll('html, body, #game, .bands, .portal-body, .camp-stage, dialog[open], .drawer-content')]
         .filter(visible).filter(el => el.scrollWidth > el.clientWidth).map(el => el.className || el.tagName),
-      clipped: [...document.querySelectorAll('button, a[href], header, h1, h2, .floor-chip, .floor-pack-badge, .worlds-rating')]
-        .filter(visible).filter(el => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1).map(describes),
+      clipped: [...document.querySelectorAll('button, a[href], header, h1, h2, .floor-chip, .floor-pack-badge, .worlds-rating, .camp-entrances :is(strong, small), .hamlet-building :is(strong, small), .lab-options')]
+        .filter(visible).filter(el => el.clientWidth > 0 && (el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight + 1)).map(describes),
     };
   });
   assert.deepEqual(layout, { viewport: [w, h, locale], tiny: [], overflowing: [], clipped: [] }, label);
@@ -466,6 +478,21 @@ async function auditGeometry(p, label, w, h, locale) {
 const boxes = (p, selector) => p.evaluate(sel => [...document.querySelectorAll(sel)].map(el => {
   const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height];
 }), selector);
+async function auditCampGrid(p, w, h) {
+  const cards = await boxes(p, '.camp-entrances > *, .hamlet-buildings > *');
+  assert.equal(cards.length, 6);
+  const [[left, , width], [right]] = cards;
+  assert.ok(left + width < right);
+  cards.forEach(([x, y, width, height], i) => {
+    assert.equal(x, i % 2 ? right : left);
+    assert.equal(width, cards[0][2]);
+    if (i % 2) assert.deepEqual([y, height], [cards[i - 1][1], cards[i - 1][3]]);
+    if (i >= 2) assert.ok(y > cards[i - 2][1] + cards[i - 2][3]);
+    assert.ok(x >= 0 && y >= 0 && x + width <= w && y + height <= h);
+  });
+  const [[, statusY, , statusH], [, footerY, , footerH]] = await boxes(p, '.camp-status, .camp-footer');
+  assert.ok(cards[5][1] + cards[5][3] < statusY && statusY + statusH <= footerY && footerY + footerH <= h);
+}
 const point = async (p, sel) => {
   const [[x, y, w, h]] = await boxes(p, sel);
   return { x: x + w / 2, y: y + h / 2 };
@@ -480,7 +507,7 @@ async function matrix(p) {
       const label = `${w}x${h}-${locale}-${state}`;
       await auditGeometry(p, label, w, h, locale);
       captured++;
-      if (dir) {
+      if (dir && auditStates.has(state)) {
         const path = await artifact(`${label}.png`);
         await p.shot(path); pngs.push(path);
       }
@@ -488,26 +515,39 @@ async function matrix(p) {
     const load = async (story, custom, url = 'worlds.html#camp', selector = campSelector) => {
       await seed(p, story, custom, locale); await open(p, url, selector); await untouched(p);
     };
+    await load(injured, null); await assertCamp(p, 'ready', locale); await auditCampGrid(p, w, h);
+    await snap('01-camp-6-buildings');
+    await load(chronicle, null); await openPortal(p);
+    assert.ok(await pHas(p, '[data-tower-side] button')); assert.ok(await pHas(p, '[data-destination^="kiln:epilogue"]'));
+    await assertPortal(p, locale); await snap('02-portal-2-tabs');
+    await load(injured, null); await openSandbox(p); await assertSandbox(p, locale);
+    await press(p, 'summary[data-lab-toggle]');
+    for (const id of LAB_CATALOG.mechanicIds) await click(p, `lab-pack-${id}`);
+    assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.lab-drawer[open] [data-mechanic-pack][aria-pressed="true"]')]
+      .map(el => el.dataset.mechanicPack)), LAB_CATALOG.mechanicIds);
+    const [[, bodyY, , bodyH], [, drawerY, , drawerH], [, packsY, , packsH]] =
+      await boxes(p, '.portal-body, .lab-drawer, .portal-pack-heading');
+    assert.ok(drawerY >= bodyY && drawerY + drawerH <= packsY && packsY + packsH <= bodyY + bodyH,
+      'expanded Card Lab drawer and Floor Packs heading must fit above the sticky footer');
+    await snap('03-sandbox-building'); await untouched(p);
+    if (auditOnly) continue;
+
     await load(null, null); await assertCamp(p, 'no-traveler', locale); await snap('01-camp-empty');
     await click(p, 'hamlet-building-hearth-infirmary'); await waitModal(p);
     assert.equal(await pHas(p, control('hamlet-aid')), false);
     assert.equal(await text(p, control('camp-register')), t('registerTraveler'));
     await closeModal(p); await untouched(p);
-    await load(injured, null); await assertCamp(p, 'ready', locale); await snap('02-camp-ready');
     await load(storyFight, null); await assertCamp(p, 'away', locale); await snap('03-camp-away');
     await load(injured, null); await click(p, 'hamlet-building-hearth-infirmary'); await waitModal(p);
     assert.equal(await p.evaluate(() => document.querySelector('.camp-building-sheet').firstElementChild.dataset.control), 'hamlet-aid');
     await snap('04-building-upgrades');
-    await load(chronicle, null); await openPortal(p);
-    assert.ok(await pHas(p, '[data-tower-side] button')); assert.ok(await pHas(p, '[data-destination^="kiln:epilogue"]'));
-    await snap('05-portal-chronicle');
-    await load(openEcho, null); await openPortal(p, 'echo');
+    await load(openEcho, null); await openPortal(p, 'echo'); await assertPortal(p, locale, 'echo');
     assert.equal(await p.evaluate(() => document.querySelectorAll('[data-hamlet-destination]').length), 1);
     assert.ok((await text(p, '[data-hamlet-destination]')).includes(t('resumeEcho')));
     await snap('06-portal-echo');
     await click(p, 'hamlet-destination-act3:f27'); await click(p, 'hamlet-review');
     await snap('07-loadout-confirm'); await untouched(p);
-    await load(injured, null, customPortal, '.portal-shell'); await assertPortal(p);
+    await load(injured, null); await openSandbox(p); await assertSandbox(p, locale); await untouched(p);
     const footer = '.portal-footer, [data-control="start-custom"]';
     const beforeInput = await boxes(p, footer);
     await focus(p, '#custom-seed');
@@ -522,15 +562,15 @@ async function matrix(p) {
       return !drawer.open && drawer.previousElementSibling.matches('.custom-fields') &&
         drawer.nextElementSibling.matches('.portal-pack-heading');
     }), true);
-    await snap('08-portal-custom-default');
+    await snap('08-sandbox-default');
     await click(p, 'pack-f21-3'); await click(p, 'pack-f21-0');
     assert.equal(await pHas(p, `${control('start-custom')}:disabled`), true);
     assert.equal(await text(p, '#setup-refusal'), t('needCombat'));
     assert.deepEqual(await boxes(p, footer), beforeInput);
-    await snap('09-portal-custom-peaceful-refused'); await untouched(p);
-    await load(injured, customFight, customPortal, '.portal-resume');
+    await snap('09-sandbox-peaceful-refused'); await untouched(p);
+    await load(injured, customFight, sandbox, '.portal-resume');
     await snap('10-portal-custom-resume');
-    await load(injured, '{invalid', customPortal, '.portal-shell');
+    await load(injured, '{invalid', sandbox, '.portal-shell');
     await focus(p, control('start-custom')); await click(p, 'start-custom'); await waitModal(p);
     await snap('11-portal-custom-corrupt-replace'); await closeModal(p); await assertFocus(p, 'start-custom'); await untouched(p);
     await load(injured, customFight, 'custom.html', '.bands[data-phase="combat"]');
@@ -556,7 +596,7 @@ async function matrix(p) {
     assert.equal(await text(p, `${modal} ${control('suspend-story')}`), t('suspendStory'));
     assert.equal(await pHas(p, `${modal} a[href]`), false);
     await snap('16-story-combat-settings'); await untouched(p);
-    assert.equal(captured, 16);
+    assert.equal(captured, 17);
   }
 }
 
@@ -564,46 +604,53 @@ const server = await portalOrigin();
 const browser = await openChromium(binary, { url: server.url });
 const audit = [];
 try {
-  const a = browser, b = await a.newPage();
-  for (const page of [a, b]) { watch(page, { audit }); await instrument(page); }
+  const a = browser;
+  watch(a, { audit }); await instrument(a);
   await open(a, 'worlds.html#camp', campSelector, '/');
-  for (const prefix of mounts) {
-    // Distinguish entry script behavior from the destination document.
-    for (const path of [prefix, prefix + 'index.html']) {
-      await a.command('Emulation.setScriptExecutionDisabled', { value: true });
-      await navigate(a, path);
-      await a.until(() => !!document.querySelector('noscript a[href="./worlds.html#camp"]'));
-      await a.command('Emulation.setScriptExecutionDisabled', { value: false });
-      await a.tap('noscript a');
-      await a.until(p => location.pathname === p && location.hash === '#camp', prefix + 'worlds.html');
+  if (!auditOnly) {
+    const b = await a.newPage();
+    watch(b, { audit }); await instrument(b);
+    for (const prefix of mounts) {
+      // Distinguish entry script behavior from the destination document.
+      for (const path of [prefix, prefix + 'index.html']) {
+        await a.command('Emulation.setScriptExecutionDisabled', { value: true });
+        await navigate(a, path);
+        await a.until(() => !!document.querySelector('noscript a[href="./worlds.html#camp"]'));
+        await a.command('Emulation.setScriptExecutionDisabled', { value: false });
+        await a.tap('noscript a');
+        await a.until(p => location.pathname === p && location.hash === '#camp', prefix + 'worlds.html');
+      }
+      await ownerPath(a, 'no-traveler', null, prefix, 'zh-CN');
+      await ownerPath(a, 'ready', chronicle, prefix, 'zh-CN');
+      await ownerPath(a, 'away', storyFight, prefix, 'zh-CN');
     }
-    await ownerPath(a, 'no-traveler', null, prefix, 'zh-CN');
-    await ownerPath(a, 'ready', chronicle, prefix, 'zh-CN');
-    await ownerPath(a, 'away', storyFight, prefix, 'zh-CN');
+    console.log('Portal: owner path verified at both mounts for all three Story identities.');
+    await open(b, 'worlds.html#camp', campSelector);
+    await endings(a); await suspend(a);
+    console.log('Portal: all five terminal edges, reload, read-only suspension and receipt validation verified.');
+    await races(a, b);
+    await reentry(a, b);
+    console.log('Portal: real two-tab first-create, replace, abandon vs play, independent Story/Custom commits and post-setItem abort verified.');
+    await b.closePage();
+    for (const prefix of ['/', '/sgstory']) {
+      for (const doc of ['index.html', 'worlds.html', 'custom.html']) {
+        const start = prefix === '/' ? '/' : prefix + '/';
+        assert.ok(audit.some(request => request.from === start + doc && request.prefix === prefix));
+      }
+    }
+    assert.deepEqual(b.errors, []);
   }
-  console.log('Portal: owner path verified at both mounts for all three Story identities.');
-  await open(b, 'worlds.html#camp', campSelector);
-  await endings(a); await suspend(a);
-  console.log('Portal: all five terminal edges, reload, read-only suspension and receipt validation verified.');
-  await races(a, b);
-  await reentry(a, b);
-  console.log('Portal: real two-tab first-create, replace, abandon vs play, independent Story/Custom commits and post-setItem abort verified.');
-  await b.closePage();
   await matrix(a);
-  for (const prefix of ['/', '/sgstory']) {
-    for (const doc of ['index.html', 'worlds.html', 'custom.html']) {
-      const start = prefix === '/' ? '/' : prefix + '/';
-      assert.ok(audit.some(request => request.from === start + doc && request.prefix === prefix));
-    }
-  }
   assert.ok(server.requests.every(request => request.method === 'GET'));
-  assert.deepEqual(a.errors, []); assert.deepEqual(b.errors, []);
+  assert.deepEqual(a.errors, []);
   if (dir) {
-    assert.equal(pngs.length, 96);
+    assert.equal(pngs.length, sizes.length * locales.length * auditStates.size);
     await writeFile(await artifact('paths.txt'), `${run('git', 'log', '-1', '--format=HEAD %H%nTree %T%nCommit %s')}\n` +
       `Checkout: ${checkout}\nBrowser: ${run(binary, '--version')}\n` +
-      `FONTCONFIG_FILE: ${process.env.FONTCONFIG_FILE ?? '(default)'}\n${run('fc-match', 'sans-serif')}\n${run('fc-match', 'sans-serif:lang=zh-cn')}\n` +
+      `FONTCONFIG_FILE: ${process.env.FONTCONFIG_FILE ?? '(default)'}\n` +
+      `Sans-serif (en): ${run('fc-match', 'sans-serif')}\nSans-serif (zh-CN): ${run('fc-match', 'sans-serif:lang=zh-cn')}\n` +
+      `Georgia/serif (en): ${run('fc-match', 'Georgia,serif')}\nGeorgia/serif (zh-CN): ${run('fc-match', 'Georgia,serif:lang=zh-cn')}\n` +
       `Viewports: ${sizes.map(size => size.join('x')).join(', ')}; locales: ${locales.join(', ')}\n` + pngs.join('\n') + '\n');
   }
-  console.log(`Portal: 96 geometry states${dir ? ' / 96 PNGs' : ''}; ${audit.length} allowlisted requests, ${server.requests.length} HTTP GETs, no Chromium errors (${((performance.now() - clock) / 1000).toFixed(2)}s).`);
+  console.log(`Portal: ${auditOnly ? 18 : 102} geometry states${dir ? ' / 18 PNGs' : ''}; ${audit.length} allowlisted requests, ${server.requests.length} HTTP GETs, no Chromium errors (${((performance.now() - clock) / 1000).toFixed(2)}s).`);
 } finally { await browser.close(); await server.close(); }

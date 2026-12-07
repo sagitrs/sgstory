@@ -5,7 +5,7 @@ import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
-import { card, closeModal, control, install, modal, monitor, navigate, openPortal, press, raw, ready, reload,
+import { card, closeModal, control, install, modal, monitor, navigate, openSandbox, assertSandbox, press, raw, ready, reload,
   target, text, viewport, waitModal, writes } from './worlds.mjs';
 import { portalOrigin, watch } from '../fixtures/portal-origin.mjs';
 import { readyForAct3 } from '../fixtures/tower-act3-policy.js';
@@ -22,7 +22,7 @@ import { CUSTOM_SAVE_KEY as KEY, customCodec } from '../../src/ui/custom-storage
 import { KILN_SAVE_KEY } from '../../src/ui/kiln-storage.js';
 import { SAVE_KEY } from '../../src/ui/storage.js';
 import { towerPageKey, WORLDS_SAVE_KEY, worldsTowerCodec } from '../../src/ui/tower-storage.js';
-import { campReturnHref } from '../../src/ui/portal-routes.js';
+import { campReturnHref, SANDBOX_HREF } from '../../src/ui/portal-routes.js';
 import { portalTranslator } from '../../src/ui/portal-copy.js';
 
 const clock = performance.now();
@@ -57,7 +57,7 @@ async function artifact(name) {
 
 const lab = { mechanicIds: LAB_CATALOG.mechanicIds, openingSamples: true, curseStress: false };
 const base = { seed: 0, runId: 'browser-lab', packIds: ['f21-3'] };
-const setupPath = '/sgstory/custom.html#portal/custom', campPath = '/sgstory/worlds.html#camp', fightPath = '/sgstory/custom.html';
+const setupPath = '/sgstory/' + SANDBOX_HREF.slice(2), campPath = '/sgstory/worlds.html#camp', fightPath = '/sgstory/custom.html';
 const camp = '[data-portal-camp]';
 const tap = (p, id) => press(p, control(id));
 const has = (p, selector) => p.evaluate(s => !!document.querySelector(s), selector);
@@ -227,7 +227,7 @@ async function matrix(p, baseline) {
     };
     await install(p, story, locale); await setSlot(p, null);
     await load(p, campPath, camp);
-    await openPortal(p, 'custom');
+    await openSandbox(p); await assertSandbox(p, locale);
     await clean(p);
     assert.equal(await text(p, '[data-lab-toggle]'), en ? 'Card Lab · Off' : '卡牌手感试验场 · 关闭');
     assert.ok(!await has(p, '.lab-drawer[open]'));
@@ -390,7 +390,7 @@ async function verifyOtherSurfaces(p) {
     await closeModal(p); await clean(p);
     await settings(p); await tap(p, 'suspend-custom');
     await p.until(() => !!document.querySelector('[data-portal-camp]'));
-    await openPortal(p, 'custom');
+    await openSandbox(p); await assertSandbox(p, locale);
     assert.equal(await save(p), before);
     await tap(p, 'resume-custom'); await ready(p, 'combat'); await clean(p);
     await show(lethal);

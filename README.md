@@ -22,14 +22,15 @@ Strict headless separation: `src/engine/` and `src/worlds/` have zero DOM or bro
 ## Play SGStory 0.2.0-dev
 
 Run `npm start` (Node.js 22+) and open <http://127.0.0.1:4173>.
-The homepage opens [F20 · Ashen Crossroads](./worlds.html#camp). Inspect its four
-buildings, browse Returns, or take the Portal to the Chronicle Tower, Supply
-Echo commissions, or a Custom Expedition.
+The homepage opens [F20 · Ashen Crossroads](./worlds.html#camp), a six-building
+camp with four upgrade buildings, a Story Portal (Tower and Echo), and the
+[Sandbox](./custom.html#sandbox) for Custom Expedition and Card Lab. Browse
+recent expedition receipts in Returns.
 
 - Register a Story traveler in the Tower or Echo section. [Opening Story directly](./worlds.html)
   resumes an unfinished leg; visiting camp while upstairs does not recall the
   traveler. Use Story Settings to recall and settle the leg.
-- [Custom Expedition](./custom.html#portal/custom) needs no Story traveler. Mix
+- Custom Expedition needs no Story traveler. Mix
   Floor Packs for an 11-row run with two event visits and one endpoint. Open the
   **Card Lab** drawer to try Cadence, Verdict, and Margins. Opening samples put
   three test cards in your first hand; optional Curse stress adds a combat-only

@@ -11,6 +11,7 @@ import { fightAction } from '../fixtures/world-climb-policy.js';
 import { dispatchWorldsV5, resolveEraVerb } from '../../src/engine/world-era.js';
 import { resolveWorldVerb } from '../../src/engine/world-v3.js';
 import { getCardDefinition } from '../../src/engine/effects.js';
+import { CAMP_HREF, PORTAL_HREFS, SANDBOX_HREF } from '../../src/ui/portal-routes.js';
 import { LOCALE_KEY } from '../../src/ui/i18n.js';
 import { CUSTOM_SAVE_KEY } from '../../src/ui/custom-storage.js';
 import { KILN_SAVE_KEY } from '../../src/ui/kiln-storage.js';
@@ -48,13 +49,33 @@ export async function embarkUI(p, destination = 'tower:21', principal = 0) {
   await p.settled();
 }
 export async function openPortal(p, section = 'chronicle') {
-  const current = await p.evaluate(() => document.querySelector('[data-portal-section]')?.dataset.portalSection);
-  if (!current) await press(p, control('camp-portal'));
-  if (section !== 'chronicle' || current && current !== section) {
-    const href = section === 'custom' ? './custom.html#portal/custom' : `./worlds.html#portal/${section}`;
-    await press(p, `.portal-nav [href="${href}"]`);
-    await p.until(section => !!document.querySelector(`[data-portal-section="${section}"]`), section);
+  assert.ok(Object.hasOwn(PORTAL_HREFS, section), `Not a Story Portal section: ${section}`);
+  let current = await p.evaluate(() => document.querySelector('[data-portal-section]')?.dataset.portalSection);
+  const waitSection = id => p.until(id => document.querySelector('[data-portal-section]')?.dataset.portalSection === id, id);
+  if (!current) {
+    await press(p, control('camp-portal'));
+    await waitSection('chronicle');
+    current = 'chronicle';
   }
+  if (current !== section) {
+    await press(p, `.portal-nav [href="${PORTAL_HREFS[section]}"]`);
+    await waitSection(section);
+  }
+}
+export async function openSandbox(p) {
+  const href = await p.evaluate(href => new URL(href, location.href).href, SANDBOX_HREF);
+  await p.tap(control('camp-sandbox'));
+  await p.until(href => location.href === href && !!document.querySelector('[data-portal-section="custom"]'), href);
+}
+export async function assertSandbox(p, locale) {
+  const zh = locale === 'zh-CN';
+  assert.equal(await text(p, '.portal-identity > strong'), zh ? 'F20 · 远征沙盘' : 'F20 · Sandbox');
+  assert.equal(await text(p, '.portal-back'), zh ? '返回 F20' : 'Return to F20');
+  assert.deepEqual(await p.evaluate(() => [
+    document.querySelector('.portal-back').getAttribute('href'),
+    document.querySelector('.portal-header [data-control="settings"]').getAttribute('aria-label'),
+    document.querySelectorAll('.portal-nav').length,
+  ]), [CAMP_HREF, zh ? '设置' : 'Settings', 0]);
 }
 export async function closePortal(p) {
   await press(p, '.portal-back');
@@ -284,7 +305,7 @@ async function main() {
     await closeModal(p);
     await p.tap(control('settings'));
     await p.tap(control('suspend-story')); await ready(p, 'base');
-    await openPortal(p, 'custom');
+    await openSandbox(p);
     await ready(p, 'setup');
     assert.deepEqual(await writes(p), []);
     await closePortal(p);

@@ -4,6 +4,7 @@ import { resolveFloorCard } from '../engine/floor-pack-deal.js';
 import { floorCardPack } from '../worlds/floor-card-packs.js';
 import { resolveEncounterPrinting } from '../worlds/encounter-catalog.js';
 import { EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
+import { TRAVELER_JOBS } from '../worlds/traveler-jobs.js';
 import { ERA_ROW_FIXTURES } from '../worlds/era-rules.js';
 import { art, cardTile, esc, icon } from './components/primitives.js';
 import { battleStage } from './battle-stage-view.js';
@@ -14,7 +15,7 @@ import { floorPackButton, packTitle, printingBadge, sourceBadge } from './floor-
 import { artSlot } from './viewmodel.js';
 import { labTranslator } from './lab-copy.js';
 import { labBattleCues, labBattleModel, labConfigText, labDrawer } from './lab-view.js';
-import { encounterPicker, poolFooter, runPoolButton } from './sandbox-pool-view.js';
+import { encounterPicker, mixPicker, poolFooter, runPoolButton } from './sandbox-pool-view.js';
 import { sandboxText, sandboxTranslator } from './sandbox-pool-copy.js';
 import { endpointLines, endpointPanel, isSandboxRun, sandboxBattle, sandboxFormatting, sandboxPalette } from './sandbox-run-view.js';
 import { towerTranslator } from './tower-copy.js';
@@ -32,7 +33,7 @@ export const customPicker = (state, locale, verb, entity, selection) => eraPicke
   resolve: (s, id, target, pick) => resolveCustomOp(s, id === 'rest' ? ['rest', pick] : ['choice', id, target, pick]),
 });
 
-export function customSetup(locale, { pool, hero, seed, panel, state, failed, lab, drawerOpen }) {
+export function customSetup(locale, { pool, hero, seed, panel, state, failed, lab, drawerOpen, mix }) {
   const t = customTranslator(locale), pt = portalTranslator(locale), lt = labTranslator(locale);
   const labSummary = state?.lab && button('lab-summary', esc(lt(panel === 'resume' ? 'summary' : 'lastSummary')), 'aria-haspopup="dialog"');
   const body = `${panel === 'resume' ? `<section class="portal-resume">${p(pt('savedExpedition', t(state.heroId), state.scene.r))}
@@ -42,9 +43,10 @@ export function customSetup(locale, { pool, hero, seed, panel, state, failed, la
       labSummary ? `<section class="portal-resume">${labSummary}</section>` : ''}
     ${panel === 'recovery' && !failed ? p(t('corrupt')) : ''}
     <section class="portal-custom-form"><h2>${esc(pt('configureExpedition'))}</h2>
-      <div class="custom-fields"><label>${esc(pt('hero'))}<select id="custom-hero">
-        ${['warrior', 'rogue'].map(id => `<option value="${id}" ${hero === id ? 'selected' : ''}>${esc(t(id))}</option>`).join('')}
+      <div class="custom-fields"><label>${esc(sandboxTranslator(locale)('startingJob'))}<select id="custom-hero">
+        ${TRAVELER_JOBS.map(({ id, name }) => `<option value="${esc(id)}"${hero === id ? ' selected' : ''}>${esc(sandboxText(name, locale))}</option>`).join('')}
         </select></label><label>${esc(pt('seed'))}<input id="custom-seed" maxlength="128" value="${esc(seed)}" autocomplete="off"></label></div>
+      ${mixPicker(mix, locale)}
       ${labDrawer(lab, locale, drawerOpen)}
       ${encounterPicker(pool, locale)}
     </section>`;
@@ -94,7 +96,7 @@ export function customModel(state, locale, group) {
   const room = ['event', 'shop', 'rest', 'endpoint'].includes(kind);
   const band = combat ? 'combat' : room ? 'climb-node' : `custom-${phase}`;
   const vm = { locale, phase, band, world, palette, event, node, card, item, print, sandbox,
-    stop: sandbox && sandboxTranslator(locale)('stop', scene.r), endpointLines: sandbox && endpointLines(endpoint.boss, quotes, locale),
+    stop: sandbox && sandboxTranslator(locale)(state.loot ? 'mixStop' : 'stop', scene.r), endpointLines: sandbox && endpointLines(endpoint.boss, quotes, locale),
     floor: world === 'kiln' ? 21 : 22, maxHp: state.maxHP, cards: [], entities: [],
     inspectorZones: [zone('run', state.deck), inspectorZone('items', state.items.map(item), t('items')), ...pileZones] };
   if (combat) return (sandbox ? sandboxBattle : state.lab ? labBattleModel : eraBattleModel)(state, vm, { battleEvent, defs, pileZones });
@@ -169,7 +171,9 @@ export function customMarkup(state, vm, { page, narrative }) {
   const forecast = (line = '') => `<div class="worlds-forecast" data-testid="worlds-forecast">
     <div data-forecast-lane="narrative">${esc(narrative)}</div><div data-forecast-lane="mechanics">${esc(line)}</div></div>`;
   const hand = (cards, draft = false) => `<div class="hand worlds-hand" data-testid="hand" data-count="${cards.length}" style="--wide-columns:${Math.max(cards.length, 1)}"><div class="card-row">${cards.map(card => {
-    const tile = cardTile(card, { locale, lod: draft ? 'draft' : undefined, microOnly: !draft });
+    const standard = cardTile(card, { locale, lod: draft ? 'draft' : undefined, microOnly: !draft });
+    const tile = draft && state.loot && card.origin?.short ? standard.replace('<span class="card-rule">', () =>
+      `<small class="sandbox-loot-origin">${esc(card.origin.short)}</small><span class="card-rule">`) : standard;
     const direct = card.custody ? 'data-custody data-control=' : 'data-control=';
     return card.direct ? tile.replace('data-card-id=', direct).replace(' aria-pressed="false"', '') : tile;
   }).join('')}</div></div>`;
@@ -192,7 +196,8 @@ export function customMarkup(state, vm, { page, narrative }) {
     const { id, slot, sold, price, kind } = offer;
     const view = id && (kind === 'card' ? vm.print({ id, cardId: id }) : vm.item(id));
     const allowed = resolveCustomOp(state, ['buy', slot]).allowed;
-    return `<li>${button(`buy-${slot}`, `<strong>${esc(view?.name ?? t('emptyStockSlot'))}${view?.labId ? ` <span class="lab-shop-cost">${esc(t('energyAmount', view.cost))}</span>` : ''}</strong><span>${esc(sold ? t('soldStockSlot') : price != null ? t('goldShort', price) : '')}</span>
+    const origin = state.loot && kind === 'card' && view?.origin?.short;
+    return `<li>${button(`buy-${slot}`, `<strong>${esc(view?.name ?? t('emptyStockSlot'))}${origin ? ` <span class="sandbox-loot-origin">${esc(origin)}</span>` : ''}${view?.labId ? ` <span class="lab-shop-cost">${esc(t('energyAmount', view.cost))}</span>` : ''}</strong><span>${esc(sold ? t('soldStockSlot') : price != null ? t('goldShort', price) : '')}</span>
       ${view && !sold ? `<small>${esc(view.rules || view.description || view.hooks?.flatMap(h => h.effects).join(' · '))}</small>` : ''}`, `data-stock-slot="${slot}" ${allowed ? '' : 'disabled'}`)}</li>`;
   }).join('')}</ul>` : '';
   return `${hud}${arrival}${block(`<div class="climb-story-heading">${heading(vm.title)}${button('read-story', icon('observe'), `aria-label="${esc(t('readStory'))}" aria-haspopup="dialog"`)}</div>

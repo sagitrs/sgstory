@@ -1,12 +1,12 @@
-import { previewCustomEndTurn, previewCustomPlay } from '../engine/custom-run.js';
+import { customSandboxUpgrade, isSandboxRun, previewCustomEndTurn, previewCustomPlay, sandboxJobCards } from '../engine/custom-run.js';
 import { getEnemyIntent, resolveCardDefinition } from '../engine/effects.js';
 import { eraRemovable } from '../engine/pack-event-plan.js';
-import { SANDBOX_SCHEMA } from '../engine/sandbox-deal.js';
-import { sandboxCardPools, sandboxSkill, sandboxUpgrade } from '../engine/sandbox-policy.js';
+import { sandboxCardPools, sandboxSkill } from '../engine/sandbox-policy.js';
 import { inspectTowerPlay } from '../engine/tower-combat.js';
 import { ENCOUNTER_CATALOG, encounterEndpoint, encounterOrdinaryRelic, resolveEncounterPrinting } from '../worlds/encounter-catalog.js';
 import { ACT2_FACTIONS, ACT2_FREIGHT } from '../worlds/tower-act2.js';
 import { ACT3_FACTIONS, ACT3_FREIGHT } from '../worlds/tower-act3.js';
+import { getTravelerJob } from '../worlds/traveler-jobs.js';
 import { towerCardDefinition } from '../worlds/tower-catalog.js';
 import { TOWER_CURSES, TOWER_STATUSES, masterworkRank } from '../worlds/tower-keywords.js';
 import { esc } from './components/primitives.js';
@@ -16,7 +16,7 @@ import { towerTranslator } from './tower-copy.js';
 import { artSlot, enemyIntentView, formatCardRules } from './viewmodel.js';
 import { eraBattleModel, eraCombatPreview, itemView } from './worlds-era-view.js';
 
-export const isSandboxRun = state => state?.schema === SANDBOX_SCHEMA;
+export { isSandboxRun };
 const freight = { [ACT2_FREIGHT.id]: 'tideFlaskRule', [ACT3_FREIGHT.id]: 'bellClapperRule' };
 const factions = { ...ACT2_FACTIONS, ...ACT3_FACTIONS };
 const emblems = {
@@ -78,14 +78,18 @@ export function sandboxFormatting(state, locale) {
   if (!isSandboxRun(state)) return base;
   const t = towerTranslator(locale);
   const tower = [...sandboxCardPools(state.pool, state.heroId).cards, ...TOWER_CURSES, ...aidCards,
+    ...(state.loot ? sandboxJobCards(state.loot) : []),
     ...state.deck.map(card => towerCardDefinition(card.cardId, state.heroId)).filter(Boolean)];
   const extraCards = [...new Map([...tower, ...(base.extraCards ?? [])].map(def => [def.id, def])).values()];
-  return { extraCards, getItem: sandboxItem, relicOf: encounterOrdinaryRelic, upgrade: sandboxUpgrade,
+  return { extraCards, getItem: sandboxItem, relicOf: encounterOrdinaryRelic, upgrade: customSandboxUpgrade,
     removable: (s, filter, defs) => eraRemovable(s, filter === 'upgraded' ? 'ordinary' : filter, defs).filter(card =>
       filter !== 'upgraded' || card.upgraded || masterworkRank(card) > 0),
     formatCard(view, def, instance) {
       const formatted = base.formatCard?.(view, def, instance) ?? view;
-      return formatted.labId ? formatted : towerFace(formatted, resolveCardDefinition(def, instance.upgraded), instance, locale);
+      if (formatted.labId) return formatted;
+      const job = state.loot && def.pool === 'class' && getTravelerJob(def.heroId);
+      const face = towerFace(formatted, resolveCardDefinition(def, instance.upgraded), instance, locale);
+      return job ? { ...face, origin: { ...face.origin, short: sandboxText(job.name, locale) } } : face;
     },
     upgradeText(def, defs, lang, entry) {
       if (entry.forgeRankAfter != null) return `${t('forgeRank', entry.forgeRankBefore)} → ${t('forgeRank', entry.forgeRankAfter)}`;

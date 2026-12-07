@@ -6,7 +6,7 @@ import { CUSTOM_SNAPSHOT_LIMIT, deserializeCustom, isCustomSuccessor, serializeC
 import { sandboxPoolFromPreset } from '../../src/engine/sandbox-deal.js';
 import { customPolicy } from '../fixtures/custom-policy.js';
 import { legacyGoldens } from '../fixtures/sandbox-goldens.js';
-import { poolFor, start, verdict } from '../fixtures/sandbox-policy.js';
+import { finish, poolFor, start, verdict } from '../fixtures/sandbox-policy.js';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const cold = snapshot => deserializeCustom(snapshot, { cache: false });
@@ -25,6 +25,19 @@ for (const [index, { lab, hashes }] of legacyGoldens.entries()) {
     }
   });
 }
+
+// Post-E2 journals exercise ordinary and Lab payouts before and after the shop.
+for (const [lab, saveSHA, stateSHA] of [
+  [null, '9e086b5f29fbfa6546f80a62d53ac686f76eb70e6b305986f1d82b08fb69866a', 'b439f95aeda4849d2e7defbeaf8a135cadbb89577aa19ecbc97086a520842b3f'],
+  [verdict, 'edfe5b5aade34e525b4c24f24917182d36429b304c8b75c424c6da1c8f82de35', 'dd77398036a3da25cce05c0fd01b0d1a8b67093ffb31ad799a0906734471b1ca'],
+]) test(`custom/3 ${lab ? 'Lab' : 'ordinary'} journal preserves post-E2 bytes on cold replay`, () => {
+  const state = finish(start(0, { lab }), { deliver: true });
+  const bytes = serializeCustom(state);
+  assert.equal(sha(bytes), saveSHA);
+  const restored = cold(bytes);
+  assert.equal(sha(JSON.stringify(restored)), stateSHA);
+  assert.equal(serializeCustom(restored), bytes);
+});
 
 test('custom/3 canonical drafts, public contract, exact warm and cold replay', () => {
   const { normal, elite, event, boss } = sandboxPoolFromPreset('act2:f24');

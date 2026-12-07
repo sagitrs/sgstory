@@ -1,6 +1,7 @@
-import { createCustomRun, currentCustomEvent, dispatchCustom, formatLabSummary, previewCustomPlay, resolveCustomDiscovery, resolveCustomOp, summarizeLabRun } from '../engine/custom-run.js';
+import { createCustomRun, currentCustomEvent, dispatchCustom, formatLabSummary, previewCustomPlay, resolveCustomDiscovery, resolveCustomOp, SANDBOX_MIX_SCHEMA, SANDBOX_MIX_RULES, summarizeLabRun } from '../engine/custom-run.js';
 import { encounterPrinting } from '../worlds/encounter-catalog.js';
 import { LAB_CATALOG } from '../worlds/lab-catalog.js';
+import { TRAVELER_JOBS, TRAVELER_JOB_CATALOG } from '../worlds/traveler-jobs.js';
 import { CUSTOM_SAVE_KEY, openCoordinatedCustomSlot, readCustomSlot } from './custom-storage.js';
 import { deriveCombatImpact } from './combat-impact.js';
 import { aimBattleStage, mountBattleTiles, paintBattleForecast } from './battle-stage-view.js';
@@ -13,7 +14,7 @@ import { floorPackButton, floorPackMarkup, floorPackTitle } from './floor-pack-v
 import { LOCALE_KEY, loadLocale, saveLocale } from './i18n.js';
 import { labLanguage, labTranslator } from './lab-copy.js';
 import { copyLabText, labCombatPreview, labToggleText, paintLabDoom, paintLabHeld } from './lab-view.js';
-import { applyPreset, canStartSandbox, encounterDetails, filterPool, initialPool, runPoolButton, runPoolMarkup, syncPool } from './sandbox-pool-view.js';
+import { applyPreset, canStartMix, canStartSandbox, encounterDetails, filterPool, initialPool, runPoolButton, runPoolMarkup, syncPool } from './sandbox-pool-view.js';
 import { sandboxText, sandboxTranslator } from './sandbox-pool-copy.js';
 import { isSandboxRun, sandboxCombatPreview } from './sandbox-run-view.js';
 import { bindInteraction, dropStates } from './interaction.js';
@@ -32,6 +33,7 @@ let { raw: initialBytes, run: { state, recovery = false } } = readCustomSlot(sto
 let failed = initialBytes === undefined, saving = false, departing = false, setup, slot, renderedHash, closingToSettings;
 let locale = loadLocale(storage, navigator), t = customTranslator(locale), pt = portalTranslator(locale);
 let pool = initialPool(), hero = 'warrior', seed = '', page = 0, group = false;
+const mix = { enabled: false, jobIds: TRAVELER_JOBS.map(job => job.id).sort(), includeLocal: true };
 const lab = { mechanicIds: [], openingSamples: false, curseStress: false };
 let drawerOpen = false;
 let vm, selected, confirm, picker, opener, narrative, previewCache = new Map();
@@ -115,11 +117,12 @@ function render() {
   bands.toggleAttribute('data-f20-entry', setup);
   bands.toggleAttribute('data-card-lab', !setup && Boolean(state?.lab));
   root.toggleAttribute('data-sandbox-run', !setup && isSandboxRun(state));
+  root.toggleAttribute('data-sandbox-mix', !setup && state?.schema === SANDBOX_MIX_SCHEMA);
   const scroller = setup ? '.portal-body' : vm.phase === 'shop' ? '.climb-story' : null;
   const scroll = scroller && bands.querySelector(scroller)?.scrollTop;
   const filterState = [...bands.querySelectorAll('[data-source-filter]')].map(select => select.value);
   const folds = [...bands.querySelectorAll('.sandbox-picker details')].map(detail => detail.open);
-  bands.innerHTML = setup ? customSetup(locale, { pool, hero, seed, panel: entry.panel, state, failed, lab, drawerOpen }) :
+  bands.innerHTML = setup ? customSetup(locale, { pool, hero, seed, panel: entry.panel, state, failed, lab, drawerOpen, mix }) :
     customMarkup(state, vm, { page, narrative: narrative?.(t, locale) });
   if (setup) {
     bands.querySelectorAll('.sandbox-picker details').forEach((detail, i) => { detail.open = Boolean(folds[i]); });
@@ -277,14 +280,17 @@ function commit(op) {
   void persist(dispatchCustom(state, result.command, fact => facts.push(fact)), { op, facts, text });
 }
 function start(origin) {
-  if (!setup || failed || !canStartSandbox(pool)) return;
+  if (!setup || failed || !canStartSandbox(pool) || !canStartMix(mix)) return;
   const begin = () => {
     // Resolve exactly once, after any replacement confirmation.
     const runId = crypto.getRandomValues(new Uint32Array(4)).join('-');
     const typed = seed.trim();
     const number = Number(typed);
     const resolved = typed ? (/^(?:0|-?[1-9]\d*)$/.test(typed) && Number.isSafeInteger(number) ? number : typed) : crypto.getRandomValues(new Uint32Array(1))[0];
-    void persist(createCustomRun({ runId, heroId: hero, seed: resolved, pool, lab }), { replace: !!state || recovery });
+    const { jobIds, includeLocal } = mix;
+    const mixed = mix.enabled ? { schema: SANDBOX_MIX_SCHEMA, rules: SANDBOX_MIX_RULES,
+      jobCatalog: TRAVELER_JOB_CATALOG, loot: { jobIds, includeLocal } } : {};
+    void persist(createCustomRun({ runId, heroId: hero, seed: resolved, pool, lab, ...mixed }), { replace: !!state || recovery });
   };
   if (state || recovery) ask('replace-custom', pt('replaceCustomTitle'), p(pt('replaceCustom')), begin, origin);
   else begin();
@@ -435,7 +441,7 @@ for (const type of ['focusout', 'pointerout']) bands.addEventListener(type, even
   const tile = event.target.closest('.hand [data-card-id]');
   if (tile && !tile.contains(event.relatedTarget)) paint({ mode: 'idle' });
 });
-const updatePool = () => syncPool(bands, pool, lab, locale, failed);
+const updatePool = () => syncPool(bands, pool, lab, locale, failed, mix);
 function updatePrintings(kind, ids, enabled) {
   pool = { ...pool, [kind]: enabled ? [...new Set([...pool[kind], ...ids])] : pool[kind].filter(id => !ids.includes(id)) };
   updatePool();
@@ -474,7 +480,7 @@ root.addEventListener('click', event => {
   if (id === 'floor-pack' && !setup && !vm.sandbox) return floorPack(clicked);
   if (id === 'run-encounter-pool' && !setup && vm.sandbox) {
     if (modal.open && modal.dataset.sheet === 'preferences') closingToSettings = id;
-    return sheet(id, sandboxTranslator(locale)('runPool'), runPoolMarkup(state.pool, locale), '', clicked);
+    return sheet(id, sandboxTranslator(locale)('runPool'), runPoolMarkup(state.pool, locale, state.loot), '', clicked);
   }
   if (id === 'close-sheet') return modal.close();
   if (id === 'confirm-custom' && modal.open) return confirm?.();
@@ -493,7 +499,13 @@ root.addEventListener('click', event => {
   }
   if (setup) {
     if (id === 'resume-custom' && route().panel === 'resume') return resume();
-    if (id === 'start-custom') start(clicked);
+    if (id === 'start-custom') return start(clicked);
+    if (clicked.dataset.mixSetting) {
+      const key = clicked.dataset.mixSetting;
+      if (key === 'enabled' || key === 'includeLocal') mix[key] = !mix[key];
+      else mix.jobIds = mix.jobIds.includes(key) ? mix.jobIds.filter(id => id !== key) : [...mix.jobIds, key].sort();
+      return updatePool();
+    }
     if (clicked.dataset.mechanicPack) {
       const pack = clicked.dataset.mechanicPack;
       const selected = lab.mechanicIds.includes(pack);

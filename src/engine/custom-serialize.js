@@ -1,10 +1,12 @@
-import { createCustomRun, customCommands, CUSTOM_SCHEMA, dispatchCustom, isCustomRun, MAX_CUSTOM_COMMANDS } from './custom-run.js';
+import { createCustomRun, customCommands, CUSTOM_SCHEMA, dispatchCustom, isCustomRun, isSandboxRun, MAX_CUSTOM_COMMANDS,
+  normalizeSandboxLoot, SANDBOX_MIX_RULES, SANDBOX_MIX_SCHEMA } from './custom-run.js';
 import { CUSTOM_DEAL_RULES, isCanonicalPackIds, isValidCustomSelection } from './floor-pack-deal.js';
 import { array, check, integer, sameData, shape } from './types.js';
 import { normalizeLab } from './lab-run-policy.js';
 import { normalizeSandboxPool, SANDBOX_DEAL_RULES, SANDBOX_SCHEMA } from './sandbox-deal.js';
 import { ENCOUNTER_CATALOG_VERSION, ENCOUNTER_KINDS } from '../worlds/encounter-catalog.js';
 import { CUSTOM_LAB_RULES, CUSTOM_LAB_SCHEMA, LAB_CATALOG_VERSION } from '../worlds/lab-catalog.js';
+import { TRAVELER_JOB_CATALOG } from '../worlds/traveler-jobs.js';
 import { FLOOR_PACK_VERSION } from '../worlds/floor-card-packs.js';
 
 export const CUSTOM_SNAPSHOT_LIMIT = 1024 * 1024;
@@ -13,7 +15,9 @@ const need = (ok, reason) => check(ok, path, reason);
 const eraIdentity = ['schema', 'rules', 'catalog', 'runId', 'heroId', 'seed', 'packIds'];
 const labIdentity = ['schema', 'rules', 'catalog', 'labCatalog', 'runId', 'heroId', 'seed', 'packIds', 'lab'];
 const sandboxIdentity = ['schema', 'rules', 'catalog', 'labCatalog', 'runId', 'heroId', 'seed', 'pool', 'lab'];
-const identity = wire => wire?.schema === SANDBOX_SCHEMA ? sandboxIdentity : wire?.schema === CUSTOM_LAB_SCHEMA ? labIdentity : eraIdentity;
+const mixIdentity = [...sandboxIdentity, 'jobCatalog', 'loot'];
+const identity = wire => wire?.schema === SANDBOX_MIX_SCHEMA ? mixIdentity :
+  wire?.schema === SANDBOX_SCHEMA ? sandboxIdentity : wire?.schema === CUSTOM_LAB_SCHEMA ? labIdentity : eraIdentity;
 
 function checkSize(snapshot) {
   need(typeof snapshot === 'string' && snapshot.length <= CUSTOM_SNAPSHOT_LIMIT &&
@@ -27,6 +31,7 @@ function checkSize(snapshot) {
 const prefixes = new Map();
 const maxPrefixes = 8;
 const keyOf = wire => JSON.stringify(identity(wire).flatMap(field => {
+  if (field === 'loot') return [[wire.loot.jobIds, wire.loot.includeLocal]];
   if (field === 'pool') return ENCOUNTER_KINDS.map(kind => wire.pool[kind]);
   if (field === 'lab') return [wire.lab === null ? null : [wire.lab.mechanicIds, wire.lab.openingSamples, wire.lab.curseStress]];
   return [wire[field]];
@@ -50,8 +55,14 @@ export function deserializeCustom(snapshot, { cache = true } = {}) {
   const wire = JSON.parse(checkSize(snapshot));
   const isLab = wire?.schema === CUSTOM_LAB_SCHEMA;
   shape(wire, [...identity(wire), 'revision', 'commands'], [], path);
-  if (wire.schema === SANDBOX_SCHEMA) {
-    need(wire.rules === SANDBOX_DEAL_RULES && wire.catalog === ENCOUNTER_CATALOG_VERSION, 'unknown sandbox rules or catalog');
+  if (isSandboxRun(wire)) {
+    const mix = wire.schema === SANDBOX_MIX_SCHEMA;
+    need(wire.rules === (mix ? SANDBOX_MIX_RULES : SANDBOX_DEAL_RULES) &&
+      wire.catalog === ENCOUNTER_CATALOG_VERSION, 'unknown sandbox rules or catalog');
+    if (mix) {
+      need(wire.jobCatalog === TRAVELER_JOB_CATALOG, 'unknown job catalog');
+      normalizeSandboxLoot(wire.loot);
+    }
     need(wire.labCatalog === (wire.lab === null ? null : LAB_CATALOG_VERSION), 'invalid sandbox Lab catalog');
     if (wire.lab !== null) normalizeLab(wire.lab, { canonical: true });
     normalizeSandboxPool(wire.pool, { canonical: true });
@@ -70,8 +81,9 @@ export function deserializeCustom(snapshot, { cache = true } = {}) {
   const matches = prefix && prefix.commands.length <= wire.commands.length &&
     prefix.commands.every((op, i) => sameData(op, wire.commands[i]));
   // With no exact in-memory prefix, replay from the same starter as live play.
-  let state = matches ? prefix.state : createCustomRun(wire);
-  for (let i = state.revision; i < wire.commands.length; i++) state = dispatchCustom(state, wire.commands[i]);
+  const { revision, commands, ...initial } = wire;
+  let state = matches ? prefix.state : createCustomRun(initial);
+  for (let i = state.revision; i < revision; i++) state = dispatchCustom(state, commands[i]);
   if (cache) remember(key, state, customCommands(state));
   return state;
 }

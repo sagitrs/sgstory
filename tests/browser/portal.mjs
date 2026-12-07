@@ -569,7 +569,9 @@ async function matrix(p) {
     assert.equal(await text(p, '[data-lab-toggle]'), locale === 'zh-CN' ? '卡牌手感试验场 · 关闭' : 'Card Lab · Off');
     assert.equal(await p.evaluate(() => {
       const form = document.querySelector('.portal-custom-form'), drawer = form.querySelector('.lab-drawer');
-      return !drawer.open && drawer.previousElementSibling.matches('.custom-fields') &&
+      const mix = drawer.previousElementSibling;
+      return !drawer.open && mix.matches('.sandbox-mix') && mix.previousElementSibling.matches('.custom-fields') &&
+        mix.querySelector('[data-mix-setting="enabled"]').getAttribute('aria-pressed') === 'false' &&
         drawer.nextElementSibling.matches('.sandbox-picker');
     }), true);
     await snap('08-sandbox-default');

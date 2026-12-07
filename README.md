@@ -35,18 +35,25 @@ recent expedition receipts in Returns.
   one Boss for an 11-stop run; without events, the event stops are Quiet passages.
   Shared printings count as one face. Your endpoint sets the freight sold at the
   shop, even when the boss comes from a different floor.
+- **Starting job** selects Warrior or Rogue without Story unlocks. **Mix job
+  cards** is off by default. Turn it on to choose which jobs supply ordinary
+  draft and shop cards, and whether to include local/world cards from the
+  selected Encounter Pool. It doesn't change your starter deck, encounters,
+  or endpoint contract.
 - The separate **Card Lab** drawer controls what cards you test: Cadence, Verdict,
   and Margins. Turn it off to test native enemy curses. Opening samples put
   three test cards in your first hand; optional Curse stress adds a combat-only
-  challenge. Lab packs filter draft and shop cards, not starters or explicit
-  event rewards. Copy a playtest summary from Settings → Lab Summary; nothing is
+  challenge. With mixing off, Lab replaces the draft and shop card pools;
+  with mixing on, selected Lab cards join the mixed pool. Neither changes
+  starters or explicit event rewards. Copy a playtest summary from Settings → Lab Summary; nothing is
   uploaded.
   Suspend from Settings to resume later, or finish or confirm abandonment
   to return to F20 with a receipt. Replacing the Custom save requires confirmation.
 
 The read-only Run Encounter Pool lists your choices without revealing the deal
-or unopened doors. New runs save as `custom/3`; existing `custom/1` and
-`custom/2` runs can still be resumed. Story (`sgstory.worlds.v1`) and Custom
+or unopened doors, and shows active mix settings. New runs save as `custom/3`
+unless mixing is enabled (`custom/4`); existing `custom/1`–`custom/3` runs can
+still be resumed. Story (`sgstory.worlds.v1`) and Custom
 (`sgstory.custom.v1`) have separate saves; Custom never changes Story progress,
 camp gold, or the Vault.
 

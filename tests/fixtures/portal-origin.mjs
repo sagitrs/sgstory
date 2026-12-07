@@ -43,6 +43,8 @@ const hamletModules = [...js('engine', 'hamlet-base hamlet-return hamlet-run ham
   ...js('worlds', 'hamlet-rules hamlet-commission-cards'), ...js('ui', 'hamlet-storage hamlet-copy hamlet-view')];
 const towerModules = [...js('engine', 'tower-combat tower-run tower-serialize job-policy'),
   ...js('worlds', 'tower-catalog tower-keywords tower-act2 tower-act3 traveler-jobs'), ...js('ui', 'tower-storage tower-copy tower-view')];
+const travelerModules = [...js('engine', 'traveler-run traveler-serialize'),
+  ...js('ui', 'traveler-storage traveler-view traveler-copy')];
 const storyModules = [
     ...common, ...hamletModules, ...towerModules, '/src/ui/styles/worlds.css', '/src/ui/styles/battle-stage.css',
     ...js('ui', 'battle-stage-view battle-standees battle-stage-copy'),
@@ -61,7 +63,7 @@ const storyOnly = new Set([...js('ui', 'worlds-app worlds-storage worlds-climb-v
 const paths = {
   '/': new Set(['/', ...launcher]),
   '/index.html': new Set(['/index.html', ...launcher]),
-  '/worlds.html': new Set(['/worlds.html', ...storyModules,
+  '/worlds.html': new Set(['/worlds.html', ...storyModules, ...travelerModules,
     ...images('cards', 'comet-pulse first-spark greed-debt meteor-ray mirror-prism orbit-guard'),
     ...images('enemies', 'celestial-arbiter far-parallax near-parallax orrery-hound void-sentinel'),
     ...images('relics', 'brass-ephemeris falling-pin morning-lens')]),

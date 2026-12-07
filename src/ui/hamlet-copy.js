@@ -20,6 +20,7 @@ const copy = {
   vaultCards: ['Ordinary cards', '普通卡牌'], vaultRelics: ['Ordinary relics', '普通遗物'],
   storyRares: ['Story-rare relics', '剧情稀有遗物'], keepsakes: ['Keepsakes', '纪念物'], curses: ['Curses', '诅咒'],
   emptyVault: ['Nothing stored here yet.', '此处暂无藏品。'], salvage: ['Salvage', '拆解'],
+  inspectVaultCard: ['Inspect', '查看'],
   salvageQuote: [(name, gold, after) => `Salvage ${name} for ${gold}G? Treasury after: ${after}G.`,
     (name, gold, after) => `拆解${name}可得 ${gold}G。拆解后库金 ${after}G。`],
   destination: ['Destination', '目的地'], loadout: ['Loadout', '整备'], confirmEmbark: ['Confirm Embark', '确认出征'],

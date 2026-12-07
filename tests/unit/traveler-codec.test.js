@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import { dispatchWorldsV7Session, projectSafeBridge6, sealTowerLedgerPages, serializeWorldsV7Session } from '../../src/engine/tower-serialize.js';
 import { deserializeTraveler, serializeTraveler, splitTravelerCarry, TRAVELER_CARRY_CHUNK_LIMIT } from '../../src/engine/traveler-serialize.js';
-import { previewJobSwitch, travelerTowerView } from '../../src/engine/traveler-run.js';
+import { createTraveler, previewJobSwitch, travelerTowerView } from '../../src/engine/traveler-run.js';
 import { currentTowerEvent, resolveTowerVerb, towerStock } from '../../src/engine/tower-run.js';
 import { towerEnvelopeFor, towerPageKey } from '../../src/ui/tower-storage.js';
 import { travelerCarryKey, WORLDS_SAVE_KEY } from '../../src/ui/traveler-storage.js';
@@ -190,6 +190,26 @@ test('v7 active combat stays v7; a later v8 cold reload preserves unfinished sho
   await commit(s => embark(s));
   await commit(select);
   assert.deepEqual(stock((await native.open()).run.state), before);
+});
+
+test('explicit new campaign recovers or replaces the slot only with a different fresh Traveler', async () => {
+  const next = createTraveler({ campaignId: 'new-trip', initialJobId: 'rogue' });
+  for (const old of ['{unreadable', null, towerEnvelopeFor(serializeWorldsV7Session(start7()))]) {
+    const disk = memorySlot(old), slot = await disk.open();
+    if (!old) assert.equal(await slot.commit(createTraveler()), 'saved');
+    const before = disk.raw;
+    assert.notEqual(await slot.commit(next), 'saved');
+    assert.equal(await slot.commit(createTraveler(), undefined, undefined, { replace: true }),
+      old === '{unreadable' ? 'saved' : 'failed');
+    if (old !== '{unreadable') assert.equal(disk.raw, before);
+    const live = await disk.open();
+    assert.equal(await live.commit(swap(createTraveler({ campaignId: 'other-trip' }), 'rogue'), undefined, undefined,
+      { replace: true }), 'failed');
+    disk.writes.length = 0;
+    assert.equal(await live.commit(next, undefined, undefined, { replace: true }), 'saved');
+    assert.deepEqual(disk.writes, [WORLDS_SAVE_KEY]);
+    assert.deepEqual((await disk.open()).run.state, next);
+  }
 });
 
 test('UTF-8 <= 64 KiB chunk boundaries preserve literal root bytes and independent SHA-256', async () => {

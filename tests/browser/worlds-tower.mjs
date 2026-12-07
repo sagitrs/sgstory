@@ -12,6 +12,7 @@ import { CUSTOM_SAVE_KEY } from '../../src/ui/custom-storage.js';
 import { worldsHamletCodec } from '../../src/ui/hamlet-storage.js';
 import { LOCALE_KEY } from '../../src/ui/i18n.js';
 import { towerPageKey, WORLDS_SAVE_KEY, worldsTowerCodec } from '../../src/ui/tower-storage.js';
+import { travelerCarryKey } from '../../src/ui/traveler-storage.js';
 import { act as oldAct, embark as oldEmbark, recall as oldRecall, until as oldUntil } from '../fixtures/hamlet-policy.js';
 import { act, at, chisel, embark, forgeStarter, loadoutFor, policy, recall, sceneOf, start, step, toCamp, until, verb } from '../fixtures/tower-policy.js';
 import { openChromium } from './chromium.mjs';
@@ -493,8 +494,10 @@ try {
       assert.equal(await raw(p), safeBytes); assert.deepEqual(await writes(p), []);
       await closePortal(p); await embarkUI(p, 'tower:21');
       const carried = await saved(p);
-      assert.equal(carried.schema, 'worlds/7'); assert.deepEqual(carried.origin.boundary, boundary);
-      assert.equal(carried.ledgerHead.headDigest, boundary.ledgerHead.headDigest);
+      assert.equal(carried.schema, 'worlds/8');
+      assert.equal(await raw(p, travelerCarryKey(carried.origin.rootDigest, 0)), safeBytes);
+      assert.deepEqual(carried.legacyLedgerHead, boundary.ledgerHead);
+      assert.equal(carried.activeLeg.jobId, boundary.heroId);
       for (const [key, bytes] of Object.entries(pageBytes6)) {
         assert.equal(JSON.parse(bytes).schema, 'worlds/6-ledger'); assert.equal(await raw(p, key), bytes);
         assert.ok(!(await writes(p)).some(([, , id]) => id === key));

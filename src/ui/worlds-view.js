@@ -317,9 +317,10 @@ function actionMarkup(state, vm, t, { seed, recovery, narrative }) {
     <div class="worlds-fixed">${forward}${extract}</div>`;
 }
 
-export function worldsHud(state, vm, t) {
+export function worldsHud(state, vm, t, identity = '') {
   return `<header class="hud" data-testid="hud">
-    <div class="hud-stats"><strong class="floor-chip">${esc(t('floorChip', vm.floor))}</strong>
+    <div class="hud-stats"${identity ? ' data-traveler-hud' : ''}><strong class="floor-chip">${esc(t('floorChip', vm.floor))}</strong>
+      ${identity ? `<span class="traveler-identity" data-testid="traveler-identity">${esc(identity)}</span>` : ''}
       ${state ? `<span class="health" aria-label="${esc(t('healthLabel', vm.player?.hp ?? state.hp, vm.player?.maxHp ?? vm.maxHp))}">♥ ${vm.player?.hp ?? state.hp}/${vm.player?.maxHp ?? vm.maxHp}</span>
         <span class="gold">${esc(t('goldShort', state.gold))}</span>` : esc(t('campaign'))}</div>
     <nav aria-label="${esc(t('inspectRun'))}">${state ? button('items', `◈ ${state.items.length}`,

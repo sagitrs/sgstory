@@ -46,6 +46,8 @@ const addCurse = (state, curse) => addCard(state, curse.id, { combatsRemaining: 
 export function eventPlan(state, context, choice, target, selection, victory = false) {
   const next = { ...state, deck: structuredClone(state.deck), items: [...state.items] };
   const { sourceWorld, eventId, quotes, boundId, maxHPCap, extraCards, policy } = context;
+  const canOffer = id => policy?.canOfferCard?.(id) ?? true;
+  const canAcquire = (kind, id) => policy?.canAcquireCard?.(kind, id) ?? true;
   const upgradeCard = policy?.upgrade ?? ((view, id) => eraUpgrade(view, id, extraCards));
   const forecast = [];
   const { give, remove, upgrade, pick } = selection ?? {};
@@ -75,9 +77,12 @@ export function eventPlan(state, context, choice, target, selection, victory = f
         forecast.push({ type, amount: applyHeal(type === 'heal' ? amount : next.maxHP) });
         break;
       case 'heal-roll': {
-        const outcomes = effect.outcomes.map(({ heal, cardId }) => ({ heal: Math.min(heal, next.maxHP - next.hp),
-          ...(cardId && { cardId }), probability: 1 / effect.outcomes.length }));
+        const eligible = effect.outcomes.filter(({ cardId }) => !cardId || canOffer(cardId));
+        if (!eligible.length) return deny('notEnoughCards');
+        const outcomes = eligible.map(({ heal, cardId }) => ({ heal: Math.min(heal, next.maxHP - next.hp),
+          ...(cardId && { cardId }), probability: 1 / eligible.length }));
         const outcome = rng('heal').pick(outcomes);
+        if (outcome.cardId && !canAcquire('event', outcome.cardId)) return deny('unknownEventCard');
         applyHeal(outcome.heal);
         if (outcome.cardId) addCard(next, outcome.cardId);
         forecast.push({ type, outcomes });
@@ -115,25 +120,29 @@ export function eventPlan(state, context, choice, target, selection, victory = f
         break;
       }
       case 'card': {
-        if (!(policy?.canGrantCard?.(effect.cardId) ?? permanentEraCards(state.heroId).some(def => def.id === effect.cardId))) return deny('unknownEventCard');
+        if (!canAcquire('event', effect.cardId) ||
+          !(policy?.canGrantCard?.(effect.cardId) ?? permanentEraCards(state.heroId).some(def => def.id === effect.cardId)))
+          return deny('unknownEventCard');
         addCard(next, effect.cardId);
         forecast.push({ type, cardId: effect.cardId });
         break;
       }
       case 'card-offer': {
-        const pool = effect.pool === 'local' ? policy?.localCards ?? ERA_PACKS[sourceWorld].cards : getHeroClass(state.heroId).classCards;
+        const pool = effect.pool === 'local' ? policy?.localCards ?? ERA_PACKS[sourceWorld].cards :
+          policy?.classCards ?? getHeroClass(state.heroId).classCards;
         const count = effect.choose ? 3 : 1;
-        const offers = rng('cards').shuffle(pool.filter(card => card.rarity === effect.tier)).slice(0, count);
+        const offers = rng('cards').shuffle(pool.filter(card => card.rarity === effect.tier && canOffer(card.id))).slice(0, count);
         if (offers.length !== count) return deny('notEnoughCards');
         const card = effect.choose ? offers.find(card => card.id === pick) : offers[0];
         if (effect.choose) use('pick');
         if (!card) return { ...deny('pickOfferedCard'), offers: offers.map(card => resolveCardDefinition(card, effect.upgraded)) };
+        if (!canAcquire('event', card.id)) return deny('unknownEventCard');
         addCard(next, card.id, { upgraded: Boolean(effect.upgraded) });
         forecast.push({ type, offers: offers.map(card => resolveCardDefinition(card, effect.upgraded)), cardId: card.id });
         break;
       }
       case 'curse':
-        if (effect.cardId !== HUNGOVER.id) return deny('unknownEventCurse');
+        if (effect.cardId !== HUNGOVER.id || !canAcquire('curse', effect.cardId)) return deny('unknownEventCurse');
         addCurse(next, HUNGOVER);
         forecast.push({ type, cardId: HUNGOVER.id, combatsRemaining: HUNGOVER.combatsRemaining });
         break;
@@ -166,7 +175,7 @@ export function eventPlan(state, context, choice, target, selection, victory = f
         forecast.push({ type: 'gold', amount: 30 });
         break;
       case 'linked': {
-        const reward = linkedPlan(next, eventId, effect.itemId, rng('reserved'));
+        const reward = linkedPlan(next, eventId, effect.itemId, rng('reserved'), canAcquire);
         if (!reward.allowed) return reward;
         forecast.push({ type, ...reward.params });
         break;
@@ -175,7 +184,8 @@ export function eventPlan(state, context, choice, target, selection, victory = f
         const side = effect.side ?? target?.aidSide;
         const skill = (policy?.boundSkills ?? EXPEDITION_WORLDS[sourceWorld].boundSkills).find(skill => skill.aid === side);
         const id = boundId;
-        const granted = skill && next.deck.filter(card => (policy?.floorSkill ?? floorSkill)(card.cardId)).length < 2 && !next.deck.some(card => card.id === id);
+        const granted = skill && canAcquire('aid', skill.card.id) &&
+          next.deck.filter(card => (policy?.floorSkill ?? floorSkill)(card.cardId)).length < 2 && !next.deck.some(card => card.id === id);
         if (!granted && !victory) return deny('unavailableAid');
         const before = quotes(next);
         if (granted) next.deck.push({ id, cardId: skill.card.id, upgraded: false });
@@ -192,7 +202,7 @@ export function eventPlan(state, context, choice, target, selection, victory = f
   return { allowed: true, forecast, economy: { hp, maxHP, gold, deck, nextCardId, items }, outcomeKey: choice.outcomeKey ?? choice.id };
 }
 
-function linkedPlan(state, eventId, itemId, rng) {
+function linkedPlan(state, eventId, itemId, rng, canAcquire) {
   const site = { [BOX]: 'two-wanderers', [CLASP]: 'chief-tech', [RING]: 'monument-of-patches',
     [BLUEPRINT]: 'last-manual', decode: 'central-lab', memorial: 'junk-shop' };
   if (!Object.hasOwn(site, itemId) || eventId !== site[itemId]) return deny('wrongCustodySite');
@@ -214,6 +224,7 @@ function linkedPlan(state, eventId, itemId, rng) {
   state.deck = state.deck.filter(card => card.id !== removed);
   state.items = [...state.items.filter(id => id !== take), ...outputs];
   const grant = itemId === BOX ? FREQUENCY_JAM.id : itemId === RING ? HEAVY_MEMORY.id : null;
+  if (grant && !canAcquire('linked', grant)) return deny('unknownEventCard');
   if (itemId === BOX) addCard(state, grant);
   if (itemId === RING) addCurse(state, HEAVY_MEMORY);
   return { allowed: true, params: { take, outputs, removed, card: grant ? state.deck.at(-1) : null } };

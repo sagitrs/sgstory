@@ -41,8 +41,8 @@ const common = ['/src/ui/styles/main.css', '/assets/icon.svg',
     shield-wall slag-bomb slag-gunk smoke-step steam-vent strike sundering-arc twin-cut venom-blade venom-flask viper-strike war-drum`)];
 const hamletModules = [...js('engine', 'hamlet-base hamlet-return hamlet-run hamlet-serialize'),
   ...js('worlds', 'hamlet-rules hamlet-commission-cards'), ...js('ui', 'hamlet-storage hamlet-copy hamlet-view')];
-const towerModules = [...js('engine', 'tower-combat tower-run tower-serialize'),
-  ...js('worlds', 'tower-catalog tower-keywords tower-act2 tower-act3'), ...js('ui', 'tower-storage tower-copy tower-view')];
+const towerModules = [...js('engine', 'tower-combat tower-run tower-serialize job-policy'),
+  ...js('worlds', 'tower-catalog tower-keywords tower-act2 tower-act3 traveler-jobs'), ...js('ui', 'tower-storage tower-copy tower-view')];
 const storyModules = [
     ...common, ...hamletModules, ...towerModules, '/src/ui/styles/worlds.css', '/src/ui/styles/battle-stage.css',
     ...js('ui', 'battle-stage-view battle-standees battle-stage-copy'),

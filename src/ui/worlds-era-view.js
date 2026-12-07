@@ -24,8 +24,8 @@ const glyphs = { normal: 'combat', elite: 'elite', shop: 'shop', rest: 'rest', e
   deliver: 'treasure', talk: 'talk', observe: 'observe', goods: 'treasure', cards: 'skill', relics: 'relic', back: 'advance' };
 const groups = { goods: ['good', 'shopGoods'], cards: ['card', 'shopCards'], relics: ['relic', 'shopRelics'] };
 const piles = ['drawPile', 'discardPile', 'exhaustPile'];
-export const eraCardCatalog = state => [...permanentEraCards(state.heroId), ...CURSE_CARDS, ...ERA_COUNTDOWN_CURSES.map(curse => curse.card),
-  FREQUENCY_JAM, ...Object.values(EXPEDITION_WORLDS).flatMap(world => world.boundSkills.map(skill => skill.card))];
+export const eraCardCatalog = (state, extraCards = []) => [...permanentEraCards(state.heroId), ...CURSE_CARDS, ...ERA_COUNTDOWN_CURSES.map(curse => curse.card),
+  FREQUENCY_JAM, ...Object.values(EXPEDITION_WORLDS).flatMap(world => world.boundSkills.map(skill => skill.card)), ...extraCards];
 const rarity = (locale, tier) => label(locale, 'rarity', tier);
 const sceneWorld = state => state.scene.world ?? state.visits[state.scene.visit]?.world;
 const defOf = (defs, id) => defs?.find(def => def.id === id);
@@ -51,7 +51,7 @@ export function itemView(id, locale, defs) {
 }
 const hookText = view => view.hooks.map(({ label: timing, effects }) => `${timing}: ${effects.join(' · ')}`).join(' · ');
 
-export function cardPrinter(state, locale, defs, ally) {
+export function cardPrinter(state, locale, defs, ally, { formatCard } = {}) {
   const t = eraTranslator(locale);
   const master = new Map(state.deck.map(instance => [instance.id, instance]));
   const apply = (view, cardId, instanceId, tile) => {
@@ -64,10 +64,14 @@ export function cardPrinter(state, locale, defs, ally) {
     return { ...view, name: eraText(curse.name, locale), micro: countdown, unplayable: countdown, rules: t('hungoverRule'),
       keywordDetails: [], ...(view.stackKey && { stackKey: `${view.stackKey}:${remaining}` }) };
   };
-  const print = ({ id, cardId, upgraded }) => apply(cardView(resolveCardDefinition(defOf(defs, cardId), upgraded),
-    id, defs, locale, state.heroId), cardId, id, false);
+  const finish = (view, instance) => formatCard ? formatCard(view, defOf(defs, instance.cardId), instance) : view;
+  const print = instance => {
+    const { id, cardId, upgraded } = instance;
+    return finish(apply(cardView(resolveCardDefinition(defOf(defs, cardId), upgraded),
+      id, defs, locale, state.heroId), cardId, id, false), instance);
+  };
   const zone = (id, instances) => inspectorZone(id, inspectorCards(instances, defs, locale, state.heroId)
-    .map((view, i) => apply(view, view.definitionId, instances[i].id, true)), label(locale, 'inspectorZone', id));
+    .map((view, i) => finish(apply(view, view.definitionId, instances[i].id, true), instances[i])), label(locale, 'inspectorZone', id));
   return { print, zone };
 }
 
@@ -92,10 +96,10 @@ export function choiceSteps(state, verb, selection, findChoice = namedChoice) {
 // Only offer picks with at least one legal completion. This is a search over
 // the tiny authored selection shape; final deck/custody validation is the resolver's.
 export function eraPickerOptions(state, locale, verb, entityId, selection = null,
-  { resolve = resolveEraVerb, findChoice = namedChoice } = {}) {
+  { resolve = resolveEraVerb, findChoice = namedChoice, extraCards = [], formatCard, upgradeText = smithDiff } = {}) {
   const t = eraTranslator(locale);
-  const defs = eraCardCatalog(state);
-  const { print } = cardPrinter(state, locale, defs);
+  const defs = eraCardCatalog(state, extraCards);
+  const { print } = cardPrinter(state, locale, defs, undefined, { formatCard });
   function choices(partial) {
     const resolved = resolve(state, verb, entityId, partial);
     const [step] = choiceSteps(state, verb, partial, findChoice);
@@ -112,10 +116,10 @@ export function eraPickerOptions(state, locale, verb, entityId, selection = null
         const item = itemView(id, locale, defs);
         return { id, name: item.name, detail: [item.scopeLabel, hookText(item)].filter(Boolean).join(' · ') };
       }); break;
-      case 'remove': options = eraRemovable(state, effect.filter).filter(card => absent(card.id)).map(card => ({ id: card.id,
+      case 'remove': options = eraRemovable(state, effect.filter, extraCards).filter(card => absent(card.id)).map(card => ({ id: card.id,
         name: print(card).name, detail: `${print(card).rules} · #${card.id.split('-').at(-1)}` })); break;
-      case 'upgrade': options = state.deck.filter(card => absent(card.id) && eraUpgrade(state, card.id)).map(card => ({ id: card.id,
-        name: print(card).name, detail: smithDiff(defOf(defs, card.cardId), defs, locale) })); break;
+      case 'upgrade': options = state.deck.filter(card => absent(card.id) && eraUpgrade(state, card.id, extraCards)).map(card => ({ id: card.id,
+        name: print(card).name, detail: upgradeText(defOf(defs, card.cardId), defs, locale) })); break;
       case 'pick': options = (resolved.offers ?? []).map(def => {
         const card = print({ id: def.id, cardId: def.id, upgraded: effect.upgraded });
         return { id: def.id, name: card.name, detail: `${t('energyAmount', card.cost)} · ${card.rules}` };
@@ -134,11 +138,12 @@ export function eraPickerOptions(state, locale, verb, entityId, selection = null
   return { title, canConfirm, options: options.filter(option => viable(option.selection)), reason: reasonText(resolved, t) };
 }
 
-export function effectsText(state, locale, effects, choice, custom = false) {
+export function effectsText(state, locale, effects, choice, custom = false,
+  { extraCards = [], formatCard, upgradeText = smithDiff } = {}) {
   const t = eraTranslator(locale);
   const gold = n => custom && locale !== 'zh' ? `${n}G` : t('goldShort', n);
-  const defs = eraCardCatalog(state);
-  const { print } = cardPrinter(state, locale, defs);
+  const defs = eraCardCatalog(state, extraCards);
+  const { print } = cardPrinter(state, locale, defs, undefined, { formatCard });
   const item = id => itemView(id, locale, defs);
   const card = (id, upgraded) => print({ id, cardId: id, upgraded }).name;
   const give = id => [t('giveExact', item(id).name), hookText(item(id))].filter(Boolean).join(' · ');
@@ -152,7 +157,7 @@ export function effectsText(state, locale, effects, choice, custom = false) {
       case 'heal-roll': return effect.outcomes.map(({ heal, probability, cardId }) =>
         [t('tinOdds', probability * 100, heal), cardId && t('receive', card(cardId))].filter(Boolean).join(' · '));
       case 'remove': return effect.cards.map(instance => t('removeExact', `${print(instance).name} · #${instance.id.split('-').at(-1)}`));
-      case 'upgrade': return effect.cards.map(entry => smithDiff(defOf(defs, entry.before.id), defs, locale));
+      case 'upgrade': return effect.cards.map(entry => upgradeText(defOf(defs, entry.before.id), defs, locale));
       case 'card': case 'card-offer': return t('receive', card(effect.cardId, choice?.effects.some(op => op.type === 'card-offer' && op.upgraded)));
       case 'curse': return `${card(effect.cardId)} · ${t('hungoverCount', effect.combatsRemaining)}`;
       case 'relic': {

@@ -11,6 +11,8 @@ import { portalMarkup } from './portal-view.js';
 import { customCustodyMicro, customTranslator } from './custom-copy.js';
 import { countLine, floorPackButton, packCounts, packTitle, sourceBadge } from './floor-pack-view.js';
 import { artSlot } from './viewmodel.js';
+import { labTranslator } from './lab-copy.js';
+import { labBattleModel, labConfigText, labDrawer, labEndCue, labFormatting, labStage, labTray } from './lab-view.js';
 import { choiceSteps, cardPrinter, effectsText, eraBattleModel, eraCardCatalog, eraPickerOptions, itemView } from './worlds-era-view.js';
 import { eraText, eraStory } from './worlds-era-story.js';
 import { backdrop, button, heading, inspectorZone, worldsHud } from './worlds-view.js';
@@ -23,7 +25,7 @@ const defaultPack = 'f21-3';
 const setupPacks = [defaultPack, ...CUSTOM_SELECTABLE_PACK_IDS.filter(id => id !== defaultPack)];
 const eventChoice = (state, id) => currentCustomEvent(state)?.choices.find(choice => choice.id === id);
 export const customPicker = (state, locale, verb, entity, selection) => eraPickerOptions(state, locale, verb, entity, selection, {
-  findChoice: eventChoice,
+  ...labFormatting(state, locale), findChoice: eventChoice,
   resolve: (s, id, target, pick) => resolveCustomOp(s, id === 'rest' ? ['rest', pick] : ['choice', id, target, pick]),
 });
 
@@ -32,16 +34,21 @@ export function setupSummary(ids, locale) {
   const counts = packCounts(ids.length > 1 ? composePacks(ids) : floorCardPack(ids[0]));
   return { counts: countLine(counts, locale), refusal: counts[0] ? '' : t(ids.length ? 'needCombat' : 'needPack') };
 }
-export function customSetup(locale, { ids, hero, seed, panel, state, failed }) {
-  const t = customTranslator(locale), pt = portalTranslator(locale);
+export function customSetup(locale, { ids, hero, seed, panel, state, failed, lab, drawerOpen }) {
+  const t = customTranslator(locale), pt = portalTranslator(locale), lt = labTranslator(locale);
   const summary = setupSummary(ids, locale);
+  const labSummary = state?.lab && button('lab-summary', esc(lt(panel === 'resume' ? 'summary' : 'lastSummary')), 'aria-haspopup="dialog"');
   const body = `${panel === 'resume' ? `<section class="portal-resume">${p(pt('savedExpedition', t(state.heroId), state.scene.r))}
-      ${button('resume-custom', esc(pt('resumeExpedition')))}</section>` : ''}
+      ${state.lab ? p(`${pt('seed')}: ${state.seed} · ${pt('floorPacks')}: ${state.packIds.map(id => packTitle(floorCardPack(id), locale)).join(' / ')}`) +
+        p(labConfigText(state.lab, locale)) : ''}
+      ${button('resume-custom', esc(pt('resumeExpedition')))}${labSummary || ''}</section>` :
+      labSummary ? `<section class="portal-resume">${labSummary}</section>` : ''}
     ${panel === 'recovery' && !failed ? p(t('corrupt')) : ''}
     <section class="portal-custom-form"><h2>${esc(pt('configureExpedition'))}</h2>
       <div class="custom-fields"><label>${esc(pt('hero'))}<select id="custom-hero">
         ${['warrior', 'rogue'].map(id => `<option value="${id}" ${hero === id ? 'selected' : ''}>${esc(t(id))}</option>`).join('')}
         </select></label><label>${esc(pt('seed'))}<input id="custom-seed" maxlength="128" value="${esc(seed)}" autocomplete="off"></label></div>
+      ${labDrawer(lab, locale, drawerOpen)}
       <div class="portal-pack-heading"><h3>${esc(pt('floorPacks'))}</h3>${floorPackButton(locale)}</div>
       <div class="custom-pack-list">${setupPacks.map(id => {
         const pack = floorCardPack(id);
@@ -55,7 +62,7 @@ export function customSetup(locale, { ids, hero, seed, panel, state, failed }) {
   const footer = `<div class="portal-custom-summary" data-testid="setup-footer">
     <div><strong>${esc(pt('availableCards'))}</strong><p data-testid="available-counts">${esc(summary.counts)}</p></div>
     ${p(pt('runSize'))}<p id="setup-refusal" data-testid="setup-refusal" role="status">${esc(summary.refusal)}</p>
-    ${button('start-custom', esc(pt('startExpedition')),
+    ${button('start-custom', esc(lab.mechanicIds.length ? lt('start') : pt('startExpedition')),
       `aria-describedby="setup-refusal" ${failed || summary.refusal ? 'disabled' : ''}`)}</div>`;
   return portalMarkup({ activeSection: 'custom', locale, body, footer });
 }
@@ -68,14 +75,15 @@ export function customForecast(state, locale, op, result = resolveCustomOp(state
   const t = customTranslator(locale);
   if (!result.allowed) return [t(result.reasonKey)];
   const { bargain, attack, upgrade, heal, quote } = result.params;
-  if (bargain) return effectsText(state, locale, bargain.forecast, eventChoice(state, op[1]), true);
+  if (bargain) return effectsText(state, locale, bargain.forecast, eventChoice(state, op[1]), true, labFormatting(state, locale));
   if (attack) return [attack.quote ? t('duelQuote', attack.encounter.enemies[0].maxHp) :
     `${t('encounterSize', attack.encounter.enemies.length)} · ${t('rosterHp', attack.encounter.enemies.map(def => def.maxHp).join(' + '))}`,
     attack.ally ? `${t('allyBattle')} · ${eraText(attack.ally.assistName, locale)}` : t('noAlly'),
-    ...effectsText(state, locale, attack.forecast ?? [], undefined, true)];
+    ...effectsText(state, locale, attack.forecast ?? [], undefined, true, labFormatting(state, locale))];
   if (quote) return [t('deliverQuote', t(quote.itemId), t('goldShort', quote.gold))];
   if (heal != null) return [t('healed', heal)];
-  if (upgrade) return [t('upgrade')];
+  if (upgrade) return state.lab ? effectsText(state, locale, [{ type: 'upgrade', cards: [upgrade] }], undefined, true,
+    labFormatting(state, locale)) : [t('upgrade')];
   return [];
 }
 
@@ -90,8 +98,9 @@ export function customModel(state, locale, group) {
   const battleEvent = combat && card?.kind === 'event' ? resolveFloorCard(card) : null;
   const assistDef = combat?.cards.find(def => def.id.startsWith('assist-'));
   const ally = assistDef && { ...battleEvent.cast.find(person => assistDef.id === `assist-${battleEvent.id}-${person.id}`), assistDef };
-  const defs = [...new Map([...eraCardCatalog(state), ...(combat?.cards ?? [])].map(def => [def.id, def])).values()];
-  const { print, zone } = cardPrinter(state, locale, defs, ally);
+  const formatting = labFormatting(state, locale);
+  const defs = [...new Map([...eraCardCatalog(state, formatting.extraCards), ...(combat?.cards ?? [])].map(def => [def.id, def])).values()];
+  const { print, zone } = cardPrinter(state, locale, defs, ally, formatting);
   const pileZones = combat ? ['drawPile', 'discardPile', 'exhaustPile'].map(id => zone(id, combat[id])) : [];
   const item = id => itemView(id, locale, defs);
   const phase = combat ? 'combat' : kind;
@@ -100,7 +109,7 @@ export function customModel(state, locale, group) {
   const vm = { locale, phase, band, world, palette: world, event, node, card, item, print,
     floor: world === 'kiln' ? 21 : 22, maxHp: state.maxHP, cards: [], entities: [],
     inspectorZones: [zone('run', state.deck), inspectorZone('items', state.items.map(item), t('items')), ...pileZones] };
-  if (combat) return eraBattleModel(state, vm, { battleEvent, defs, pileZones });
+  if (combat) return (state.lab ? labBattleModel : eraBattleModel)(state, vm, { battleEvent, defs, pileZones });
   if (!room) return vm;
   const targets = event ? [...event.cast.map(person => ({ ...person, entityKind: 'character' })),
     ...event.fixtures.map(prop => ({ ...prop, entityKind: 'object' }))] : kind === 'endpoint' ? EXPEDITION_WORLDS[world].endpoint.targets : [ERA_ROW_FIXTURES[kind]];
@@ -168,14 +177,14 @@ export function customMarkup(state, vm, { page, narrative }) {
     <span>${vm.card?.site === 'peaceful' ? `<strong class="custom-peaceful">${esc(t('peaceful'))}</strong> ` : ''}${badge}</span></div>`;
   const block = (body, cls = '') => `<main class="stage ${cls}" data-testid="stage">${art(backdrop(vm.world), 'backdrop')}${body}</main>`;
   const forecast = (line = '') => `<div class="worlds-forecast" data-testid="worlds-forecast">
-    <div data-forecast-lane="narrative">${esc(narrative)}</div><div data-forecast-lane="mechanics">${esc(line)}</div></div>`;
+    <div data-forecast-lane="narrative">${esc(narrative)}</div><div data-forecast-lane="mechanics">${esc(line)}</div>${labEndCue(vm)}</div>`;
   const hand = (cards, draft = false) => `<div class="hand worlds-hand" data-testid="hand" data-count="${cards.length}" style="--wide-columns:${Math.max(cards.length, 1)}"><div class="card-row">${cards.map(card => {
     const tile = cardTile(card, { locale, lod: draft ? 'draft' : undefined, microOnly: !draft });
     const direct = card.custody ? 'data-custody data-control=' : 'data-control=';
     return card.direct ? tile.replace('data-card-id=', direct).replace(' aria-pressed="false"', '') : tile;
   }).join('')}</div></div>`;
-  if (phase === 'combat') return `${hud}${arrival}<main class="stage" data-testid="stage"><div class="stage-content">${stage(vm)}</div></main>
-    ${forecast(t('aimTarget'))}<section class="tray worlds-tray custom-combat-tray" data-testid="tray" aria-label="${esc(t('cardTray'))}">${tray(vm, page, true)}</section>`;
+  if (phase === 'combat') return `${hud}${arrival}<main class="stage" data-testid="stage"><div class="stage-content">${state.lab ? labStage(vm) : stage(vm)}</div></main>
+    ${forecast(t('aimTarget'))}<section class="tray worlds-tray custom-combat-tray" data-testid="tray" aria-label="${esc(t('cardTray'))}">${state.lab ? labTray(vm, page) : tray(vm, page, true)}</section>`;
   if (phase === 'map') return `${hud}${block(`<div class="climb-map-heading">${heading(t('climbMap'))}${p(deliveryText(state, t))}${narrative ? p(narrative) : ''}</div>${routeMarkup(state, t)}`)}${nav(floorPackButton(locale))}`;
   if (phase === 'reward') {
     const cache = customCache(state);
@@ -191,7 +200,7 @@ export function customMarkup(state, vm, { page, narrative }) {
     const { id, slot, sold, price, kind } = offer;
     const view = id && (kind === 'card' ? vm.print({ id, cardId: id }) : vm.item(id));
     const allowed = resolveCustomOp(state, ['buy', slot]).allowed;
-    return `<li>${button(`buy-${slot}`, `<strong>${esc(view?.name ?? t('emptyStockSlot'))}</strong><span>${esc(sold ? t('soldStockSlot') : price != null ? t('goldShort', price) : '')}</span>
+    return `<li>${button(`buy-${slot}`, `<strong>${esc(view?.name ?? t('emptyStockSlot'))}${view?.labId ? ` <span class="lab-shop-cost">${esc(t('energyAmount', view.cost))}</span>` : ''}</strong><span>${esc(sold ? t('soldStockSlot') : price != null ? t('goldShort', price) : '')}</span>
       ${view && !sold ? `<small>${esc(view.rules || view.description || view.hooks?.flatMap(h => h.effects).join(' · '))}</small>` : ''}`, `data-stock-slot="${slot}" ${allowed ? '' : 'disabled'}`)}</li>`;
   }).join('')}</ul>` : '';
   return `${hud}${arrival}${block(`<div class="climb-story-heading">${heading(vm.title)}${button('read-story', icon('observe'), `aria-label="${esc(t('readStory'))}" aria-haspopup="dialog"`)}</div>

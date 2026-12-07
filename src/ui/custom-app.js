@@ -18,7 +18,7 @@ import { eraText } from './worlds-era-story.js';
 import { button, combatContext } from './worlds-view.js';
 
 import { portalTranslator } from './portal-copy.js';
-import { CAMP_HREF, CUSTOM_HREF, campReturnHref, resolveCustomEntry } from './portal-routes.js';
+import { CAMP_HREF, CUSTOM_HREF, SANDBOX_HREF, campReturnHref, resolveCustomEntry } from './portal-routes.js';
 
 const root = document.querySelector('#game');
 let storage;
@@ -87,12 +87,14 @@ function resume() {
 
 function render() {
   const entry = route();
-  renderedHash = location.hash;
   if (entry.kind === 'redirect') {
     departing = true;
     return location.replace(entry.href);
   }
-  setup = entry.kind === 'portal';
+  setup = entry.kind === 'sandbox';
+  // Bare entry uses the building URL only when there is no run to resume or receipt to show.
+  if (setup && !location.hash) history.replaceState(null, '', SANDBOX_HREF);
+  renderedHash = location.hash;
   if (vm) input.clear();
   previewCache.clear();
   impacts.clear();

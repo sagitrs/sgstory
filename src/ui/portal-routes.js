@@ -1,10 +1,10 @@
 export const WORLDS_HREF = './worlds.html';
 export const CUSTOM_HREF = './custom.html';
+export const SANDBOX_HREF = `${CUSTOM_HREF}#sandbox`;
 export const CAMP_HREF = `${WORLDS_HREF}#camp`;
 export const PORTAL_HREFS = Object.freeze({
   chronicle: `${WORLDS_HREF}#portal/chronicle`,
   echo: `${WORLDS_HREF}#portal/echo`,
-  custom: `${CUSTOM_HREF}#portal/custom`,
 });
 
 const isReturnRef = (runId, revision) => typeof runId === 'string' && /^[A-Za-z0-9_-]+$/.test(runId) &&
@@ -17,8 +17,9 @@ export function campReturnHref(runId, revision) {
 // Parse only canonical view selectors, without decoding or interpreting arbitrary suffixes.
 export function parsePortalHash(hash) {
   if (hash === '#camp') return { kind: 'camp' };
+  if (hash === '#sandbox' || hash === '#portal/custom') return { kind: 'sandbox' };
   if (typeof hash === 'string') {
-    const portal = /^#portal\/(chronicle|echo|custom)$/.exec(hash);
+    const portal = /^#portal\/(chronicle|echo)$/.exec(hash);
     if (portal) return { kind: 'portal', section: portal[1] };
     const receipt = /^#camp\/return\/([A-Za-z0-9_-]+)\/(0|[1-9][0-9]*)$/.exec(hash);
     if (receipt) {
@@ -38,14 +39,13 @@ export function campIdentity({ hasStory, storyAway, storyRecovery, legacyBridge 
 
 export function resolveWorldsEntry({ hash, ...storyFacts } = {}) {
   const route = parsePortalHash(hash), identity = campIdentity(storyFacts);
-  if (route.kind === 'camp' || (route.kind === 'portal' && route.section !== 'custom')) return { ...route, identity };
+  if (route.kind === 'camp' || route.kind === 'portal') return { ...route, identity };
   return identity === 'away' ? { kind: 'resume-story' } : { kind: 'camp', identity };
 }
 
 // Terminal identity is supplied by the decoded slot, never by a fragment.
 export function resolveCustomEntry({ hash, customStatus = 'empty', runId, revision } = {}) {
-  const route = parsePortalHash(hash);
-  const explicit = route.kind === 'portal' && route.section === 'custom';
+  const explicit = parsePortalHash(hash).kind === 'sandbox';
   let panel = customStatus === 'empty' ? 'setup' : 'recovery';
   if (customStatus === 'active') {
     if (!explicit) return { kind: 'resume-custom' };
@@ -57,5 +57,5 @@ export function resolveCustomEntry({ hash, customStatus = 'empty', runId, revisi
       if (href) return { kind: 'redirect', href };
     }
   }
-  return { kind: 'portal', section: 'custom', panel };
+  return { kind: 'sandbox', panel };
 }

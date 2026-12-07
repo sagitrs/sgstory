@@ -10,7 +10,7 @@ import { HAMLET_BUILDINGS } from '../../src/worlds/hamlet-rules.js';
 import { kilnRouteForStar } from '../../src/worlds/tower-catalog.js';
 import { icon } from '../../src/ui/components/primitives.js';
 import { campBuildingName, portalTranslator } from '../../src/ui/portal-copy.js';
-import { CAMP_HREF, CUSTOM_HREF, PORTAL_HREFS, WORLDS_HREF, campReturnHref, parsePortalHash,
+import { CAMP_HREF, CUSTOM_HREF, PORTAL_HREFS, SANDBOX_HREF, WORLDS_HREF, campReturnHref, parsePortalHash,
   resolveCustomEntry, resolveWorldsEntry } from '../../src/ui/portal-routes.js';
 import { campBuildingSheetMarkup, campMarkup, portalMarkup, portalSubtitle, projectCampState,
   projectReturnsView, returnsSheetMarkup } from '../../src/ui/portal-view.js';
@@ -25,9 +25,9 @@ const storyState = Object.freeze({ ...tower, lastReturn });
 const defaultRoute = { kind: 'default' };
 
 test('canonical links select only views and keep both deployment prefixes', () => {
-  const paths = [WORLDS_HREF, CUSTOM_HREF, CAMP_HREF, campReturnHref('r1', 0), ...Object.values(PORTAL_HREFS)];
-  assert.deepEqual(paths, ['./worlds.html', './custom.html', './worlds.html#camp', './worlds.html#camp/return/r1/0',
-    './worlds.html#portal/chronicle', './worlds.html#portal/echo', './custom.html#portal/custom']);
+  assert.equal(SANDBOX_HREF, './custom.html#sandbox');
+  assert.deepEqual(PORTAL_HREFS, { chronicle: './worlds.html#portal/chronicle', echo: './worlds.html#portal/echo' });
+  const paths = [WORLDS_HREF, CUSTOM_HREF, CAMP_HREF, campReturnHref('r1', 0), ...Object.values(PORTAL_HREFS), SANDBOX_HREF];
   for (const prefix of ['/', '/sgstory/']) {
     for (const from of ['index.html', 'worlds.html', 'custom.html']) {
       for (const [i, path] of paths.entries()) {
@@ -35,18 +35,20 @@ test('canonical links select only views and keep both deployment prefixes', () =
         assert.equal(url.href, `https://example.test${prefix}${path.slice(2)}`);
         const expected = [defaultRoute, defaultRoute, { kind: 'camp' },
           { kind: 'camp', requestedReturn: { runId: 'r1', revision: 0 } },
-          ...['chronicle', 'echo', 'custom'].map(section => ({ kind: 'portal', section }))];
+          ...['chronicle', 'echo'].map(section => ({ kind: 'portal', section })), { kind: 'sandbox' }];
         assert.deepEqual(parsePortalHash(url.hash), expected[i]);
       }
     }
   }
+  assert.deepEqual(parsePortalHash('#portal/custom'), { kind: 'sandbox' });
   assert.deepEqual(parsePortalHash(`#camp/return/R_1-x/${Number.MAX_SAFE_INTEGER}`),
     { kind: 'camp', requestedReturn: { runId: 'R_1-x', revision: Number.MAX_SAFE_INTEGER } });
 });
 
 test('malformed and command-like fragments are rejected, not salvaged', () => {
   for (const fragment of [undefined, null, {}, 0, '', '#', 'camp', '#Camp', '#camp/', '#camp?start=1',
-    '#portal', '#portal/start', '#portal/custom?buy=1', '#portal/echo/buy', '#portal/chronicle/recall', '#portal/chronicle\n',
+    '#sandbox/', '#sandbox/extra', '#sandbox?start=1', '#Sandbox', '#sandbox\n', '#%73andbox',
+    '#portal', '#portal/start', '#portal/custom?buy=1', '#portal/custom/extra', '#portal/echo/buy', '#portal/chronicle/recall', '#portal/chronicle\n',
     '#camp/abandon', '#camp/replace', '#camp/return/../evil', '#camp/return/%2e%2e/1', '#camp/return/r%2f1/0',
     '#camp/return/r1/1/extra', '#camp/return//1', '#camp/return/r1', '#camp/return/r1/-1', '#camp/return/r1/1.5',
     '#camp/return/r1/00', '#camp/return/r1/1e2', '#camp/return/r1/+1', '#camp/return/r1/9007199254740992',
@@ -69,7 +71,7 @@ test('Worlds entry: bare refresh resumes an expedition; explicit camp visits nev
   ];
   for (const [facts, identity] of cases) {
     const camp = { kind: 'camp', identity };
-    for (const hash of ['', '#portal/custom', '#camp/abandon', '#unknown', undefined]) {
+    for (const hash of ['', '#sandbox', '#portal/custom', '#camp/abandon', '#unknown', undefined]) {
       assert.deepEqual(resolveWorldsEntry(Object.freeze({ hash, ...facts })), identity === 'away' ? { kind: 'resume-story' } : camp);
     }
     assert.deepEqual(resolveWorldsEntry({ hash: '#camp', ...facts }), camp);
@@ -80,22 +82,23 @@ test('Worlds entry: bare refresh resumes an expedition; explicit camp visits nev
   }
 });
 
-test('Custom entry: explicit portal is always F20, defaults resume, recover or direct to a receipt', () => {
+test('Custom entry: explicit Sandbox is always setup or recovery, defaults resume, recover or direct to a receipt', () => {
   for (const [customStatus, panel, bare] of [
     ['empty', 'setup'], ['active', 'resume', { kind: 'resume-custom' }],
     ['terminal', 'setup', { kind: 'redirect', href: './worlds.html#camp/return/r1/1' }], ['corrupt', 'recovery'],
   ]) {
-    const portal = { kind: 'portal', section: 'custom', panel };
-    assert.deepEqual(resolveCustomEntry(Object.freeze({ customStatus, ...returned, hash: '#portal/custom' })), portal);
-    for (const hash of [undefined, '', '#camp', '#portal/chronicle', '#camp/return/r2/50', '#portal/custom?start=1']) {
-      assert.deepEqual(resolveCustomEntry({ customStatus, ...returned, hash }), bare ?? portal);
+    const sandbox = { kind: 'sandbox', panel };
+    for (const hash of ['#sandbox', '#portal/custom']) {
+      assert.deepEqual(resolveCustomEntry(Object.freeze({ customStatus, ...returned, hash })), sandbox);
+    }
+    for (const hash of [undefined, '', '#camp', '#portal/chronicle', '#camp/return/r2/50',
+      '#sandbox/extra', '#sandbox?start=1', '#Sandbox', '#portal/custom?start=1']) {
+      assert.deepEqual(resolveCustomEntry({ customStatus, ...returned, hash }), bare ?? sandbox);
     }
   }
-  const recovery = { kind: 'portal', section: 'custom', panel: 'recovery' };
+  const recovery = { kind: 'sandbox', panel: 'recovery' };
   assert.deepEqual(resolveCustomEntry({ customStatus: 'terminal' }), recovery);
   assert.deepEqual(resolveCustomEntry({ customStatus: 'terminal', runId: '..', revision: 1 }), recovery);
-  assert.deepEqual(resolveCustomEntry({ customStatus: 'terminal', hash: '#portal/custom' }),
-    { kind: 'portal', section: 'custom', panel: 'setup' });
 });
 
 test('Camp capabilities are locked outside safe Story bases without blocking Custom', () => {
@@ -223,7 +226,8 @@ test('Locked bilingual copy matches every spec row verbatim', () => {
   const rows = [
     [t => t('camp'), 'Ashen Crossroads · F20', '灰烬十字口 · F20'],
     [t => [t('portal'), t('returnToCamp')], 'Portal / Return to F20', '传送门／返回 F20'],
-    [t => [t('towerNav'), t('echoNav'), t('customNav')].join(' · '), 'Tower · Echo · Custom', '高塔 · 委托 · 自定义'],
+    [t => [t('towerNav'), t('echoNav')].join(' · '), 'Tower · Echo', '高塔 · 委托'],
+    [t => [t('sandbox'), t('sandboxSubtitle')], 'Sandbox / Custom & Card Lab', '远征沙盘／自定义 · 试验场'],
     [t => [t('chronicleTitle'), t('echoTitle'), t('customTitle')], 'Chronicle Tower / Supply Echo / Custom Expedition', '正史高塔／回声委托／自定义远征'],
     [t => t('chronicleOpen', '{n}'), 'Chronicle open through F{n}', '正史已开放至 F{n}'],
     [t => t('firstExpedition'), 'Choose your first expedition', '选择你的第一趟远征'],
@@ -271,8 +275,19 @@ test('Building display names do not alter Hamlet rules', async () => {
 
 test('Camp markup has the fixed DOM order, correct icons, real stats and no competing embark or aid', () => {
   const html = campMarkup({ storyState, locale: 'zh-CN', customReceipt: terminal, requestedReturn: returned });
-  assert.match(html, /<header class="hud hamlet-hud">[\s\S]*<\/header>\s*<main[^>]*>\s*<h1>灰烬十字口 · F20<\/h1>\s*<button type="button" class="camp-portal" data-control="camp-portal">[\s\S]*<div class="hamlet-buildings">[\s\S]*<aside class="camp-status"[^>]*>自定义：已放弃 · 第 1\/11 站 · 营地资产未变<\/aside>\s*<\/main>\s*<footer class="camp-footer">/);
-  assert.ok(html.includes(`data-control="camp-portal">${icon('portal')}`));
+  assert.match(html, /<header class="hud hamlet-hud">[\s\S]*<\/header>\s*<main[^>]*>\s*<h1>灰烬十字口 · F20<\/h1>\s*<div class="camp-entrances">[\s\S]*<\/div>\s*<div class="hamlet-buildings">[\s\S]*<aside class="camp-status"[^>]*>自定义：已放弃 · 第 1\/11 站 · 营地资产未变<\/aside>\s*<\/main>\s*<footer class="camp-footer">/);
+  for (const [locale, portal, subtitle, sandbox, lab] of [
+    ['en', 'Portal', 'Chronicle open through F21', 'Sandbox', 'Custom &amp; Card Lab'],
+    ['zh-CN', '传送门', '正史已开放至 F21', '远征沙盘', '自定义 · 试验场'],
+  ]) {
+    const camp = campMarkup({ storyState, locale, get customReceipt() { assert.fail('ordinary Camp read Custom'); } });
+    const entrances = camp.match(/<div class="camp-entrances">([\s\S]*?)<\/div>/)[1];
+    assert.ok(entrances.includes(`<button type="button" class="camp-portal" data-control="camp-portal">${icon('portal')}`));
+    assert.ok(entrances.includes(`<strong>${portal}</strong><small>${subtitle}</small></button>`));
+    assert.ok(entrances.includes(`<a class="camp-sandbox" href="./custom.html#sandbox" data-control="camp-sandbox">${icon('star-orbit')}`));
+    assert.ok(entrances.includes(`<strong>${sandbox}</strong><small>${lab}</small></a>`));
+    assert.ok(entrances.indexOf('camp-portal') < entrances.indexOf('camp-sandbox'));
+  }
   assert.ok(html.includes(`data-control="hamlet-building-waystone-depot" class="hamlet-building" aria-haspopup="dialog">${icon('treasure')}`));
   assert.equal(html.match(/data-control="hamlet-building-/g)?.length, 4);
   assert.match(html, /炉火医舍/);
@@ -342,23 +357,33 @@ test('An explicit Custom return takes the status bar without lifting Camp visito
   }
 });
 
-test('Portal frame uses named cross-page links, escapes header metadata and keeps footer outside the scrolling main', () => {
-  for (const [section, heading, intro] of [['chronicle', 'Chronicle Tower', 'advance the Chronicle'],
-    ['echo', 'Supply Echo', 'Chronicle does not change'], ['custom', 'Custom Expedition', 'A standalone 11-row run']]) {
-    const html = portalMarkup({ activeSection: section, body: '<article>Contents</article>', footer: '<button>Continue</button>', headerMeta: '<b>Meta</b>' });
-    assert.match(html, /<a class="portal-back" href="\.\/worlds\.html#camp">Return to F20<\/a>/);
-    const nav = html.match(/<nav class="portal-nav" aria-label="Portal">(.*?)<\/nav>/)[1];
-    assert.deepEqual([...nav.matchAll(/<a href="([^"]+)"( aria-current="page")?>([^<]+)<\/a>/g)].map(([, href, current, name]) =>
-      [href, Boolean(current), name]), Object.entries(PORTAL_HREFS).map(([id, href], i) => [href, id === section, ['Tower', 'Echo', 'Custom'][i]]));
-    assert.doesNotMatch(html, /role="tab|history\.back|<b>Meta<\/b>/);
-    assert.match(html, /&lt;b&gt;Meta&lt;\/b&gt;/);
-    assert.match(html, new RegExp(`<main class="portal-body"><h1>${heading}</h1><p>.*${intro}`));
-    assert.match(html, /<article>Contents<\/article><\/main>\s*<footer class="portal-footer"><button>Continue<\/button><\/footer>/);
+test('Story Portal and tabless Sandbox share an escaped header and non-scrolling footer', () => {
+  for (const [locale, portal, sandbox, back, settings, names] of [
+    ['en', 'Portal', 'Sandbox', 'Return to F20', 'Settings', ['Tower', 'Echo']],
+    ['zh-CN', '传送门', '远征沙盘', '返回 F20', '设置', ['高塔', '委托']],
+  ]) {
+    const t = portalTranslator(locale);
+    for (const [section, title, intro] of [['chronicle', 'chronicleTitle', 'chronicleIntro'],
+      ['echo', 'echoTitle', 'echoIntro'], ['sandbox', 'customTitle', 'customIntro'], ['custom', 'customTitle', 'customIntro']]) {
+      const html = portalMarkup({ activeSection: section, locale, body: '<article>Contents</article>',
+        footer: '<button>Continue</button>', headerMeta: '<b>Meta</b>' });
+      const isSandbox = title === 'customTitle';
+      assert.ok(html.includes('data-portal-section="' + (isSandbox ? 'custom' : section) + '"'));
+      assert.ok(html.includes('<span class="floor-chip">F20</span> · ' + (isSandbox ? sandbox : portal) + '</strong>'));
+      assert.ok(html.includes('<a class="portal-back" href="./worlds.html#camp">' + back + '</a>'));
+      assert.ok(html.includes('data-control="settings" aria-haspopup="dialog" aria-label="' + settings + '"'));
+      if (isSandbox) assert.doesNotMatch(html, /portal-nav/);
+      else {
+        const nav = html.match(/<nav class="portal-nav" aria-label="[^"]+">(.*?)<\/nav>/)[1];
+        assert.deepEqual([...nav.matchAll(/<a href="([^"]+)"( aria-current="page")?>([^<]+)<\/a>/g)].map(([, href, current, name]) =>
+          [href, Boolean(current), name]), Object.entries(PORTAL_HREFS).map(([id, href], i) => [href, id === section, names[i]]));
+      }
+      assert.doesNotMatch(html, /role="tab|history\.back|<b>Meta<\/b>/);
+      assert.match(html, /&lt;b&gt;Meta&lt;\/b&gt;/);
+      assert.ok(html.includes('<main class="portal-body"><h1>' + t(title) + '</h1><p>' + t(intro) + '</p>'));
+      assert.match(html, /<article>Contents<\/article><\/main>\s*<footer class="portal-footer"><button>Continue<\/button><\/footer>/);
+    }
   }
-  const zh = portalMarkup({ activeSection: 'custom', locale: 'zh-CN' });
-  assert.match(zh, /返回 F20.*aria-label="设置"/);
-  assert.match(zh, />高塔<\/a>.*>委托<\/a>.*aria-current="page">自定义<\/a>/);
-  assert.match(zh, /<h1>自定义远征<\/h1>/);
 });
 
 test('Portal shell sources have no browser globals, app controllers, or storage imports', async () => {

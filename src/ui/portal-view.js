@@ -4,7 +4,7 @@ import { HAMLET_BUILDINGS, HAMLET_TRACKS } from '../worlds/hamlet-rules.js';
 import { kilnRouteForStar, TOWER_DEPTHS } from '../worlds/tower-catalog.js';
 import { esc, icon } from './components/primitives.js';
 import { campBuildingName, portalLanguage, portalTranslator } from './portal-copy.js';
-import { CAMP_HREF, PORTAL_HREFS, campIdentity, campReturnHref } from './portal-routes.js';
+import { CAMP_HREF, PORTAL_HREFS, SANDBOX_HREF, campIdentity, campReturnHref } from './portal-routes.js';
 
 const unpromotedBridge = state => Boolean(state) &&
   (!state.base || ['bridge', 'bridge4', 'bridge5', 'bridge6'].includes(state.mode));
@@ -91,7 +91,7 @@ export function returnsSheetMarkup(options = {}) {
   const group = (key, title, body) => `<section class="returns-group" data-returns-group="${key}"${key === 'custom' && focused ? ' data-return-highlight' : ''}>
     <h3>${esc(title)}</h3>${body}</section>`;
   return { title: t('returns'), body: `<div class="portal-returns">${story ? group('story', t('storyReturns'), card(story)) : ''}
-    ${custom || notice ? group('custom', t('customNav'), custom ? card(custom) : `<p class="returns-card">${esc(notice)}</p>`) : ''}
+    ${custom || notice ? group('custom', t('customReturns'), custom ? card(custom) : `<p class="returns-card">${esc(notice)}</p>`) : ''}
     ${empty ? p(empty) : ''}</div>` };
 }
 
@@ -136,9 +136,12 @@ export function campMarkup(options = {}) {
     <header class="hud hamlet-hud"><div class="hud-stats"><strong class="floor-chip">F20</strong>${hud}</div>${settings(t)}</header>
     <main class="stage camp-stage" data-testid="stage">
       <h1>${esc(t('camp'))}</h1>
-      <button type="button" class="camp-portal" data-control="camp-portal">${icon('portal')}
-        <span><strong>${esc(t('portal'))}</strong><small>${esc(portalSubtitle(storyState, locale, options))}</small></span>
-        <span aria-hidden="true">›</span></button>
+      <div class="camp-entrances">
+        <button type="button" class="camp-portal" data-control="camp-portal">${icon('portal')}
+          <strong>${esc(t('portal'))}</strong><small>${esc(portalSubtitle(storyState, locale, options))}</small></button>
+        <a class="camp-sandbox" href="${SANDBOX_HREF}" data-control="camp-sandbox">${icon('star-orbit')}
+          <strong>${esc(t('sandbox'))}</strong><small>${esc(t('sandboxSubtitle'))}</small></a>
+      </div>
       <div class="hamlet-buildings">${buildingCards}</div>
       <aside class="camp-status" role="status"${!customReturn && receipt.story && camp.identity === 'ready' ? ' data-testid="last-return"' : ''}>${esc(status)}</aside>
     </main>
@@ -149,21 +152,22 @@ export function campMarkup(options = {}) {
 const sectionCopy = {
   chronicle: ['towerNav', 'chronicleTitle', 'chronicleIntro'],
   echo: ['echoNav', 'echoTitle', 'echoIntro'],
-  custom: ['customNav', 'customTitle', 'customIntro'],
+  custom: [null, 'customTitle', 'customIntro'],
 };
 
 // body and footer are trusted markup slots supplied by the owning controller.
 // Everything textual (including headerMeta) is escaped here.
 export function portalMarkup({ activeSection = 'chronicle', body = '', footer = '', locale, headerMeta = '' } = {}) {
-  const section = Object.hasOwn(sectionCopy, activeSection) ? activeSection : 'chronicle';
+  const sandbox = activeSection === 'sandbox' || activeSection === 'custom';
+  const section = sandbox ? 'custom' : Object.hasOwn(PORTAL_HREFS, activeSection) ? activeSection : 'chronicle';
   const t = portalTranslator(locale), [, title, intro] = sectionCopy[section];
-  const links = Object.entries(PORTAL_HREFS).map(([id, href]) =>
-    `<a href="${href}"${id === section ? ' aria-current="page"' : ''}>${esc(t(sectionCopy[id][0]))}</a>`).join('');
+  const nav = sandbox ? '' : `<nav class="portal-nav" aria-label="${esc(t('portal'))}">${Object.entries(PORTAL_HREFS).map(([id, href]) =>
+    `<a href="${href}"${id === section ? ' aria-current="page"' : ''}>${esc(t(sectionCopy[id][0]))}</a>`).join('')}</nav>`;
   return `<div class="portal-shell" data-portal-section="${section}">
-    <header class="hud portal-header"><div class="portal-identity"><strong><span class="floor-chip">F20</span> · ${esc(t('portal'))}</strong>
+    <header class="hud portal-header"><div class="portal-identity"><strong><span class="floor-chip">F20</span> · ${esc(t(sandbox ? 'sandbox' : 'portal'))}</strong>
       ${headerMeta ? `<small>${esc(headerMeta)}</small>` : ''}</div>
       <a class="portal-back" href="${CAMP_HREF}">${esc(t('returnToCamp'))}</a>${settings(t)}</header>
-    <nav class="portal-nav" aria-label="${esc(t('portal'))}">${links}</nav>
+    ${nav}
     <main class="portal-body"><h1>${esc(t(title))}</h1>${p(t(intro))}${body}</main>
     <footer class="portal-footer">${footer}</footer>
   </div>`;

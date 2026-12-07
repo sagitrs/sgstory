@@ -6,10 +6,12 @@ export const portalLanguage = locale => locale === 'zh' || locale === 'zh-CN' ? 
 const copy = {
   camp: ['Ashen Crossroads · F20', '灰烬十字口 · F20'],
   portal: ['Portal', '传送门'],
+  sandbox: ['Sandbox', '远征沙盘'],
+  sandboxSubtitle: ['Custom & Card Lab', '自定义 · 试验场'],
   returnToCamp: ['Return to F20', '返回 F20'],
   towerNav: ['Tower', '高塔'],
   echoNav: ['Echo', '委托'],
-  customNav: ['Custom', '自定义'],
+  customReturns: ['Custom', '自定义'],
   chronicleTitle: ['Chronicle Tower', '正史高塔'],
   echoTitle: ['Supply Echo', '回声委托'],
   customTitle: ['Custom Expedition', '自定义远征'],

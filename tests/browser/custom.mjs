@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
 import { card, closeModal, control, encode, install, modal, monitor, navigate, press, raw, ready, reload,
-  closePortal, openPortal, shots, target, text, viewport, waitModal, watch, writes } from './worlds.mjs';
+  assertSandbox, closePortal, openSandbox, shots, target, text, viewport, waitModal, watch, writes } from './worlds.mjs';
 import { at, boxRoute, choice, customPolicy, dealtRows, districtMix, door, generationMix, halfClaspFight, held,
   inHand, jamFight, mixedRival, start, until } from '../fixtures/custom-policy.js';
 import { createEra, dispatchWorldsV5, resolveEraVerb } from '../../src/engine/world-era.js';
@@ -36,15 +36,6 @@ const sheetPack = async p => { await p.tap(`${modal} ${control('floor-pack')}`);
 
 const linkInfo = (p, scope) => p.evaluate(scope => [...document.querySelectorAll(`${scope} a`)].map(a => ({ href: a.getAttribute('href'),
   local: new URL(a.getAttribute('href'), `${location.origin}/sgstory/`).pathname, current: a.getAttribute('aria-current'), text: a.textContent.trim() })), scope);
-async function portalLinks(p, locale) {
-  const links = await linkInfo(p, '.portal-nav');
-  assert.deepEqual(links.map(({ href, local, current }) => [href, local, current]), [
-    ['./worlds.html#portal/chronicle', '/sgstory/worlds.html', null],
-    ['./worlds.html#portal/echo', '/sgstory/worlds.html', null],
-    ['./custom.html#portal/custom', '/sgstory/custom.html', 'page'],
-  ]);
-  assert.deepEqual(links.map(({ text }) => text), locale === 'zh-CN' ? ['高塔', '委托', '自定义'] : ['Tower', 'Echo', 'Custom']);
-}
 const readyReceipt = (p, state) => p.until(href => location.hash === new URL(href, location.href).hash &&
   !!document.querySelector('[data-portal-camp] .camp-status'), campReturnHref(state.runId, state.revision));
 const fit = async p => assert.deepEqual(await p.evaluate(() => [document.documentElement.scrollWidth - innerWidth,
@@ -285,7 +276,7 @@ const clock = performance.now();
 try {
   watch(browser); await monitor(browser); await navigate(browser, '/');
   await browser.until(() => !!document.querySelector('[data-portal-camp]'));
-  for (const [width, height] of [[350, 740], [390, 844]]) for (const locale of ['en', 'zh-CN']) {
+  for (const [width, height] of [[350, 740], [360, 640], [390, 844]]) for (const locale of ['en', 'zh-CN']) {
     const p = browser;
     const capture = label => screenshot.capture(p, `${width}x${height}-${locale}-${label}`);
     await viewport(p, width, height);
@@ -312,11 +303,15 @@ try {
     assert.doesNotMatch(await p.evaluate(() => document.querySelector('.worlds-sheet').outerHTML), /researcher|patchwork-repairman|scavenger-in-the-rubble|watering-down-the-pot/);
     await capture('story-floor-pack'); await closeModal(p);
     assert.deepEqual(await writes(p), []);
-    await openPortal(p, 'custom'); await ready(p, 'setup');
-    await portalLinks(p, locale);
+    await openSandbox(p); await assertSandbox(p, locale);
+    await closePortal(p);
+    await navigate(p, '/custom.html#portal/custom'); await ready(p, 'setup');
+    await assertSandbox(p, locale);
+    assert.equal(await p.evaluate(() => location.hash), '#portal/custom');
+    assert.equal(await p.evaluate(() => !!document.querySelector('.portal-resume')), false);
     await closePortal(p); await ready(p, 'base');
     assert.deepEqual(await baseline(p), slots); assert.deepEqual(await writes(p), []);
-    await openPortal(p, 'custom'); await ready(p, 'setup');
+    await openSandbox(p); await assertSandbox(p, locale);
     assert.deepEqual(await writes(p), []); await capture('setup-default');
     const footer = await rects(p, '.portal-footer, [data-control="start-custom"]');
     const packs = await rects(p, '[data-pack]');
@@ -336,6 +331,8 @@ try {
     await reachPack(p, 'f22-1'); await reachPack(p, 'f22-5');
     await settings(p); await sheetPack(p); await closeModal(p);
     await fit(p); assert.deepEqual(await writes(p), []);
+    // The compact viewport also exercises the draft below; no third full run is needed.
+    if (width === 360) continue;
     const mixed = width === 390 ? generationMix : districtMix;
     const seed = width === 390 ? 49 : 10;
     if (mixed === districtMix) { await reachPack(p, 'f21-3'); await reachPack(p, 'f21-0'); }
@@ -430,6 +427,7 @@ try {
   const p = browser;
   const corrupt = '{ Custom save deliberately broken';
   await setCustom(p, corrupt); await navigate(p, '/custom.html'); await ready(p, 'setup');
+  assert.equal(await p.evaluate(() => location.hash), '#sandbox');
   const slots = await baseline(p);
   await p.tap(control('start-custom')); await waitModal(p); await closeModal(p);
   assert.equal(await customRaw(p), corrupt); assert.deepEqual(await writes(p), []);
@@ -438,11 +436,14 @@ try {
   assert.ok(Number.isSafeInteger(created.seed)); assert.equal(created.revision, 0);
   await settings(p); assert.match(await text(p, modal), new RegExp(`${created.seed}`));
   await p.tap(control('suspend-custom')); await ready(p, 'base');
-  await openPortal(p, 'custom'); await ready(p, 'setup');
+  await navigate(p, '/custom.html#portal/custom');
+  await p.until(() => location.hash === '#portal/custom' && !!document.querySelector('.portal-resume [data-control="resume-custom"]'));
+  await assertSandbox(p, 'zh-CN');
   const started = await customRaw(p);
   await p.tap(control('start-custom')); await waitModal(p); await closeModal(p);
   assert.equal(await customRaw(p), started);
   await p.tap(control('resume-custom')); await ready(p, 'map');
+  assert.equal(await p.evaluate(() => location.hash), '');
   await settings(p); await p.tap(control('abandon')); await waitModal(p);
   await press(p, `${modal} ${control('close-sheet')}`);
   await p.until(() => document.activeElement?.dataset.control === 'abandon');

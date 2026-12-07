@@ -64,7 +64,7 @@ export function customSetup(locale, { ids, hero, seed, panel, state, failed, lab
     ${p(pt('runSize'))}<p id="setup-refusal" data-testid="setup-refusal" role="status">${esc(summary.refusal)}</p>
     ${button('start-custom', esc(lab.mechanicIds.length ? lt('start') : pt('startExpedition')),
       `aria-describedby="setup-refusal" ${failed || summary.refusal ? 'disabled' : ''}`)}</div>`;
-  return portalMarkup({ activeSection: 'custom', locale, body, footer });
+  return portalMarkup({ activeSection: 'sandbox', locale, body, footer });
 }
 
 export function deliveryText(state, t) {

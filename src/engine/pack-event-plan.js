@@ -11,20 +11,20 @@ import { getHeroClass } from '../worlds/heroes.js';
 
 const deny = reasonKey => ({ allowed: false, reasonKey });
 
-export function eraUpgrade(state, instanceId) {
+export function eraUpgrade(state, instanceId, extraCards = []) {
   const instance = state.deck.find(card => card.id === instanceId);
-  const def = instance && !instance.upgraded && permanentEraCards(state.heroId).find(card => card.id === instance.cardId);
+  const def = instance && !instance.upgraded && [...permanentEraCards(state.heroId), ...extraCards].find(card => card.id === instance.cardId);
   return def?.upgrade ? { instanceId, before: resolveCardDefinition(def), after: resolveCardDefinition(def, true) } : null;
 }
 
-export function eraRemovable(state, filter = 'ordinary') {
-  const catalog = permanentEraCards(state.heroId);
+export function eraRemovable(state, filter = 'ordinary', extraCards = []) {
+  const catalog = [...permanentEraCards(state.heroId), ...extraCards];
   return state.deck.filter(instance => /^card-[1-9]\d*$/.test(instance.id) && (filter !== 'upgraded' || instance.upgraded) &&
     (catalog.some(def => def.id === instance.cardId && (filter !== 'starter-or-curse' || def.pool === 'starter')) ||
       (filter !== 'upgraded' && CURSE_CARDS.some(def => def.id === instance.cardId))));
 }
-function validDeck(state) {
-  const catalog = permanentEraCards(state.heroId);
+export function validDeck(state, extraCards = []) {
+  const catalog = [...permanentEraCards(state.heroId), ...extraCards];
   const cards = state.deck.flatMap(instance => {
     const def = catalog.find(def => def.id === instance.cardId);
     return def ? [resolveCardDefinition(def, instance.upgraded)] : [];
@@ -45,7 +45,7 @@ const addCurse = (state, curse) => addCard(state, curse.id, { combatsRemaining: 
 // Forecast, dispatch and ledger replay all run the same atomic plan.
 export function eventPlan(state, context, choice, target, selection, victory = false) {
   const next = { ...state, deck: structuredClone(state.deck), items: [...state.items] };
-  const { sourceWorld, eventId, quotes, boundId, maxHPCap } = context;
+  const { sourceWorld, eventId, quotes, boundId, maxHPCap, extraCards } = context;
   const forecast = [];
   const { give, remove, upgrade, pick } = selection ?? {};
   const used = new Set();
@@ -92,7 +92,7 @@ export function eventPlan(state, context, choice, target, selection, victory = f
       }
       case 'remove': {
         use('remove');
-        const eligible = eraRemovable(next, effect.filter);
+        const eligible = eraRemovable(next, effect.filter, extraCards);
         if (!remove || remove.length < (effect.min ?? 1) || remove.length > (effect.max ?? 1) ||
           !remove.every(id => eligible.some(instance => instance.id === id))) return deny('invalidRemoval');
         forecast.push({ type, cards: eligible.filter(instance => remove.includes(instance.id)) });
@@ -100,12 +100,12 @@ export function eventPlan(state, context, choice, target, selection, victory = f
         break;
       }
       case 'upgrade': {
-        const eligible = next.deck.filter(instance => eraUpgrade(next, instance.id)).map(instance => instance.id);
+        const eligible = next.deck.filter(instance => eraUpgrade(next, instance.id, extraCards)).map(instance => instance.id);
         const n = effect.count ?? 1;
         const ids = effect.random ? rng('upgrade').shuffle(eligible).slice(0, n) : upgrade;
         if (!effect.random) use('upgrade');
         if (ids?.length !== n || !ids.every(id => eligible.includes(id))) return deny('invalidUpgrade');
-        forecast.push({ type, cards: ids.map(id => eraUpgrade(next, id)) });
+        forecast.push({ type, cards: ids.map(id => eraUpgrade(next, id, extraCards)) });
         next.deck.forEach(instance => { if (ids.includes(instance.id)) instance.upgraded = true; });
         break;
       }
@@ -182,7 +182,7 @@ export function eventPlan(state, context, choice, target, selection, victory = f
     }
   }
   if (!Object.keys(selection ?? {}).every(key => used.has(key))) return deny('unusedSelection');
-  if (used.has('remove') && !validDeck(next)) return deny('unsafeRemainingDeck');
+  if (used.has('remove') && !validDeck(next, extraCards)) return deny('unsafeRemainingDeck');
   const { hp, maxHP, gold, deck, nextCardId, items } = next;
   return { allowed: true, forecast, economy: { hp, maxHP, gold, deck, nextCardId, items }, outcomeKey: choice.outcomeKey ?? choice.id };
 }

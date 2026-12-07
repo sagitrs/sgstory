@@ -1,5 +1,5 @@
 import {
-  applyDamage, applyEffects, checkCombatOutcome, createEnemy, decayTimedDebuffs, drawCards,
+  applyDamage, applyEffects, attackDamage, checkCombatOutcome, createEnemy, decayTimedDebuffs, drawCards,
   getEnemyIntent, resolveCardDefinition, statusAmount, tickEndOfTurnPowers, tickPoison,
 } from './effects.js';
 import { restoreRng } from './rng.js';
@@ -66,6 +66,7 @@ function towerSetup(state, node, encounter, options) {
   }));
   const modifiers = [...towerModifiers(items), ...(options.modifiers ?? [])];
   const cardEffects = card => [...card.effects, ...(card.upgrade?.effects ?? []), ...(card.endTurnInHand ?? [])];
+  for (const card of options.injectableCards ?? []) if (!cards.some(def => def.id === card.id)) cards.push(card);
   const effects = [...encounter.enemies, ...(encounter.summons ?? [])].flatMap(enemy => enemy.intents.flatMap(intent => intent.effects));
   effects.push(...cards.flatMap(cardEffects), ...modifiers.flatMap(modifier => Object.values(modifier.hooks ?? {}).flat()),
     ...(options.assistDef ? cardEffects(options.assistDef) : []));
@@ -105,7 +106,8 @@ function reserveAssist(combat, id) {
 }
 
 // Same setup inputs as Era, plus optional injected definitions, modifier hooks and curse immunity.
-export function startTowerCombat(state, node, encounter, options = {}, record) {
+// Internal adapters are supplied by the caller, never attached to a fight.
+export function startTowerCombat(state, node, encounter, options = {}, record, hooks) {
   const setup = towerSetup(state, node, encounter, options);
   const startRng = setup.rng.serialize();
   const rng = restoreRng(startRng);
@@ -125,8 +127,12 @@ export function startTowerCombat(state, node, encounter, options = {}, record) {
   const innate = instance => faceFor(fight, instance).flags.innate;
   combat.drawPile = [...combat.drawPile.filter(innate), ...combat.drawPile.filter(instance => !innate(instance))];
   combat.enemies = encounter.enemies.map(def => createEnemy(combat, def, nullRng));
-  combat.enemies.forEach(capStartingStatuses);
-  const step = { fight, rng, record };
+  combat.enemies.forEach(enemy => {
+    capStartingStatuses(enemy);
+    hooks?.initializeEnemy?.(enemy);
+  });
+  const step = { fight, rng, record, hooks };
+  hooks?.prepareOpening?.(step);
   fireHooks(step, 'onCombatStart');
   if (combat.phase === PLAYER) {
     for (const enemy of livingEnemies(combat)) {
@@ -134,7 +140,7 @@ export function startTowerCombat(state, node, encounter, options = {}, record) {
     }
     startPlayerTurn(step);
   }
-  if (options.assistDef) reserveAssist(combat, options.assistDef.id);
+  if (options.assistDef && !hooks?.reserveOpeningAssist) reserveAssist(combat, options.assistDef.id);
   combat.rng = rng.serialize();
   return fight;
 }
@@ -199,7 +205,10 @@ function resolveHits(step, effect, context) {
     for (const target of targets) {
       if (target.hp <= 0) continue;
       const before = combat.player.hp;
+      const observe = step.hooks?.afterHit;
+      const preHit = observe && { preBlock: target.block, preHP: target.hp, modifiedDamage: attackDamage(hit.amount, actor, target) };
       applyEffects(combat, rng, [hit], { ...context, selected: [target] });
+      observe?.(step, { ...preHit, actor, target, ...context });
       countLoss(fight, before);
       if (target === combat.player && actor !== target && combat.player.hp < before) {
         fireTowerRelic(step, 'enemy-attack-hp-loss');
@@ -221,7 +230,8 @@ function runEffects(step, effects, opts = {}) {
     if (combat.phase !== PLAYER || actor.hp === 0) return;
     const beforeHp = combat.player.hp;
     const count = combat.enemies.length;
-    const status = effect.type === 'status' && Object.hasOwn(TOWER_STATUSES, effect.status) && TOWER_STATUSES[effect.status];
+    const status = effect.type === 'status' && (step.hooks?.statusRule?.(effect.status) ??
+      (Object.hasOwn(TOWER_STATUSES, effect.status) && TOWER_STATUSES[effect.status]));
     if (effect.type === 'attack') {
       resolveHits(step, effect, context);
       continue; // HP was observed hit by hit.
@@ -233,7 +243,10 @@ function runEffects(step, effects, opts = {}) {
       for (const target of effectTargets(combat, actor, selected, effect.target ?? 'self')) {
         const before = statusAmount(target, status.id);
         const amount = Math.max(0, Math.min(status.cap, before + effect.amount)) - before;
-        if (amount) applyEffects(combat, rng, [{ ...effect, amount, target: 'target' }], { ...context, selected: [target] });
+        if (amount && target.hp > 0) {
+          applyEffects(combat, rng, [{ ...effect, amount, target: 'target' }], { ...context, selected: [target] });
+          step.hooks?.afterStatus?.(step, { target, status: status.id, before, amount, ...context });
+        }
       }
     } else if (effect.type === 'add-card' && isTowerCurse(effect.cardId)) {
       // Injections are public; track presence without consulting concealed pile contents.
@@ -245,7 +258,11 @@ function runEffects(step, effects, opts = {}) {
       }
     } else {
       applyEffects(combat, rng, [effect], context);
-      if (combat.enemies.length > count) capStartingStatuses(combat.enemies[count]);
+      if (combat.enemies.length > count) {
+        const summoned = combat.enemies[count];
+        capStartingStatuses(summoned);
+        step.hooks?.initializeEnemy?.(summoned);
+      }
     }
     countLoss(fight, beforeHp);
     if (checkCombatOutcome(combat)) return;
@@ -296,7 +313,15 @@ function startPlayerTurn(step, trace) {
   const offsetBlock = energized && overload ? fireTowerRelic(step, 'energy-offset') : 0;
   if (trace) Object.assign(trace, { energized, overload, riteStrength, offsetBlock });
   fireHooks(step, 'onTurnStart');
-  if (combat.phase === PLAYER) drawIntoHand(step, player.drawPerTurn);
+  if (combat.phase === PLAYER) {
+    const draw = step.hooks?.turnDraw?.(step, player.drawPerTurn, trace);
+    const capacity = player.maxHandSize;
+    player.maxHandSize -= draw?.reservedSlots ?? 0;
+    const drawn = drawIntoHand(step, draw?.budget ?? player.drawPerTurn);
+    player.maxHandSize = capacity;
+    if (combat.turn === 1 && step.hooks?.reserveOpeningAssist && fight.tower.assistId) reserveAssist(combat, fight.tower.assistId);
+    step.hooks?.afterTurnDraw?.(step, draw, drawn, trace);
+  }
 }
 
 function temperTargets(fight, played, count) {
@@ -311,12 +336,14 @@ function temperTargets(fight, played, count) {
   }).slice(0, count).map(instance => instance.id);
 }
 
-export function inspectTowerPlay(fight, instanceId, targetId, items = []) {
+export function inspectTowerPlay(fight, instanceId, targetId, items = [], hooks) {
   const { combat, sidecar, tower } = fight;
   const { player } = combat;
   const index = combat.hand.findIndex(instance => instance.id === instanceId);
   const instance = combat.hand[index];
-  const card = instance ? resolveTowerCardDef(fight, instance) : null;
+  const face = instance ? resolveTowerCardDef(fight, instance) : null;
+  const quote = face && hooks?.quote?.(fight, instance, face, index);
+  const card = quote?.card ?? face;
   const isJam = card?.id === jamCard.id;
   const playableCard = card && card.cost !== null && !card.unplayable;
   const bloodActive = statusAmount(player, 'blood-cost') > 0;
@@ -329,7 +356,7 @@ export function inspectTowerPlay(fight, instanceId, targetId, items = []) {
     (enemy.id !== sidecar.stunTarget && eraFaction(enemy.definition.id) === 'furnace-kin')).map(enemy => enemy.id) :
     targetMode === 'self' ? ['player'] : [];
   const validTarget = targetId == null ? targetMode !== 'single-enemy' : legalTargets.includes(targetId);
-  const bloodHp = playableCard && bloodActive && card.cost > 0 ? 3 * card.cost : 0;
+  const bloodHp = playableCard && bloodActive && !quote?.energyOnly && card.cost > 0 ? 3 * card.cost : 0;
   const cost = stance ? 1 : bloodHp ? 0 : card?.cost ?? null;
   const selfHp = playableCard && !stance ? card.selfHpCost ?? 0 : 0;
   const painHp = playableCard ? combat.hand.filter(other => other !== instance && other.cardId === 'pain').length : 0;
@@ -339,7 +366,7 @@ export function inspectTowerPlay(fight, instanceId, targetId, items = []) {
   if (combat.phase !== PLAYER) reason = 'Not in player action phase';
   else if (!card) reason = 'Card is not in hand';
   else if (!playableCard) reason = 'Card is unplayable';
-  else if (cost > player.energy) reason = 'Not enough energy';
+  else if (cost > player.energy || (quote?.minimumEnergy ?? 0) > player.energy) reason = 'Not enough energy';
   else if (isJam && !legalTargets.length) reason = 'No unstunned Furnace-kin target';
   else if (!validTarget) reason = isJam ? 'Illegal Frequency Jam target' : 'Illegal target';
   const blockedByLethal = !reason && paidHp < 1;
@@ -349,13 +376,23 @@ export function inspectTowerPlay(fight, instanceId, targetId, items = []) {
   const claspBlock = firstAttack && items.includes(CLASP) ? (2 * hpBefore <= player.maxHp ? 8 : 4) : 0;
   return { combat, index, card, reason, legalTargets, cost, targetMode, firstAttack, claspBlock, mode, hpCostBreakdown,
     eraOp: isJam ? jamOp : null, temperTargets: reason || stance ? [] : temperTargets(fight, instance, card.temper),
-    masterworkRemaining: card?.masterworkRemaining ?? null };
+    masterworkRemaining: card?.masterworkRemaining ?? null, ...(quote && { quote }) };
 }
 
-function beginStep(fight, record, forecast = false) {
-  const working = structuredClone(fight);
+function beginStep(fight, record, forecast = false, hooks) {
+  const working = hooks?.copySidecar && Object.isFrozen(fight.combat.cards) ? copyFrozenFight(fight, hooks) : structuredClone(fight);
   if (forecast) working.combat.drawPile.fill(hiddenDraw);
-  return { fight: working, rng: restoreRng(working.combat.rng), record, forecast };
+  return { fight: working, rng: restoreRng(working.combat.rng), record, forecast, hooks };
+}
+
+// Internal adapters on immutable reducer states can share definitions and card
+// instances. Transitions only move instances; they mutate actor records and piles.
+function copyFrozenFight(fight, hooks) {
+  const { combat, sidecar, tower } = fight;
+  const actor = entity => ({ ...entity, statuses: { ...entity.statuses } });
+  return { ...fight, sidecar: { ...sidecar }, tower: structuredClone(tower), ...hooks.copySidecar(fight),
+    combat: { ...combat, player: actor(combat.player), enemies: combat.enemies.map(actor), hand: [...combat.hand],
+      drawPile: [...combat.drawPile], discardPile: [...combat.discardPile], exhaustPile: [...combat.exhaustPile], powers: [...combat.powers] } };
 }
 
 function finishStep(step) {
@@ -386,7 +423,9 @@ function transitionPlay(step, plan, targetId, trace) {
   const { card, index, cost, targetMode, mode, hpCostBreakdown, claspBlock, eraOp, firstAttack } = plan;
   const { bloodHp, selfHp } = hpCostBreakdown;
   const stance = mode === 'stance';
+  const beforeHand = step.hooks?.afterPlay && [...combat.hand];
   const [instance] = combat.hand.splice(index, 1);
+  step.hooks?.beforePlay?.(step, { instance, plan, trace });
   player.energy -= cost;
   if (bloodHp) {
     delete player.statuses['blood-cost'];
@@ -409,9 +448,10 @@ function transitionPlay(step, plan, targetId, trace) {
   const effects = stance ? [{ type: 'block', amount: 6 }] : card.effects;
   if (trace) traceTargets(trace, combat, effects, selected);
   runEffects(step, effects, { selected, fromCard: true, trace, source: { kind: 'card', id: instance.cardId, cardInstanceId: instance.id } });
-  if (!stance && card.type === 'power') combat.powers.push(instance);
-  else if (!stance && card.flags.exhaust) combat.exhaustPile.push(instance);
-  else combat.discardPile.push(instance);
+  const destination = step.hooks?.destination?.(step, { instance, plan, trace }) ??
+    (!stance && card.type === 'power' ? 'powers' : !stance && card.flags.exhaust ? 'exhaustPile' : 'discardPile');
+  combat[destination].push(instance);
+  step.hooks?.afterPlay?.(step, { instance, plan, trace, beforeHand, destination });
   const pending = eraOp === jamOp ? targetId : sidecar.stunTarget;
   sidecar.stunTarget = livingEnemies(combat).some(enemy => enemy.id === pending) ? pending : null;
   sidecar.firstAttackUsed ||= firstAttack;
@@ -433,8 +473,8 @@ function traceTargets(trace, combat, effects, selected) {
   trace.hits = effects.reduce((sum, effect) => sum + (effect.type === 'attack' ? effect.hits ?? 1 : 0), 0);
 }
 
-export function previewTowerPlay(fight, instanceId, targetId, items = []) {
-  const plan = inspectTowerPlay(fight, instanceId, targetId, items);
+export function previewTowerPlay(fight, instanceId, targetId, items = [], hooks) {
+  const plan = inspectTowerPlay(fight, instanceId, targetId, items, hooks);
   const { combat, card, reason, legalTargets, claspBlock, eraOp, cost, targetMode, mode, hpCostBreakdown,
     temperTargets, masterworkRemaining } = plan;
   const trace = { playable: reason === null, reason, legalTargets, claspBlock, cost, targetMode, mode, hpCostBreakdown,
@@ -442,9 +482,10 @@ export function previewTowerPlay(fight, instanceId, targetId, items = []) {
     blockGain: 0, hits: 0, targets: [], playerStatusesApplied: {}, draw: 0, energyGain: 0, heal: 0,
     exhausts: mode === 'normal' && !!card?.flags.exhaust && card.type !== 'power',
     isPower: mode === 'normal' && card?.type === 'power' };
+  hooks?.initPlayPreview?.(trace, plan);
   if (reason) return trace;
   trace.recoil = { blocked: 0, hpLoss: 0 };
-  const after = transitionPlay(beginStep(fight, undefined, true), plan, targetId, trace);
+  const after = transitionPlay(beginStep(fight, undefined, true, hooks), plan, targetId, trace);
   for (const result of trace.targets) {
     const actor = result.id === combat.player.id ? after.combat.player : after.combat.enemies.find(enemy => enemy.id === result.id);
     result.hpAfter = actor.hp;
@@ -458,13 +499,14 @@ export function previewTowerPlay(fight, instanceId, targetId, items = []) {
   if (masterworkRemaining > 0 && mode === 'normal') trace.masterworkRemainingAfter--;
   if (eraOp === jamOp) trace.stun = { targetId, originalIntent: structuredClone(getEnemyIntent(combat.enemies.find(enemy => enemy.id === targetId))),
     en: 'Stunned · skips this intent', 'zh-CN': '眩晕 · 跳过本次意图' };
+  hooks?.finishPlayPreview?.(trace, after);
   return trace;
 }
 
-export function playTowerCard(fight, instanceId, targetId, items = [], record) {
-  const plan = inspectTowerPlay(fight, instanceId, targetId, items);
+export function playTowerCard(fight, instanceId, targetId, items = [], record, hooks) {
+  const plan = inspectTowerPlay(fight, instanceId, targetId, items, hooks);
   check(plan.reason === null, 'tower play', plan.reason);
-  return transitionPlay(beginStep(fight, record), plan, targetId);
+  return transitionPlay(beginStep(fight, record, false, hooks), plan, targetId);
 }
 
 function temperPlate(actor) {
@@ -486,7 +528,7 @@ function transitionEndTurn(step, trace) {
   fireHooks(step, 'onTurnEnd');
   for (const instance of [...combat.hand]) {
     if (combat.phase !== PLAYER) break;
-    const endTurn = faceFor(fight, instance)?.endTurnInHand;
+    const endTurn = step.hooks?.handEnd?.(step, instance, trace) ?? faceFor(fight, instance)?.endTurnInHand;
     if (endTurn) runEffects(step, endTurn, { source: { kind: 'hand', id: instance.cardId,
       cardInstanceId: instance.id, timing: 'endTurnInHand' } });
   }
@@ -495,6 +537,7 @@ function transitionEndTurn(step, trace) {
     combat.hand = combat.hand.filter(instance => {
       const flags = faceFor(fight, instance)?.flags;
       if (!flags?.ethereal && flags?.retain) return true;
+      step.hooks?.leaveHand?.(step, instance);
       if (flags?.ethereal) {
         combat.exhaustPile.push(instance);
         if (isTowerCurse(instance.cardId)) tower.activeCurseIds = tower.activeCurseIds.filter(id => id !== instance.cardId);
@@ -518,6 +561,7 @@ function transitionEndTurn(step, trace) {
       if (enemy.id !== sidecar.stunTarget) {
         runEffects(step, getEnemyIntent(enemy).effects, { actor: enemy, selected: [player],
           source: { kind: 'enemy', id: enemy.definition.id, enemyInstanceId: enemy.id } });
+        step.hooks?.afterIntent?.(step, enemy);
       }
       if (checkCombatOutcome(combat)) break;
       if (enemy.hp <= 0) continue;
@@ -526,6 +570,8 @@ function transitionEndTurn(step, trace) {
       delete enemy.statuses['blood-cost'];
       decayTimedDebuffs(enemy);
       enemy.intentIndex = (enemy.intentIndex + 1) % enemy.definition.intents.length;
+      step.hooks?.afterEnemyAction?.(step, enemy, trace);
+      if (combat.phase !== PLAYER) break;
     }
     if (combat.phase === PLAYER) startPlayerTurn(step, trace);
   }
@@ -533,17 +579,18 @@ function transitionEndTurn(step, trace) {
   return finishStep(step);
 }
 
-export function endTowerTurn(fight, record) {
+export function endTowerTurn(fight, record, hooks) {
   check(fight.combat.phase === PLAYER, 'tower end turn', 'not in player action phase');
-  return transitionEndTurn(beginStep(fight, record));
+  return transitionEndTurn(beginStep(fight, record, false, hooks));
 }
 
-export function previewTowerEndTurn(fight) {
+export function previewTowerEndTurn(fight, hooks) {
   const playable = fight.combat.phase === PLAYER;
   const trace = { playable, nextTurnEnergy: null, nextTurnWeak: null, doubtWeak: 0, temperPlateBlock: 0,
     energized: 0, overload: 0, riteStrength: 0, offsetBlock: 0 };
+  hooks?.initEndPreview?.(trace);
   if (!playable) return trace;
-  const { combat, tower } = transitionEndTurn(beginStep(fight, undefined, true), trace);
+  const { combat, tower } = transitionEndTurn(beginStep(fight, undefined, true, hooks), trace);
   // Forecast excludes concealed draw reactions (notably Overheat's Energy loss).
   if (combat.phase === PLAYER) {
     trace.nextTurnEnergy = combat.player.energy;

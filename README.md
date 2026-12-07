@@ -22,10 +22,16 @@ Strict headless separation: `src/engine/` and `src/worlds/` have zero DOM or bro
 ## Play SGStory 0.2.0-dev
 
 Run `npm start` (Node.js 22+) and open <http://127.0.0.1:4173>.
-The homepage opens [F20 · Ashen Crossroads](./worlds.html#camp), a six-building
-camp with four upgrade buildings, a Story Portal (Tower and Echo), and the
-[Sandbox](./custom.html#sandbox) for Custom Expedition and Card Lab. Browse
-recent expedition receipts in Returns.
+The homepage opens [F20 · Ashen Crossroads](./worlds.html#camp), a seven-building
+camp with four upgrade buildings, the Outfitter’s Lodge, a Story Portal (Tower
+and Echo), and the [Sandbox](./custom.html#sandbox) for Custom Expedition and
+Card Lab. Browse recent expedition receipts in Returns.
+
+- Change your Traveler’s appearance at the Outfitter’s Lodge or under
+  Appearance in Settings. The change is immediate and shared by Story and
+  Sandbox on this browser and origin. It never changes your job or save.
+  To switch Story jobs, bring your registered Traveler back to F20 with no
+  open commission, then review and confirm the switch at the Lodge.
 
 - Register a Story traveler in the Tower or Echo section. [Opening Story directly](./worlds.html)
   resumes an unfinished leg; visiting camp while upstairs does not recall the

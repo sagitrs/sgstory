@@ -3,6 +3,7 @@ import { label, translator } from './i18n.js';
 import { statusChips } from './viewmodel.js';
 import { stageCopy } from './battle-stage-copy.js';
 import { standee } from './battle-standees.js';
+import { activeTravelerPersona } from './traveler-persona.js';
 
 const PAGE_SIZE = 5;
 const center = rect => ({ x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2 });
@@ -29,7 +30,7 @@ function statuses(actor, locale, cues) {
   }).join('')}${ordinary.hidden ? `<span class="chip" aria-label="${esc(t('statusOverflow', ordinary.hidden))}">+${ordinary.hidden}</span>` : ''}</span>`;
 }
 
-function actorButton(actor, locale, { job, index, faction, shortName, morningRite, statuses: pinned, doom } = {}) {
+function actorButton(actor, locale, { job, persona, index, faction, shortName, morningRite, statuses: pinned, doom } = {}) {
   const t = translator(locale), copy = stageCopy(locale);
   const { id, name, hp, maxHp, block, intent } = actor;
   const title = index ? `${name} #${index}` : name;
@@ -43,7 +44,7 @@ function actorButton(actor, locale, { job, index, faction, shortName, morningRit
       <span class="actor-identity"><strong class="actor-name" title="${esc(title)}">${esc(shortName ?? name)}</strong>${index ? `<b>#${index}</b>` : ''}</span>
       ${faction ? `<span class="tower-faction" data-faction="${esc(faction.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"
         data-emblem="${esc(faction.emblem)}"><path d="${esc(faction.path)}"/></svg>${esc(faction.name)}</span>` : ''}</span>
-    <span class="actor-face">${standee(actor, job)}</span>
+    <span class="actor-face">${standee(actor, job, persona)}</span>
     ${previewSlot}
     <span class="actor-footplate"><span class="vitals"><span>♥ ${hp}/${maxHp}</span><span class="shield">${icon('block')} ${block}</span></span>
       <span class="hp-bar" aria-hidden="true" style="--hp:${hp / maxHp * 100}%">
@@ -105,7 +106,7 @@ function hand(vm, page, { stress, endTurn } = {}) {
 }
 
 /** Read-only combat projection. Cues are view data, never patched into legacy HTML. */
-export function battleStage(vm, { hud, job, page, arena, meta = '', action = '', narrative, cues = {} }) {
+export function battleStage(vm, { hud, job, persona = activeTravelerPersona(), page, arena, meta = '', action = '', narrative, cues = {} }) {
   const { locale, battle, player, enemies } = vm;
   const copy = stageCopy(locale);
   const group = enemy => enemy.definition?.id ?? enemy.name;
@@ -115,7 +116,7 @@ export function battleStage(vm, { hud, job, page, arena, meta = '', action = '',
     <div><span class="battle-turn">${copy.turn(battle.turn)}</span>${meta}</div></div>${action}</header>
     <main class="stage battle-stage" data-testid="stage" aria-label="${copy.field}"><div class="stage-content">
       <div class="battlefield" data-enemy-count="${enemies.length}">${art(battle, 'battle-art')}${seal()}
-        ${actorButton(player, locale, { job, statuses: cues.playerStatuses })}
+        ${actorButton(player, locale, { job, persona, statuses: cues.playerStatuses })}
         ${enemies.map(enemy => actorButton(enemy, locale, { ...cues.enemies?.get(enemy.id),
           index: counts.get(group(enemy)) > 1 ? enemy.id.replace(/^enemy-/, '') : null })).join('')}
       </div></div></main>${battleBar(vm, cues.mechanism)}${forecast(vm, narrative, cues)}${hand(vm, page, cues)}`;

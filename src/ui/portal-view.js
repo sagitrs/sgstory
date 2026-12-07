@@ -5,6 +5,7 @@ import { kilnRouteForStar, TOWER_DEPTHS } from '../worlds/tower-catalog.js';
 import { esc, icon } from './components/primitives.js';
 import { campBuildingName, portalLanguage, portalTranslator } from './portal-copy.js';
 import { CAMP_HREF, PORTAL_HREFS, SANDBOX_HREF, campIdentity, campReturnHref } from './portal-routes.js';
+import { jobName, outfitterBadge, travelerTranslator } from './traveler-copy.js';
 
 const unpromotedBridge = state => Boolean(state) &&
   (!state.base || ['bridge', 'bridge4', 'bridge5', 'bridge6'].includes(state.mode));
@@ -96,7 +97,7 @@ export function returnsSheetMarkup(options = {}) {
 }
 
 // The ready-state upgrade rows come from the Story controller's existing quoting view.
-export function campBuildingSheetMarkup({ buildingId, upgrades = '', jobEntry = '', locale, ...story } = {}) {
+export function campBuildingSheetMarkup({ buildingId, upgrades = '', locale, ...story } = {}) {
   const building = HAMLET_BUILDINGS.find(({ id }) => id === buildingId);
   if (!building) return null;
   const t = portalTranslator(locale), camp = projectCampState(story);
@@ -107,12 +108,17 @@ export function campBuildingSheetMarkup({ buildingId, upgrades = '', jobEntry = 
   const action = camp.canRegisterTraveler ? button('camp-register', esc(t('registerTraveler'))) :
     camp.canResumeStory ? p(t('away')) : camp.identity === 'recovery' ? p(t('recoverReplace')) : '';
   return { title: campBuildingName(building, locale), body: `<div class="camp-building-sheet">
-    ${aidAction}${purpose}${buildingId === 'training-hall' ? jobEntry : ''}${camp.canUpgrade ? upgrades : action}</div>` };
+    ${aidAction}${purpose}${camp.canUpgrade ? upgrades : action}</div>` };
 }
 
 export function campMarkup(options = {}) {
-  const { locale, storyState, requestedReturn, jobBadge } = options;
-  const t = portalTranslator(locale), camp = projectCampState(options);
+  const { locale, storyState, requestedReturn, jobBadge, persona, jobId = storyState?.activeLeg?.jobId ?? storyState?.heroId } = options;
+  const t = portalTranslator(locale), jt = travelerTranslator(locale), camp = projectCampState(options);
+  const outfitJob = storyState && camp.identity !== 'recovery' && jobName(jobId, locale) ? jobId : '';
+  const outfitter = button('camp-outfitter', `${icon('pendant')}<span class="camp-outfitter-copy">
+    <strong>${esc(jt('outfitter'))}</strong><small>${esc(jt('outfitterSubtitle'))}</small></span>
+    <span class="camp-outfitter-badge" data-outfitter-job="${esc(outfitJob)}">${esc(outfitterBadge(persona, outfitJob, locale))}</span>`,
+  `class="camp-outfitter" ${dialog}`);
   const notice = camp.identity === 'recovery' ? t('recoverReplace') : '';
   // The ordinary Camp never needs to read the Custom slot for its status or subtitle.
   const receipt = projectReturnsView({ storyState, locale, requestedReturn,
@@ -144,6 +150,7 @@ export function campMarkup(options = {}) {
         <a class="camp-sandbox" href="${SANDBOX_HREF}" data-control="camp-sandbox">${icon('star-orbit')}
           <strong>${esc(t('sandbox'))}</strong><small>${esc(t('sandboxSubtitle'))}</small></a>
       </div>
+      ${outfitter}
       <div class="hamlet-buildings">${buildingCards}</div>
       <aside class="camp-status" role="status"${!customReturn && receipt.story && camp.identity === 'ready' ? ' data-testid="last-return"' : ''}>${esc(status)}</aside>
     </main>

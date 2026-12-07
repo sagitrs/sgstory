@@ -6,6 +6,7 @@ import { SCENE_EVENT_POOLS } from '../worlds/expedition-event-pools.js';
 import { getHeroClass, listHeroClasses } from '../worlds/heroes.js';
 import { art, cardTile, esc, icon } from './components/primitives.js';
 import { battleStage } from './battle-stage-view.js';
+import { standee } from './battle-standees.js';
 import { label, modeNames, worldCopy } from './i18n.js';
 import { artSlot, cardView, combatViews, enemyIntentView, inspectorCards, inspectorModifier, statusesOf } from './viewmodel.js';
 import { poolRoomCopy, worldsTranslator } from './worlds-copy.js';
@@ -286,7 +287,7 @@ function sceneMarkup(state, vm, t) {
         ${art(entity)}<strong>${esc(entity.name)}</strong><small>${esc(t(entity.entityKind))}</small></button>`).join('')}</div>`;
 }
 
-export function travelerChoices(t, locale, { seed = '', replacing = false, registering = false } = {}) {
+export function travelerChoices(t, locale, { seed = '', replacing = false, registering = false, persona = 'male' } = {}) {
   const input = replacing ? 'replacement-seed' : 'worlds-seed';
   return `<div class="seed-form"><label for="${input}">${esc(t(registering ? 'seed' : 'runSeed'))}</label>
     <input id="${input}" maxlength="128" value="${esc(seed)}" autocomplete="off" aria-describedby="${input}-hint">
@@ -294,15 +295,15 @@ export function travelerChoices(t, locale, { seed = '', replacing = false, regis
     <div class="worlds-heroes">${listHeroClasses().map(hero => {
       const name = worldCopy(locale, hero);
       return button(`${replacing ? 'replace' : 'start'}-${hero.id}`,
-        `${art(artSlot('player', hero))}<strong>${esc(name)}</strong><small>♥ ${hero.maxHp}</small>
+        `<span class="traveler-portrait">${standee({}, hero.id, persona)}</span><strong>${esc(name)}</strong><small>♥ ${hero.maxHp}</small>
         ${replacing || registering ? `<span class="worlds-confirm-traveler">${esc(t(registering ? 'registerTraveler' : 'confirm'))}</span>` : ''}`,
         `aria-label="${esc(`${t(replacing ? 'newCampaign' : registering ? 'registerTraveler' : 'start')} · ${name}`)}"`);
     }).join('')}</div>`;
 }
 
-function actionMarkup(state, vm, t, { seed, recovery, narrative }) {
+function actionMarkup(state, vm, t, { seed, recovery, narrative, persona }) {
   if (!state) return `<h2>${esc(t('chooseHero'))}</h2>${recovery ? button('new-campaign', esc(t('newCampaign'))) :
-    travelerChoices(t, vm.locale, { seed })}`;
+    travelerChoices(t, vm.locale, { seed, persona })}`;
   const fixed = (id, key = id) => button(id, esc(t(key)), `data-world-fixed="${id}"`);
   const extract = fixed('extract', vm.phase === 'previewBoundary' ? 'returnBoundary' : 'extract');
   const dock = forecastDock(vm, t, narrative);

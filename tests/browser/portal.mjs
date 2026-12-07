@@ -63,7 +63,7 @@ async function artifact(name) {
 const campSelector = '[data-portal-camp]';
 const receiptSelector = '.camp-status';
 const sandbox = SANDBOX_HREF.slice(2);
-const auditStates = new Set(['01-camp-6-buildings', '02-portal-2-tabs', '03-sandbox-building']);
+const auditStates = new Set(['01-camp-7-buildings', '02-portal-2-tabs', '03-sandbox-building']);
 const click = (p, id) => press(p, control(id));
 const settings = async p => { await click(p, 'settings'); await waitModal(p); };
 const saveCustom = p => raw(p, CUSTOM_SAVE_KEY);
@@ -132,7 +132,7 @@ async function assertCamp(p, identity, locale) {
   assert.deepEqual(await p.evaluate(() => {
     const root = document.querySelector('[data-portal-camp]'), main = root.querySelector('main');
     return [root.dataset.portalCamp, ...[...root.children].map(el => el.tagName), ...[...main.children].map(el => el.tagName)];
-  }), [identity, 'HEADER', 'MAIN', 'FOOTER', 'H1', 'DIV', 'DIV', 'ASIDE']);
+  }), [identity, 'HEADER', 'MAIN', 'FOOTER', 'H1', 'DIV', 'BUTTON', 'DIV', 'ASIDE']);
   assert.equal(await text(p, '.floor-chip'), 'F20');
   assert.equal(await text(p, 'h1'), t('camp'));
   assert.deepEqual(await p.evaluate(() => [...document.querySelector('.camp-entrances').children]
@@ -141,6 +141,7 @@ async function assertCamp(p, identity, locale) {
   assert.equal(await text(p, '.camp-portal strong'), t('portal'));
   assert.equal(await text(p, '.camp-sandbox strong'), t('sandbox'));
   assert.equal(await text(p, '.camp-sandbox small'), t('sandboxSubtitle'));
+  assert.equal(await text(p, '.camp-outfitter strong'), locale === 'zh-CN' ? '旅装小屋' : 'Outfitter’s Lodge');
   assert.equal(await p.evaluate(() => document.querySelectorAll('.hamlet-building').length), 4);
   if (locale === 'zh-CN') assert.match(await text(p, control('hamlet-building-hearth-infirmary')), /炉火医舍/);
   assert.equal(await p.evaluate(() => !!document.querySelector('.custom-result, [data-control="hamlet-embark"], .hamlet-hud [data-control="hamlet-aid"]')), false);
@@ -489,19 +490,21 @@ const boxes = (p, selector) => p.evaluate(sel => [...document.querySelectorAll(s
   const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height];
 }), selector);
 async function auditCampGrid(p, w, h) {
-  const cards = await boxes(p, '.camp-entrances > *, .hamlet-buildings > *');
-  assert.equal(cards.length, 6);
-  const [[left, , width], [right]] = cards;
-  assert.ok(left + width < right);
-  cards.forEach(([x, y, width, height], i) => {
-    assert.equal(x, i % 2 ? right : left);
-    assert.equal(width, cards[0][2]);
-    if (i % 2) assert.deepEqual([y, height], [cards[i - 1][1], cards[i - 1][3]]);
-    if (i >= 2) assert.ok(y > cards[i - 2][1] + cards[i - 2][3]);
-    assert.ok(x >= 0 && y >= 0 && x + width <= w && y + height <= h);
-  });
+  const cards = await boxes(p, '.camp-entrances > *, .camp-outfitter, .hamlet-buildings > *');
+  const [[left, top, width], [right], [, outfitY], [, upgradesY]] = cards;
+  assert.equal(left, 12); assert.equal(right, left + width + 8);
+  assert.deepEqual(cards, [
+    [left, top, width, 104], [right, top, width, 104], [left, outfitY, w - 24, 64],
+    [left, upgradesY, width, 88], [right, upgradesY, width, 88],
+    [left, upgradesY + 96, width, 88], [right, upgradesY + 96, width, 88],
+  ]);
+  assert.equal(outfitY, top + 112); assert.equal(upgradesY, outfitY + 72);
   const [[, statusY, , statusH], [, footerY, , footerH]] = await boxes(p, '.camp-status, .camp-footer');
-  assert.ok(cards[5][1] + cards[5][3] < statusY && statusY + statusH <= footerY && footerY + footerH <= h);
+  assert.ok(cards[6][1] + cards[6][3] < statusY && statusY + statusH <= footerY && footerY + footerH === h);
+  assert.equal(await p.evaluate(() => {
+    const main = document.querySelector('.camp-stage');
+    return main.scrollHeight - main.clientHeight;
+  }), 0);
 }
 const point = async (p, sel) => {
   const [[x, y, w, h]] = await boxes(p, sel);
@@ -526,7 +529,7 @@ async function matrix(p) {
       await seed(p, story, custom, locale); await open(p, url, selector); await untouched(p);
     };
     await load(injured, null); await assertCamp(p, 'ready', locale); await auditCampGrid(p, w, h);
-    await snap('01-camp-6-buildings');
+    await snap('01-camp-7-buildings');
     await load(chronicle, null); await openPortal(p);
     assert.ok(await pHas(p, '[data-tower-side] button')); assert.ok(await pHas(p, '[data-destination^="kiln:epilogue"]'));
     await assertPortal(p, locale); await snap('02-portal-2-tabs');

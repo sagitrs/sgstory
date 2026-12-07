@@ -5,6 +5,9 @@ import { TRAVELER_JOBS, TRAVELER_JOB_CATALOG } from '../worlds/traveler-jobs.js'
 import { CUSTOM_SAVE_KEY, openCoordinatedCustomSlot, readCustomSlot } from './custom-storage.js';
 import { deriveCombatImpact } from './combat-impact.js';
 import { aimBattleStage, mountBattleTiles, paintBattleForecast } from './battle-stage-view.js';
+import { syncTravelerStandees } from './battle-standees.js';
+import { mountTravelerPersona } from './traveler-persona.js';
+import { appearanceMarkup, paintTravelerPreferences, travelerTranslator } from './traveler-copy.js';
 import { mountCombatImpact } from './combat-impact-view.js';
 import { mountInspector } from './components/inspector.js';
 import { cardDetail, esc } from './components/primitives.js';
@@ -49,6 +52,12 @@ const conflict = root.querySelector('.save-conflict');
 const notice = root.querySelector('.notice');
 const live = root.querySelector('[data-testid="story-live"]');
 const control = id => bands.querySelector(`[data-control="${id}"]`);
+let battlePointer = false, deferredPersona = false;
+const appearance = mountTravelerPersona(storage, window, () => {
+  paintTravelerPreferences(root, appearance, locale);
+  syncTravelerStandees(root, appearance.persona, { deferBattle: battlePointer });
+  deferredPersona = battlePointer;
+});
 const impacts = mountCombatImpact(root);
 const arrow = mountTargetingArrow(root);
 const inspector = mountInspector(root.querySelector('.inspector'), () => vm, id => control(id)?.focus({ preventScroll: true }));
@@ -133,6 +142,7 @@ function render() {
   }
   if (scroll != null) bands.querySelector(scroller).scrollTop = scroll;
   mountBattleTiles(bands, vm);
+  syncTravelerStandees(bands, appearance.persona);
   notice.textContent = failed ? t('saveFailed') : '';
   notice.hidden = !failed;
 }
@@ -159,7 +169,10 @@ modal.addEventListener('close', () => {
   if (restoreSettings) {
     settings(origin);
     modal.querySelector(`[data-control="${restoreSettings}"]`)?.focus({ preventScroll: true });
-  } else if (!conflict.open && origin?.isConnected) origin.focus({ preventScroll: true });
+  } else if (!conflict.open) {
+    if (origin?.isConnected) origin.focus({ preventScroll: true });
+    else if (origin?.dataset.control) focusBoard(origin.dataset.control);
+  }
 });
 const ask = (id, title, content, act, origin) => {
   confirm = act;
@@ -296,9 +309,10 @@ function start(origin) {
   else begin();
 }
 function settings(origin) {
-  const languages = `<div class="settings-languages">${['zh', 'en'].map(id => button(`lang-${id}`, id === 'zh' ? '中文' : 'EN',
-    `lang="${id === 'zh' ? 'zh-CN' : 'en'}" aria-pressed="${id === locale}"`)).join('')}</div>`;
-  sheet('preferences', t('settings'), languages + p(state ? t('seedLabel', state.seed) : t('noSeed')) +
+  const languages = `<div><h3>${esc(travelerTranslator(locale)('language'))}</h3>
+    <div class="settings-languages">${['zh', 'en'].map(id => button(`lang-${id}`, id === 'zh' ? '中文' : 'EN',
+    `lang="${id === 'zh' ? 'zh-CN' : 'en'}" aria-pressed="${id === locale}"`)).join('')}</div></div>`;
+  sheet('preferences', t('settings'), languages + appearanceMarkup(appearance, locale) + p(state ? t('seedLabel', state.seed) : t('noSeed')) +
     (!setup ? (isSandboxRun(state) ? runPoolButton(locale) : floorPackButton(locale)) + (state.lab ? button('lab-summary', esc(labTranslator(locale)('summary')), 'aria-haspopup="dialog"') : '') +
       button('suspend-custom', esc(pt('suspendCustom'))) + button('abandon', esc(pt('abandonCustom')), 'aria-haspopup="dialog"') : ''), '', origin);
 }
@@ -350,7 +364,8 @@ function roomForecast(card, id) {
   return card.disabledReason || card.forecast?.join(' · ') || (id && `${card.name} → ${vm.entities.find(entity => entity.id === id)?.name}`) || card.micro || t('aimTarget');
 }
 function paint(gesture, hoverCard, hoverTarget) {
-  const combat = vm.phase === 'combat', dragging = gesture.mode === 'dragging', isLab = combat && state.lab;
+  // Re-verification can clear input on the old combat DOM after the slot was deleted.
+  const combat = vm.phase === 'combat', dragging = gesture.mode === 'dragging', isLab = combat && state?.lab;
   const card = vm.cards.find(card => card.id === (dragging ? gesture.cardId : gesture.selectedId));
   selected = gesture.mode === 'idle' ? card : null;
   const drops = dropStates(gesture, vm);
@@ -394,7 +409,15 @@ function paint(gesture, hoverCard, hoverTarget) {
     null, bounds, [...ink, pointer], ink);
 }
 const input = bindInteraction(root, {
-  getContext: () => vm, onChange: paint, inputBlocked: blocked, cancelOnSecondContact: true,
+  getContext: () => vm, inputBlocked: blocked, cancelOnSecondContact: true,
+  onChange(gesture) {
+    battlePointer = vm.phase === 'combat' && gesture.mode !== 'idle';
+    if (!battlePointer && deferredPersona) {
+      deferredPersona = false;
+      syncTravelerStandees(bands, appearance.persona);
+    }
+    paint(gesture);
+  },
   onAction({ cardInstanceId, targetId }) {
     if (vm.phase === 'combat') return commit(['play', cardInstanceId, targetId]);
     const entity = vm.entities.find(entity => entity.id === targetId);
@@ -466,6 +489,9 @@ root.addEventListener('click', event => {
   if (!id) return;
   if (id === 'reload-save') return location.reload();
   if (!vm || blocked()) return;
+  if (clicked.dataset.personaChoice && modal.open && modal.contains(clicked)) {
+    return appearance.select(clicked.dataset.personaChoice);
+  }
   if (renderedHash !== location.hash) return reverify();
   if (readBytes() !== initialBytes) return showConflict();
   if (id.startsWith('lang-')) {
@@ -561,6 +587,6 @@ window.addEventListener('storage', ({ key }) => {
 window.addEventListener('hashchange', () => reverify());
 window.addEventListener('pageshow', ({ persisted }) => {
   if (persisted) departing = false;
-  reverify({ localeChanged: persisted });
+  reverify({ localeChanged: persisted && locale !== loadLocale(storage, navigator) });
 });
 render();

@@ -16,43 +16,101 @@ const svg = content => `<svg viewBox="0 0 120 144" focusable="false" aria-hidden
 const paths = (fill, d, stroke = '#211c29', width = 2) =>
   `<path d="${d}" fill="${fill}" stroke="${stroke}" stroke-width="${width}" stroke-linejoin="round" stroke-linecap="round"/>`;
 
-// One Traveler: these four motifs are drawn from the same paths in both poses.
-const head = `${paths('#442d36', 'M41 39Q32 31 36 20L32 16 42 15Q49 7 62 13L73 18 72 29 64 40Z')}
-  ${paths('#d69a71', 'M48 22Q60 25 65 19L69 29 74 32 69 35 68 40 60 44 50 39 45 32Q39 33 43 26Z')}
-  ${paths('none', 'M61 28l5 1m-5 9 5-1', '#523442', 1.5)}
-  ${paths('none', 'M37 21Q47 23 53 16m-9 13q2-7 13-8', '#a06c58', 1.4)}`;
-const scarf = `${paths('#ae5445', 'M49 39q11 7 23-1l-5 13-14-1-8-5-16 9 1-8-10-4 27-5Z')}
-  ${paths('none', 'M33 44l14-3m6 4 13 2', '#f1a47a', 1.5)}`;
-const satchel = `${paths('#946245', 'M43 75l16 1 1 15-5 4-14-4Z')}
-  ${paths('#c18b5e', 'M43 75l16 1-1 7-8 2-8-3Z')}${paths('#ffcf83', 'M49 81h4v5h-4Z', 'none')}`;
-const torso = `${paths('#355d62', 'M47 46l18 1 9 18-5 12-18 5-12-6 1-21Z')}
-  ${paths('#659e94', 'M49 51l10 2 10 13-6 9-9-1-9-16Z', 'none')}
-  ${paths('none', 'M44 53l21 21m-23 0 26 2', '#d2a26f', 3)}`;
-const blade = `${paths('#b9dad7', 'M0-3l20-3 20 6-20 5L0 3Z')}${paths('none', 'M1 0h29', '#fff4d4', 1.2)}
-  ${paths('#c09356', 'M1-7v14h-3V2h-9v-4h9v-5Z')}`;
-const traveler = rogue => rogue ? svg(`
-  ${paths('#343145', 'M63 80l24 14 6 27 13 8-2 5H84l-9-27-19-8Z')}
-  ${paths('#564351', 'M52 80l-9 16 13 16-18 11-1 7 9 3 25-17 2-8-9-20Z')}
-  ${paths('#42817b', 'M49 59l-18 7-11 19 7 6 16-16 14-1Z')}
-  <g transform="translate(28 88) rotate(151) scale(.68)">${blade}</g>
-  <g transform="translate(-8 23) rotate(-12 58 68)">${torso}${satchel}</g>
-  <g transform="translate(12 18)">${head}${scarf}</g>
-  ${paths('#589487', 'M72 67l10 7 1 13 13-4 3 8-18 10-10-5-7-20Z')}
-  ${paths('#d69a71', 'M93 83l9-5 5 7-9 7Z')}
-  <g transform="translate(100 84) rotate(-46) scale(.67)">${blade}</g>`) : svg(`
-  ${paths('#71404d', 'M49 43L36 48 31 67 19 99 46 87 59 60Z')}
-  ${paths('#ad6258', 'M40 51l-6 25-8 13 17-8 6-23Z', 'none')}
-  ${paths('#342c41', 'M60 75l13 4 2 27 9 18 12 4v6H76l-11-18-12-25Z')}
-  ${paths('#5c424c', 'M47 76l15 7-7 23-10 19 10 4v5H29l3-11 9-23Z')}
-  ${paths('none', 'M35 121l12 2m29-2 8-3', '#ad8561', 3)}
-  ${torso}${satchel}${head}${scarf}
-  ${paths('#728c9a', 'M61 49q12-4 19 5l-3 11-14-2-6-7Z')}
-  ${paths('#46627a', 'M78 56l8 16 14 6-3 9-21-5-10-18Z')}
-  ${paths('#d69a71', 'M95 77l8-4 5 7-5 9-7-3Z')}
-  <g transform="translate(102 73) rotate(-75) scale(1.27)">${blade}</g>
-  ${paths('#d5a763', 'M59 62q13 2 23-5l18 10-5 23-13 16-15-13Z')}
-  ${paths('#527485', 'M64 67q12 0 18-5l13 8-5 18-8 12-11-10Z')}
-  ${paths('#debe76', 'M81 69l3 9 7 4-8 3-1 9-4-10-5-2 6-5Z', 'none')}`);
+// Each face is shared only across that Traveler's own outfits. The body
+// poses are separate drawings, not palette swaps.
+const maleHead = `
+  ${paths('#e5ac83', 'M48 23Q61 16 69 25L72 33 77 37 72 40Q72 47 63 49L52 45 48 39Q41 40 42 33Z')}
+  ${paths('#181e2c', 'M46 39L44 31 39 34 41 24 36 26 42 16 38 15 49 13 55 7 57 12 67 10 65 14Q78 15 76 25L74 33 68 26 67 34Q64 24 61 22L55 30 56 24 49 32 49 36Z', '#333a52', 1.2)}
+  ${paths('none', 'M43 21l8-5 9-1m-10 8q7-7 16-5m-3 2 8 5', '#626b91', 1.3)}
+  ${paths('#4a5d78', 'M62 33l8-2-2 4-5 1Z', '#272a36', 1)}
+  ${paths('none', 'M58 37l-3 5m10 1 5-1', '#a26358', 1.3)}
+  ${paths('none', 'M52 47l9 12 7-12', '#19181d', 1.8)}
+  <circle cx="61" cy="59" r="3.4" fill="#604a3d" stroke="#dbae64" stroke-width="2"/>`;
+
+const femaleHead = `
+  ${paths('#262033', 'M52 20Q32 15 26 34 22 47 13 47q15 10 26-3l9-15 7-2Z', '#52405b', 1.3)}
+  ${paths('#703648', 'M38 25Q30 34 30 43q-10 12-17 4 10 2 16-16Z', 'none')}
+  ${paths('#ab5b6d', 'M29 43q-6 10-16 4 9 3 16-4Z', 'none')}
+  ${paths('#f5c19f', 'M46 30Q55 20 67 26L70 32 74 37 69 40Q66 47 59 46L49 42 46 38Q40 39 42 33Z')}
+  ${paths('#262033', 'M41 35Q35 24 47 19 61 10 73 22L73 30 67 26Q63 22 59 22L51 31 46 28 43 37 40 45 35 49 38 38Z', '#574361', 1.2)}
+  ${paths('none', 'M41 27q7-10 17-9m0 1 7 1', '#826582', 1.3)}
+  ${paths('#9f465b', 'M43 16l-9-7-4 2 1 8 9 2-9 7 5 3 9-10 7-4 1-9-6 1Z', '#e5a8a4', 1)}
+  ${paths('#fff0d9', 'M42 17l-9-5 1 5 6 3-6 8 3 1 8-10 5-6-1-2Z', 'none')}
+  ${paths('none', 'M45 29q-6 2-2 10t-2 12l-4 4', '#77465d', 3.5)}
+  ${paths('none', 'M43 34l-2 2m3 3-2 2m2 3-2 2m1 3-3 1', '#b46f7e', 1.1)}
+  ${paths('#49a888', 'M59 33l9-2-3 5-5 1Z', '#262033', 1.1)}
+  ${paths('none', 'M62 41l5-1', '#ac655f', 1)}
+  <circle cx="47" cy="39" r="1.8" fill="#d6e4f1"/>`;
+
+const blade = `${paths('#bbd5e1', 'M0-3l20-3 20 6-20 5L0 3Z')}
+  ${paths('none', 'M1 0h31', '#fff4dc', 1.2)}
+  ${paths('#c49454', 'M1-7v14h-3V2h-9v-4h9v-5Z')}`;
+const steel = (x, y, angle, scale) => `<g transform="translate(${x} ${y}) rotate(${angle}) scale(${scale})">${blade}</g>`;
+const shield = (outer, inner) => `${paths('#dfb674', outer)}${paths('#324b68', inner)}`;
+
+function maleOutfit(rogue) {
+  return rogue ? `
+    ${paths('#253344', 'M58 85l25 6 13 33 12 7v6H88l-16-26-20-10Z')}
+    ${paths('#3a5062', 'M51 80L35 93l9 19-20 10-4 12 11 3 31-20 1-9-10-15Z')}
+    ${paths('none', 'M27 125l14-6m47 3 7-2', '#8b9ca6', 2)}
+    ${paths('#304654', 'M44 62Q32 62 32 54l11-13 22-3 13 25-14 14Z')}
+    ${paths('#456d70', 'M47 60l21 1 10 14-8 13-19 11-13-12Z')}
+    ${paths('none', 'M47 69l16 13-22 5 26 1', '#a08465', 3)}
+    ${paths('#af7c58', 'M42 86l13 2-3 13-13-3Zm2 4 7 1', '#392c30', 1.7)}
+    ${paths('#417d7b', 'M45 66l-16 5-13 21 8 6 16-15 11-5Z')}
+    ${steel(25, 94, 151, .58)}
+    ${paths('#a5544c', 'M53 53l20 2-2 9-20-3-22 8 6-8-10-3Z')}
+    <g transform="translate(6 11)">${maleHead}</g>
+    ${paths('#558b8e', 'M71 67l12 3 4 13 10-1 1 9-16 6-8-11-8-9Z')}
+    ${steel(99, 84, -53, .64)}` : `
+    ${paths('#8a494c', 'M47 46L32 51 30 73 13 109 44 103 61 64Z')}
+    ${paths('none', 'M35 56l-2 19-13 28 17-5', '#c48069', 2)}
+    ${paths('#26344a', 'M62 78l14 5 2 27 11 18 13 4v6H81l-13-21-12-27Z')}
+    ${paths('#4d576e', 'M44 79l17 7-5 25-11 18 12 5-1 4H29l2-12 11-20Z')}
+    ${paths('none', 'M34 124l12 3m32-4 7-4', '#b39166', 2.5)}
+    ${paths('#688a99', 'M45 47l24 1 12 18-7 17-23 8-12-10 1-25Z')}
+    ${paths('#9eb8bf', 'M49 54l15-3 10 14-7 7-19-5Z', '#3f586c', 1.5)}
+    ${paths('none', 'M43 77l30 2m-21 7 17-5', '#e0b16d', 2.5)}
+    ${maleHead}
+    ${paths('#839cac', 'M69 48l12 4 7 19 13 3-4 11-20-5-11-19Z')}
+    ${steel(101, 74, -77, 1.28)}
+    ${shield('M52 66q14 0 26-7l22 9-6 25-17 19-18-16Z', 'M58 71q11 0 21-6l15 7-6 18-11 15-13-13Z')}
+    ${paths('#f3d298', 'M78 71l4 11 8 4-9 3-3 11-3-11-8-3 8-4Z', 'none')}`;
+}
+
+function femaleOutfit(rogue) {
+  return rogue ? `
+    ${paths('#343047', 'M60 81l21 10 7 24 12 11 12 5-4 6H92l-15-15-12-20-17-5Z')}
+    ${paths('#504060', 'M56 81L39 88 32 113 18 126 9 130l1 6h20l17-18 9-20 14-6Z')}
+    ${paths('none', 'M18 128l16-11m54 7 7-4', '#947996', 2)}
+    ${paths('#a44c60', 'M55 81Q36 84 19 73L5 71l6 8 18 10 15 2q-7 8-23 8l-11 7 25-2q17-4 27-17Z', '#472b40')}
+    ${paths('#627786', 'M49 53l17 1 8 10-4 16-15 13-14-6 6-19-7-9Z')}
+    ${paths('none', 'M48 61l15 5-4 11-10 7m-7 1 24-3', '#eab098', 2.4)}
+    ${paths('#466578', 'M47 54l-13 9-12 18 7 6 14-13 11-13Z')}
+    ${steel(24, 85, 155, .53)}
+    ${paths('#516c80', 'M66 58l13 9 7-6 6 6-10 14-10-1-12-13Z')}
+    ${steel(89, 63, -29, .68)}
+    <g transform="translate(7 8) rotate(-7 54 32)">${femaleHead}</g>` : `
+    ${paths('#6e3045', 'M50 46l-15 7-8 24L9 92q14 9 35 4l15-25Z')}
+    ${paths('none', 'M36 55l-5 22-14 14q13 5 27 0', '#d49568', 2.2)}
+    ${paths('#42324e', 'M59 78l16 4-1 24 12 18 14 4v7H81l-15-14-11-27Z')}
+    ${paths('#62516b', 'M44 82l13 6-8 26-11 13 11 3-1 6H22l1-10 13-21Z')}
+    ${paths('none', 'M26 126l10 3m46-4 6-4', '#c99b72', 2)}
+    ${paths('#ab5d62', 'M48 44l16 1 11 10-7 16 4 11-19 11-13-8 7-16-6-11Z')}
+    ${paths('#dde1e1', 'M48 49l10 2 9-4 4 9-7 12-13 1-6-10Z', '#ba915f', 1.8)}
+    ${paths('none', 'M47 75l21-3m-23 9 22-5', '#f1bc7e', 2.7)}
+    ${paths('#c6a998', 'M64 46l11-3 11 6-3 13-9 4-12-10Z')}
+    ${paths('#9e5262', 'M79 57l9-4 8-14 7 3-4 16-15 11-8-4Z')}
+    ${steel(102, 42, -69, .87)}
+    ${femaleHead}
+    ${paths('#e6b67e', 'M49 70l18-6 23 6-8 23-16 10-14-13Z')}
+    ${paths('#73394f', 'M55 73l13-4 16 4-7 17-11 7-10-10Z', '#4b2a3d', 1.1)}
+    ${paths('#ffe1ab', 'M68 72l3 9 7 2-8 3-4 8-1-8-7-3 8-3Z', 'none')}`;
+}
+
+const traveler = (persona, rogue) => `<svg viewBox="0 0 120 150" focusable="false" aria-hidden="true"
+  xmlns="http://www.w3.org/2000/svg">${persona === 'female' ? femaleOutfit(rogue) : maleOutfit(rogue)}</svg>`;
+
 
 // Authored enemies: left-facing silhouettes, with distinct heads, gear and
 // footing. Encounter variants inherit a unit silhouette, not borrowed WebPs.
@@ -103,21 +161,30 @@ const portraits = {
   'void-sentinel': [56, 47, 56, 60, true], 'zenith-sphinx': [56, 45, 53, 59],
 };
 
-export function standee(actor, travelerJob) {
+const artPoint = ([x, y], mirror) => [100 * (mirror ? 1 - x : x), 100 * y];
+
+export function standee(actor, travelerJob, persona = 'male') {
+  persona = persona === 'female' ? 'female' : 'male';
   const key = travelerJob ?? actor.definition?.id ?? 'unknown';
+  const artKey = travelerJob ? `traveler-${persona}-${travelerJob}` : key;
   const facing = travelerJob ? 'right' : 'left';
-  const art = StandeeArt[key];
+  const art = Object.hasOwn(StandeeArt, artKey) ? StandeeArt[artKey] : null;
   let drawing, aim = [52, 49], feet = [50, 93], alpha = '';
-  if (art) {
+  if (travelerJob) {
+    const rogue = travelerJob === 'rogue';
+    drawing = traveler(persona, rogue);
+    aim = persona === 'female' ? (rogue ? [49, 45] : [47, 40]) : (rogue ? [48, 50] : [52, 41]);
+    if (art) {
+      aim = artPoint(art.aim, art.facing !== facing);
+      feet = artPoint(art.feet, art.facing !== facing);
+    }
+    alpha = ` data-persona="${persona}" data-art-key="${esc(artKey)}"`;
+  } else if (art) {
     const mirror = art.facing !== facing;
-    const point = ([x, y]) => [100 * (mirror ? 1 - x : x), 100 * y];
-    aim = point(art.aim);
-    feet = point(art.feet);
+    aim = artPoint(art.aim, mirror);
+    feet = artPoint(art.feet, mirror);
     alpha = ` style="--art-ratio:${art.canvas[0]} / ${art.canvas[1]}"`;
     drawing = `<img src="${esc(art.src)}" alt="" draggable="false"${mirror ? ' data-mirror' : ''}>`;
-  } else if (travelerJob) {
-    drawing = traveler(travelerJob === 'rogue');
-    aim = travelerJob === 'rogue' ? [48, 54] : [52, 42];
   } else if (Object.hasOwn(palettes, actor.faction ?? '')) {
     drawing = authoredStandee(key, actor.faction);
     aim = [55, 48];
@@ -134,4 +201,45 @@ export function standee(actor, travelerJob) {
   return `<span class="standee" data-standee="${esc(key)}" data-facing="${facing}"${alpha} aria-hidden="true">
     <span class="standee-shadow" style="left:${feet[0]}%;top:${feet[1]}%"></span>${drawing}
     <span data-stage-aim style="left:${aim[0]}%;top:${aim[1]}%"></span></span>`;
+}
+
+const requestedArt = new WeakSet();
+
+// SVG is usable before the request and on failure. A standee lives for one
+// art key; a late decode from a replaced/detached standee is never revealed.
+export async function mountTravelerArt(node, catalog = StandeeArt) {
+  const key = node.dataset.artKey;
+  if (!node.isConnected || requestedArt.has(node) || !Object.hasOwn(catalog, key)) return;
+  requestedArt.add(node);
+  const art = catalog[key];
+  const image = node.ownerDocument.createElement('img');
+  image.alt = '';
+  image.draggable = false;
+  image.hidden = true;
+  image.className = 'standee-overlay';
+  if (art.facing !== node.dataset.facing) image.dataset.mirror = '';
+  node.append(image);
+  try {
+    image.src = art.src;
+    await image.decode();
+    if (node.isConnected && node.dataset.artKey === key && image.parentNode === node) {
+      image.hidden = false;
+      return;
+    }
+  } catch { /* Keep the SVG and do not retry this mount. */ }
+  image.remove();
+}
+
+export function syncTravelerStandees(root, persona, { deferBattle = false } = {}) {
+  for (const node of root.querySelectorAll('.standee[data-persona]')) {
+    if (node.closest('dialog:not([open]), [hidden]')) continue;
+    if (node.dataset.persona === persona) {
+      void mountTravelerArt(node);
+    } else if (!(deferBattle && node.closest('.battle-stage'))) {
+      node.insertAdjacentHTML('afterend', standee({}, node.dataset.standee, persona));
+      const replacement = node.nextElementSibling;
+      node.remove();
+      void mountTravelerArt(replacement);
+    }
+  }
 }

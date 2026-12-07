@@ -22,7 +22,9 @@ import { attackDetails, boundCount, button, combatContext, forecast, idleForecas
   storyLocale, targetName, travelerChoices, worldsMarkup, worldsModel } from './worlds-view.js';
 import { towerPageKey } from './tower-storage.js';
 import { openWorldsTravelerSlot, travelerCarryKey, worldsTravelerCodec, WORLDS_SAVE_KEY } from './traveler-storage.js';
-import { travelerIdentity, travelerTranslator } from './traveler-copy.js';
+import { syncTravelerStandees } from './battle-standees.js';
+import { mountTravelerPersona } from './traveler-persona.js';
+import { appearanceMarkup, paintTravelerPreferences, travelerIdentity, travelerTranslator } from './traveler-copy.js';
 import { jobLockLabel, travelerJobSheet } from './traveler-view.js';
 import { towerTranslator } from './tower-copy.js';
 import { embarkQuote, towerCombatPreview, towerDestinationMarkup, towerForecast, towerLoadoutMarkup, towerMarkup, towerModel,
@@ -127,6 +129,12 @@ const impacts = mountCombatImpact(root);
 const arrow = mountTargetingArrow(root);
 const climbAim = root.querySelector('.climb-aim');
 const control = id => bands.querySelector(`[data-control="${id}"]`);
+let battlePointer = false, deferredPersona = false;
+const appearance = mountTravelerPersona(storage, window, () => {
+  paintTravelerPreferences(root, appearance, locale);
+  syncTravelerStandees(root, appearance.persona, { deferBattle: battlePointer });
+  deferredPersona = battlePointer;
+});
 const inspector = mountInspector(root.querySelector('.inspector'), () => vm, id => {
   // The native dialog may already be closed before its queued close event.
   // Don't steal keyboard focus if the player has since returned to the board.
@@ -144,7 +152,8 @@ const storyFacts = () => ({
 });
 const currentJobId = () => session?.activeLeg?.jobId ?? session?.heroId ?? state?.heroId;
 const jobBadge = () => travelerIdentity(currentJobId(), locale);
-const campOptions = () => ({ ...storyFacts(), storyState: session, locale, jobBadge: jobBadge() });
+const campOptions = () => ({ ...storyFacts(), storyState: session, locale, jobBadge: jobBadge(),
+  jobId: currentJobId(), persona: appearance.persona });
 const switchContext = () => ({ registered: Boolean(snapshot), recovery: recovery || storyRaw === undefined,
   atCamp: entry?.kind === 'camp' && entry.identity === 'ready' && session?.activeLeg === null });
 const blocked = () => saving || conflict.open;
@@ -159,7 +168,7 @@ function storyPortal() {
     identity === 'away' ? paragraph(pt('away')) + button('resume-story', esc(pt('resumeStory'))) :
     identity === 'recovery' ? paragraph(pt('recoverReplace')) + button('camp-recovery', esc(pt('recoverStory')), 'aria-haspopup="dialog"') :
     `<section class="portal-registration"><h2>${esc(pt('registerTraveler'))}</h2>${paragraph(pt('noTraveler'))}
-      ${travelerChoices(pt, locale, { seed, registering: true })}</section>`;
+      ${travelerChoices(pt, locale, { seed, registering: true, persona: appearance.persona })}</section>`;
   return portalMarkup({ activeSection: section, locale, body, headerMeta: jobBadge() });
 }
 
@@ -190,12 +199,13 @@ function render() {
   root.toggleAttribute('data-act3', Boolean(vm.act3));
   bands.dataset.band = vm.band;
   bands.toggleAttribute('data-f20-entry', !upstairs);
-  const options = { seed, page, recovery, narrative: echoText(storyLocale(locale)) };
+  const options = { seed, page, recovery, narrative: echoText(storyLocale(locale)), persona: appearance.persona };
   bands.innerHTML = entry.kind === 'camp' ? campMarkup(entry.requestedReturn ? readReturns() : campOptions()) :
     entry.kind === 'portal' ? storyPortal() :
     hamlet() ? (tower() ? towerMarkup : hamletMarkup)(session, vm, options) :
     (era() ? eraMarkup : native() ? climbMarkup : worldsMarkup)(state, vm, options);
   mountBattleTiles(bands, vm);
+  syncTravelerStandees(bands, appearance.persona);
   renderNotice();
 }
 
@@ -391,6 +401,7 @@ function sheet(id, title, content, footer, origin) {
     <div class="drawer-content">${content}</div><footer>${footer}</footer>`;
   if (!modal.open) modal.showModal();
   else modal.querySelector('[autofocus]')?.focus({ preventScroll: true });
+  syncTravelerStandees(modal, appearance.persona);
 }
 modal.addEventListener('keydown', event => {
   if (modal.dataset.sheet !== 'story-reader' || event.key !== 'Tab') return;
@@ -412,8 +423,10 @@ modal.addEventListener('close', () => {
 });
 
 function settings() {
-  sheet('preferences', t('settings'), `<div class="settings-languages">${['zh', 'en'].map(id => button(
-    `lang-${id}`, id === 'zh' ? '中文' : 'English', `lang="${id === 'zh' ? 'zh-CN' : 'en'}" aria-pressed="${locale === id}"`)).join('')}</div>
+  sheet('preferences', t('settings'), `<div><h3>${esc(travelerTranslator(locale)('language'))}</h3>
+    <div class="settings-languages">${['zh', 'en'].map(id => button(
+    `lang-${id}`, id === 'zh' ? '中文' : 'English', `lang="${id === 'zh' ? 'zh-CN' : 'en'}" aria-pressed="${locale === id}"`)).join('')}</div></div>
+    ${appearanceMarkup(appearance, locale)}
     ${paragraph(state ? t('seedLabel', state.seed) : t('noSeed'))}${floorPackButton(locale)}
     ${state || recovery ? button('new-campaign', esc(t('newCampaign')), failed ? 'disabled' : '') : ''}
     ${entry.kind === 'resume-story' && !hamlet() && ['sceneCombat', 'fight'].includes(state?.scene.kind) ? paragraph(t('allyExtract') + t('carryCap', state.scene.entryHP)) : ''}
@@ -696,7 +709,15 @@ function paintRoomForecast(card, entityId, origin) {
 }
 
 const input = bindInteraction(root, {
-  getContext: () => vm, onChange: paint, inputBlocked: blocked, cancelOnSecondContact: true,
+  getContext: () => vm, inputBlocked: blocked, cancelOnSecondContact: true,
+  onChange(gesture) {
+    battlePointer = vm.phase === 'combat' && gesture.mode !== 'idle';
+    if (!battlePointer && deferredPersona) {
+      deferredPersona = false;
+      syncTravelerStandees(bands, appearance.persona);
+    }
+    paint(gesture);
+  },
   onAction(action) {
     if (vm.phase === 'combat') commit({ ...action, campaignId: state.campaignId, revision: state.revision });
     else {
@@ -747,16 +768,18 @@ function details() {
 
 function openJobSheet(origin, confirming = false, targetJobId = currentJobId() === 'rogue' ? 'warrior' : 'rogue') {
   const context = switchContext();
-  const result = previewJobSwitch(snapshot, targetJobId, context);
-  // Unsafe legacy roots are deliberately not projected into a Traveler. Give
-  // the actual reason rather than treating a registered Traveler as a visitor.
-  if (!isTraveler(snapshot) && context.registered && !context.recovery) {
-    result.reasonKey = context.atCamp && session?.openCommission ? 'openCommission' : 'notAtCamp';
-  }
+  const preview = previewJobSwitch(snapshot, targetJobId, context);
+  // Unsafe legacy roots keep their original writer. Do not present them
+  // as unregistered, or claim a job switch is possible at this boundary.
+  const legacy = !isTraveler(snapshot) && context.registered && !context.recovery;
+  const result = legacy ? { ...preview, reasonKey: storyFacts().storyAway ? 'notAtCamp' :
+    session?.openCommission ? 'openCommission' : 'unsafeBoundary' } : preview;
   const jt = travelerTranslator(locale);
   offer = { targetJobId };
-  sheet(confirming ? 'traveler-confirm' : 'traveler-job', jt('job'),
-    travelerJobSheet({ state: snapshot, currentJobId: currentJobId(), result, print: vm.print, locale, confirming }),
+  const job = travelerJobSheet({ state: snapshot, currentJobId: context.recovery ? undefined : currentJobId(),
+    result, print: vm.print, locale, confirming, persona: appearance.persona });
+  sheet(confirming ? 'traveler-confirm' : 'traveler-job', jt('outfitter'), appearanceMarkup(appearance, locale) +
+    `<section class="traveler-job-group"><h3>${esc(jt('job'))}</h3>${job}</section>`,
     closeButton('cancel') + button(confirming ? 'traveler-confirm' : 'traveler-review', esc(jt(confirming ? 'confirm' : 'review')),
       result.allowed ? '' : 'disabled aria-describedby="traveler-job-reason"'), origin);
 }
@@ -819,6 +842,9 @@ root.addEventListener('click', event => {
   if (!id) return;
   if (id === 'reload-save') return location.reload();
   if (blocked()) return;
+  if (clicked.dataset.personaChoice && modal.open && modal.contains(clicked)) {
+    return appearance.select(clicked.dataset.personaChoice);
+  }
   if (renderedHash !== location.hash) return reverify();
   if (storyChanged()) return showConflict();
   const ready = entry.identity === 'ready' && hamlet();
@@ -839,7 +865,6 @@ root.addEventListener('click', event => {
   if (entry.kind === 'camp' && !modal.open && id.startsWith('hamlet-building-')) {
     const buildingId = id.slice('hamlet-building-'.length);
     const building = campBuildingSheetMarkup({ ...campOptions(), buildingId,
-      jobEntry: buildingId === 'training-hall' ? button('traveler-job', esc(travelerTranslator(locale)('job')), 'aria-haspopup="dialog"') : '',
       upgrades: ready ? buildingSheet(session, locale, buildingId)?.body : '' });
     if (building) return sheet('hamlet-building', building.title, building.body, closeButton(), clicked);
   }
@@ -913,9 +938,8 @@ root.addEventListener('click', event => {
     case 'resume-story': if (entry.identity === 'away') visit(WORLDS_HREF); break;
     case 'suspend-story': visit(CAMP_HREF); break;
     case 'camp-returns': openReturns(clicked); break;
-    case 'traveler-job':
-      if (entry.kind === 'camp' && modal.open && modal.dataset.sheet === 'hamlet-building' &&
-        opener === control('hamlet-building-training-hall') && modal.contains(clicked)) openJobSheet(clicked);
+    case 'camp-outfitter':
+      if (entry.kind === 'camp' && !modal.open) openJobSheet(clicked);
       break;
     case 'traveler-review':
       if (modal.open && modal.dataset.sheet === 'traveler-job' && offer?.targetJobId) openJobSheet(clicked, true, offer.targetJobId);
@@ -967,7 +991,7 @@ root.addEventListener('click', event => {
     case 'close-sheet': modal.close(); break;
     case 'camp-recovery': case 'new-campaign':
       if (!failed) sheet('new-campaign', t('newCampaign'), paragraph(t(recovery ? 'recoverReplace' : 'replace')) +
-        travelerChoices(t, locale, { replacing: true }), closeButton('cancel'), clicked);
+        travelerChoices(t, locale, { replacing: true, persona: appearance.persona }), closeButton('cancel'), clicked);
       break;
     case 'extract-combat': connect('extract', null, clicked); break;
     case 'confirm-verb':
@@ -996,5 +1020,5 @@ window.addEventListener('storage', ({ key }) => {
   }
 });
 window.addEventListener('hashchange', () => reverify());
-window.addEventListener('pageshow', ({ persisted }) => reverify({ localeChanged: persisted }));
+window.addEventListener('pageshow', ({ persisted }) => reverify({ localeChanged: persisted && locale !== loadLocale(storage, navigator) }));
 render();

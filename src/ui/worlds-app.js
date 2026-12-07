@@ -3,7 +3,9 @@ import { resolveClimbVerb } from '../engine/world-climb.js';
 import { resolveEraVerb } from '../engine/world-era.js';
 import { previewHamletPlay, resolveHamletVerb } from '../engine/hamlet-run.js';
 import { validateEmbarkLoadout } from '../engine/hamlet-base.js';
-import { createTower, resolveTowerVerb } from '../engine/tower-run.js';
+import { createTraveler, dispatchTraveler, previewJobSwitch, resolveTravelerVerb, travelerTowerView, TRAVELER_MODE } from '../engine/traveler-run.js';
+import { projectTravelerCarry } from '../engine/traveler-serialize.js';
+import { resolveTowerVerb } from '../engine/tower-run.js';
 import { dispatchWorldsV7Session, projectSafeBridge6 } from '../engine/tower-serialize.js';
 import { deriveCombatImpact } from './combat-impact.js';
 import { aimBattleStage, mountBattleTiles, paintBattleForecast } from './battle-stage-view.js';
@@ -18,7 +20,10 @@ import { worldsTranslator } from './worlds-copy.js';
 import { echo, endpointConfirm, framing, storyText } from './worlds-story.js';
 import { attackDetails, boundCount, button, combatContext, forecast, idleForecast, isCombat,
   storyLocale, targetName, travelerChoices, worldsMarkup, worldsModel } from './worlds-view.js';
-import { openWorldsTowerSlot, towerPageKey, worldsTowerCodec, WORLDS_SAVE_KEY } from './tower-storage.js';
+import { towerPageKey } from './tower-storage.js';
+import { openWorldsTravelerSlot, travelerCarryKey, worldsTravelerCodec, WORLDS_SAVE_KEY } from './traveler-storage.js';
+import { travelerIdentity, travelerTranslator } from './traveler-copy.js';
+import { jobLockLabel, travelerJobSheet } from './traveler-view.js';
 import { towerTranslator } from './tower-copy.js';
 import { embarkQuote, towerCombatPreview, towerDestinationMarkup, towerForecast, towerLoadoutMarkup, towerMarkup, towerModel,
   towerOutcome, towerPackMarkup, towerPicker, towerRecallSheet, towerVaultMarkup } from './tower-view.js';
@@ -44,34 +49,40 @@ function readBytes(key = WORLDS_SAVE_KEY) {
 }
 // Track the root and only its referenced ledger pages. Discovery and
 // re-verification never open the writer or repair storage.
-let storyRaw, storyPages = new Map(), snapshot, slot, recovery, migration;
+let storyRaw, storyParts = new Map(), snapshot, slot, recovery, migration;
 let publishedRoot;
-const stagedPages = new Map();
+const stagedParts = new Map();
 const writerStorage = storage && {
   getItem: key => storage.getItem(key),
   setItem(key, bytes) {
     storage.setItem(key, bytes);
     if (key === WORLDS_SAVE_KEY) publishedRoot = bytes;
-    else stagedPages.set(key, bytes);
+    else stagedParts.set(key, bytes);
   },
 };
 let entry, renderedHash, customRaw, customReceipt;
 function readStory() {
   storyRaw = readBytes();
-  storyPages.clear();
-  const { run } = worldsTowerCodec({ getItem(key) {
+  storyParts.clear();
+  const { run } = worldsTravelerCodec({ getItem(key) {
     const bytes = readBytes(key);
-    storyPages.set(key, bytes);
+    storyParts.set(key, bytes);
     return bytes;
   } }).decode(storyRaw);
-  snapshot = projectSafeBridge6(run.state);
   ({ recovery = false, migration } = run);
+  try { snapshot = projectStory(run.state, storyRaw); }
+  catch { snapshot = null; recovery = true; }
   slot = undefined;
 }
+const isTraveler = value => value?.mode === TRAVELER_MODE;
+// Project safe camps without promoting the root. Unsafe legs and commissions
+// keep their pinned reducer until the action that actually brings them home.
+const projectStory = (value, raw) => !value || isTraveler(value) ? value :
+  projectTravelerCarry(value, raw) ?? projectSafeBridge6(value);
 readStory();
 const storyChanged = () => storyRaw !== readBytes() ||
-  [...storyPages].some(([key, bytes]) => bytes !== readBytes(key));
-const baseSession = value => value?.mode === 'bridge6' ? value.v6 : value;
+  [...storyParts].some(([key, bytes]) => bytes !== readBytes(key));
+const baseSession = value => isTraveler(value) ? travelerTowerView(value) : value?.mode === 'bridge6' ? value.v6 : value;
 const hasCamp = value => ['tower', 'hamlet'].includes(value?.mode);
 const presented = value => value?.mode === 'bridge5' ? presented(value.v5) : value?.mode === 'bridge4' ? presented(value.v4) :
   value?.mode === 'bridge' ? value.v3 : hasCamp(value) ? hamletScene(value) : value;
@@ -80,8 +91,9 @@ const tower = () => session?.mode === 'tower';
 const hamlet = () => hasCamp(session);
 const era = () => hamlet() || state?.mode === 'eras';
 const native = () => era() || state?.mode === 'climb';
-const resolveModern = (verb, id, selection) => hamlet() ?
-  (tower() ? resolveTowerVerb : resolveHamletVerb)(session, verb, id, selection) : resolveEraVerb(state, verb, id, selection);
+const resolveModern = (verb, id, selection) => isTraveler(snapshot) ?
+  resolveTravelerVerb(snapshot, verb, id, selection) : hamlet() ?
+    (tower() ? resolveTowerVerb : resolveHamletVerb)(session, verb, id, selection) : resolveEraVerb(state, verb, id, selection);
 const resolveVerb = () => era() ? (_, ...args) => resolveModern(...args) : native() ? resolveClimbVerb : resolveWorldVerb;
 const forecastModern = (verb, result) => hamlet() ?
   (tower() ? towerForecast : hamletForecast)(session, vm, verb, result) : eraForecast(state, locale, verb, result);
@@ -130,7 +142,11 @@ const storyFacts = () => ({
   // commission defers promotion to Tower.
   legacyBridge: snapshot?.mode === 'bridge6' && !hamlet(),
 });
-const campOptions = () => ({ ...storyFacts(), storyState: session, locale });
+const currentJobId = () => session?.activeLeg?.jobId ?? session?.heroId ?? state?.heroId;
+const jobBadge = () => travelerIdentity(currentJobId(), locale);
+const campOptions = () => ({ ...storyFacts(), storyState: session, locale, jobBadge: jobBadge() });
+const switchContext = () => ({ registered: Boolean(snapshot), recovery: recovery || storyRaw === undefined,
+  atCamp: entry?.kind === 'camp' && entry.identity === 'ready' && session?.activeLeg === null });
 const blocked = () => saving || conflict.open;
 function readReturns() {
   customRaw = readBytes(CUSTOM_SAVE_KEY);
@@ -144,7 +160,7 @@ function storyPortal() {
     identity === 'recovery' ? paragraph(pt('recoverReplace')) + button('camp-recovery', esc(pt('recoverStory')), 'aria-haspopup="dialog"') :
     `<section class="portal-registration"><h2>${esc(pt('registerTraveler'))}</h2>${paragraph(pt('noTraveler'))}
       ${travelerChoices(pt, locale, { seed, registering: true })}</section>`;
-  return portalMarkup({ activeSection: section, locale, body });
+  return portalMarkup({ activeSection: section, locale, body, headerMeta: jobBadge() });
 }
 
 function render() {
@@ -254,11 +270,11 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [] } =
   try {
     if (!slot) {
       if (storyChanged()) return showConflict();
-      const opened = await openWorldsTowerSlot(writerStorage);
+      const opened = await openWorldsTravelerSlot(writerStorage);
       if (storyChanged()) return showConflict();
       slot = opened;
     }
-    stagedPages.clear();
+    stagedParts.clear();
     const result = await slot.commit(nextSnapshot, undefined, undefined, { replace: replacing });
     if (result === 'stale') return showConflict();
     if (result !== 'saved') {
@@ -271,7 +287,7 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [] } =
     failed = false;
     // The writer may have sealed the ledger. Keep its published head, and
     // project a newly safe legacy boundary without rewriting that legacy root.
-    const published = projectSafeBridge6(slot.run.state);
+    const published = projectStory(slot.run.state, publishedRoot);
     const nextSession = baseSession(published), next = presented(nextSession);
     const wasCombat = before && isCombat(before.scene.kind);
     const combatAction = wasCombat && (action?.type === 'PLAY_CARD' || action?.type === 'END_TURN');
@@ -307,12 +323,16 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [] } =
     session = nextSession;
     state = next;
     storyRaw = publishedRoot;
-    const pages = new Map();
-    for (let i = 0; i < (session.ledgerHead?.pageCount ?? 0); i++) {
-      const key = towerPageKey(session.campaignId, i);
-      pages.set(key, stagedPages.get(key) ?? storyPages.get(key) ?? readBytes(key));
+    const parts = new Map();
+    const remember = key => parts.set(key, stagedParts.get(key) ?? storyParts.get(key) ?? readBytes(key));
+    const saved = slot.run.state;
+    const head = isTraveler(saved) ? saved.ledgerHead : baseSession(saved)?.ledgerHead;
+    for (let i = 0; i < (head?.pageCount ?? 0); i++) remember(towerPageKey(session.campaignId, i));
+    if (isTraveler(saved) && saved.origin.kind === 'carry') {
+      const { rootDigest, chunkCount } = saved.origin;
+      for (let i = 0; i < chunkCount; i++) remember(travelerCarryKey(rootDigest, i));
     }
-    storyPages = pages;
+    storyParts = parts;
     if (entry.kind === 'portal' && renderedHash === location.hash && storyFacts().storyAway) {
       history.replaceState(null, '', WORLDS_HREF);
     }
@@ -351,7 +371,11 @@ function commit(action) {
   if (saving || conflict.open) return;
   const facts = [];
   let next;
-  try { next = dispatchWorldsV7Session(snapshot, action, fact => facts.push(fact)); }
+  const record = fact => facts.push(fact);
+  try {
+    next = isTraveler(snapshot) ? dispatchTraveler(snapshot, action, record, switchContext()) :
+      dispatchWorldsV7Session(snapshot, action, record);
+  }
   catch { message = 'changed'; renderNotice(); return; }
   void persist(next, { action, facts });
 }
@@ -721,6 +745,22 @@ function details() {
     ${lines.length ? lines.join('') : card.hpForecast ? paragraph(card.hpForecast) : ''}</div>`, closeButton(), verbNode(card.id));
 }
 
+function openJobSheet(origin, confirming = false, targetJobId = currentJobId() === 'rogue' ? 'warrior' : 'rogue') {
+  const context = switchContext();
+  const result = previewJobSwitch(snapshot, targetJobId, context);
+  // Unsafe legacy roots are deliberately not projected into a Traveler. Give
+  // the actual reason rather than treating a registered Traveler as a visitor.
+  if (!isTraveler(snapshot) && context.registered && !context.recovery) {
+    result.reasonKey = context.atCamp && session?.openCommission ? 'openCommission' : 'notAtCamp';
+  }
+  const jt = travelerTranslator(locale);
+  offer = { targetJobId };
+  sheet(confirming ? 'traveler-confirm' : 'traveler-job', jt('job'),
+    travelerJobSheet({ state: snapshot, currentJobId: currentJobId(), result, print: vm.print, locale, confirming }),
+    closeButton('cancel') + button(confirming ? 'traveler-confirm' : 'traveler-review', esc(jt(confirming ? 'confirm' : 'review')),
+      result.allowed ? '' : 'disabled aria-describedby="traveler-job-reason"'), origin);
+}
+
 function openLoadout(route, confirming = false, origin) {
   offer = { route };
   const allowed = tower() ? embarkQuote(session, route).allowed : validateEmbarkLoadout(session.base, session.heroId, route.loadout).allowed;
@@ -789,16 +829,17 @@ root.addEventListener('click', event => {
     if (replacing ? modal.dataset.sheet !== 'new-campaign' || !modal.open || failed : entry.kind !== 'portal' || entry.identity !== 'no-traveler') return;
     const campaignId = crypto.getRandomValues(new Uint32Array(4)).join('-');
     const inputSeed = replacing ? modal.querySelector('#replacement-seed').value : seed;
-    void persist(createTower({ heroId, seed: inputSeed.trim() || crypto.getRandomValues(new Uint32Array(1))[0], campaignId }),
+    void persist(createTraveler({ initialJobId: heroId, seed: inputSeed.trim() || crypto.getRandomValues(new Uint32Array(1))[0], campaignId }),
       { replacing: replacing && (!!state || recovery) });
     return;
   }
   if (ready && entry.kind === 'portal' && clicked.dataset.hamletDestination && !modal.open) {
     return openLoadout({ kind: clicked.dataset.hamletDestination, id: clicked.dataset.destination, loadout: newLoadout() }, false, clicked);
   }
-  if (entry.kind === 'camp' && id.startsWith('hamlet-building-')) {
+  if (entry.kind === 'camp' && !modal.open && id.startsWith('hamlet-building-')) {
     const buildingId = id.slice('hamlet-building-'.length);
     const building = campBuildingSheetMarkup({ ...campOptions(), buildingId,
+      jobEntry: buildingId === 'training-hall' ? button('traveler-job', esc(travelerTranslator(locale)('job')), 'aria-haspopup="dialog"') : '',
       upgrades: ready ? buildingSheet(session, locale, buildingId)?.body : '' });
     if (building) return sheet('hamlet-building', building.title, building.body, closeButton(), clicked);
   }
@@ -872,10 +913,33 @@ root.addEventListener('click', event => {
     case 'resume-story': if (entry.identity === 'away') visit(WORLDS_HREF); break;
     case 'suspend-story': visit(CAMP_HREF); break;
     case 'camp-returns': openReturns(clicked); break;
+    case 'traveler-job':
+      if (entry.kind === 'camp' && modal.open && modal.dataset.sheet === 'hamlet-building' &&
+        opener === control('hamlet-building-training-hall') && modal.contains(clicked)) openJobSheet(clicked);
+      break;
+    case 'traveler-review':
+      if (modal.open && modal.dataset.sheet === 'traveler-job' && offer?.targetJobId) openJobSheet(clicked, true, offer.targetJobId);
+      break;
+    case 'traveler-confirm':
+      if (modal.open && modal.dataset.sheet === 'traveler-confirm' && offer?.targetJobId) {
+        const result = previewJobSwitch(snapshot, offer.targetJobId, switchContext());
+        if (result.allowed) commit({ ...result.command, confirmed: true });
+      }
+      break;
     case 'hamlet-vault':
       sheet('hamlet-vault', portalTranslator(locale)('vault'), ready ? (tower() ? towerVaultMarkup : vaultMarkup)(session, vm) :
         paragraph(portalTranslator(locale)('noVault')), closeButton(), clicked);
       break;
+    case 'vault-card-inspect': {
+      if (!ready || !modal.open || modal.dataset.sheet !== 'hamlet-vault') break;
+      const card = session.base.vaultCards.find(card => card.id === clicked.dataset.instance);
+      if (!card) break;
+      const face = vm.print(card), lock = jobLockLabel(currentJobId(), card, locale);
+      sheet('hamlet-vault-card', face.name, `<div class="selected-card-detail">${cardDetail(face)}
+        ${lock ? `<strong class="traveler-lock">${esc(lock)}</strong>` : ''}</div>`,
+      closeButton() + button('hamlet-vault', esc(t('back'))));
+      break;
+    }
     case 'hamlet-aid': if (ready && modal.dataset.sheet === 'hamlet-building') connectEra('infirmary-aid', null, clicked, undefined, t('aidTitle')); break;
     case 'hamlet-review':
       if (offer?.route) { readPrincipal(); openLoadout(offer.route, true); }
@@ -927,7 +991,7 @@ root.addEventListener('click', event => {
   }
 });
 window.addEventListener('storage', ({ key }) => {
-  if (key === null || key === WORLDS_SAVE_KEY || key === CUSTOM_SAVE_KEY || key === LOCALE_KEY || storyPages.has(key)) {
+  if (key === null || key === WORLDS_SAVE_KEY || key === CUSTOM_SAVE_KEY || key === LOCALE_KEY || storyParts.has(key)) {
     reverify({ localeChanged: key === LOCALE_KEY || key === null });
   }
 });

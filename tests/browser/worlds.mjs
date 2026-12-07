@@ -16,8 +16,10 @@ import { LOCALE_KEY } from '../../src/ui/i18n.js';
 import { CUSTOM_SAVE_KEY } from '../../src/ui/custom-storage.js';
 import { KILN_SAVE_KEY } from '../../src/ui/kiln-storage.js';
 import { SAVE_KEY } from '../../src/ui/storage.js';
-import { WORLDS_SAVE_KEY as KEY, towerPageKey, worldsTowerCodec } from '../../src/ui/tower-storage.js';
+import { WORLDS_SAVE_KEY as KEY, travelerCarryKey, worldsTravelerCodec } from '../../src/ui/traveler-storage.js';
+import { towerPageKey } from '../../src/ui/tower-storage.js';
 import { carryTower } from '../../src/engine/tower-serialize.js';
+import { projectTravelerCarry } from '../../src/engine/traveler-serialize.js';
 import { projectSafeBridge5 } from '../../src/engine/hamlet-serialize.js';
 
 export const control = id => `[data-control="${id}"]`;
@@ -30,11 +32,14 @@ export const raw = (p, key = KEY) => p.evaluate(k => localStorage.getItem(k), ke
 const unwrap = state => state?.mode === 'bridge6' ? unwrap(state.v6) : state?.mode === 'bridge5' ? state.v5 : state;
 export const saved = async p => {
   const bytes = await raw(p);
-  let head, campaignId;
-  try { ({ ledgerHead: head, campaignId } = JSON.parse(JSON.parse(bytes).snapshot)); } catch { /* Let the codec handle recovery. */ }
+  let head, campaignId, origin;
+  try { ({ ledgerHead: head, campaignId, origin } = JSON.parse(JSON.parse(bytes).snapshot)); } catch { /* Let the codec handle recovery. */ }
   const keys = Array.from({ length: head?.pageCount ?? 0 }, (_, i) => towerPageKey(campaignId, i));
-  const pages = keys.length ? await p.evaluate(keys => Object.fromEntries(keys.map(key => [key, localStorage.getItem(key)])), keys) : {};
-  return unwrap(worldsTowerCodec({ getItem: key => pages[key] ?? null }).decode(bytes).run.state);
+  if (origin?.kind === 'carry') {
+    for (let i = 0; i < origin.chunkCount; i++) keys.push(travelerCarryKey(origin.rootDigest, i));
+  }
+  const parts = keys.length ? await p.evaluate(keys => Object.fromEntries(keys.map(key => [key, localStorage.getItem(key)])), keys) : {};
+  return unwrap(worldsTravelerCodec({ getItem: key => parts[key] ?? null }).decode(bytes).run.state);
 };
 export function carried(state) {
   const camp = state.mode === 'hamlet' ? state : projectSafeBridge5({ schema: state.schema, mode: 'bridge5', v5: state });
@@ -240,6 +245,7 @@ async function main() {
         assert.ok(await text(p, 'h1'));
       }
       const latest = await saved(p), camp = carried(latest);
+      const boundary = await raw(p);
       const present = latest.v3 ?? latest;
       if (camp.mode === 'tower') {
         assert.strictEqual(camp.base.treasury, present.gold);
@@ -261,8 +267,8 @@ async function main() {
           await embarkUI(p, camp.epilogueRouteId ?? 'tower:21');
         }
         const established = await saved(p);
-        assert.equal(established.mode, 'tower');
-        assert.deepEqual(established.origin, camp.origin);
+        assert.equal(established.mode, 'traveler');
+        assert.deepEqual(established.origin, projectTravelerCarry(camp, boundary).origin);
         assert.equal(established.base.treasury, present.gold);
       } else {
         const verb = present.scene.kind === 'base' ? 'enter' : 'extract';
@@ -287,7 +293,7 @@ async function main() {
     assert.deepEqual(await writes(p), []);
     await p.tap(control('camp-recovery')); await p.tap(control('replace-rogue')); await ready(p, 'base');
     assert.match(JSON.parse(await raw(p)).revision, /^\d+(?:-\d+){3}$/);
-    assert.equal((await saved(p)).heroId, 'rogue');
+    assert.equal((await saved(p)).equippedJobId, 'rogue');
     assert.equal((await saved(p)).base.treasury, 99);
     await shot.capture(p, 'replaced-base');
     await embarkUI(p); await ready(p, 'junction');

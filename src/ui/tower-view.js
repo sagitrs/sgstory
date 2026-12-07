@@ -14,6 +14,9 @@ import { classifyTowerCard, classifyTowerRelic, isMasterworkCard, isTowerCardUpg
   towerAuthoredPack, towerCardDefinition, towerFloorPack, towerRelicDefinition } from '../worlds/tower-catalog.js';
 import { masterworkLoanFace, TOWER_CARDS, TOWER_CURSES, TOWER_STATUSES } from '../worlds/tower-keywords.js';
 import { getHeroClass } from '../worlds/heroes.js';
+import { TRAVELER_JOBS } from '../worlds/traveler-jobs.js';
+import { travelerIdentity, travelerLanguage } from './traveler-copy.js';
+import { jobLockLabel } from './traveler-view.js';
 import { campBuildingName } from './portal-copy.js';
 import { art, cardTile, esc, icon } from './components/primitives.js';
 import { battleStage } from './battle-stage-view.js';
@@ -86,9 +89,17 @@ export function towerVaultMarkup(state, vm) {
   const ordinary = base.vaultRelics.filter(id => classifyTowerRelic(id).kind === 'ordinary');
   const rare = base.vaultRelics.filter(id => classifyTowerRelic(id).storyRare);
   const jam = base.linkedJamId && { id: base.linkedJamId, cardId: FREQUENCY_JAM.id, upgraded: false };
-  return Object.entries({ vaultCards: groupsOfCards(base.vaultCards).map(([card, ...rest]) => row(
-    `${print(card).name}${rest.length ? ` ×${rest.length + 1}` : ''}`,
-    cardHint(base, card, locale) || print(card).rules, salvage('card', card.id))),
+  return Object.entries({ vaultCards: groupsOfCards(base.vaultCards).map(([card, ...rest]) => {
+    const face = print(card), lock = jobLockLabel(state.equippedJobId ?? state.heroId, card, locale);
+    const name = `${face.name}${rest.length ? ` ×${rest.length + 1}` : ''}`;
+    const sell = salvage('card', card.id);
+    if (!lock) return row(name, cardHint(base, card, locale) || face.rules, sell);
+    return `<div class="hamlet-row traveler-vault-row" data-job-locked>
+      <div><strong>${esc(name)}</strong><small class="traveler-lock">${esc(lock)}</small></div>
+      <div class="traveler-vault-actions">${button('vault-card-inspect', esc(t('inspectVaultCard')),
+        `data-instance="${esc(card.id)}" aria-haspopup="dialog"`)}${sell}</div>
+      <small>${esc(face.rules)}</small></div>`;
+  }),
   vaultRelics: ordinary.map(relicRow), storyRares: rare.map(relicRow),
   keepsakes: base.keepsakes.map(id => row(item(id).name, relicDetail(item(id)))),
   curses: [...base.curses, ...(jam ? [jam] : [])].map(card => row(print(card).name, print(card).micro)),
@@ -137,7 +148,9 @@ export function towerLoadoutMarkup(state, vm, route, confirm = false) {
     ${starters.length ? panel(t('starterPlus'), p(t('starterOpt')) + starters.map(card =>
       pick('upgradedStarterIds', card.id, print(card).name, unlockHint(base, 'card', card, locale))).join('')) : ''}
     ${base.vaultCards.length ? panel(t('vaultCards'), base.vaultCards.map(card => {
-      const face = print(card), rareCount = rareCards + Number(face.displayRarity === 'rare' && !vaultCardIds.includes(card.id));
+      const face = print(card), lock = jobLockLabel(state.equippedJobId ?? state.heroId, card, locale);
+      if (lock) return field('vaultCardIds', card.id, face.name, lock, false, true);
+      const rareCount = rareCards + Number(face.displayRarity === 'rare' && !vaultCardIds.includes(card.id));
       return pick('vaultCardIds', card.id, face.name, cardHint(base, card, locale, { rareCount }) || face.rules);
     }).join('')) : ''}
     ${base.vaultRelics.length ? panel(t('relics'), base.vaultRelics.map(id => {
@@ -311,9 +324,13 @@ function handFor(state, vm, subhand) {
     if (!groups[subhand]) return [...Object.entries(groups).map(([id, [, key]]) => card(id, t(key), { group: id })), ...discovery];
     return [back, ...towerStock(state).filter(entry => entry.kind === groups[subhand][0]).map(entry => {
       const face = !entry.id ? null : entry.kind === 'card' ? print({ id: entry.slot, cardId: entry.id }) : item(entry.id);
-      const name = entry.sold ? t('soldStockSlot').split(' · ')[0] : !face || entry.unavailable ? t('emptyStockSlot').split(' · ')[0] : face.name;
-      return describe(`buy-${entry.slot}`, name, 'buy', entry.slot,
-        { ...face, id: `buy-${entry.slot}`, name, price: entry.price, micro: face?.scopeLabel ?? face?.micro });
+      const jobReason = !entry.sold && entry.unavailableReason?.[travelerLanguage(locale)];
+      const name = entry.sold ? t('soldStockSlot').split(' · ')[0] :
+        !face || (entry.unavailable && !jobReason) ? t('emptyStockSlot').split(' · ')[0] : face.name;
+      return describe(`buy-${entry.slot}`, name, 'buy', entry.slot, {
+        ...face, id: `buy-${entry.slot}`, name, price: entry.price, micro: jobReason || face?.scopeLabel || face?.micro,
+        ...(jobReason && { disabledReason: jobReason }),
+      });
     })];
   }
   if (scene.kind === 'rest') {
@@ -338,7 +355,11 @@ export function towerModel(state, locale, { subhand, dismissed } = {}) {
   const person = assistDef && battleEvent?.cast.find(person => assistDef.id === `assist-${battleEvent.id}-${person.id}`);
   const ally = person && { ...person, assistDef: authored ? { ...assistDef, art: undefined } : assistDef,
     assistName: person.assistName ?? person.name };
-  const defs = [...new Map([...eraCardCatalog(view), ...(combat?.cards ?? []), ...towerDefinitions].map(def => [def.id, def])).values()];
+  // Stored off-job cores, Vault cards and preserved shop stock need their
+  // actual faces. This is a display catalog only, never an offer pool.
+  const outfits = state.equippedJobId ? TRAVELER_JOBS.flatMap(job => [...job.starterCards, ...job.jobCards]) : [];
+  const defs = [...new Map([...outfits, ...eraCardCatalog(view), ...(combat?.cards ?? []), ...towerDefinitions]
+    .map(def => [def.id, def])).values()];
   const { print, zone } = towerPrinter(view, locale, defs, ally);
   const item = id => towerItem(id, locale, defs);
   const pileZones = combat ? ['drawPile', 'discardPile', 'exhaustPile'].map(id => zone(id, combat[id])) : [];
@@ -400,12 +421,12 @@ export function towerMarkup(state, vm, { page, narrative }) {
   const recall = button('hamlet-recall', esc(t(kind === 'clear' ? 'finishReturn' : 'recall')), 'aria-haspopup="dialog"');
   const onward = (leg.peaceful || leg.transit) && resolveTowerVerb(state, 'next-floor').allowed &&
     fixed('next-floor', t('onwardCamp'), 'next-floor');
-  const hud = worldsHud(view, vm, t);
+  const hud = worldsHud(view, vm, t, travelerIdentity(leg.jobId ?? state.heroId, locale));
   const badge = vm.authored ? `<span class="floor-pack-badge">F${vm.floor}</span>` : sourceBadge(pack?.id);
   const rating = `<span class="worlds-rating"${vm.authored ? '' : ` data-chaos="${vm.stars}"`}>${esc(vm.authored ? t(vm.world) : eraRating(locale, vm.world, vm.stars, true))}</span>`;
   const echo = leg.routeKind === 'commission' ? `<span class="hamlet-echo-badge">${esc(t('commission'))}</span>` : '';
   const block = (body, cls = '') => `<main class="stage ${cls}" data-testid="stage">${art(towerBackdrop(vm), 'backdrop')}${body}</main>`;
-  if (phase === 'combat') return battleStage(vm, { hud, job: state.heroId, page, narrative,
+  if (phase === 'combat') return battleStage(vm, { hud, job: leg.jobId ?? state.heroId, page, narrative,
     meta: `${rating} ${badge} ${echo}`, action: recall, cues: towerBattleCues(vm) });
   const title = heading(vm.title), paragraphs = vm.paragraphs.map(p).join('');
   if (['climb-junction', 'climb-map'].includes(vm.band)) return `${hud}${block(`<div class="hamlet-map">

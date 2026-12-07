@@ -40,18 +40,21 @@ export function worldsTravelerCodec(storage, options = {}) {
 // Legacy continuations still go through its pinned writer, unchanged.
 function extension(storage, options) {
   return { decode: worldsTravelerCodec(storage, options).decode, stage({ state, prior, priorRaw, replace, recovery }) {
-    need(!recovery, 'cannot write a Traveler slot in recovery');
-    const carry = prior && prior.mode !== TRAVELER_MODE ? projectTravelerCarry(prior, priorRaw) : null;
+    need(!recovery || replace, 'cannot write a Traveler slot in recovery');
+    const carry = !replace && prior && prior.mode !== TRAVELER_MODE ? projectTravelerCarry(prior, priorRaw) : null;
     if (state?.mode !== TRAVELER_MODE) {
-      need(!carry && prior?.mode !== TRAVELER_MODE, 'cannot skip Traveler carry or downgrade');
+      need(!replace && !carry && prior?.mode !== TRAVELER_MODE, 'cannot skip Traveler carry or downgrade');
       return null;
     }
-    need(!replace, 'cannot replace a Traveler root');
-    const baseline = prior?.mode === TRAVELER_MODE ? prior : carry;
+    // The explicit New Campaign / recovery flow starts a new identity, not
+    // a continuation or a rewrite of an existing journal.
+    if (replace) need(state.origin?.kind === 'fresh' && state.revision === 0 &&
+      state.campaignId !== prior?.campaignId, 'replacement must be a new Traveler');
+    const baseline = replace ? null : prior?.mode === TRAVELER_MODE ? prior : carry;
     if (baseline) {
       const last = state.ledgerHead.pendingEntries.at(-1);
       need(last && sameData(state, dispatchTraveler(baseline, last.command, undefined, options)), 'not an action on the saved boundary');
-    } else need(!prior && priorRaw === null && state.origin?.kind === 'fresh', 'not a safe legacy boundary');
+    } else need(replace || !prior && priorRaw === null && state.origin?.kind === 'fresh', 'not a safe legacy boundary');
 
     const { state: final, pages: sealedPages } = sealTravelerLedgerPages(state, { ...options, force: Boolean(carry) });
     const pages = carry ? splitTravelerCarry(priorRaw).map((bytes, i) => ({ key: travelerCarryKey(carry.origin.rootDigest, i),
@@ -94,7 +97,6 @@ async function openTraveler(storage, open, options) {
   } };
 }
 
-// J1 is opt-in: the live Worlds app still opens only the v7 slot API.
 export const openWorldsTravelerSlot = (storage, options = {}) =>
   openTraveler(storage, (legacy, ext) => openWorldsTowerSlot(storage, legacy, ext), options);
 export const openCoordinatedWorldsTravelerSlot = (storage, exclusive, options = {}) =>

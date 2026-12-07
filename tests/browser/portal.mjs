@@ -6,13 +6,15 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
 import { card, closeModal, control, install, modal, monitor, navigate, openPortal, openSandbox, assertSandbox, press, raw,
-  ready, reload, target, text, viewport, waitModal, writes } from './worlds.mjs';
+  ready, reload, saved, target, text, viewport, waitModal, writes } from './worlds.mjs';
 import { portalOrigin, watch } from '../fixtures/portal-origin.mjs';
 import { at, crossMix, fight, inHand, serve, start, until } from '../fixtures/custom-policy.js';
-import { act as towerAct, embark, recall, select, start as startTower, step as towerStep } from '../fixtures/tower-policy.js';
+import { embark, recall, select, start as startTower, step as towerStep } from '../fixtures/tower-policy.js';
 import { readyForAct3 } from '../fixtures/tower-act3-policy.js';
 import { createCustomRun, dispatchCustom, resolveCustomOp } from '../../src/engine/custom-run.js';
 import { sealTowerLedgerPages } from '../../src/engine/tower-serialize.js';
+import { projectTravelerCarry } from '../../src/engine/traveler-serialize.js';
+import { resolveTravelerVerb } from '../../src/engine/traveler-run.js';
 import { LAB_CATALOG } from '../../src/worlds/lab-catalog.js';
 import { MAX_ERA_INPUTS } from '../../src/worlds/era-rules.js';
 import { CUSTOM_SAVE_KEY, customCodec } from '../../src/ui/custom-storage.js';
@@ -123,7 +125,7 @@ async function seed(p, story, custom, locale = 'en') {
   await setCustom(p, custom);
 }
 const isolated = p => p.evaluate((story, slots) => Object.fromEntries([...Object.keys(localStorage)].sort()
-  .filter(key => key.startsWith(`${story}.page.`) || slots.includes(key)).map(key => [key, localStorage.getItem(key)])),
+  .filter(key => key.startsWith(`${story}.page.`) || key.startsWith(`${story}.carry8.`) || slots.includes(key)).map(key => [key, localStorage.getItem(key)])),
 WORLDS_SAVE_KEY, [WORLDS_SAVE_KEY, SAVE_KEY, KILN_SAVE_KEY]);
 async function assertCamp(p, identity, locale) {
   const t = portalTranslator(locale);
@@ -386,8 +388,13 @@ async function races(a, b) {
   await release(a); await Promise.all([a.settled(), b.settled()]);
   assert.deepEqual(await Promise.all([a, b].map(publications)), [1, 1]);
   assert.deepEqual(await customState(a), dispatchCustom(customFight, playStrike));
-  const upgraded = worldsTowerCodec().decode(await raw(a)).run.state;
-  assert.deepEqual(upgraded, towerAct(injured, 'upgrade-track', 'card-case'));
+  const upgraded = await saved(a);
+  const prior = projectTravelerCarry(injured, storyRecord(injured).bytes);
+  assert.equal(upgraded.schema, 'worlds/8');
+  assert.equal(upgraded.revision, prior.revision + 1);
+  const { camp } = resolveTravelerVerb(prior, 'upgrade-track', 'card-case').params;
+  assert.equal(upgraded.base.tracks['card-case'], camp.toLevel);
+  assert.equal(upgraded.base.treasury, camp.treasuryAfter);
 
   // An abort AFTER the terminal localStorage setItem must not look like a win.
   await seed(a, null, customFight);
@@ -410,7 +417,8 @@ async function reentry(p, other) {
   await openPortal(p, 'echo'); await untouched(p);
   await click(p, 'start-warrior'); await p.settled();
   assert.equal(await locationOf(p), '/sgstory/worlds.html#portal/echo');
-  const created = worldsTowerCodec().decode(await raw(p)).run.state;
+  const created = await saved(p);
+  assert.equal(created.schema, 'worlds/8');
   assert.equal(created.activeLeg, null); assert.equal(created.revision, 0);
   assert.deepEqual((await writes(p)).filter(([store]) => store === 'storage'), [['storage', 'setItem', WORLDS_SAVE_KEY]]);
 

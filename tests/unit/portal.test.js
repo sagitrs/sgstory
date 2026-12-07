@@ -147,7 +147,7 @@ test('Unwrapped legacy saves without a base visit Camp; safe Hamlet saves use th
   assert.equal(portalSubtitle(era, 'zh-CN'), '故事仍在楼上');
   const markup = campMarkup({ storyState: era });
   assert.match(markup, /data-portal-camp="away"/);
-  assert.match(markup, /<header[^>]*>.*Your Story traveler is away.*<\/header>/);
+  assert.match(markup, /<header[^>]*>.*Your Story traveler is away.*<\/header>/s);
   assert.match(markup, /<small>Your Story traveler is away<\/small>/);
   assert.doesNotMatch(markup, /Story save could not be read|99G|class="health"/);
 
@@ -347,7 +347,7 @@ test('An explicit Custom return takes the status bar without lifting Camp visito
         const html = campMarkup({ ...facts, ...options, locale });
         assert.equal(html.match(/<aside class="camp-status" role="status">([^<]*)<\/aside>/)?.[1], status);
         assert.ok(html.includes(`data-portal-camp="${identity}"`));
-        assert.ok(html.match(/<header[^>]*>.*<\/header>/)?.[0].includes(`<span>${t(identityKey)}</span>`));
+        assert.ok(html.match(/<header[^>]*>.*?<\/header>/s)?.[0].includes(`<span>${t(identityKey)}</span>`));
         assert.ok(html.includes(`<small>${t(identityKey)}</small>`));
         assert.ok(html.match(/<footer class="camp-footer">.*<\/footer>/)?.[0].includes(`data-control="${control}"`));
         assert.ok(html.includes(`>${t(actionKey)}</button>`));

@@ -15,6 +15,7 @@ import { campMarkup } from './portal-view.js';
 import { battleStage } from './battle-stage-view.js';
 import { packTitle, sourceBadge } from './floor-pack-view.js';
 import { hamletLocale, hamletTranslator, trackEffect } from './hamlet-copy.js';
+import { travelerIdentity } from './traveler-copy.js';
 import { artSlot } from './viewmodel.js';
 import { eraRating } from './worlds-era-copy.js';
 import { eraEventOnNode, eraStory, eraText, storyParagraphs } from './worlds-era-story.js';
@@ -394,7 +395,7 @@ export function hamletMarkup(state, vm, { page, narrative }) {
   const recall = button('hamlet-recall', esc(t(kind === 'clear' ? 'finishReturn' : 'recall')), 'aria-haspopup="dialog"');
   const onward = hamletDestinations(state).includes(vm.world === 'kiln' ? 'marsh' : 'preview') &&
     fixed('next-floor', t('onwardCamp'), 'next-floor');
-  const hud = worldsHud(view, vm, t);
+  const hud = worldsHud(view, vm, t, travelerIdentity(state.heroId, locale));
   const badge = sourceBadge(pack?.id);
   const rating = `<span class="worlds-rating" data-chaos="${vm.stars}">${esc(pack ? eraRating(locale, vm.world, vm.stars, true) : t('previewF23'))}</span>`;
   const echo = leg.routeKind === 'commission' ? `<span class="hamlet-echo-badge">${esc(t('commission'))}</span>` : '';

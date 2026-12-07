@@ -96,7 +96,7 @@ export function returnsSheetMarkup(options = {}) {
 }
 
 // The ready-state upgrade rows come from the Story controller's existing quoting view.
-export function campBuildingSheetMarkup({ buildingId, upgrades = '', locale, ...story } = {}) {
+export function campBuildingSheetMarkup({ buildingId, upgrades = '', jobEntry = '', locale, ...story } = {}) {
   const building = HAMLET_BUILDINGS.find(({ id }) => id === buildingId);
   if (!building) return null;
   const t = portalTranslator(locale), camp = projectCampState(story);
@@ -107,11 +107,11 @@ export function campBuildingSheetMarkup({ buildingId, upgrades = '', locale, ...
   const action = camp.canRegisterTraveler ? button('camp-register', esc(t('registerTraveler'))) :
     camp.canResumeStory ? p(t('away')) : camp.identity === 'recovery' ? p(t('recoverReplace')) : '';
   return { title: campBuildingName(building, locale), body: `<div class="camp-building-sheet">
-    ${aidAction}${purpose}${camp.canUpgrade ? upgrades : action}</div>` };
+    ${aidAction}${purpose}${buildingId === 'training-hall' ? jobEntry : ''}${camp.canUpgrade ? upgrades : action}</div>` };
 }
 
 export function campMarkup(options = {}) {
-  const { locale, storyState, requestedReturn } = options;
+  const { locale, storyState, requestedReturn, jobBadge } = options;
   const t = portalTranslator(locale), camp = projectCampState(options);
   const notice = camp.identity === 'recovery' ? t('recoverReplace') : '';
   // The ordinary Camp never needs to read the Custom slot for its status or subtitle.
@@ -133,7 +133,9 @@ export function campMarkup(options = {}) {
     camp.canOpenVault ? button('hamlet-vault', `${icon('treasure')} ${esc(t('vault'))}`, dialog) :
       button('camp-recovery', esc(t('recoverStory')), dialog);
   return `<div class="worlds" data-portal-camp="${camp.identity}">
-    <header class="hud hamlet-hud"><div class="hud-stats"><strong class="floor-chip">F20</strong>${hud}</div>${settings(t)}</header>
+    <header class="hud hamlet-hud"><div class="hud-stats"><strong class="floor-chip">F20</strong><div class="camp-vitals">
+      ${jobBadge ? `<span class="traveler-identity" data-testid="traveler-identity">${esc(jobBadge)}</span>` : ''}
+      <div class="camp-balances">${hud}</div></div></div>${settings(t)}</header>
     <main class="stage camp-stage" data-testid="stage">
       <h1>${esc(t('camp'))}</h1>
       <div class="camp-entrances">

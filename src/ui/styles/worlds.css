@@ -830,3 +830,60 @@
 .custom[data-sandbox-run] .tower-tidal-chips .chip { color: #d9fff6; border-color: #77b4a7; background: #163e39; }
 .custom[data-sandbox-run] .tower-tidal-chips [data-tidal-status="overload"] { color: #f1dcff; border-color: #ae96c4; background: #413050; }
 .custom[data-sandbox-run] .tower-tidal-chips [data-tidal-status="blood-cost"] { color: #ffdfdf; border-color: #c68b99; background: #492631; }
+
+/* F20 Traveler jobs — Story-only; never changes the battle hit tracks. */
+.camp-vitals { display: grid; gap: 2px; }
+.camp-balances { display: flex; gap: 8px; align-items: baseline; }
+.traveler-identity { color: var(--target); font-size: .76rem; font-weight: 750; line-height: 1.15; }
+.worlds .hud-stats[data-traveler-hud] {
+  display: grid; grid-template-columns: auto auto auto; gap: 2px 5px; align-items: center;
+}
+[data-traveler-hud] .floor-chip { grid-row: 1 / 3; }
+[data-traveler-hud] .traveler-identity { grid-column: 2 / 4; }
+.camp-building-sheet [data-control="traveler-job"] { text-align: start; color: var(--target); }
+.worlds-sheet[data-sheet^="traveler-"][open] { display: flex; flex-direction: column; overflow: hidden; }
+.worlds-sheet[data-sheet^="traveler-"] :is(header, footer) { flex: none; }
+.worlds-sheet[data-sheet^="traveler-"] .drawer-content {
+  min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 10px;
+  align-content: start; line-height: 1.3;
+}
+.worlds-sheet[data-sheet^="traveler-"] footer {
+  padding: 8px 10px; flex-wrap: wrap; border-top: 1px solid var(--line); background: var(--surface);
+}
+.worlds-sheet :is([data-control="traveler-review"], [data-control="traveler-confirm"]):enabled {
+  color: #251818; background: var(--target);
+}
+.traveler-intro { color: var(--muted); font-size: .85rem; }
+.traveler-outfits { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.drawer-content .traveler-outfit {
+  display: grid; gap: 4px; align-content: start; min-width: 0; border: 1px solid #896e4c; border-radius: 9px;
+  background: radial-gradient(ellipse at 50% 12%, #5e4935, #2e2721 62%); padding: 8px;
+}
+.drawer-content .traveler-outfit[data-job="rogue"] {
+  border-color: #66847b; background: radial-gradient(ellipse at 50% 12%, #3b5c55, #262d2b 62%);
+}
+.traveler-outfit h3 { text-align: center; color: var(--target); margin: 0; }
+.traveler-outfit > small { color: var(--muted); }
+.traveler-outfit > h3 + small { text-align: center; }
+.traveler-portrait { height: clamp(92px, 17dvh, 140px); display: grid; place-items: center; }
+.traveler-portrait .standee { position: relative; display: block; width: min(100%, 120px); height: 100%; }
+.traveler-portrait .standee svg { object-fit: contain; filter: drop-shadow(0 3px 4px #160f12b3); }
+.traveler-outfit dl { margin: 3px 0; font-size: .8rem; }
+.traveler-outfit dl > div { display: flex; justify-content: space-between; gap: 4px; align-items: baseline; }
+.traveler-outfit dl :is(dt, dd) { margin: 0; }
+.traveler-outfit dd { color: var(--text); font-weight: 750; }
+.traveler-core { font-size: .78rem; }
+.traveler-vault-diff { font-size: .85rem; }
+.traveler-vault-diff h3 { color: var(--target); }
+.traveler-warning {
+  border-inline-start: 3px solid #ffbb88; background: #4a2e27; color: #ffdfcb;
+  border-radius: 6px; padding: 8px; font-size: .875rem;
+}
+.worlds-sheet .traveler-lock, .worlds-sheet .hamlet-field[data-unavailable] small { color: #ffcf95; }
+.traveler-vault-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.worlds[data-tower] .worlds-hand .card[aria-disabled="true"] .card-micro { white-space: normal; }
+@media (max-height: 680px) {
+  .traveler-portrait { height: 84px; }
+  .drawer-content .traveler-outfit { gap: 3px; padding: 7px; }
+  .worlds-sheet[data-sheet^="traveler-"] .drawer-content { gap: 6px; padding-block: 7px; }
+}

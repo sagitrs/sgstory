@@ -308,14 +308,9 @@
 .custom-fields label { display: grid; gap: 3px; color: var(--muted); font-size: .82rem; }
 .custom-fields :is(select, input) { min-width: 0; min-height: 44px; padding: 6px; font: inherit; color: var(--text);
   background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
-.custom-pack-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
-.custom-pack-list button, .custom-cache button, .custom-stock button {
+.custom-cache button, .custom-stock button {
   border: 1px solid var(--line); background: var(--panel); border-radius: 8px; text-align: start; min-height: 44px; padding: 7px 9px;
 }
-.custom-pack-list button strong { display: flex; align-items: baseline; gap: 7px; }
-.custom-pack-list button small { display: block; margin-block-start: 4px; color: var(--muted); }
-.custom-pack-list button[aria-pressed="true"] { border-color: var(--target); background: var(--surface); }
-.custom-marsh-note { font-size: .83rem; color: var(--muted); padding-block: 5px; }
 
 .custom [data-band="custom-map"] { grid-template-rows: 54px minmax(0, 1fr) 44px; gap: 6px; padding-inline: 12px; }
 .custom [data-band="custom-map"] .climb-map-heading p { color: var(--target); font-size: .8rem; text-align: center; padding-inline: 3px; }
@@ -772,3 +767,66 @@
 [data-card-lab] [data-control="end-turn"][data-lab-lethal] { color: #ffb1c1; box-shadow: inset 0 0 0 1px #ff8391; }
 .worlds-sheet[data-sheet="preferences"] [data-control^="suspend-"] { border-color: var(--target); }
 .worlds-sheet[data-sheet="preferences"] [data-control="abandon"] { border-color: #da948e; }
+
+/* Sandbox setup owns its scroll track; the start dock stays outside it. */
+.custom .portal-back { white-space: nowrap; font-size: .86rem; }
+.sandbox-picker { display: grid; gap: 6px; min-width: 0; }
+.sandbox-picker h2 { margin: 5px 0 0; }
+.sandbox-picker h3 { margin: 3px 0 0; font-size: .83rem; color: var(--muted); letter-spacing: .02em; }
+.sandbox-preset-current { font-size: .79rem; color: var(--target); }
+.sandbox-folds { display: grid; gap: 4px; min-width: 0; }
+.sandbox-folds details { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); min-width: 0; }
+.sandbox-folds summary {
+  min-height: 44px; padding: 7px 10px; cursor: pointer; font-weight: 700; align-content: center;
+}
+.sandbox-folds summary > strong { float: inline-end; padding-inline: 8px; border-radius: 10px; background: var(--surface); color: var(--target); }
+.sandbox-folds details[open] > summary { color: var(--target); }
+.sandbox-folds :is(summary, label):focus-within { outline: 2px solid var(--target); outline-offset: -2px; }
+.sandbox-folds ul { display: grid; gap: 4px; padding: 0 6px 6px; margin: 0; list-style: none; }
+.sandbox-tools, .sandbox-preset, .sandbox-run-list li { padding: 7px; display: grid; gap: 5px; min-width: 0; }
+.sandbox-tools label { display: grid; gap: 3px; font-size: .82rem; color: var(--muted); }
+.sandbox-tools select { width: 100%; padding: 4px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; }
+.sandbox-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.sandbox-picker button { border: 1px solid var(--line); border-radius: 6px; background: var(--surface); padding: 4px; font-size: .82rem; }
+.sandbox-preset { background: var(--bg); border-radius: 6px; font-size: .88rem; }
+.sandbox-printing {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px;
+  border: 1px solid var(--line); border-radius: 7px; overflow: hidden; padding-inline-end: 4px; align-items: center;
+}
+.sandbox-printing[hidden] { display: none; }
+.sandbox-printing:has(:checked) { background: var(--surface); border-color: var(--accent); }
+.sandbox-printing label {
+  min-height: 44px; display: flex; align-items: center; padding: 5px 6px; gap: 6px; cursor: pointer; font-size: .86rem;
+}
+.portal-shell .sandbox-printing input { min-width: 0; min-height: 0; width: 17px; height: 17px; flex: none; accent-color: var(--target); }
+.sandbox-printing small, .sandbox-run-list small { display: block; color: var(--muted); }
+.sandbox-printing .sandbox-shared, .sandbox-run-list .sandbox-shared { color: var(--target); }
+.sandbox-run-list details > p { padding: 4px 10px 10px; }
+.portal-custom-summary.sandbox-footer { grid-template-rows: auto; gap: 5px; }
+.sandbox-footer strong { color: var(--target); }
+.sandbox-footer #sandbox-setup-notes:not(:has(p:not([hidden]))) { display: none; }
+.sandbox-footer [data-pool-warning] { color: #ffdaae; }
+.sandbox-layers { color: var(--muted); }
+
+.custom[data-sandbox-run] .climb-route { height: auto; grid-template-rows: repeat(11, minmax(44px, 1fr)); }
+.custom[data-sandbox-run] [data-band="custom-map"] .stage { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.custom[data-sandbox-run] .hud-stats { flex: 1; min-width: 0; font-size: .75rem; }
+.custom[data-sandbox-run] .hud .floor-chip {
+  min-width: 0; padding-inline: 4px; white-space: normal; text-wrap: balance; line-height: 1.2;
+}
+.custom[data-sandbox-run] .battle-heading { font-size: .875rem; line-height: 15px; white-space: normal; overflow-wrap: anywhere; }
+.custom[data-sandbox-run] .climb-story-stage { grid-template-rows: 44px minmax(0, 1fr) 64px; }
+.custom[data-sandbox-run] .climb-story-heading button { min-height: 44px; }
+.custom[data-sandbox-run] .sandbox-quote {
+  position: relative; padding: 5px 7px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel); font-size: .8rem; color: var(--target);
+}
+.custom[data-sandbox-run] [data-band="custom-map"] .sandbox-quote p + p { color: var(--text); }
+.custom[data-sandbox-run] .tower-faction {
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 0; padding: 0 4px;
+  border: 1px solid var(--accent); border-radius: 6px; background: var(--panel); color: var(--target);
+}
+.custom[data-sandbox-run] .tower-faction svg { fill: none; stroke: currentColor; stroke-width: 1.6; flex: none; }
+.custom[data-sandbox-run] .tower-tidal-chips .chip { color: #d9fff6; border-color: #77b4a7; background: #163e39; }
+.custom[data-sandbox-run] .tower-tidal-chips [data-tidal-status="overload"] { color: #f1dcff; border-color: #ae96c4; background: #413050; }
+.custom[data-sandbox-run] .tower-tidal-chips [data-tidal-status="blood-cost"] { color: #ffdfdf; border-color: #c68b99; background: #492631; }

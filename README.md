@@ -30,9 +30,13 @@ recent expedition receipts in Returns.
 - Register a Story traveler in the Tower or Echo section. [Opening Story directly](./worlds.html)
   resumes an unfinished leg; visiting camp while upstairs does not recall the
   traveler. Use Story Settings to recall and settle the leg.
-- Custom Expedition needs no Story traveler. Mix
-  Floor Packs for an 11-row run with two event visits and one endpoint. Open the
-  **Card Lab** drawer to try Cadence, Verdict, and Margins. Opening samples put
+- Custom Expedition needs no Story traveler. Use or combine floor presets, then
+  edit the **Encounter Pool** to choose who you meet. You only need one Normal and
+  one Boss for an 11-stop run; without events, the event stops are Quiet passages.
+  Shared printings count as one face. Your endpoint sets the freight sold at the
+  shop, even when the boss comes from a different floor.
+- The separate **Card Lab** drawer controls what cards you test: Cadence, Verdict,
+  and Margins. Turn it off to test native enemy curses. Opening samples put
   three test cards in your first hand; optional Curse stress adds a combat-only
   challenge. Lab packs filter draft and shop cards, not starters or explicit
   event rewards. Copy a playtest summary from Settings → Lab Summary; nothing is
@@ -40,8 +44,9 @@ recent expedition receipts in Returns.
   Suspend from Settings to resume later, or finish or confirm abandonment
   to return to F20 with a receipt. Replacing the Custom save requires confirmation.
 
-The Floor Pack inspector shows distinct available cards and remaining route
-slots without revealing unopened doors. Story (`sgstory.worlds.v1`) and Custom
+The read-only Run Encounter Pool lists your choices without revealing the deal
+or unopened doors. New runs save as `custom/3`; existing `custom/1` and
+`custom/2` runs can still be resumed. Story (`sgstory.worlds.v1`) and Custom
 (`sgstory.custom.v1`) have separate saves; Custom never changes Story progress,
 camp gold, or the Vault.
 

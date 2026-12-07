@@ -11,7 +11,7 @@ import { portalOrigin, watch } from '../fixtures/portal-origin.mjs';
 import { readyForAct3 } from '../fixtures/tower-act3-policy.js';
 import { dealtRows } from '../fixtures/custom-policy.js';
 import { labPolicy } from '../fixtures/lab-policy.js';
-import { createCustomRun, currentCustomEvent, customCache, customDraft, customStock, dispatchCustom as step, formatLabSummary,
+import { createCustomRun, createSandboxRun, currentCustomEvent, customCache, customDraft, customStock, dispatchCustom as step, formatLabSummary,
   previewCustomPlay, resolveCustomOp, summarizeLabRun } from '../../src/engine/custom-run.js';
 import { resolveFloorCard } from '../../src/engine/floor-pack-deal.js';
 import { previewLabEndTurn } from '../../src/engine/lab-combat.js';
@@ -276,14 +276,19 @@ async function matrix(p, baseline) {
     assert.equal(await aimText(), forecast); await beforeRelease();
     await touch(p, 'touchCancel'); await beforeRelease();
     await p.until(() => document.querySelector('.targeting-arrow').style.visibility !== 'visible');
-    // The committed owner flow uses physical drags for all three mechanics.
-    for (const [id, to, expected] of [['lm-edge', hit, /10/], ['lv-writ', hit, en ? /\+8 Doom.*Executes after action/ : /\+8 厄运.*行动后处决/],
+    // v3's new deal can open on a different enemy. Assert the threshold
+    // against the live trace; the fixed v2 spill witness still requires execution.
+    for (const [id, to, expected] of [['lm-edge', hit, /10/], ['lv-writ', hit, en ? /\+8 Doom/ : /\+8 厄运/],
       ['lc-last-beat', target('player'), en ? /Finale · 9 Block/ : /压轴 · 9 格挡/]]) {
       const selector = labTile(id);
       const idle = await hitRects(p);
       await drag(p, await point(p, selector), await point(p, to), async () => assert.deepEqual(await hitRects(p), idle));
       assert.match(await aimText(), expected);
-      if (id === 'lv-writ') assert.ok(!await has(p, `${hit} [data-tone="lethal"]:not([hidden])`));
+      if (id === 'lv-writ') {
+        const trace = previewCustomPlay(state, named(state, id), enemy(state));
+        assert.equal(await has(p, `${hit} .lab-executes:not([hidden])`), Boolean(trace.targets[0].doomExecuteAfterAction));
+        assert.ok(!await has(p, `${hit} [data-tone="lethal"]:not([hidden])`));
+      }
       if (id === 'lc-last-beat') assert.ok(await has(p, `${selector}[data-lab-accent="finale"]`));
       await touch(p, 'touchEnd'); await ready(p, 'combat');
       state = step(state, ['play', named(state, id), id === 'lc-last-beat' ? 'player' : enemy(state)]);
@@ -468,15 +473,15 @@ async function verifyOtherSurfaces(p) {
 async function reverse(p) {
   await setSlot(p, null); await load(p, setupPath, '.lab-drawer');
   await selectPacks(p, ['margins']);
-  await tap(p, 'pack-f21-3'); await tap(p, 'pack-f21-0');
+  await tap(p, 'use-f21-0');
   assert.ok(await has(p, `${control('start-custom')}:disabled`));
-  await tap(p, 'pack-f21-0'); await tap(p, 'pack-f21-3');
+  await tap(p, 'use-f21-3');
   await tap(p, 'lab-pack-margins'); await setSeed(p, 0); await clean(p);
   await tap(p, 'start-custom'); await ready(p, 'map');
   const { runId } = await saved(p);
   const envelope = JSON.parse(await save(p));
-  assert.equal(envelope.snapshot, JSON.parse(customCodec.encode(createCustomRun({ ...base, runId }))).snapshot);
-  assert.equal(JSON.parse(JSON.parse(await save(p)).snapshot).schema, 'custom/1');
+  assert.equal(envelope.snapshot, JSON.parse(customCodec.encode(createSandboxRun({ seed: base.seed, runId }))).snapshot);
+  assert.equal(JSON.parse(JSON.parse(await save(p)).snapshot).schema, 'custom/3');
 }
 
 async function race(a, b, first, second, { abort = false, terminalResult } = {}) {
@@ -594,6 +599,6 @@ try {
       `FONTCONFIG_FILE: ${process.env.FONTCONFIG_FILE ?? '(default)'}\n${run('fc-match', 'sans-serif')}\n${run('fc-match', 'sans-serif:lang=zh-cn')}\n` +
       `Viewports: ${sizes.map(size => size.join('x')).join(', ')}; locales: ${locales.join(', ')}\n${pngs.join('\n')}\n`);
   }
-  console.log(`Card Lab: owner flow, exact clipboard, custom/1 reverse, isolated bytes, races, 48 geometry states${dir ? ' / 48 PNGs' : ''}; ` +
+  console.log(`Card Lab: owner flow, exact clipboard, custom/3 Lab-off start, isolated bytes, races, 48 geometry states${dir ? ' / 48 PNGs' : ''}; ` +
     `${audit.length} allowlisted requests, no Chromium errors (${((performance.now() - clock) / 1000).toFixed(2)}s).`);
 } finally { await browser.close(); await server.close(); }

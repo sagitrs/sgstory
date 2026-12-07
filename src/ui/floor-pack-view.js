@@ -2,12 +2,19 @@ import { composePacks } from '../engine/floor-pack-deal.js';
 import { eraDistrictSlots } from '../engine/world-era.js';
 import { ERA_ROWS, ERA_RULES } from '../worlds/era-rules.js';
 import { FLOOR_CARD_LISTS, floorCardPack, storyPackId } from '../worlds/floor-card-packs.js';
+import { TOWER_DEPTHS } from '../worlds/tower-catalog.js';
 import { esc } from './components/primitives.js';
 
 const local = (locale, en, zh) => locale === 'zh' ? zh : en;
 export const floorPackTitle = locale => local(locale, 'Floor Pack', '本层卡池');
 export const floorPackButton = locale => `<button type="button" data-control="floor-pack" data-testid="floor-pack" aria-haspopup="dialog">${floorPackTitle(locale)}</button>`;
 export const packBadge = ({ floor, star }) => `F${floor}-${star}★`;
+export function printingBadge(printing) {
+  if (!printing) return '';
+  const { sourcePackId, depthId, star } = printing.source;
+  const floor = TOWER_DEPTHS[depthId]?.floor ?? floorCardPack(sourcePackId).floor;
+  return star == null ? `F${floor}` : packBadge({ floor, star });
+}
 export const sourceBadge = id => id ? `<span class="floor-pack-badge">${packBadge(floorCardPack(id))}</span>` : '';
 export const packTitle = (pack, locale) => pack.title[local(locale, 'en', 'zh-CN')];
 export const packCounts = pack => Object.keys(FLOOR_CARD_LISTS).map(key => pack?.[key]?.length ?? 0);

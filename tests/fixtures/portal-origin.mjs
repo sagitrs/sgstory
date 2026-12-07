@@ -66,7 +66,7 @@ const paths = {
     ...images('enemies', 'celestial-arbiter far-parallax near-parallax orrery-hound void-sentinel'),
     ...images('relics', 'brass-ephemeris falling-pin morning-lens')]),
   '/custom.html': new Set(['/custom.html', ...storyModules.filter(path => !storyOnly.has(path)),
-    ...js('ui', 'custom-app custom-view custom-copy custom-storage lab-view lab-copy'), ...js('engine', 'custom-run custom-serialize')]),
+    ...js('ui', 'custom-app custom-view custom-copy custom-storage lab-view lab-copy sandbox-pool-view sandbox-pool-copy sandbox-run-view'), ...js('engine', 'custom-run custom-serialize')]),
   '/kiln.html': new Set([...common, '/kiln.html', '/src/ui/styles/kiln.css', '/src/ui/styles/worlds.css', ...js('engine', 'kiln-contract kiln-serialize'),
     ...js('worlds', 'kiln-contract-data'), ...js('ui', 'kiln-app kiln-view kiln-copy kiln-storage')]),
 };

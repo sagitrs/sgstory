@@ -1,0 +1,61 @@
+export const WORLDS_HREF = './worlds.html';
+export const CUSTOM_HREF = './custom.html';
+export const CAMP_HREF = `${WORLDS_HREF}#camp`;
+export const PORTAL_HREFS = Object.freeze({
+  chronicle: `${WORLDS_HREF}#portal/chronicle`,
+  echo: `${WORLDS_HREF}#portal/echo`,
+  custom: `${CUSTOM_HREF}#portal/custom`,
+});
+
+const isReturnRef = (runId, revision) => typeof runId === 'string' && /^[A-Za-z0-9_-]+$/.test(runId) &&
+  Number.isSafeInteger(revision) && revision >= 0;
+
+export function campReturnHref(runId, revision) {
+  return isReturnRef(runId, revision) ? `${CAMP_HREF}/return/${runId}/${revision}` : null;
+}
+
+// Parse only canonical view selectors, without decoding or interpreting arbitrary suffixes.
+export function parsePortalHash(hash) {
+  if (hash === '#camp') return { kind: 'camp' };
+  if (typeof hash === 'string') {
+    const portal = /^#portal\/(chronicle|echo|custom)$/.exec(hash);
+    if (portal) return { kind: 'portal', section: portal[1] };
+    const receipt = /^#camp\/return\/([A-Za-z0-9_-]+)\/(0|[1-9][0-9]*)$/.exec(hash);
+    if (receipt) {
+      const runId = receipt[1], revision = Number(receipt[2]);
+      if (isReturnRef(runId, revision)) return { kind: 'camp', requestedReturn: { runId, revision } };
+    }
+  }
+  return { kind: 'default' };
+}
+
+// Callers supply read-only slot facts; legacyBridge means an unpromoted (unsafe) bridge.
+export function campIdentity({ hasStory, storyAway, storyRecovery, legacyBridge } = {}) {
+  if (storyRecovery) return 'recovery';
+  if (storyAway || legacyBridge) return 'away';
+  return hasStory ? 'ready' : 'no-traveler';
+}
+
+export function resolveWorldsEntry({ hash, ...storyFacts } = {}) {
+  const route = parsePortalHash(hash), identity = campIdentity(storyFacts);
+  if (route.kind === 'camp' || (route.kind === 'portal' && route.section !== 'custom')) return { ...route, identity };
+  return identity === 'away' ? { kind: 'resume-story' } : { kind: 'camp', identity };
+}
+
+// Terminal identity is supplied by the decoded slot, never by a fragment.
+export function resolveCustomEntry({ hash, customStatus = 'empty', runId, revision } = {}) {
+  const route = parsePortalHash(hash);
+  const explicit = route.kind === 'portal' && route.section === 'custom';
+  let panel = customStatus === 'empty' ? 'setup' : 'recovery';
+  if (customStatus === 'active') {
+    if (!explicit) return { kind: 'resume-custom' };
+    panel = 'resume';
+  } else if (customStatus === 'terminal') {
+    if (explicit) panel = 'setup';
+    else {
+      const href = campReturnHref(runId, revision);
+      if (href) return { kind: 'redirect', href };
+    }
+  }
+  return { kind: 'portal', section: 'custom', panel };
+}

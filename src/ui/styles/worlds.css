@@ -611,3 +611,76 @@
   border-color: #8ebba5; background: linear-gradient(155deg, #2c4a43, #232f2e);
 }
 .worlds[data-act3] .tower-stillness-hand [data-control="stillness"] .card-micro { color: #d0ffe3; }
+
+/* F20 shells; dormant until the new views are mounted. */
+.worlds[data-portal-camp], .portal-shell {
+  display: grid; grid-template-columns: minmax(0, 1fr); height: 100%; min-height: 0;
+  overflow-wrap: anywhere;
+}
+.worlds[data-portal-camp] { grid-template-rows: 54px minmax(0, 1fr) 60px; }
+.worlds[data-portal-camp] .hamlet-hud, .portal-shell .portal-header { padding: 4px 12px; }
+.worlds[data-portal-camp] .hud-stats { gap: 8px; }
+.worlds[data-portal-camp] .camp-stage {
+  display: grid; align-content: start; gap: 8px; padding: 8px 12px 12px;
+  overflow: auto; overscroll-behavior: contain;
+  background: radial-gradient(ellipse at 50% 0%, #4a3929, transparent 65%);
+}
+.worlds[data-portal-camp] h1, .portal-shell .portal-body > h1 { font: 700 24px/1.2 Georgia, serif; }
+.worlds[data-portal-camp] h1 { text-align: center; }
+.worlds[data-portal-camp] .camp-portal {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px;
+  width: 100%; min-height: 72px; padding: 8px 12px; text-align: start;
+  border: 1px solid var(--accent); border-radius: 12px;
+  background: linear-gradient(125deg, #59442d, var(--panel));
+}
+.worlds[data-portal-camp] .camp-portal .icon { width: 32px; height: 32px; color: var(--target); }
+.worlds[data-portal-camp] .camp-portal strong { display: block; font-size: 1.15rem; }
+.worlds[data-portal-camp] .camp-portal small { display: block; color: var(--muted); }
+.worlds[data-portal-camp] .camp-portal > span:last-child { font-size: 1.6rem; color: var(--target); }
+.worlds[data-portal-camp] .hamlet-buildings { gap: 8px; }
+.worlds[data-portal-camp] .hamlet-building { min-height: 88px; gap: 3px; padding: 4px; }
+.worlds[data-portal-camp] .camp-status {
+  padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px;
+  color: var(--muted); background: var(--panel); font-size: .82rem;
+}
+.worlds[data-portal-camp] .camp-footer {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center;
+  gap: 8px; padding: 0 12px; border-top: 1px solid var(--line); background: var(--panel);
+}
+.worlds[data-portal-camp] .camp-footer button, .portal-shell :is(.portal-back, .portal-nav a), .portal-shell .portal-footer button {
+  display: flex; align-items: center; justify-content: center; gap: 5px;
+  padding: 4px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface);
+  color: var(--text); text-align: center; text-decoration: none;
+}
+.portal-shell { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.portal-shell .portal-header {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px;
+  min-height: 54px; white-space: normal;
+}
+.portal-shell .portal-identity > strong { display: block; padding-block: 4px; }
+.portal-shell .portal-identity > small { display: block; color: var(--muted); }
+.portal-shell .portal-nav {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+  padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel);
+}
+.portal-shell .portal-nav [aria-current="page"] { border-color: var(--accent); color: var(--target); }
+.portal-shell .portal-body {
+  display: grid; align-content: start; grid-template-columns: minmax(0, 1fr); gap: 8px;
+  min-height: 0; padding: 12px; overflow: auto; overscroll-behavior: contain;
+}
+.portal-shell .portal-body > p { color: var(--muted); }
+.portal-shell .portal-footer:not(:empty) {
+  display: grid; align-content: center; gap: 8px; min-height: 60px; padding: 7px 12px;
+  border-top: 1px solid var(--line); background: var(--panel);
+}
+.worlds[data-portal-camp] button, .portal-shell :is(button, a[href], input:not([type="hidden"]), select), .camp-building-sheet button {
+  min-width: 44px; min-height: 44px;
+}
+.portal-shell a:focus-visible { outline: 2px solid #fff2b8; outline-offset: 2px; }
+.portal-returns, .portal-returns .returns-group, .camp-building-sheet { display: grid; gap: 8px; }
+.portal-returns .returns-group h3 { margin: 0; color: var(--target); }
+.portal-returns .returns-card {
+  padding: 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel);
+  overflow-wrap: anywhere;
+}
+.portal-returns [data-return-highlight] .returns-card { border-color: var(--accent); }

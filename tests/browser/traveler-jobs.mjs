@@ -24,7 +24,7 @@ import { act, embark, scene, start, swap, until } from '../fixtures/traveler-pol
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
 import { card, closeModal, closePortal, control, install, modal, monitor, navigate, openPortal, press, raw, ready, reload,
-  saved, target, text, viewport, writes } from './worlds.mjs';
+  saved, target, text, viewport, waitTravelerArt, writes } from './worlds.mjs';
 
 const clock = performance.now();
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
@@ -211,9 +211,10 @@ async function matrix(p) {
     assert.equal(await has(p, `${modal} [data-control^="traveler-"]`), false);
     await closeModal(p);
     await compare(p);
+    await waitTravelerArt(p, '.traveler-outfit .standee', 'traveler-male-warrior', 'traveler-male-rogue');
     const prior = projectTravelerCarry(legacy.state, legacy.bytes), quote = previewJobSwitch(prior, 'rogue');
     assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.traveler-outfit')].map(el => [
-      el.querySelector('.standee:has(svg)').dataset.standee, Number(el.querySelector('[data-job-hp]').textContent),
+      el.querySelector('.standee').dataset.standee, Number(el.querySelector('[data-job-hp]').textContent),
       Number(el.querySelector('[data-job-max]').textContent), Number(el.querySelector('[data-job-core-count]').dataset.jobCoreCount)])),
     [['warrior', quote.oldHP, quote.oldMax, prior.base.core.length], ['rogue', quote.newHP, quote.newMax, quote.coreCount]]);
     assert.ok(await has(p, '[data-job-vault-diff="locks"]'));
@@ -248,7 +249,7 @@ async function matrix(p) {
     } else await load(p, rogueFight, lang, '', 'combat', false);
     assert.equal(fight.activeLeg.jobId, 'rogue');
     assert.ok(!fight.activeLeg.ownedLoans.cardIds.includes(locked.id));
-    assert.ok(await has(p, '.hero [data-standee="rogue"] > svg'));
+    await waitTravelerArt(p, '.hero .standee', 'traveler-male-rogue');
     assert.equal(await text(p, badge), identity('rogue'));
     const cancel = await aim(p, fight);
     await capture('07-rogue-combat-offers'); await cancel();
@@ -290,7 +291,7 @@ async function inheritanceAndGuards(p) {
     { bytes: towerEnvelopeFor(await fixture(6, 'mid-combat')) }]) {
     await load(p, old, 'en', '', 'combat');
     const v = wire(old.bytes).schema;
-    assert.ok(await has(p, '.hero [data-standee="warrior"] svg'));
+    await waitTravelerArt(p, '.hero .standee', 'traveler-male-warrior');
     await click(p, 'end-turn'); await ready(p, 'combat');
     assert.equal(wire(await raw(p)).schema, v);
     await returnToCamp(p);
@@ -345,7 +346,7 @@ async function shopAndOffers(p) {
     await load(p, unlocked);
     if (job === 'rogue') { await compare(p, true); await applySwitch(p); }
     await prepareEmbark(p, floor); await depart(p); await selectNode(p); await ready(p, 'combat');
-    assert.ok(await has(p, `.hero [data-standee="${job}"] svg`));
+    await waitTravelerArt(p, '.hero .standee', `traveler-male-${job}`);
     const tags = await p.evaluate(() => [...document.querySelectorAll('.enemy:has(.standee svg) .tower-faction')].map(el => el.dataset.faction));
     assert.ok(tags.length && tags.every(tag => factions.includes(tag)));
     assert.doesNotMatch(await p.evaluate(() => document.body.innerText), /\b(?:undefined|NaN)\b/);

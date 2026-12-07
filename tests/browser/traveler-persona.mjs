@@ -6,12 +6,15 @@ import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
-import { card, closeModal, control, install, modal, monitor, navigate, press, raw, saved, target, text, viewport, writes } from './worlds.mjs';
+import { card, closeModal, control, install, modal, monitor, navigate, pauseTravelerArt, press, raw, saved, target, text, viewport, waitTravelerArt, writes } from './worlds.mjs';
+import { locales, sizes } from '../fixtures/battle-stage.mjs';
 import { portalOrigin, watch } from '../fixtures/portal-origin.mjs';
 import { start, act, embark, select, swap, until, scene } from '../fixtures/traveler-policy.js';
 import { start as oldStart, embark as oldEmbark, toCamp } from '../fixtures/tower-policy.js';
 import { until as untilCustom } from '../fixtures/custom-policy.js';
-import { createCustomRun } from '../../src/engine/custom-run.js';
+import { policy as sandboxPolicy, until as untilSandbox, verdict } from '../fixtures/sandbox-policy.js';
+import { createCustomRun, createSandboxRun, customReachable, dispatchCustom, resolveCustomOp } from '../../src/engine/custom-run.js';
+import { sandboxPoolFromPreset } from '../../src/engine/sandbox-deal.js';
 import { projectTravelerCarry, serializeTraveler } from '../../src/engine/traveler-serialize.js';
 import { sealTowerLedgerPages } from '../../src/engine/tower-serialize.js';
 import { inspectTowerPlay } from '../../src/engine/tower-combat.js';
@@ -28,6 +31,8 @@ const binary = process.env.CHROMIUM_BIN ?? 'chromium';
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const checkout = await realpath(git('rev-parse', '--show-toplevel'));
 const auditOnly = process.argv.includes('--audit-only');
+const standeesAudit = process.argv.includes('--standees-audit');
+assert.ok(!standeesAudit || process.env.STANDEE_SHOTS_DIR, '--standees-audit needs STANDEE_SHOTS_DIR');
 assert.ok(!auditOnly || process.env.PERSONA_SHOTS_DIR, '--audit-only needs PERSONA_SHOTS_DIR');
 async function outputDir(arg) {
   if (!arg) return null;
@@ -44,7 +49,7 @@ async function outputDir(arg) {
   await mkdir(dir, { recursive: true });
   return realpath(dir);
 }
-const dir = await outputDir(process.env.PERSONA_SHOTS_DIR);
+const dir = await outputDir(standeesAudit ? process.env.STANDEE_SHOTS_DIR : process.env.PERSONA_SHOTS_DIR);
 const pngs = [];
 async function artifact(name) {
   const path = join(dir, name);
@@ -78,8 +83,19 @@ const setKey = (p, key, value) => p.evaluate((key, value) => {
 const resetMonitor = p => p.evaluate(() => { window.writes = []; window.personaReads = []; });
 const waitPersona = (p, persona) => p.until(id => document.querySelector(`[data-persona-choice="${id}"][aria-pressed="true"]`), persona);
 const choose = async (p, persona) => { await fromModal(p, `persona-${persona}`); await waitPersona(p, persona); };
-const allArt = (p, selector) => p.evaluate(s => [...document.querySelectorAll(s)].map(node => node.dataset.artKey), selector);
 const expectedPair = persona => ['warrior', 'rogue'].map(job => `traveler-${persona}-${job}`);
+const outfits = `${modal} .standee`, hero = '.hero .standee', registration = '.worlds-heroes .standee';
+const standeeRequests = audit => audit.filter(({ path }) => path.includes('/assets/art/standees/')).map(({ path }) => path);
+const artPath = (prefix, key) => `${prefix}assets/art/standees/${key}.webp`;
+const waitFallback = (p, key) => p.until((sel, key) => {
+  const node = document.querySelector(sel);
+  const [, persona, job] = key.split('-');
+  const svg = node?.querySelector('svg');
+  return node?.dataset.artKey === key && node.dataset.persona === persona && node.dataset.standee === job &&
+    !node.querySelector('.standee-overlay') && svg.checkVisibility({ visibilityProperty: true }) &&
+    getComputedStyle(svg).visibility === 'visible';
+}, hero, key);
+
 const hashSlots = async p => {
   const values = await p.evaluate((story, keys) => Object.keys(localStorage).sort().filter(k => keys.includes(k) ||
     k.startsWith(`${story}.page.`) || k.startsWith(`${story}.carry8.`)).map(k => [k, localStorage.getItem(k)]),
@@ -217,15 +233,15 @@ async function matrix(p) {
     assert.equal(await text(p, outfitBadge), zh ? '男 · 战士' : 'Male · Warrior');
     await snap('01-camp-ready');
     await click(p, 'camp-outfitter'); await waitPersona(p, 'male');
-    assert.deepEqual(await allArt(p, `${modal} .standee`), expectedPair('male'));
+    await waitTravelerArt(p, outfits, ...expectedPair('male'));
     await snap('02-outfitter-male');
     await choose(p, 'female');
-    assert.deepEqual(await allArt(p, `${modal} .standee`), expectedPair('female'));
+    await waitTravelerArt(p, outfits, ...expectedPair('female'));
     await snap('03-outfitter-female');
     await fromModal(p, 'traveler-review');
     assert.equal(await text(p, '[data-job-hp-warning]'), zh ? '换职后有 10 点当前生命超出上限，将不保留' :
       'Switching lowers max HP; 10 current HP above the new cap will not be kept');
-    assert.deepEqual(await allArt(p, `${modal} .standee`), expectedPair('female'));
+    await waitTravelerArt(p, outfits, ...expectedPair('female'));
     await snap('04-outfitter-hp-confirm');
     await closeModal(p); await focusedControl(p, 'camp-outfitter');
     assert.deepEqual(await writes(p), preferenceWrites(1));
@@ -237,7 +253,7 @@ async function matrix(p) {
     ]) {
       await loadCamp(story, identity);
       await click(p, 'camp-outfitter'); await choose(p, 'female');
-      assert.deepEqual(await allArt(p, `${modal} .standee`), expectedPair('female'));
+      await waitTravelerArt(p, outfits, ...expectedPair('female'));
       assert.ok(await has(p, `${modal} ${control('traveler-review')}:disabled`));
       assert.match(await text(p, '[data-job-reason]'), reason);
       assert.deepEqual(await writes(p), preferenceWrites(1));
@@ -253,7 +269,7 @@ async function matrix(p) {
     assert.ok(await has(p, '[data-testid="last-return"]'));
     await load(combatStory, 'worlds.html', fight);
     await settings(p, 'male'); await choose(p, 'female');
-    assert.deepEqual(await allArt(p, '.hero .standee'), ['traveler-female-warrior']);
+    await waitTravelerArt(p, hero, 'traveler-female-warrior');
     await snap('09-story-settings-persona');
     await closeModal(p); await focusedControl(p, 'settings');
     assert.deepEqual(await writes(p), preferenceWrites(1));
@@ -322,7 +338,7 @@ async function decouplingAndSync(a, b) {
   assert.ok(prior[2] > 0, 'scroll preservation must exercise a scrolled confirmation');
   await choose(b, 'male'); await waitPersona(a, 'male');
   assert.deepEqual(await pending(a), prior);
-  assert.deepEqual(await allArt(a, `${modal} .standee`), expectedPair('male'));
+  await waitTravelerArt(a, outfits, ...expectedPair('male'));
   await choose(a, 'female'); await waitPersona(b, 'female'); await focusedControl(b, 'persona-female');
   assert.deepEqual(await draft(b), beforeDraft);
   assert.deepEqual(await pending(a), prior);
@@ -422,7 +438,7 @@ async function aimAndHand(a, b) {
   await a.until(s => document.querySelectorAll(s).length === 2, active);
   await choose(b, 'female');
   await a.until(key => window.personaEvents.includes(key), KEY);
-  assert.deepEqual(await allArt(a, '.hero .standee'), ['traveler-male-warrior']);
+  await waitTravelerArt(a, hero, 'traveler-male-warrior');
   assert.deepEqual(await rects(a, hits), before, '0.00px unrounded hit-rect shift');
   assert.deepEqual(await rects(a, chest), anchor, '0.00px unrounded chest-anchor shift');
   assert.equal(await a.evaluate(s => document.querySelectorAll(s).length, active), 2);
@@ -439,7 +455,7 @@ async function aimAndHand(a, b) {
   await a.until(s => document.querySelectorAll(s).length === 2, active);
   await choose(b, 'male');
   await a.until(() => window.personaEvents.length === 2);
-  assert.deepEqual(await allArt(a, '.hero .standee'), ['traveler-female-warrior']);
+  await waitTravelerArt(a, hero, 'traveler-female-warrior');
   await touch('touchEnd');
   await a.until(() => document.querySelector('.hero .standee')?.dataset.persona === 'male' && !document.querySelector('[data-save-pending]'));
   const played = await saved(a);
@@ -477,7 +493,8 @@ async function storySettingsAndChoices(p) {
     await checkpoint(p, story);
     await open(p, path, view);
     if (!story) {
-      assert.deepEqual(await allArt(p, '.worlds-heroes .standee'), expectedPair('male'));
+      await p.evaluate(s => document.querySelector(s).scrollIntoView({ block: 'center' }), registration);
+      await waitTravelerArt(p, registration, ...expectedPair('male'));
       await p.evaluate(() => {
         const input = document.querySelector('#worlds-seed');
         input.value = 'registration draft'; input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -487,12 +504,12 @@ async function storySettingsAndChoices(p) {
     await settings(p, 'male'); await choose(p, 'female');
     await closeModal(p); await focusedControl(p, 'settings');
     if (!story) {
-      assert.deepEqual(await allArt(p, '.worlds-heroes .standee'), expectedPair('female'));
+      await waitTravelerArt(p, registration, ...expectedPair('female'));
       assert.equal(await p.evaluate(() => document.querySelector('#worlds-seed').value), 'registration draft');
     }
     if (typeof story === 'string') {
       await click(p, 'camp-recovery');
-      assert.deepEqual(await allArt(p, `${modal} .worlds-heroes .standee`), expectedPair('female'));
+      await waitTravelerArt(p, `${modal} ${registration}`, ...expectedPair('female'));
     }
     assert.equal(await raw(p), bytes);
     assert.deepEqual(await writes(p), preferenceWrites(1));
@@ -547,15 +564,196 @@ async function race(a, sandboxTab, rival) {
   await noWrites(rival);
 }
 
+async function checkColdArt(p, requests, prefix, persona, outcome, options = {}) {
+  const key = `traveler-${persona}-warrior`, path = artPath(prefix, key);
+  const start = requests.length, errorsAt = p.errors.length;
+  const gate = await pauseTravelerArt(p);
+  await checkpoint(p, combatStory, { ...options, persona });
+  await open(p, prefix + 'worlds.html', fight);
+  const request = await gate.take();
+  assert.equal(request.path, path);
+  const hits = '.actor, .actor-footplate, .actor-face, .hero .standee, .battle-bar, .hand .card, .battle-actions button, [data-stage-aim]';
+  const before = await rects(p, hits);
+  assert.ok(await p.evaluate(s => {
+    const node = document.querySelector(s);
+    return node.querySelector('.standee-overlay').hidden && getComputedStyle(node.querySelector('svg')).visibility === 'visible';
+  }, hero));
+
+  if (outcome === 'ok') {
+    await request.resume();
+    await waitTravelerArt(p, hero, key);
+  } else {
+    if (outcome === 'offline') await request.fail();
+    else await request.respond(outcome === '404' ? 404 : 200, 'Invalid WebP bytes');
+    await waitFallback(p, key);
+    // Repeated same-persona sync must leave the failed mount alone.
+    for (let count = 0; count < 3; count++) {
+      await p.evaluate(async () => {
+        const { syncTravelerStandees } = await import('./src/ui/battle-standees.js');
+        syncTravelerStandees(document.querySelector('.battle-stage'), document.querySelector('.hero .standee').dataset.persona);
+      });
+    }
+    if (outcome !== 'decode') {
+      const expected = p.errors.splice(errorsAt);
+      assert.ok(expected.length > 0, outcome);
+      for (const event of expected) {
+        const url = event.response?.url ?? event.entry?.url ?? event.url;
+        assert.equal(new URL(url).pathname, path);
+        assert.ok(event.response?.status === 404 || event.loadingFailed || event.entry?.source === 'network');
+      }
+    }
+  }
+  assert.deepEqual(await rects(p, hits), before, `0.00px unrounded geometry delta on ${outcome}`);
+  assert.deepEqual(standeeRequests(requests.slice(start)), [path]);
+  await gate.stop();
+}
+
+async function rapidOutfitter(p, requests, prefix) {
+  const start = requests.length, gate = await pauseTravelerArt(p);
+  await checkpoint(p, readyStory);
+  await open(p, prefix + 'worlds.html#camp', camp);
+  assert.deepEqual(standeeRequests(requests.slice(start)), [], 'Camp badge requests zero standee images');
+  await click(p, 'camp-outfitter');
+  const male = [await gate.take(), await gate.take()];
+  await p.evaluate(s => { window.oldOutfits = [...document.querySelectorAll(s)]; }, outfits);
+  await choose(p, 'female');
+  const female = [await gate.take(), await gate.take()];
+  assert.deepEqual(male.map(r => r.path).sort(), expectedPair('male').map(key => artPath(prefix, key)).sort());
+  assert.deepEqual(female.map(r => r.path).sort(), expectedPair('female').map(key => artPath(prefix, key)).sort());
+  for (const request of female.toReversed()) await request.resume();
+  await waitTravelerArt(p, outfits, ...expectedPair('female'));
+  for (const request of male.toReversed()) await request.resume();
+  await p.until(() => window.oldOutfits.every(node => !node.isConnected && !node.querySelector('.standee-overlay')));
+  await waitTravelerArt(p, outfits, ...expectedPair('female'));
+  assert.deepEqual(standeeRequests(requests.slice(start)).sort(),
+    [...expectedPair('male'), ...expectedPair('female')].map(key => artPath(prefix, key)).sort());
+  await gate.stop();
+  await choose(p, 'male'); await choose(p, 'female');
+  await waitTravelerArt(p, outfits, ...expectedPair('female'));
+  await closeModal(p);
+}
+
+function doomFight(job) {
+  const preset = sandboxPoolFromPreset('f22-3');
+  const pool = { normal: preset.normal, elite: [], event: [], boss: ['era/f22-3/boss/sovereign-of-shards-fight'] };
+  const run = createSandboxRun({ seed: 10, heroId: job, runId: `standee-doom-${job}`, pool, lab: verdict });
+  // At the boss, guard until two reflections have spawned and Sign the Writ is
+  // in hand. Every snapshot is replayable through the normal Sandbox codec.
+  let state = untilSandbox(run, s => s.scene.combat?.enemies[0].definition.id === 'sovereign-of-shards', {},
+    s => s.scene.kind === 'endpoint' ? sandboxPolicy(s, { deliver: false }) : null);
+  for (let i = 0; i < 32 && state.scene.kind === 'fight'; i++) {
+    const { enemies, hand } = state.scene.combat;
+    const writ = hand.find(c => c.cardId === 'lv-writ');
+    if (enemies.filter(e => e.hp > 0).length === 3 && writ) {
+      const doomed = dispatchCustom(state, ['play', writ.id, enemies[0].id]);
+      assert.equal(doomed.scene.combat.enemies[0].statuses.doom, 8);
+      const strike = doomed.scene.combat.hand.find(c => c.cardId === 'strike');
+      assert.ok(strike && resolveCustomOp(doomed, ['play', strike.id, enemies[0].id]).allowed);
+      return { bytes: customCodec.encode(doomed), strike: strike.id, foe: enemies[0].id };
+    }
+    const guard = hand.find(c => ['defend', 'lv-stay'].includes(c.cardId) && resolveCustomOp(state, ['play', c.id, null]).allowed);
+    state = dispatchCustom(state, guard ? ['play', guard.id, null] : ['end']);
+  }
+  assert.fail(`No three-foe Doom checkpoint for ${job}`);
+}
+
+async function standeeMatrix(p, requests) {
+  const battles = { warrior: doomFight('warrior'), rogue: doomFight('rogue') };
+  const sandboxRun = createSandboxRun({ seed: 124, heroId: 'rogue', runId: 'standee-audit' });
+  const { r, col } = customReachable(sandboxRun).find(node => node.type === 'normal');
+  const sandboxFight = customCodec.encode(dispatchCustom(sandboxRun, ['node', r, col]));
+  for (const [w, h] of sizes) for (const lang of locales) {
+    const prefix = w === 350 ? '/' : '/sgstory/';
+    await viewport(p, w, h);
+    const snap = async name => {
+      const label = `${w}x${h}-${lang}-${name}`;
+      await geometry(p, w, h, lang, label);
+      const path = await artifact(`${label}.png`);
+      await p.shot(path); pngs.push(path);
+    };
+
+    await checkpoint(p, readyStory, { lang });
+    await open(p, prefix + 'worlds.html#camp', camp);
+    await click(p, 'camp-outfitter');
+    for (const [name, persona] of [['01-outfitter-male-dual', 'male'], ['02-outfitter-female-dual', 'female']]) {
+      await choose(p, persona);
+      await waitTravelerArt(p, outfits, ...expectedPair(persona));
+      await snap(name);
+    }
+
+    const loadDoom = async (persona, job) => {
+      await checkpoint(p, null, { lang, persona, customBytes: battles[job].bytes });
+      await open(p, prefix + 'custom.html', fight);
+      await waitTravelerArt(p, hero, `traveler-${persona}-${job}`);
+      assert.equal(await p.evaluate(() => document.querySelectorAll('.enemy').length), 3);
+      assert.match(await text(p, '.lab-doom-strip:not([hidden])'), /8/);
+    };
+    for (const [number, persona, job] of [['03', 'male', 'warrior'], ['04', 'male', 'rogue'],
+      ['05', 'female', 'warrior'], ['06', 'female', 'rogue']]) {
+      await loadDoom(persona, job);
+      await snap(`${number}-battle-${persona}-${job}-3foe`);
+    }
+    for (const [name, persona] of [['07-aim-male', 'male'], ['08-aim-female', 'female']]) {
+      await loadDoom(persona, 'warrior');
+      const buttons = '.bands button', before = await rects(p, buttons);
+      const point = async sel => {
+        const [[x, y, w, h]] = await rects(p, sel);
+        return { x: x + w / 2, y: y + h / 2 };
+      };
+      const touch = (type, ...touchPoints) => p.command('Input.dispatchTouchEvent', { type, touchPoints });
+      const from = await point(card(battles.warrior.strike));
+      await touch('touchStart', from);
+      await touch('touchMove', { ...from, y: from.y - 35 });
+      await touch('touchMove', await point(target(battles.warrior.foe)));
+      await p.until(() => document.querySelector('.targeting-arrow').style.visibility === 'visible' &&
+        document.querySelector('.enemy').dataset.dropState === 'active');
+      assert.deepEqual(await rects(p, buttons), before, '0.00px unrounded pre-release shift');
+      assert.ok(await p.evaluate(() => {
+        const { x, y } = document.querySelector('#game').getBoundingClientRect();
+        const chest = document.querySelector('.enemy [data-stage-aim]').getBoundingClientRect();
+        const [endX, endY] = document.querySelector('.arrow-curve').getAttribute('d').split(' ').slice(-2).map(Number);
+        return endX === chest.x - x && endY === chest.y - y;
+      }));
+      await snap(name);
+      await touch('touchCancel');
+    }
+
+    for (const [name, persona] of [['09-fallback-male-svg', 'male'], ['10-fallback-female-svg', 'female']]) {
+      await checkColdArt(p, requests, prefix, persona, '404', { lang });
+      await snap(name);
+    }
+    await checkpoint(p, null, { lang, persona: 'female' });
+    await open(p, prefix + 'worlds.html#portal/chronicle', '.portal-registration');
+    await p.evaluate(s => document.querySelector(s).scrollIntoView({ block: 'center' }), registration);
+    await waitTravelerArt(p, registration, ...expectedPair('female'));
+    await snap('11-registration-preview');
+
+    await checkpoint(p, readyStory, { lang, persona: 'male', customBytes: sandboxFight });
+    await open(p, prefix + 'custom.html', fight);
+    await waitTravelerArt(p, hero, 'traveler-male-rogue');
+    await snap('12-sandbox-live-combat');
+  }
+}
+
 const server = await portalOrigin();
 const a = await openChromium(binary, { url: server.url });
 const audit = [];
 try {
   watch(a, { audit }); await instrument(a);
   await open(a, '/worlds.html#camp', camp);
-  if (!auditOnly) {
+  if (standeesAudit) {
+    await standeeMatrix(a, audit);
+  } else if (!auditOnly) {
     const b = await a.newPage(); watch(b, { audit }); await instrument(b);
     const third = await a.newPage(); await instrument(third);
+    for (const prefix of ['/', '/sgstory/']) {
+      await viewport(a, 360, 640);
+      await rapidOutfitter(a, audit, prefix);
+      await checkColdArt(a, audit, prefix, 'male', 'ok');
+      await checkColdArt(a, audit, prefix, 'female', prefix === '/' ? 'offline' : 'decode');
+    }
+    await checkColdArt(a, audit, '/', 'male', '404');
+    console.log('Traveler art: visible-only requests, out-of-order outfits, decode, offline and 404 verified.');
     await decouplingAndSync(a, b);
     await archives(a, third);
     await aimAndHand(a, b);
@@ -565,7 +763,7 @@ try {
     for (const page of [b, third]) { assert.deepEqual(page.errors, []); await page.closePage(); }
     console.log('Traveler Persona: decoupled changes, cross-tab live aim, settings, exact save isolation and real Story CAS verified.');
   }
-  await matrix(a);
+  if (!standeesAudit) await matrix(a);
   for (const prefix of ['/', '/sgstory']) for (const doc of ['worlds.html', 'custom.html']) {
     const root = prefix === '/' ? '/' : '/sgstory/';
     assert.ok(audit.some(req => req.from === root + doc && req.path === `${root}src/ui/traveler-persona.js`));
@@ -573,10 +771,10 @@ try {
   assert.deepEqual(a.errors, []);
   assert.ok(server.requests.every(req => req.method === 'GET'));
   if (dir) {
-    assert.equal(pngs.length, 60);
+    assert.equal(pngs.length, standeesAudit ? 72 : 60);
     await writeFile(await artifact('paths.txt'), `HEAD ${git('rev-parse', 'HEAD')}\nTree ${git('rev-parse', 'HEAD^{tree}')}\n` +
       `Browser: ${execFileSync(binary, ['--version'], { encoding: 'utf8' }).trim()}\n` +
       `FONTCONFIG_FILE: ${process.env.FONTCONFIG_FILE ?? '(default)'}\n${pngs.join('\n')}\n`);
   }
-  console.log(`Traveler Persona: 60 visual states, 36 Camp geometry checks${dir ? ' and 60 PNGs' : ''}; ${audit.length} allowlisted requests (${((performance.now() - clock) / 1000).toFixed(2)}s).`);
+  console.log(`Traveler Persona: ${standeesAudit ? '72 standee PNGs' : `60 visual states, 36 Camp geometry checks${dir ? ' and 60 PNGs' : ''}`}; ${audit.length} allowlisted requests (${((performance.now() - clock) / 1000).toFixed(2)}s).`);
 } finally { await a.close(); await server.close(); }

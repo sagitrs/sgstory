@@ -8,8 +8,31 @@ import { esc } from './components/primitives.js';
  * canvas:[number,number], feet:[number,number], aim:[number,number],
  * facing:'left'|'right', safeBounds:[number,number,number,number], fallbackKey:string}} StandeeArt
  */
+function travelerArt(key, fallbackKey, anchors) {
+  return [key, { key, src: `./assets/art/standees/${key}.webp`, fallbackKey,
+    canvas: [512, 640], format: 'webp', alpha: true, facing: 'right', ...anchors }];
+}
+
+// Anchor coordinates are measured by tools/art/build-traveler-standees.py.
 /** @type {Readonly<Partial<Record<string, StandeeArt>>>} */
-export const StandeeArt = Object.freeze({});
+export const StandeeArt = Object.freeze(Object.fromEntries([
+  travelerArt('traveler-male-warrior', 'warrior', {
+    feet: [0.441318, 0.96875], aim: [0.533731, 0.233147],
+    safeBounds: [0.173828125, 0.01875, 0.826171875, 0.9796875],
+  }),
+  travelerArt('traveler-male-rogue', 'rogue', {
+    feet: [0.790309, 0.96875], aim: [0.543617, 0.307652],
+    safeBounds: [0.044921875, 0.01875, 0.955078125, 0.96875],
+  }),
+  travelerArt('traveler-female-warrior', 'warrior', {
+    feet: [0.318625, 0.96875], aim: [0.505709, 0.268195],
+    safeBounds: [0.21875, 0.01875, 0.78125, 0.96875],
+  }),
+  travelerArt('traveler-female-rogue', 'rogue', {
+    feet: [0.842147, 0.96875], aim: [0.58998, 0.406206],
+    safeBounds: [0.0234375, 0.096875, 0.9765625, 0.9703125],
+  }),
+]));
 
 const svg = content => `<svg viewBox="0 0 120 144" focusable="false" aria-hidden="true"
   xmlns="http://www.w3.org/2000/svg">${content}</svg>`;
@@ -174,11 +197,15 @@ export function standee(actor, travelerJob, persona = 'male') {
     const rogue = travelerJob === 'rogue';
     drawing = traveler(persona, rogue);
     aim = persona === 'female' ? (rogue ? [49, 45] : [47, 40]) : (rogue ? [48, 50] : [52, 41]);
-    if (art) {
-      aim = artPoint(art.aim, art.facing !== facing);
-      feet = artPoint(art.feet, art.facing !== facing);
-    }
+    feet = persona === 'female' ? (rogue ? [78, 92] : [28, 91]) : (rogue ? [78, 92] : [36, 93]);
     alpha = ` data-persona="${persona}" data-art-key="${esc(artKey)}"`;
+    if (art) {
+      const mirror = art.facing !== facing;
+      // Keep the target point fixed through loading and fallback.
+      aim = artPoint(art.aim, mirror);
+      const [x, y] = artPoint(art.feet, mirror);
+      alpha += ` style="--webp-feet-x:${x}%;--webp-feet-y:${y}%"`;
+    }
   } else if (art) {
     const mirror = art.facing !== facing;
     aim = artPoint(art.aim, mirror);
@@ -199,7 +226,7 @@ export function standee(actor, travelerJob, persona = 'male') {
     drawing = authoredStandee('well-listener', 'old-gods');
   }
   return `<span class="standee" data-standee="${esc(key)}" data-facing="${facing}"${alpha} aria-hidden="true">
-    <span class="standee-shadow" style="left:${feet[0]}%;top:${feet[1]}%"></span>${drawing}
+    <span class="standee-shadow" style="--feet-x:${feet[0]}%;--feet-y:${feet[1]}%"></span>${drawing}
     <span data-stage-aim style="left:${aim[0]}%;top:${aim[1]}%"></span></span>`;
 }
 
@@ -230,16 +257,43 @@ export async function mountTravelerArt(node, catalog = StandeeArt) {
   image.remove();
 }
 
+// The registration form and outfit sheets can scroll in a short viewport.
+// Observe only pending mounts so replaced art never requests a file offscreen.
+const pendingArt = new Set();
+let visibleArt;
+function stopObserving(node) {
+  visibleArt.unobserve(node);
+  pendingArt.delete(node);
+}
+function observeArt(node) {
+  if (requestedArt.has(node) || pendingArt.has(node) || !Object.hasOwn(StandeeArt, node.dataset.artKey)) return;
+  visibleArt ??= new IntersectionObserver(entries => {
+    for (const { target, intersectionRatio } of entries) {
+      if (!pendingArt.has(target)) continue;
+      if (!target.isConnected || intersectionRatio > 0) {
+        stopObserving(target);
+        void mountTravelerArt(target);
+      }
+    }
+  }, { threshold: Number.EPSILON });
+  pendingArt.add(node);
+  visibleArt.observe(node);
+}
+
 export function syncTravelerStandees(root, persona, { deferBattle = false } = {}) {
-  for (const node of root.querySelectorAll('.standee[data-persona]')) {
+  for (const node of pendingArt) {
+    if (!node.isConnected) stopObserving(node);
+  }
+  for (let node of root.querySelectorAll('.standee[data-persona]')) {
     if (node.closest('dialog:not([open]), [hidden]')) continue;
-    if (node.dataset.persona === persona) {
-      void mountTravelerArt(node);
-    } else if (!(deferBattle && node.closest('.battle-stage'))) {
+    if (node.dataset.persona !== persona) {
+      if (deferBattle && node.closest('.battle-stage')) continue;
+      if (pendingArt.has(node)) stopObserving(node);
       node.insertAdjacentHTML('afterend', standee({}, node.dataset.standee, persona));
       const replacement = node.nextElementSibling;
       node.remove();
-      void mountTravelerArt(replacement);
+      node = replacement;
     }
+    observeArt(node);
   }
 }

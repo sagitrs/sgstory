@@ -62,12 +62,12 @@
 .battle-stage .actor .tower-faction svg { width: 10px; height: 10px; }
 #game .battle-stage .actor .actor-face { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: end center; container-type: size; }
 .battle-stage .standee {
-  --art-ratio: 120 / 144;
-  position: relative; display: grid; width: min(100cqw, 100cqh * var(--art-ratio)); aspect-ratio: var(--art-ratio);
+  position: relative; display: grid; width: min(100cqw, 100cqh * var(--art-ratio, 120 / 144));
+  aspect-ratio: var(--art-ratio, 120 / 144);
 }
 .battle-stage .standee[data-feather] { --art-ratio: 1; width: min(100cqw, 110cqh); max-height: 100%; }
 .standee > :is(img, svg) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; }
-.battle-stage .standee[data-persona] { --art-ratio: 4 / 5; }
+.standee[data-persona] { --art-ratio: 4 / 5; }
 .standee[data-persona] > :is(img, svg) { object-fit: contain; }
 .standee:has(> .standee-overlay:not([hidden])) > svg { visibility: hidden; }
 .standee img[data-mirror] { transform: scaleX(-1); }
@@ -78,8 +78,13 @@
   mask-composite: intersect;
 }
 .standee-shadow {
-  position: absolute; width: 78%; height: 13%; translate: -50% -50%;
+  position: absolute; left: var(--feet-x); top: var(--feet-y);
+  width: 78%; height: 13%; translate: -50% -50%;
   background: radial-gradient(ellipse, #08060ad9 10%, #08060a70 46%, transparent 72%);
+}
+.standee[data-persona] > .standee-shadow { width: 36%; height: 6%; }
+.standee:has(> .standee-overlay:not([hidden])) > .standee-shadow {
+  left: var(--webp-feet-x); top: var(--webp-feet-y);
 }
 .standee [data-stage-aim] { position: absolute; }
 .battle-stage .actor:is([data-drop-state="valid"], [data-drop-state="active"]) { outline: none; box-shadow: none; }

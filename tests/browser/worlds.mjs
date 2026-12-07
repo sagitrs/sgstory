@@ -17,7 +17,7 @@ import { CUSTOM_SAVE_KEY } from '../../src/ui/custom-storage.js';
 import { KILN_SAVE_KEY } from '../../src/ui/kiln-storage.js';
 import { SAVE_KEY } from '../../src/ui/storage.js';
 import { WORLDS_SAVE_KEY as KEY, travelerCarryKey, worldsTravelerCodec } from '../../src/ui/traveler-storage.js';
-import { towerPageKey } from '../../src/ui/tower-storage.js';
+import { towerPageKey, worldsTowerCodec } from '../../src/ui/tower-storage.js';
 import { carryTower } from '../../src/engine/tower-serialize.js';
 import { projectTravelerCarry } from '../../src/engine/traveler-serialize.js';
 import { projectSafeBridge5 } from '../../src/engine/hamlet-serialize.js';
@@ -29,6 +29,44 @@ export const modal = '.worlds-sheet[open]';
 export const live = '[data-testid="story-live"]';
 export const text = (p, selector) => p.evaluate(s => document.querySelector(s)?.textContent.trim(), selector);
 export const raw = (p, key = KEY) => p.evaluate(k => localStorage.getItem(k), key);
+export const waitTravelerArt = (p, selector, ...keys) => p.until((selector, keys) => {
+  const stands = [...document.querySelectorAll(selector)];
+  return stands.length === keys.length && stands.every((node, index) => {
+    const key = keys[index];
+    const image = node.querySelector(':scope > .standee-overlay');
+    const svg = node.querySelector(':scope > svg');
+    return node.dataset.artKey === key && image?.getAttribute('src') === `./assets/art/standees/${key}.webp` &&
+      !image.hidden && image.complete && image.naturalWidth === 512 && image.naturalHeight === 640 &&
+      image.checkVisibility({ visibilityProperty: true }) && getComputedStyle(svg).visibility === 'hidden';
+  });
+}, selector, keys);
+
+export async function pauseTravelerArt(p) {
+  const paused = [];
+  const off = p.on('Fetch.requestPaused', event => paused.push(event));
+  await p.command('Fetch.enable', { patterns: [{ urlPattern: '*/assets/art/standees/traveler-*.webp', resourceType: 'Image' }] });
+  return {
+    async take() {
+      const deadline = performance.now() + 3000;
+      while (!paused.length && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+      assert.ok(paused.length, 'Traveler WebP request was never intercepted');
+      const { requestId, request } = paused.shift();
+      return {
+        path: new URL(request.url).pathname,
+        resume: () => p.command('Fetch.continueRequest', { requestId }),
+        respond: (responseCode, body = '') => p.command('Fetch.fulfillRequest', { requestId, responseCode,
+          responseHeaders: [{ name: 'Content-Type', value: 'image/webp' }], body: Buffer.from(body).toString('base64') }),
+        fail: () => p.command('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' }),
+      };
+    },
+    async stop() {
+      assert.equal(paused.length, 0, 'Unexpected pending Traveler WebP request');
+      await p.command('Fetch.disable');
+      off();
+    },
+  };
+}
+
 const unwrap = state => state?.mode === 'bridge6' ? unwrap(state.v6) : state?.mode === 'bridge5' ? state.v5 : state;
 export const saved = async p => {
   const bytes = await raw(p);
@@ -189,8 +227,21 @@ export async function shots(prefix) {
   }, finish: async () => { if (dir) await writeFile(join(dir, 'paths.txt'), `${paths.join('\n')}\n`); } };
 }
 export async function assetCount() {
-  const assets = await readdir(new URL('../../assets/art/', import.meta.url), { recursive: true });
-  assert.equal(assets.filter(path => path.endsWith('.webp')).length, 107);
+  const art = new URL('../../assets/art/', import.meta.url);
+  const [assets, legacy, standees] = await Promise.all([
+    readdir(art, { recursive: true, withFileTypes: true }),
+    readFile(new URL('ledger.json', art), 'utf8').then(JSON.parse),
+    readFile(new URL('standees/ledger.json', art), 'utf8').then(JSON.parse),
+  ]);
+  const accepted = legacy.entries.filter(entry => entry.status === 'accepted');
+  assert.equal(accepted.length, 107);
+  assert.equal(standees.entries.length, 4);
+  const listed = [...accepted, ...standees.entries].map(entry => entry.path).sort();
+  assert.equal(new Set(listed).size, 111);
+  const root = fileURLToPath(art);
+  const onDisk = assets.filter(entry => entry.name.endsWith('.webp'))
+    .map(entry => `assets/art/${relative(root, join(entry.parentPath, entry.name)).split(sep).join('/')}`).sort();
+  assert.deepEqual(onDisk, listed);
 }
 
 async function main() {
@@ -329,7 +380,7 @@ async function main() {
     await assetCount();
     assert.deepEqual(p.errors, []);
     await shot.finish();
-    console.log(`Worlds: ${checkpoints} historical checkpoints, corrupt recovery/replacement, F20↔F21 navigation, ${count()} allowed requests, 107 WebPs, no Chromium errors (${((performance.now() - start) / 1000).toFixed(2)}s).`);
+    console.log(`Worlds: ${checkpoints} historical checkpoints, corrupt recovery/replacement, F20↔F21 navigation, ${count()} allowed requests, 111 WebPs across both ledgers, no Chromium errors (${((performance.now() - start) / 1000).toFixed(2)}s).`);
   } finally { await p.close(); }
 }
 

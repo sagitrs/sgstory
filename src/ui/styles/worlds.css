@@ -902,7 +902,8 @@
   height: var(--portrait-height); min-width: 0; display: grid; place-items: end center;
 }
 .traveler-portrait .standee {
-  position: relative; display: block; width: min(100%, var(--portrait-height) * 4 / 5); aspect-ratio: 4 / 5;
+  position: relative; display: block; width: min(100%, var(--portrait-height) * var(--art-ratio));
+  aspect-ratio: var(--art-ratio);
   filter: drop-shadow(0 3px 4px #160f12b3);
 }
 .traveler-outfit dl { margin: 3px 0; font-size: .8rem; }

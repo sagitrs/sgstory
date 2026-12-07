@@ -110,7 +110,7 @@ async function load(p, { bytes, pages = {} }, locale = 'en', hash = '', phase = 
 const checkpoint = p => p.evaluate(key => ({ bytes: localStorage.getItem(key), pages: Object.fromEntries(Object.keys(localStorage)
   .filter(part => part.startsWith(`${key}.page.`) || part.startsWith(`${key}.carry8.`)).map(part => [part, localStorage.getItem(part)])) }), WORLDS_SAVE_KEY);
 async function compare(p, review = false) {
-  await click(p, training); await click(p, 'traveler-job');
+  await click(p, 'camp-outfitter');
   if (review) await click(p, 'traveler-review');
 }
 async function applySwitch(p) {
@@ -205,6 +205,11 @@ async function matrix(p) {
     assert.equal(await p.evaluate(() => document.querySelectorAll('.hamlet-building').length), 4);
     assert.equal(await has(p, control('traveler-job')), false);
     await capture('01-camp-warrior-badge');
+    await click(p, training);
+    assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.camp-building-sheet [data-hamlet-track] button')]
+      .map(el => el.dataset.control)), ['hamlet-upgrade-card-case', 'hamlet-upgrade-instruction']);
+    assert.equal(await has(p, `${modal} [data-control^="traveler-"]`), false);
+    await closeModal(p);
     await compare(p);
     const prior = projectTravelerCarry(legacy.state, legacy.bytes), quote = previewJobSwitch(prior, 'rogue');
     assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.traveler-outfit')].map(el => [
@@ -212,7 +217,7 @@ async function matrix(p) {
       Number(el.querySelector('[data-job-max]').textContent), Number(el.querySelector('[data-job-core-count]').dataset.jobCoreCount)])),
     [['warrior', quote.oldHP, quote.oldMax, prior.base.core.length], ['rogue', quote.newHP, quote.newMax, quote.coreCount]]);
     assert.ok(await has(p, '[data-job-vault-diff="locks"]'));
-    await capture('02-training-job-preview');
+    await capture('02-outfitter-job-preview');
     await click(p, 'traveler-review');
     assert.equal(await text(p, '[data-job-hp-warning]'), zh ? '换职后有 10 点当前生命超出上限，将不保留' :
       'Switching lowers max HP; 10 current HP above the new cap will not be kept');

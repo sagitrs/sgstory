@@ -275,7 +275,7 @@ test('Building display names do not alter Hamlet rules', async () => {
 
 test('Camp markup has the fixed DOM order, correct icons, real stats and no competing embark or aid', () => {
   const html = campMarkup({ storyState, locale: 'zh-CN', customReceipt: terminal, requestedReturn: returned });
-  assert.match(html, /<header class="hud hamlet-hud">[\s\S]*<\/header>\s*<main[^>]*>\s*<h1>灰烬十字口 · F20<\/h1>\s*<div class="camp-entrances">[\s\S]*<\/div>\s*<div class="hamlet-buildings">[\s\S]*<aside class="camp-status"[^>]*>自定义：已放弃 · 第 1\/11 站 · 营地资产未变<\/aside>\s*<\/main>\s*<footer class="camp-footer">/);
+  assert.match(html, /<header class="hud hamlet-hud">[\s\S]*<\/header>\s*<main[^>]*>\s*<h1>灰烬十字口 · F20<\/h1>\s*<div class="camp-entrances">[\s\S]*<\/div>\s*<button type="button" data-control="camp-outfitter"[\s\S]*?<\/button>\s*<div class="hamlet-buildings">[\s\S]*<aside class="camp-status"[^>]*>自定义：已放弃 · 第 1\/11 站 · 营地资产未变<\/aside>\s*<\/main>\s*<footer class="camp-footer">/);
   for (const [locale, portal, subtitle, sandbox, lab] of [
     ['en', 'Portal', 'Chronicle open through F21', 'Sandbox', 'Custom &amp; Card Lab'],
     ['zh-CN', '传送门', '正史已开放至 F21', '远征沙盘', '自定义 · 试验场'],
@@ -290,6 +290,12 @@ test('Camp markup has the fixed DOM order, correct icons, real stats and no comp
   }
   assert.ok(html.includes(`data-control="hamlet-building-waystone-depot" class="hamlet-building" aria-haspopup="dialog">${icon('treasure')}`));
   assert.equal(html.match(/data-control="hamlet-building-/g)?.length, 4);
+  assert.ok(html.includes(`data-control="camp-outfitter" class="camp-outfitter" aria-haspopup="dialog">${icon('pendant')}`));
+  assert.match(html, /旅装小屋<\/strong><small>形象与职业/);
+  assert.match(campMarkup({ storyState, persona: 'female', jobId: 'rogue' }), /data-outfitter-job="rogue">Female · Rogue/);
+  for (const facts of [{}, { storyState, storyRecovery: true }]) {
+    assert.match(campMarkup({ ...facts, persona: 'female', jobId: 'rogue', locale: 'zh-CN' }), /data-outfitter-job="">女旅人/);
+  }
   assert.match(html, /炉火医舍/);
   assert.match(html, /库金 <b>99G<\/b>/);
   assert.ok(html.includes(`♥ ${tower.base.hp}/${tower.base.maxHP}`));
@@ -314,6 +320,10 @@ test('Camp visitor, recovery and building inspection expose only the appropriate
   assert.match(campMarkup({ storyRecovery: true }), /cannot|could not be read/);
   assert.doesNotMatch(campMarkup({ storyRecovery: true }), /No Story traveler yet|Register traveler/);
   const upgrades = '<button>Upgrade</button>';
+  const training = campBuildingSheetMarkup({ buildingId: 'training-hall', storyState, upgrades });
+  assert.match(training.body, /Upgrade/);
+  assert.doesNotMatch(training.body, /traveler-job|camp-outfitter/);
+  assert.equal(campBuildingSheetMarkup({ buildingId: 'outfitter' }), null);
   const info = campBuildingSheetMarkup({ buildingId: 'hearth-infirmary', upgrades, locale: 'zh-CN' });
   assert.equal(info.title, '炉火医舍');
   assert.match(info.body, /休息与急救[\s\S]*data-control="camp-register">登记旅人/);
@@ -387,9 +397,9 @@ test('Story Portal and tabless Sandbox share an escaped header and non-scrolling
 });
 
 test('Portal shell sources have no browser globals, app controllers, or storage imports', async () => {
-  for (const module of ['portal-routes', 'portal-copy', 'portal-view']) {
+  for (const module of ['portal-routes', 'portal-copy', 'portal-view', 'worlds-view']) {
     const source = await readFile(new URL(`../../src/ui/${module}.js`, import.meta.url), 'utf8');
     assert.doesNotMatch(source, /\b(?:localStorage|sessionStorage|indexedDB|window|document)\b/);
-    assert.doesNotMatch(source, /['"][^'"\n]*(?:worlds-app|custom-app|storage)\.js['"]/);
+    assert.doesNotMatch(source, /['"][^'"\n]*(?:worlds-app|custom-app|storage|traveler-persona)\.js['"]/);
   }
 });

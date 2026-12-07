@@ -75,8 +75,9 @@
   background: linear-gradient(155deg, var(--surface), var(--panel)); color: var(--text);
 }
 .worlds-heroes button { display: grid; gap: 4px; }
-.worlds-heroes .art { height: clamp(70px, 14cqh, 130px); border-radius: 6px; }
-.worlds-heroes .art img { object-position: 50% 29%; }
+.worlds-heroes .traveler-portrait {
+  border-radius: 6px; background: radial-gradient(ellipse, var(--surface), var(--panel));
+}
 .worlds-heroes small { color: var(--muted); }
 .worlds-confirm-traveler { color: var(--target); font-size: .83rem; font-weight: 750; }
 .worlds .worlds-hand { flex: 0 0 150px; height: 150px; --rows: 1; --columns: var(--wide-columns); }
@@ -627,7 +628,7 @@
 .camp-entrances { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .camp-entrances > :is(button, a) {
   display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-content: center; gap: 3px;
-  min-width: 44px; min-height: 96px; padding: 7px 8px; text-align: center; line-height: 1.2;
+  min-width: 44px; height: 104px; padding: 7px 8px; text-align: center; line-height: 1.2;
   border: 1px solid var(--accent); border-radius: 12px; color: var(--text); text-decoration: none;
   background: radial-gradient(ellipse at 50% 0%, #634b31, #3a2c20 85%);
   box-shadow: inset 0 0 0 3px #211b1866, 0 3px 12px #100c0a77;
@@ -640,8 +641,23 @@
 .camp-sandbox .icon { color: #e1ccff; }
 .camp-entrances strong { font-size: 1.05rem; }
 .camp-entrances small { min-height: 2.4em; color: var(--muted); font-size: .78rem; }
+.camp-outfitter {
+  display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 8px;
+  height: 64px; padding: 6px 10px; text-align: start;
+  border: 1px solid #81aaa8; border-radius: 12px; color: var(--text);
+  background: linear-gradient(130deg, #365357, #283a40 70%);
+  box-shadow: inset 0 0 0 3px #19272c77, 0 3px 12px #100c0a77;
+}
+.camp-outfitter .icon { width: 28px; height: 28px; color: #bfe1d8; }
+.camp-outfitter-copy { display: grid; gap: 2px; }
+.camp-outfitter-copy strong { font-size: 14px; line-height: 18px; }
+.camp-outfitter-copy small { color: #c5d4d2; font-size: 12px; line-height: 15px; }
+.camp-outfitter-badge {
+  padding: 3px 7px; border-radius: 6px; border: 1px solid #688885;
+  background: #1e3034; color: #d1f3ea; font-size: 12px; line-height: 16px;
+}
 .worlds[data-portal-camp] .hamlet-buildings { gap: 8px; }
-.worlds[data-portal-camp] .hamlet-building { min-height: 88px; gap: 3px; padding: 4px; }
+.worlds[data-portal-camp] .hamlet-building { height: 88px; min-height: 0; gap: 3px; padding: 4px; }
 .worlds[data-portal-camp] .camp-status {
   padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px;
   color: var(--muted); background: var(--panel); font-size: .82rem;
@@ -831,7 +847,7 @@
 .custom[data-sandbox-run] .tower-tidal-chips [data-tidal-status="overload"] { color: #f1dcff; border-color: #ae96c4; background: #413050; }
 .custom[data-sandbox-run] .tower-tidal-chips [data-tidal-status="blood-cost"] { color: #ffdfdf; border-color: #c68b99; background: #492631; }
 
-/* F20 Traveler jobs — Story-only; never changes the battle hit tracks. */
+/* Traveler appearance and the Story-only outfitter. */
 .camp-vitals { display: grid; gap: 2px; }
 .camp-balances { display: flex; gap: 8px; align-items: baseline; }
 .traveler-identity { color: var(--target); font-size: .76rem; font-weight: 750; line-height: 1.15; }
@@ -840,16 +856,32 @@
 }
 [data-traveler-hud] .floor-chip { grid-row: 1 / 3; }
 [data-traveler-hud] .traveler-identity { grid-column: 2 / 4; }
-.camp-building-sheet [data-control="traveler-job"] { text-align: start; color: var(--target); }
-.worlds-sheet[data-sheet^="traveler-"][open] { display: flex; flex-direction: column; overflow: hidden; }
-.worlds-sheet[data-sheet^="traveler-"] :is(header, footer) { flex: none; }
-.worlds-sheet[data-sheet^="traveler-"] .drawer-content {
+.worlds-sheet:is([data-sheet^="traveler-"], [data-sheet="preferences"])[open] {
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.worlds-sheet:is([data-sheet^="traveler-"], [data-sheet="preferences"]) :is(header, footer) { flex: none; }
+.worlds-sheet:is([data-sheet^="traveler-"], [data-sheet="preferences"]) .drawer-content {
   min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 10px;
   align-content: start; line-height: 1.3;
 }
-.worlds-sheet[data-sheet^="traveler-"] footer {
+.worlds-sheet:is([data-sheet^="traveler-"], [data-sheet="preferences"]) footer {
   padding: 8px 10px; flex-wrap: wrap; border-top: 1px solid var(--line); background: var(--surface);
 }
+.traveler-appearance {
+  min-width: 0; margin: 0; padding: 4px 7px 7px; border-radius: 8px; border: 1px solid #688885;
+  background: #26383a;
+}
+.traveler-appearance legend { padding-inline: 4px; color: #c6e5dc; font-weight: 750; font-size: .89rem; }
+.traveler-persona-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.traveler-persona-options button { padding-inline: 5px; }
+.traveler-persona-options button[aria-pressed="true"] { border-color: #a6d7c9; color: #d1f3ea; }
+.traveler-persona-options button[aria-pressed="false"] span { visibility: hidden; }
+.traveler-persona-options button span { margin-inline-end: 4px; }
+.traveler-appearance [data-persona-status]:not([hidden]) {
+  min-height: 18px; margin-block-start: 3px; color: #ffdfb0; font-size: .8rem;
+}
+.traveler-job-group { display: grid; gap: 6px; }
+.traveler-job-group > h3 { margin: 0; }
 .worlds-sheet :is([data-control="traveler-review"], [data-control="traveler-confirm"]):enabled {
   color: #251818; background: var(--target);
 }
@@ -865,9 +897,14 @@
 .traveler-outfit h3 { text-align: center; color: var(--target); margin: 0; }
 .traveler-outfit > small { color: var(--muted); }
 .traveler-outfit > h3 + small { text-align: center; }
-.traveler-portrait { height: clamp(92px, 17dvh, 140px); display: grid; place-items: center; }
-.traveler-portrait .standee { position: relative; display: block; width: min(100%, 120px); height: 100%; }
-.traveler-portrait .standee svg { object-fit: contain; filter: drop-shadow(0 3px 4px #160f12b3); }
+.traveler-portrait {
+  --portrait-height: clamp(100px, 17dvh, 140px);
+  height: var(--portrait-height); min-width: 0; display: grid; place-items: end center;
+}
+.traveler-portrait .standee {
+  position: relative; display: block; width: min(100%, var(--portrait-height) * 4 / 5); aspect-ratio: 4 / 5;
+  filter: drop-shadow(0 3px 4px #160f12b3);
+}
 .traveler-outfit dl { margin: 3px 0; font-size: .8rem; }
 .traveler-outfit dl > div { display: flex; justify-content: space-between; gap: 4px; align-items: baseline; }
 .traveler-outfit dl :is(dt, dd) { margin: 0; }
@@ -883,7 +920,7 @@
 .traveler-vault-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 .worlds[data-tower] .worlds-hand .card[aria-disabled="true"] .card-micro { white-space: normal; }
 @media (max-height: 680px) {
-  .traveler-portrait { height: 84px; }
+  .traveler-portrait { --portrait-height: 100px; }
   .drawer-content .traveler-outfit { gap: 3px; padding: 7px; }
   .worlds-sheet[data-sheet^="traveler-"] .drawer-content { gap: 6px; padding-block: 7px; }
 }

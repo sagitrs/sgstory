@@ -17,12 +17,12 @@ function coreNames(cards, print, locale) {
   return [...counts].map(([name, n]) => n === 1 ? name : `${name} ×${n}`).join(locale === 'zh' ? '、' : ', ');
 }
 
-export function travelerJobSheet({ state, currentJobId, result, print, locale, confirming }) {
+export function travelerJobSheet({ state, currentJobId, result, print, locale, confirming, persona }) {
   const t = travelerTranslator(locale);
   const portrait = (jobId, stats, core, count, first = false) => `<section class="traveler-outfit" data-job="${esc(jobId)}">
-    <span class="traveler-portrait">${standee({}, jobId)}</span>
+    <span class="traveler-portrait">${standee({}, jobId, persona)}</span>
     <h3>${esc(jobName(jobId, locale))}</h3>
-    <small>${esc(jobId === currentJobId ? t('equipped') : stats ? t('preview') : '')}</small>
+    <small>${esc(jobId === currentJobId ? t('equipped') : t(stats ? 'preview' : 'outfitPreview'))}</small>
     ${stats ? `<dl><div><dt>${esc(t('currentHP'))}</dt><dd data-job-hp>${stats.hp}</dd></div>
       <div><dt>${esc(t('maxHP'))}</dt><dd data-job-max>${stats.max}</dd></div></dl>
       <strong data-job-core-count="${count}">${esc(t('core', count))}</strong>

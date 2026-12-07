@@ -9,15 +9,15 @@ import { deriveCombatImpact } from './combat-impact.js';
 import { mountCombatImpact } from './combat-impact-view.js';
 import { mountInspector } from './components/inspector.js';
 import { cardDetail, esc, icon } from './components/primitives.js';
-import { loadLocale, saveLocale } from './i18n.js';
+import { LOCALE_KEY, loadLocale, saveLocale } from './i18n.js';
 import { bindInteraction, dropStates, idleGesture } from './interaction.js';
 import { mountTargetingArrow } from './overlay-arrow.js';
 import { describeConnectionPreview } from './viewmodel.js';
 import { worldsTranslator } from './worlds-copy.js';
 import { echo, endpointConfirm, framing, storyText } from './worlds-story.js';
-import { attackDetails, boundCount, button, campaignLinks, combatContext, forecast, idleForecast, isCombat,
+import { attackDetails, boundCount, button, combatContext, forecast, idleForecast, isCombat,
   storyLocale, targetName, travelerChoices, worldsMarkup, worldsModel } from './worlds-view.js';
-import { openWorldsTowerSlot, worldsTowerCodec, WORLDS_SAVE_KEY } from './tower-storage.js';
+import { openWorldsTowerSlot, towerPageKey, worldsTowerCodec, WORLDS_SAVE_KEY } from './tower-storage.js';
 import { towerTranslator } from './tower-copy.js';
 import { embarkQuote, towerCombatPreview, towerDestinationMarkup, towerForecast, towerLoadoutMarkup, towerMarkup, towerModel,
   towerOutcome, towerPackMarkup, towerPicker, towerRecallSheet, towerVaultMarkup } from './tower-view.js';
@@ -30,19 +30,46 @@ import { eraDiscovery, eraOutcome } from './worlds-era-story.js';
 import { eraTranslator } from './worlds-era-copy.js';
 import { floorPackButton, floorPackMarkup, floorPackTitle, storyPackInfo } from './floor-pack-view.js';
 
+import { CUSTOM_SAVE_KEY, customCodec } from './custom-storage.js';
+import { portalTranslator } from './portal-copy.js';
+import { CAMP_HREF, PORTAL_HREFS, WORLDS_HREF, resolveWorldsEntry } from './portal-routes.js';
+import { campBuildingSheetMarkup, campMarkup, portalMarkup, returnsSheetMarkup } from './portal-view.js';
+
 const root = document.querySelector('#game');
 let storage;
 try { storage = window.localStorage; } catch { /* Report unavailable storage below. */ }
-function readBytes() {
-  try { return storage?.getItem(WORLDS_SAVE_KEY); } catch { return undefined; }
+function readBytes(key = WORLDS_SAVE_KEY) {
+  try { return storage?.getItem(key); } catch { return undefined; }
 }
-// Open coordination on the first committed action, not on discovery/load.
-// The coordinator may initialize/repair its metadata. Pin the original bytes
-// across that asynchronous open so an older tab never adopts a new baseline.
-const initialBytes = readBytes();
-const { run } = worldsTowerCodec(storage).decode(initialBytes);
-let { recovery = false, migration } = run;
-let snapshot = projectSafeBridge6(run.state), slot;
+// Track the root and only its referenced ledger pages. Discovery and
+// re-verification never open the writer or repair storage.
+let storyRaw, storyPages = new Map(), snapshot, slot, recovery, migration;
+let publishedRoot;
+const stagedPages = new Map();
+const writerStorage = storage && {
+  getItem: key => storage.getItem(key),
+  setItem(key, bytes) {
+    storage.setItem(key, bytes);
+    if (key === WORLDS_SAVE_KEY) publishedRoot = bytes;
+    else stagedPages.set(key, bytes);
+  },
+};
+let entry, renderedHash, customRaw, customReceipt;
+function readStory() {
+  storyRaw = readBytes();
+  storyPages.clear();
+  const { run } = worldsTowerCodec({ getItem(key) {
+    const bytes = readBytes(key);
+    storyPages.set(key, bytes);
+    return bytes;
+  } }).decode(storyRaw);
+  snapshot = projectSafeBridge6(run.state);
+  ({ recovery = false, migration } = run);
+  slot = undefined;
+}
+readStory();
+const storyChanged = () => storyRaw !== readBytes() ||
+  [...storyPages].some(([key, bytes]) => bytes !== readBytes(key));
 const baseSession = value => value?.mode === 'bridge6' ? value.v6 : value;
 const hasCamp = value => ['tower', 'hamlet'].includes(value?.mode);
 const presented = value => value?.mode === 'bridge5' ? presented(value.v5) : value?.mode === 'bridge4' ? presented(value.v4) :
@@ -60,7 +87,7 @@ const forecastModern = (verb, result) => hamlet() ?
 let subhand, dismissed;
 let locale = loadLocale(storage, navigator);
 let t;
-let vm, page = 0, seed = '', saving = false, failed = initialBytes === undefined;
+let vm, page = 0, seed = '', saving = false, failed = storyRaw === undefined;
 let offer, opener, selectedCard, message, departure;
 let lastEcho, announced, described;
 const echoText = lang => [storyText(lastEcho?.key, lang, lastEcho?.healed), lastEcho?.eraText?.[lang],
@@ -89,6 +116,30 @@ const climbAim = root.querySelector('.climb-aim');
 const control = id => bands.querySelector(`[data-control="${id}"]`);
 const inspector = mountInspector(root.querySelector('.inspector'), () => vm, id => control(id)?.focus({ preventScroll: true }));
 
+const storyFacts = () => ({
+  hasStory: Boolean(snapshot), storyRecovery: recovery || storyRaw === undefined,
+  storyAway: session?.activeLeg != null,
+  // Native Hamlet camp is a safe base for its own writer even when an open
+  // commission defers promotion to Tower.
+  legacyBridge: snapshot?.mode === 'bridge6' && !hamlet(),
+});
+const campOptions = () => ({ ...storyFacts(), storyState: session, locale });
+const blocked = () => saving || conflict.open;
+function readReturns() {
+  customRaw = readBytes(CUSTOM_SAVE_KEY);
+  customReceipt = customCodec.decode(customRaw).run.state;
+  return { ...campOptions(), requestedReturn: entry?.requestedReturn, customReceipt };
+}
+function storyPortal() {
+  const { section, identity } = entry, pt = portalTranslator(locale);
+  const body = identity === 'ready' ? (tower() ? towerDestinationMarkup : destinationMarkup)(session, locale, section) :
+    identity === 'away' ? paragraph(pt('away')) + button('resume-story', esc(pt('resumeStory'))) :
+    identity === 'recovery' ? paragraph(pt('recoverReplace')) + button('camp-recovery', esc(pt('recoverStory')), 'aria-haspopup="dialog"') :
+    `<section class="portal-registration"><h2>${esc(pt('registerTraveler'))}</h2>${paragraph(pt('noTraveler'))}
+      ${travelerChoices(pt, locale, { seed, registering: true })}</section>`;
+  return portalMarkup({ activeSection: section, locale, body });
+}
+
 function render() {
   if (vm) input.clear();
   arrow.hide();
@@ -96,13 +147,18 @@ function render() {
   impacts.clear();
   previews.clear();
   t = (tower() ? towerTranslator : hamlet() ? hamletTranslator : era() ? eraTranslator : worldsTranslator)(locale);
-  vm = hamlet() ? (tower() ? towerModel : hamletModel)(session, locale, { subhand, dismissed }) : native() ?
+  renderedHash = location.hash;
+  entry = resolveWorldsEntry({ hash: renderedHash, ...storyFacts() });
+  const upstairs = entry.kind === 'resume-story';
+  const shellVM = { locale, phase: 'base', palette: 'base', band: entry.kind === 'portal' ? 'portal-entry' : 'hamlet-base', cards: [], entities: [] };
+  vm = !upstairs && (entry.identity !== 'ready' || !hamlet()) ? shellVM :
+    hamlet() ? (tower() ? towerModel : hamletModel)(session, locale, { subhand, dismissed }) : native() ?
     (era() ? eraModel : climbModel)(state, locale, { subhand, dismissed }) : worldsModel(state, locale);
   root.toggleAttribute('data-era', era());
   root.toggleAttribute('data-hamlet', hamlet());
   const bridge = root.querySelector('.hamlet-bridge');
   root.toggleAttribute('data-tower', tower());
-  bridge.hidden = snapshot?.mode !== 'bridge6';
+  bridge.hidden = snapshot?.mode !== 'bridge6' || (!upstairs && entry.identity !== 'ready');
   if (!bridge.hidden) bridge.textContent = hamlet() ? towerTranslator(locale)('bridge6') : hamletTranslator(locale)('priorRules');
   document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
   document.title = `SGStory — ${eraTranslator(locale)('storyMode')}`;
@@ -110,19 +166,58 @@ function render() {
   root.dataset.world = vm.palette;
   root.toggleAttribute('data-act3', Boolean(vm.act3));
   bands.dataset.band = vm.band;
+  bands.toggleAttribute('data-f20-entry', !upstairs);
   const options = { seed, page, recovery, narrative: echoText(storyLocale(locale)) };
-  bands.innerHTML = hamlet() ? (tower() ? towerMarkup : hamletMarkup)(session, vm, options) :
+  bands.innerHTML = entry.kind === 'camp' ? campMarkup(entry.requestedReturn ? readReturns() : campOptions()) :
+    entry.kind === 'portal' ? storyPortal() :
+    hamlet() ? (tower() ? towerMarkup : hamletMarkup)(session, vm, options) :
     (era() ? eraMarkup : native() ? climbMarkup : worldsMarkup)(state, vm, options);
   // The shared combat tray also has a live preview; Worlds reserves live output for saved story beats.
   bands.querySelector('[data-testid="card-detail"]')?.removeAttribute('aria-live');
   renderNotice();
 }
 
+function reverify({ force = false, localeChanged = false } = {}) {
+  if (blocked()) return;
+  const changed = storyChanged();
+  const returnsOpen = modal.open && modal.dataset.sheet === 'camp-returns';
+  const receiptChanged = (returnsOpen || entry?.requestedReturn) && customRaw !== readBytes(CUSTOM_SAVE_KEY);
+  if (!force && !changed && !receiptChanged && !localeChanged && renderedHash === location.hash) return;
+  const keepReturns = returnsOpen && renderedHash === location.hash;
+  const focus = (modal.open ? opener : document.activeElement)?.dataset.control;
+  modal.close();
+  root.querySelector('.inspector').close();
+  offer = opener = null;
+  if (changed) {
+    readStory();
+    session = baseSession(snapshot);
+    state = presented(session);
+    failed = storyRaw === undefined;
+    lastEcho = departure = message = subhand = dismissed = undefined;
+    storyLive.textContent = '';
+    page = 0;
+  }
+  if (localeChanged) locale = loadLocale(storage, navigator);
+  render();
+  if (keepReturns && entry.kind === 'camp') openReturns(control('camp-returns'));
+  else focusHeading(control(focus));
+}
+
+function visit(href) {
+  history.pushState(null, '', href);
+  reverify({ force: true });
+}
+
+function openReturns(origin) {
+  const { title, body } = returnsSheetMarkup(readReturns());
+  sheet('camp-returns', title, body, closeButton(), origin);
+}
+
 function renderNotice() {
   notice.textContent = [migration?.onwardTravelPay > 0 && t('migrationPay', migration.onwardTravelPay),
     departure?.count && t('purge', departure.count), departure?.defeat && t('defeatReturn'),
     lastEcho?.announcements?.length && lastEcho.announcements.map(key => t(key)).join(' '),
-    message && t(message), failed && t('saveFailed'), recovery && t('recoverReplace')].filter(Boolean).join(' ');
+    message && t(message), failed && t('saveFailed')].filter(Boolean).join(' ');
   notice.toggleAttribute('data-announcement', Boolean(lastEcho?.announcements?.length));
   notice.hidden = !notice.textContent;
 }
@@ -146,16 +241,18 @@ for (const type of ['pointerdown', 'click', 'keydown', 'cancel']) root.addEventL
 
 async function persist(nextSnapshot, { replacing = false, action, facts = [] } = {}) {
   if (saving || conflict.open) return;
+  if (storyChanged()) return showConflict();
   const before = state;
   saving = true;
   root.setAttribute('data-save-pending', '');
   try {
     if (!slot) {
-      if (initialBytes !== readBytes()) return showConflict();
-      const opened = await openWorldsTowerSlot(storage);
-      if (initialBytes !== readBytes()) return showConflict();
+      if (storyChanged()) return showConflict();
+      const opened = await openWorldsTowerSlot(writerStorage);
+      if (storyChanged()) return showConflict();
       slot = opened;
     }
+    stagedPages.clear();
     const result = await slot.commit(nextSnapshot, undefined, undefined, { replace: replacing });
     if (result === 'stale') return showConflict();
     if (result !== 'saved') {
@@ -203,6 +300,16 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [] } =
     snapshot = published;
     session = nextSession;
     state = next;
+    storyRaw = publishedRoot;
+    const pages = new Map();
+    for (let i = 0; i < (session.ledgerHead?.pageCount ?? 0); i++) {
+      const key = towerPageKey(session.campaignId, i);
+      pages.set(key, stagedPages.get(key) ?? storyPages.get(key) ?? readBytes(key));
+    }
+    storyPages = pages;
+    if (entry.kind === 'portal' && renderedHash === location.hash && storyFacts().storyAway) {
+      history.replaceState(null, '', WORLDS_HREF);
+    }
     render();
     const same = [...bands.querySelectorAll('[data-control], [data-target-id], [data-card-id]')].find(node =>
       ['control', 'targetId', 'cardId'].some(key => focused?.[key] && focused[key] === node.dataset[key]));
@@ -212,6 +319,7 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [] } =
   } finally {
     saving = false;
     root.removeAttribute('data-save-pending');
+    reverify({ localeChanged: locale !== loadLocale(storage, navigator) });
   }
 }
 
@@ -276,11 +384,13 @@ modal.addEventListener('close', () => {
 function settings() {
   sheet('preferences', t('settings'), `<div class="settings-languages">${['zh', 'en'].map(id => button(
     `lang-${id}`, id === 'zh' ? '中文' : 'English', `lang="${id === 'zh' ? 'zh-CN' : 'en'}" aria-pressed="${locale === id}"`)).join('')}</div>
-    ${paragraph(state ? t('seedLabel', state.seed) : t('noSeed'))}${campaignLinks(locale)}${floorPackButton(locale)}
+    ${paragraph(state ? t('seedLabel', state.seed) : t('noSeed'))}${floorPackButton(locale)}
     ${state || recovery ? button('new-campaign', esc(t('newCampaign')), failed ? 'disabled' : '') : ''}
-    ${!hamlet() && ['sceneCombat', 'fight'].includes(state?.scene.kind) ? paragraph(t('allyExtract') + t('carryCap', state.scene.entryHP)) : ''}
-    ${hamlet() && session?.activeLeg ? button('hamlet-recall', esc(t(session.activeLeg.scene.kind === 'clear' ? 'finishReturn' : 'recallTitle')), 'aria-haspopup="dialog"') : ''}
-    ${!hamlet() && state && state.scene.kind !== 'base' && (vm.phase === 'combat' || resolveVerb()(state, 'extract').allowed) ? button('extract-combat', esc(t('extract'))) : ''}`, closeButton(), control('settings'));
+    ${entry.kind === 'resume-story' && !hamlet() && ['sceneCombat', 'fight'].includes(state?.scene.kind) ? paragraph(t('allyExtract') + t('carryCap', state.scene.entryHP)) : ''}
+    ${entry.kind === 'resume-story' && hamlet() && session?.activeLeg ? button('hamlet-recall', esc(t(session.activeLeg.scene.kind === 'clear' ? 'finishReturn' : 'recallTitle')), 'aria-haspopup="dialog"') : ''}
+    ${entry.kind === 'resume-story' && !hamlet() && state && (vm.phase === 'combat' || resolveVerb()(state, 'extract').allowed) ?
+      button('extract-combat', esc(portalTranslator(locale)('recallStory')), 'aria-haspopup="dialog"') : ''}
+    ${entry.kind === 'resume-story' ? button('suspend-story', esc(portalTranslator(locale)('suspendStory'))) : ''}`, closeButton(), control('settings'));
 }
 
 const verbNode = id => bands.querySelector(`[data-card-id="${id}"]`);
@@ -592,7 +702,7 @@ function paintRoomForecast(card, entityId, origin) {
 }
 
 const input = bindInteraction(root, {
-  getContext: () => vm, onChange: paint, inputBlocked: () => saving, cancelOnSecondContact: true,
+  getContext: () => vm, onChange: paint, inputBlocked: blocked, cancelOnSecondContact: true,
   onAction(action) {
     if (vm.phase === 'combat') commit({ ...action, campaignId: state.campaignId, revision: state.revision });
     else {
@@ -641,17 +751,12 @@ function details() {
     ${lines.length ? lines.join('') : card.hpForecast ? paragraph(card.hpForecast) : ''}</div>`, closeButton(), verbNode(card.id));
 }
 
-function openDestinations(origin) {
-  offer = null;
-  sheet('hamlet-destination', t('destination'), (tower() ? towerDestinationMarkup : destinationMarkup)(session, locale), closeButton('cancel'), origin);
-}
-
-function openLoadout(route, confirming = false) {
+function openLoadout(route, confirming = false, origin) {
   offer = { route };
   const allowed = tower() ? embarkQuote(session, route).allowed : validateEmbarkLoadout(session.base, session.heroId, route.loadout).allowed;
   sheet(confirming ? 'hamlet-confirm' : 'hamlet-loadout', t(confirming ? 'confirmEmbark' : 'loadout'),
-    (tower() ? towerLoadoutMarkup : loadoutMarkup)(session, vm, route, confirming), closeButton('cancel') + button(confirming ? 'hamlet-edit' : 'hamlet-embark', esc(t('back'))) +
-    button(confirming ? 'hamlet-depart' : 'hamlet-review', esc(t(confirming ? 'embark' : 'confirmEmbark')), allowed ? '' : 'disabled'));
+    (tower() ? towerLoadoutMarkup : loadoutMarkup)(session, vm, route, confirming), closeButton('cancel') + (confirming ? button('hamlet-edit', esc(t('back'))) : '') +
+    button(confirming ? 'hamlet-depart' : 'hamlet-review', esc(t(confirming ? 'embark' : 'confirmEmbark')), allowed ? '' : 'disabled'), origin);
 }
 
 function readPrincipal() {
@@ -702,25 +807,32 @@ root.addEventListener('click', event => {
   const clicked = event.target.closest('[data-control]');
   const id = clicked?.dataset.control;
   if (!id) return;
+  if (id === 'reload-save') return location.reload();
+  if (blocked()) return;
+  if (renderedHash !== location.hash) return reverify();
+  if (storyChanged()) return showConflict();
+  const ready = entry.identity === 'ready' && hamlet();
   if (clicked.dataset.worldFixed) return connect(clicked.dataset.worldFixed, clicked.dataset.eraEntity ?? null, clicked);
   if (id.startsWith('start-') || id.startsWith('replace-')) {
     const [kind, heroId] = id.split('-');
     const replacing = kind === 'replace';
-    if (replacing ? modal.dataset.sheet !== 'new-campaign' || !modal.open || failed : state || recovery) return;
+    if (replacing ? modal.dataset.sheet !== 'new-campaign' || !modal.open || failed : entry.kind !== 'portal' || entry.identity !== 'no-traveler') return;
     const campaignId = crypto.getRandomValues(new Uint32Array(4)).join('-');
     const inputSeed = replacing ? modal.querySelector('#replacement-seed').value : seed;
     void persist(createTower({ heroId, seed: inputSeed.trim() || crypto.getRandomValues(new Uint32Array(1))[0], campaignId }),
       { replacing: replacing && (!!state || recovery) });
     return;
   }
-  if (hamlet() && clicked.dataset.hamletDestination && modal.dataset.sheet === 'hamlet-destination' && modal.open) {
-    return openLoadout({ kind: clicked.dataset.hamletDestination, id: clicked.dataset.destination, loadout: newLoadout() });
+  if (ready && entry.kind === 'portal' && clicked.dataset.hamletDestination && !modal.open) {
+    return openLoadout({ kind: clicked.dataset.hamletDestination, id: clicked.dataset.destination, loadout: newLoadout() }, false, clicked);
   }
-  if (hamlet() && id.startsWith('hamlet-building-') && !session.activeLeg) {
-    const building = buildingSheet(session, locale, id.slice('hamlet-building-'.length));
+  if (entry.kind === 'camp' && id.startsWith('hamlet-building-')) {
+    const buildingId = id.slice('hamlet-building-'.length);
+    const building = campBuildingSheetMarkup({ ...campOptions(), buildingId,
+      upgrades: ready ? buildingSheet(session, locale, buildingId)?.body : '' });
     if (building) return sheet('hamlet-building', building.title, building.body, closeButton(), clicked);
   }
-  if (native() && modal.open && offer?.climbPicker && id.startsWith('climb-pick-')) {
+  if (entry.kind === 'resume-story' && native() && modal.open && offer?.climbPicker && id.startsWith('climb-pick-')) {
     const { verb, entityId, title } = offer.climbPicker;
     return connectClimb(verb, entityId, clicked, id.slice('climb-pick-'.length), title);
   }
@@ -730,7 +842,7 @@ root.addEventListener('click', event => {
     const chosen = options.find(option => `era-pick-${option.id}` === id);
     if (chosen) return eraPicker(picker, clicked, chosen.selection);
   }
-  if (native() && !modal.open) {
+  if (entry.kind === 'resume-story' && native() && !modal.open) {
     const connectNative = era() ? connectEra : connectClimb;
     const direct = vm.cards.find(card => card.direct && card.id === id);
     if (direct) {
@@ -786,9 +898,15 @@ root.addEventListener('click', event => {
     case 'settings': settings(); break;
     case 'floor-pack': sheet('floor-pack', floorPackTitle(locale), tower() ? towerPackMarkup(session, locale) :
       floorPackMarkup(locale, hamlet() ? hamletPackInfo(session) : storyPackInfo(state, vm)), closeButton(), clicked); break;
-    case 'hamlet-vault': sheet('hamlet-vault', t('vault'), (tower() ? towerVaultMarkup : vaultMarkup)(session, vm), closeButton(), clicked); break;
-    case 'hamlet-aid': connectEra('infirmary-aid', null, clicked, undefined, t('aidTitle')); break;
-    case 'hamlet-embark': openDestinations(clicked); break;
+    case 'camp-portal': case 'camp-register': visit(PORTAL_HREFS.chronicle); break;
+    case 'resume-story': if (entry.identity === 'away') visit(WORLDS_HREF); break;
+    case 'suspend-story': visit(CAMP_HREF); break;
+    case 'camp-returns': openReturns(clicked); break;
+    case 'hamlet-vault':
+      sheet('hamlet-vault', portalTranslator(locale)('vault'), ready ? (tower() ? towerVaultMarkup : vaultMarkup)(session, vm) :
+        paragraph(portalTranslator(locale)('noVault')), closeButton(), clicked);
+      break;
+    case 'hamlet-aid': if (ready && modal.dataset.sheet === 'hamlet-building') connectEra('infirmary-aid', null, clicked, undefined, t('aidTitle')); break;
     case 'hamlet-review':
       if (offer?.route) { readPrincipal(); openLoadout(offer.route, true); }
       break;
@@ -813,7 +931,7 @@ root.addEventListener('click', event => {
         reason: offer.quote.reason, ...offer.recall, confirmed: true });
       break;
     case 'close-sheet': modal.close(); break;
-    case 'new-campaign':
+    case 'camp-recovery': case 'new-campaign':
       if (!failed) sheet('new-campaign', t('newCampaign'), paragraph(t(recovery ? 'recoverReplace' : 'replace')) +
         travelerChoices(t, locale, { replacing: true }), closeButton('cancel'), clicked);
       break;
@@ -824,7 +942,6 @@ root.addEventListener('click', event => {
     case 'print-strip':
       if (offer?.command && modal.open && modal.dataset.sheet === 'decrypt') commit({ ...offer.command, confirmed: true });
       break;
-    case 'reload-save': window.location.reload(); break;
     case 'deck': case 'items': case 'drawPile': case 'discardPile': case 'exhaustPile':
       input.clear(); inspector.open(id); break;
     case 'details': details(); break;
@@ -839,4 +956,11 @@ root.addEventListener('click', event => {
     case 'prev': case 'next': page += id === 'next' ? 1 : -1; render(); break;
   }
 });
+window.addEventListener('storage', ({ key }) => {
+  if (key === null || key === WORLDS_SAVE_KEY || key === CUSTOM_SAVE_KEY || key === LOCALE_KEY || storyPages.has(key)) {
+    reverify({ localeChanged: key === LOCALE_KEY || key === null });
+  }
+});
+window.addEventListener('hashchange', () => reverify());
+window.addEventListener('pageshow', ({ persisted }) => reverify({ localeChanged: persisted }));
 render();

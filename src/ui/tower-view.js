@@ -9,11 +9,12 @@ import { EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
 import { ACT2_BOUND_SKILLS, ACT2_FACTIONS, ACT2_FREIGHT, ACT2_LOCAL_CARDS, ACT2_RELICS } from '../worlds/tower-act2.js';
 import { ACT3_BOUND_SKILLS, ACT3_FACTIONS, ACT3_FREIGHT, ACT3_LOCAL_CARDS, ACT3_RELICS } from '../worlds/tower-act3.js';
 import { FREQUENCY_JAM } from '../worlds/era-items.js';
-import { ACTIVE_KEEPSAKES, HAMLET_BUILDINGS, HAMLET_TRACKS, isTrainingCard, upgradeRequirementHint } from '../worlds/hamlet-rules.js';
+import { ACTIVE_KEEPSAKES, HAMLET_TRACKS, isTrainingCard, upgradeRequirementHint } from '../worlds/hamlet-rules.js';
 import { classifyTowerCard, classifyTowerRelic, isMasterworkCard, isTowerCardUpgradable, TOWER_DEPTHS,
   towerAuthoredPack, towerCardDefinition, towerFloorPack, towerRelicDefinition } from '../worlds/tower-catalog.js';
 import { masterworkLoanFace, TOWER_CARDS, TOWER_CURSES, TOWER_STATUSES } from '../worlds/tower-keywords.js';
 import { getHeroClass } from '../worlds/heroes.js';
+import { campBuildingName } from './portal-copy.js';
 import { art, cardTile, esc, icon } from './components/primitives.js';
 import { stage, tray } from './components/screens.js';
 import { floorPackMarkup, packTitle, sourceBadge } from './floor-pack-view.js';
@@ -467,11 +468,17 @@ function destinationLabel(state, kind, id, locale) {
   return `${floorLabel(id, locale)} · ${branchLabel(route, t)}`;
 }
 
-export function towerDestinationMarkup(state, locale) {
+export function towerDestinationMarkup(state, locale, activeSection) {
   const t = towerTranslator(locale);
   const pick = (kind, id, name, note) => button(`hamlet-destination-${id}`,
     `<strong>${esc(name)}</strong>${note ? `<small>${esc(note)}</small>` : ''}`,
     `data-hamlet-destination="${kind}" data-destination="${esc(id)}"`);
+  if (activeSection === 'echo') {
+    const packs = towerCommissionPacks(state);
+    return panel(t('commission'), packs.length ? packs.map(id =>
+      pick('commission', id, destinationLabel(state, 'commission', id, locale), state.openCommission && t('resumeEcho'))).join('') :
+      p(t('noCommissions')));
+  }
   const ids = towerDestinations(state);
   const section = act => {
     const depths = ids.filter(id => TOWER_DEPTHS[id]?.act === act);
@@ -484,9 +491,7 @@ export function towerDestinationMarkup(state, locale) {
   return panel(t('act1'), main.join(''), 'tower-act1') +
     (ids.includes('side:marsh') ? panel(t('sideRoute'), pick('chronicle', 'side:marsh', t('embark'),
       eraRating(locale, 'marsh', state.stars.marsh)), 'tower-side') : '') +
-    section(2) + section(3) + (state.act3Complete ? completionSummary(state, t) : '') +
-    panel(t('commission'), p(t('echoLine')) + towerCommissionPacks(state).map(id =>
-      pick('commission', id, destinationLabel(state, 'commission', id, locale), state.openCommission && t('resumeEcho'))).join(''));
+    section(2) + section(3) + (state.act3Complete ? completionSummary(state, t) : '');
 }
 
 function completionSummary(state, t) {
@@ -523,7 +528,7 @@ function unlockHint(base, kind, item, locale, counts) {
   const need = upgradeRequirementHint(kind, item, counts);
   if (!need || base.tracks[need.trackId] >= need.level) return '';
   const lang = hamletLocale(locale), track = HAMLET_TRACKS[need.trackId];
-  return towerTranslator(locale)('unlock', byId(HAMLET_BUILDINGS, track.buildingId).name[lang], track.name[lang], need.level);
+  return towerTranslator(locale)('unlock', campBuildingName(track.buildingId, locale), track.name[lang], need.level);
 }
 function cardHint(base, card, locale, counts) {
   const t = towerTranslator(locale);

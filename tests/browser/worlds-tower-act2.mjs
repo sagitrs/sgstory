@@ -12,7 +12,7 @@ import { at, sceneOf, verb } from '../fixtures/tower-policy.js';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
 import { assetCount, assertOtherSlots, card, carried, closeModal, control, embarkUI, install, modal, monitor, navigate,
-  press, raw, ready, reload, saved, shots, target, text, viewport, watch, writes } from './worlds.mjs';
+  press, raw, ready, reload, saved, shots, target, text, viewport, watch, writes, openPortal, closePortal } from './worlds.mjs';
 
 const clock = performance.now();
 const shot = await shots('tower-act2');
@@ -130,7 +130,7 @@ async function layout(p, scope, ink = '') {
     const overlap = (a, b) => a.right > b.left && b.right > a.left && a.bottom > b.top && b.bottom > a.top;
     if (document.documentElement.scrollWidth > innerWidth || root.scrollWidth > innerWidth) out.push('horizontal overflow');
     for (const el of [...document.querySelectorAll(scope)].filter(visible)) {
-      const r = rect(el), scrolling = el.closest('.drawer-content, .climb-route');
+      const r = rect(el), scrolling = el.closest('.drawer-content, .climb-route, .portal-body');
       if (r.width < 44 || r.height < 44) out.push(`touch: ${label(el)} ${r.width}×${r.height}`);
       if (r.left < 0 || r.right > innerWidth + .5 || (!scrolling && (r.top < 0 || r.bottom > innerHeight + .5))) out.push(`viewport: ${label(el)}`);
     }
@@ -157,7 +157,7 @@ const combatInk = '.battle-heading, .actor-name, .tower-faction, .intent > span,
 const sceneInk = '.climb-story p:first-child, .worlds-target :is(strong, .tower-faction), .worlds-hand :is(.card-name, .card-micro)';
 const cost = '[data-testid="tower-cost-forecast"]';
 const energyCue = '[data-testid="next-turn-energy"]';
-const noDoor = p => p.evaluate(() => ![...document.querySelectorAll('dialog[open] :is([data-destination], button, a)')]
+const noDoor = p => p.evaluate(() => ![...document.querySelectorAll(':is(dialog[open], .portal-body) :is([data-destination], button, a)')]
   .some(el => ['preview', 'tower:30'].includes(el.dataset.destination) || /\bF30\b/.test(el.textContent)));
 async function discovery(p, state, verb, id, lang) {
   await choose(p, verb, id);
@@ -191,7 +191,9 @@ async function combatGesture(p, tile, aim, expect, bytes, capture, commit = fals
   return baseline;
 }
 async function race(a, b, lang) {
-  await load(a, crossing, lang, 'node'); await reload(b, 'node');
+  await load(a, crossing, lang, 'node');
+  await b.evaluate(() => history.replaceState(null, '', './worlds.html'));
+  await reload(b, 'node');
   const baseline = await raw(a);
   for (const p of [a, b]) { await choose(p, 'deliver', socketOf(crossing)); await untouched(p, baseline); }
   await holdAdmission(b);
@@ -216,7 +218,7 @@ async function race(a, b, lang) {
   assert.deepEqual(result, camp25);
   assert.equal(result.unlockedDepths.filter(id => id === 'tower:25').length, 1);
   assert.equal(result.milestones.filter(seal => seal.depthId === 'tower:24').length, 1);
-  await pick(winner, 'hamlet-embark');
+  await openPortal(winner);
   assert.ok(await exists(winner, '[data-destination="tower:25"]:enabled'));
   assert.equal(await exists(winner, '[data-destination="tower:26"]'), false);
   await reload(loser, 'base', true);
@@ -236,28 +238,35 @@ try {
       const loading = (state, phase) => load(p, state, lang, phase);
       await Promise.all([p, b].map(page => viewport(page, w, h)));
       let bytes = await loading(cp.camp, 'base');
-      await pick(p, 'hamlet-embark');
+      await openPortal(p);
       assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('[data-tower-act2] button:enabled')].map(el => el.innerText)),
         en ? ['F24 Tide-Root Crossing', 'F25 Inverted Canopy', 'F26 Dreamtide Well'] : ['F24 潮根渡', 'F25 倒悬林', 'F26 梦潮井']);
       assert.equal(await text(p, '[data-tower-act3] [data-destination="tower:27"]:enabled'), en ? 'F27 Stitched-Banner Bridge' : 'F27 缝旗桥');
       assert.equal(await exists(p, '[data-testid="act3-boundary"], [data-destination="tower:28"]'), false);
       assert.ok(await noDoor(p));
+      await openPortal(p, 'echo');
       for (const [i, title] of (en ? ['Tide-Root Crossing', 'Inverted Canopy', 'Dreamtide Well'] : ['潮根渡', '倒悬林', '梦潮井']).entries()) {
         const id = i + 24;
         assert.equal(await text(p, `[data-hamlet-destination="commission"][data-destination="act2:f${id}"]`), `F${id} · ${title}`);
       }
-      await layout(p, `${modal} button`, '[data-hamlet-destination] strong, [data-hamlet-destination] small');
-      await capture('destinations-act2'); await closeModal(p); await untouched(p, bytes);
+      await layout(p, '.portal-body button, .portal-nav a, .portal-back', '[data-hamlet-destination] strong, [data-hamlet-destination] small');
+      await p.evaluate(() => document.querySelector('[data-destination="act3:f27"]').scrollIntoView({ block: 'nearest' }));
+      assert.ok(await p.evaluate(() => {
+        const dest = document.querySelector('[data-destination="act3:f27"]');
+        return dest.getBoundingClientRect().bottom <= dest.closest('.portal-body').getBoundingClientRect().bottom + 0.5;
+      }));
+      await capture('echo-act2');
+      await openPortal(p); await capture('destinations-act2'); await closePortal(p); await untouched(p, bytes);
 
       for (const [i, rawLegacy] of migration.entries()) {
         bytes = await loading(rawLegacy, 'base');
         const migrated = carried(await saved(p));
         assert.equal(migrated.kilnMode, 'legacy-era');
-        await pick(p, 'hamlet-embark');
+        await openPortal(p);
         assert.equal((await p.evaluate(() => [...document.querySelectorAll('[data-tower-act1] button')].map(el => el.dataset.destination))).join(','), `kiln:epilogue${i * 6}`);
         assert.ok(await exists(p, '[data-tower-act2] [data-destination="tower:24"]:enabled'));
         assert.equal(await exists(p, '[data-destination="tower:27"]'), false); assert.ok(await noDoor(p));
-        await closeModal(p); await untouched(p, bytes);
+        await closePortal(p); await untouched(p, bytes);
         await embarkUI(p, 'tower:24'); await ready(p, 'junction');
         const opened = await saved(p);
         assert.equal(opened.activeLeg.packId, 'act2:f24'); assert.equal(opened.revision, migrated.revision + 1);

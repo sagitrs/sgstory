@@ -9,7 +9,7 @@ import { embark, recall } from '../fixtures/tower-policy.js';
 import { fightAction } from '../fixtures/world-climb-policy.js';
 import { openChromium } from './chromium.mjs';
 import { assetCount, assertOtherSlots, card, carried, closeModal, control, embarkUI, encode, install, modal, monitor, navigate,
-  playFightAction, press, raw, ready, reload, saved, shots, target, text, waitModal, watch, writes } from './worlds.mjs';
+  playFightAction, press, raw, ready, reload, saved, shots, target, text, waitModal, watch, writes, openPortal, closePortal } from './worlds.mjs';
 
 const clock = performance.now();
 const shot = await shots('climb');
@@ -20,7 +20,7 @@ const confirm = page => press(page, `${modal} ${control('confirm-verb')}`);
 const phases = { bridge: 'combat', 'mid-fight': 'combat', 'extracted-route': 'base', shop: 'node',
   'pending-draft': 'reward', 'order-stop': 'base', preview: 'base' };
 try {
-  await monitor(p); await navigate(p); await ready(p, 'brief');
+  await monitor(p); await navigate(p); await ready(p, 'base');
   for (const [i, [name, phase]] of Object.entries(phases).entries()) {
     const snapshot = (await readFile(new URL(`../fixtures/worlds-v4/${name}.json`, import.meta.url), 'utf8')).trim();
     const bytes = encode(snapshot, `11-22-33-${i}`);
@@ -78,10 +78,10 @@ try {
       const destination = camp.epilogueRouteId;
       assert.equal(destination, 'kiln:epilogue0');
       if (name === 'preview') {
-        await press(p, control('hamlet-embark'));
+        await openPortal(p);
         assert.equal(await p.evaluate(() => !!document.querySelector('[data-destination="preview"], [data-destination="tower:27"]')), false);
         assert.match(await text(p, '[data-tower-act2] [data-destination="tower:24"]:enabled'), /F24.*(?:Tide-Root Crossing|潮根渡)/);
-        await closeModal(p);
+        await closePortal(p);
       }
       await embarkUI(p, destination);
       let expectedVisit = embark(camp, destination, newLoadout());

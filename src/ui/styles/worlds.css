@@ -121,7 +121,7 @@
 .worlds .worlds-sheet { max-height: min(89dvh, 680px); }
 .worlds-sheet .drawer-content { display: grid; gap: 9px; line-height: 1.5; overflow-wrap: anywhere; }
 .worlds-sheet footer { display: flex; gap: 8px; justify-content: flex-end; padding: 0 9px 9px; }
-.worlds-sheet button { min-height: 44px; }
+.worlds-sheet button { min-width: 44px; min-height: 44px; }
 .worlds-sheet .strip-marks { display: block; font-size: 1.25rem; letter-spacing: .12em; }
 .worlds-sheet [data-control="print-strip"]:enabled,
 .worlds-sheet [data-control="confirm-verb"]:enabled,
@@ -304,11 +304,6 @@
 .floor-pack-summary dl > div { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); }
 .floor-pack-summary dd { color: var(--target); }
 
-/* Setup has exactly one scrolling region. The footer's refusal is a reserved track. */
-.custom [data-band="custom-setup"] { grid-template-rows: 54px minmax(0, 1fr) 158px; }
-.custom-setup { overflow: auto; overscroll-behavior: contain; padding: 10px 12px 14px; }
-.custom-setup > p { font-size: .87rem; margin-block: 5px 10px; }
-.custom-setup > .world-contracts { margin: 8px auto; }
 .custom-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .custom-fields label { display: grid; gap: 3px; color: var(--muted); font-size: .82rem; }
 .custom-fields :is(select, input) { min-width: 0; min-height: 44px; padding: 6px; font: inherit; color: var(--text);
@@ -321,16 +316,9 @@
 .custom-pack-list button small { display: block; margin-block-start: 4px; color: var(--muted); }
 .custom-pack-list button[aria-pressed="true"] { border-color: var(--target); background: var(--surface); }
 .custom-marsh-note { font-size: .83rem; color: var(--muted); padding-block: 5px; }
-.custom-setup-footer {
-  display: grid; grid-template-rows: 34px 18px 32px 44px; gap: 4px; padding: 6px 12px 8px;
-  background: var(--panel); border-top: 1px solid var(--line); font-size: .82rem; line-height: 16px;
-}
-.custom-setup-footer [role="status"] { color: var(--target); }
-.custom-setup-footer button:disabled { opacity: .55; }
 
-.custom :is([data-band="custom-map"], [data-band="custom-result"]) { grid-template-rows: 54px minmax(0, 1fr) 44px; gap: 6px; padding-inline: 12px; }
+.custom [data-band="custom-map"] { grid-template-rows: 54px minmax(0, 1fr) 44px; gap: 6px; padding-inline: 12px; }
 .custom [data-band="custom-map"] .climb-map-heading p { color: var(--target); font-size: .8rem; text-align: center; padding-inline: 3px; }
-.custom-result > p { overflow-wrap: anywhere; }
 .custom [data-band="custom-map"] .climb-map-heading p + p { max-height: 62px; overflow: auto; color: var(--text); }
 .custom :is([data-band="custom-cache"], [data-band="custom-reward"]) { grid-template-rows: 54px 32px minmax(0, 1fr) 44px; gap: 6px; padding-inline: 12px; }
 .custom [data-band="custom-reward"]:has(.hand) { grid-template-rows: 54px 32px minmax(0, 1fr) 198px 44px; }
@@ -367,18 +355,6 @@
 .worlds[data-hamlet] [data-band="hamlet-base"] { grid-template-rows: 54px minmax(0, 1fr) 60px; }
 .hamlet-hud { padding-inline: 10px; }
 .hamlet-hud .hamlet-treasury { display: flex; gap: 4px; align-items: baseline; }
-/* With quick aid visible, stack the treasury label rather than squeezing either touch target. */
-.hamlet-hud:has([data-control="hamlet-aid"]) .hamlet-treasury { display: grid; gap: 0; line-height: 1.1; }
-.hamlet-camp .backdrop img { object-position: 52% 40%; opacity: .72; }
-.worlds .hamlet-camp .backdrop::after { background: linear-gradient(#231a1588, #221b1799 50%, #22221e); }
-.hamlet-camp-content {
-  position: relative; height: 100%; display: grid; align-content: center; align-content: safe center;
-  gap: clamp(12px, 2.7cqh, 24px); padding: 16px; overflow: auto;
-}
-.hamlet-camp-heading { text-align: center; display: grid; gap: 5px; text-shadow: 0 2px 6px #15100b; }
-.hamlet-camp-heading .worlds-kicker { color: var(--target); }
-.hamlet-camp-heading .scene-heading h1 { font-family: Georgia, serif; }
-.hamlet-camp-heading p { color: var(--muted); font-size: .89rem; }
 .hamlet-buildings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .hamlet-building {
   display: grid; justify-items: center; align-content: center; min-height: clamp(105px, 18cqh, 148px);
@@ -388,14 +364,6 @@
 .hamlet-building .icon { width: 28px; height: 28px; margin-block-end: 2px; color: var(--target); }
 .hamlet-building strong { font-size: .92rem; }
 .hamlet-key-stat { color: var(--target); background: #231e16; border-radius: 6px; padding: 3px 8px; }
-.hamlet-receipt {
-  padding: 8px 11px; color: var(--text); border: 1px solid var(--line); border-left: 3px solid var(--accent);
-  border-radius: 7px; background: var(--panel); font-size: .85rem; overflow-wrap: anywhere;
-}
-.hamlet-receipt strong { color: var(--target); }
-[data-band="hamlet-base"] > .era-nav { padding: 7px 12px 9px; background: var(--panel); }
-[data-band="hamlet-base"] > .era-nav button { font-size: .95rem; }
-[data-band="hamlet-base"] > .era-nav .icon { vertical-align: middle; }
 .worlds .worlds-sheet[data-sheet^="hamlet-"][open] { display: flex; flex-direction: column; overflow: hidden; }
 .worlds-sheet[data-sheet^="hamlet-"] .drawer-content { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 12px; }
 .worlds-sheet[data-sheet^="hamlet-"] :is(header, footer) { flex: none; }
@@ -612,7 +580,41 @@
 }
 .worlds[data-act3] .tower-stillness-hand [data-control="stillness"] .card-micro { color: #d0ffe3; }
 
-/* F20 shells; dormant until the new views are mounted. */
+/* F20 Camp and split-document Portal. The body alone scrolls. */
+#game.worlds .bands[data-f20-entry] { grid-template-rows: minmax(0, 1fr); }
+.worlds .portal-shell .hamlet-panel h3 { grid-column: 1 / -1; margin: 0; color: var(--target); }
+.portal-shell .hamlet-panel button {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 7px;
+  text-align: start; padding: 6px 8px; line-height: 1.2;
+}
+.portal-shell .portal-body:has([data-tower-act3]) { gap: 6px; }
+.worlds .portal-shell .portal-body:has([data-tower-act3]) .hamlet-panel h3 {
+  font-size: .94rem; line-height: 1.2;
+}
+.portal-shell .portal-body:has([data-tower-act3]) :is([data-tower-act1], [data-tower-act2], [data-tower-act3]) {
+  grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 5px;
+}
+.worlds[data-tower] .portal-body:has([data-tower-act3]) [data-destination] { font-size: .78rem; padding: 4px 5px; }
+.worlds[data-tower] .portal-body:has([data-tower-act3]) [data-tower-act2] > button:first-of-type:not(:only-of-type) { grid-column: auto; }
+.worlds .portal-body [data-tower-side] { grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding-block: 5px; }
+.worlds .portal-shell .hamlet-panel[data-tower-side] h3 { grid-column: auto; }
+.portal-registration, .portal-resume, .portal-custom-form, .portal-custom-summary { display: grid; gap: 8px; }
+.portal-registration h2, .portal-custom-form h2 { font-size: 1.13rem; }
+.portal-resume {
+  padding: 8px; border: 1px solid var(--accent); border-radius: 8px; background: var(--panel);
+}
+.portal-pack-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; }
+.portal-pack-heading h3 { margin: 0; font-size: .96rem; }
+.portal-shell :is(.portal-body > button, .portal-resume button, .portal-pack-heading button),
+.camp-building-sheet > button {
+  border: 1px solid var(--accent); border-radius: 7px; background: var(--surface); padding: 6px 9px;
+}
+.portal-custom-summary {
+  grid-template-rows: auto auto minmax(2.5em, auto) 44px; gap: 3px; font-size: .81rem; line-height: 1.25;
+}
+.portal-custom-summary [role="status"] { color: var(--target); }
+.portal-shell .portal-custom-summary button:enabled { background: var(--target); color: #261b14; font-weight: 750; }
+.portal-custom-summary button:disabled { opacity: .55; }
 .worlds[data-portal-camp], .portal-shell {
   display: grid; grid-template-columns: minmax(0, 1fr); height: 100%; min-height: 0;
   overflow-wrap: anywhere;
@@ -684,3 +686,5 @@
   overflow-wrap: anywhere;
 }
 .portal-returns [data-return-highlight] .returns-card { border-color: var(--accent); }
+.worlds-sheet[data-sheet="preferences"] [data-control^="suspend-"] { border-color: var(--target); }
+.worlds-sheet[data-sheet="preferences"] [data-control="abandon"] { border-color: #da948e; }

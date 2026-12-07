@@ -12,7 +12,7 @@ import { at, sceneOf } from '../fixtures/tower-policy.js';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
 import { assetCount, assertOtherSlots, card, closeModal, control, install, modal, monitor, navigate,
-  press, raw, ready, reload, saved, shots, target, text, viewport, watch, writes } from './worlds.mjs';
+  press, raw, ready, reload, saved, shots, target, text, viewport, watch, writes, openPortal, closePortal } from './worlds.mjs';
 
 const clock = performance.now();
 const shot = await shots('tower-act3');
@@ -181,26 +181,29 @@ async function gesture(p, tile, aim, expected, bytes, capture) {
 }
 
 async function verifyCompletion(p, ending, capture) {
-  await pick(p, 'hamlet-embark');
+  await openPortal(p);
   assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('[data-hamlet-destination="chronicle"]:enabled')]
     .map(el => el.dataset.destination).filter(id => id.startsWith('tower:'))), Array.from({ length: 9 }, (_, i) => `tower:${21 + i}`));
   assert.ok(await exists(p, '[data-tower-side] [data-destination="side:marsh"]:enabled'));
-  assert.equal(await exists(p, `${modal} :is([data-destination="tower:30"], [data-destination="preview"], [data-testid="act3-boundary"])`), false);
+  assert.equal(await exists(p, `.portal-body :is([data-destination="tower:30"], [data-destination="preview"], [data-testid="act3-boundary"])`), false);
   assert.equal(await exists(p, `${completion} :is(button, a, [tabindex], [role="button"])`), false);
-  assert.equal(await p.evaluate(() => [...document.querySelectorAll('.worlds-sheet[open] button')].some(el => /\bF30\b/.test(el.innerText))), false);
+  assert.equal(await p.evaluate(() => [...document.querySelectorAll('.portal-body button')].some(el => /\bF30\b/.test(el.innerText))), false);
   assert.match(await text(p, completion), /F21–F29.*F29/s);
   assert.match(await text(p, completion), ending);
-  await layout(p, `${modal} button`, `${modal} [data-destination] :is(strong, small), ${completion} :is(strong, p)`);
-  assert.ok(await p.evaluate(sel => {
-    const el = document.querySelector(sel);
-    return el.getBoundingClientRect().bottom <= el.closest('.drawer-content').getBoundingClientRect().bottom;
-  }, completion), 'all nine destinations, the side-route and the seal fit the initial sheet');
+  await layout(p, '.portal-body button, .portal-nav a, .portal-back', `.portal-body [data-destination] :is(strong, small), ${completion} :is(strong, p)`);
+  const fit = await p.evaluate(sel => {
+    const seal = document.querySelector(sel), body = seal.closest('.portal-body');
+    return { bottom: seal.getBoundingClientRect().bottom, limit: body.getBoundingClientRect().bottom,
+      heights: [...body.children].map(el => [el.dataset.towerAct1 !== undefined ? 'Act I' : el.tagName, el.getBoundingClientRect().height]) };
+  }, completion);
+  assert.ok(fit.bottom <= fit.limit, `all nine destinations, the side-route and the seal fit the initial Portal: ${JSON.stringify(fit)}`);
   if (capture) await capture();
-  await closeModal(p);
+  await closePortal(p);
 }
 
 async function race(a, b, locale) {
   const bytes = await load(a, bridgeEnd, locale, 'node');
+  await b.evaluate(() => history.replaceState(null, '', './worlds.html'));
   await reload(b, 'node');
   for (const page of [a, b]) {
     await choose(page, 'deliver', socketOf(bridgeEnd));
@@ -229,7 +232,7 @@ async function race(a, b, locale) {
   assert.deepEqual(result, deliver(pinned(bridgeEnd)));
   assert.equal(result.unlockedDepths.filter(id => id === 'tower:28').length, 1);
   assert.equal(result.milestones.filter(seal => seal.depthId === 'tower:27').length, 1);
-  await pick(winner, 'hamlet-embark');
+  await openPortal(winner);
   assert.ok(await exists(winner, '[data-destination="tower:28"]:enabled'));
   assert.equal(await exists(winner, '[data-destination="tower:29"]'), false);
   await reload(loser, 'base', true);

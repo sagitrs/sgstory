@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
 import { card, closeModal, control, encode, install, modal, monitor, navigate, press, raw, ready, reload,
-  shots, target, text, viewport, waitModal, watch, writes } from './worlds.mjs';
+  closePortal, openPortal, shots, target, text, viewport, waitModal, watch, writes } from './worlds.mjs';
 import { at, boxRoute, choice, customPolicy, dealtRows, districtMix, door, generationMix, halfClaspFight, held,
   inHand, jamFight, mixedRival, start, until } from '../fixtures/custom-policy.js';
 import { createEra, dispatchWorldsV5, resolveEraVerb } from '../../src/engine/world-era.js';
@@ -16,6 +16,7 @@ import { LOCALE_KEY, translator } from '../../src/ui/i18n.js';
 import { SAVE_KEY } from '../../src/ui/storage.js';
 import { WORLDS_SAVE_KEY } from '../../src/ui/worlds-era-storage.js';
 import { eraUpgrade } from '../../src/engine/pack-event-plan.js';
+import { campReturnHref } from '../../src/ui/portal-routes.js';
 import { FREQUENCY_JAM } from '../../src/worlds/era-items.js';
 
 const customRaw = p => raw(p, KEY);
@@ -35,15 +36,17 @@ const sheetPack = async p => { await p.tap(`${modal} ${control('floor-pack')}`);
 
 const linkInfo = (p, scope) => p.evaluate(scope => [...document.querySelectorAll(`${scope} a`)].map(a => ({ href: a.getAttribute('href'),
   local: new URL(a.getAttribute('href'), `${location.origin}/sgstory/`).pathname, current: a.getAttribute('aria-current'), text: a.textContent.trim() })), scope);
-async function modes(p, scope, locale, current = null) {
-  const links = await linkInfo(p, scope);
+async function portalLinks(p, locale) {
+  const links = await linkInfo(p, '.portal-nav');
   assert.deepEqual(links.map(({ href, local, current }) => [href, local, current]), [
-    ['./worlds.html', '/sgstory/worlds.html', current === 'story' ? 'page' : null],
-    ['./custom.html', '/sgstory/custom.html', current === 'custom' ? 'page' : null],
+    ['./worlds.html#portal/chronicle', '/sgstory/worlds.html', null],
+    ['./worlds.html#portal/echo', '/sgstory/worlds.html', null],
+    ['./custom.html#portal/custom', '/sgstory/custom.html', 'page'],
   ]);
-  assert.ok(links[0].text.includes(locale === 'zh-CN' ? '故事模式' : 'Story Mode'));
-  assert.ok(links[1].text.includes(locale === 'zh-CN' ? '自定义模式' : 'Custom Mode'));
+  assert.deepEqual(links.map(({ text }) => text), locale === 'zh-CN' ? ['高塔', '委托', '自定义'] : ['Tower', 'Echo', 'Custom']);
 }
+const readyReceipt = (p, state) => p.until(href => location.hash === new URL(href, location.href).hash &&
+  !!document.querySelector('[data-portal-camp] .camp-status'), campReturnHref(state.runId, state.revision));
 const fit = async p => assert.deepEqual(await p.evaluate(() => [document.documentElement.scrollWidth - innerWidth,
   document.querySelector('#game').scrollWidth - document.querySelector('#game').clientWidth]), [0, 0]);
 const rects = (p, selector) => p.evaluate(selector => [...document.querySelectorAll(selector)].map(el => {
@@ -183,7 +186,8 @@ async function act(p, state, op) {
     default: assert.fail(`No UI helper for ${verb}`);
   }
   const next = dispatchCustom(state, op);
-  await ready(p, phase(next.scene.kind));
+  if (next.scene.kind === 'result') await readyReceipt(p, next);
+  else await ready(p, phase(next.scene.kind));
   assert.equal((await saved(p)).revision, next.revision, `${JSON.stringify(op)} did not publish`);
   return next;
 }
@@ -280,7 +284,7 @@ const screenshot = await shots('entry');
 const clock = performance.now();
 try {
   watch(browser); await monitor(browser); await navigate(browser, '/');
-  await browser.until(() => !!document.querySelector('.mode-landing'));
+  await browser.until(() => !!document.querySelector('[data-portal-camp]'));
   for (const [width, height] of [[350, 740], [390, 844]]) for (const locale of ['en', 'zh-CN']) {
     const p = browser;
     const capture = label => screenshot.capture(p, `${width}x${height}-${locale}-${label}`);
@@ -290,33 +294,31 @@ try {
     const slots = await baseline(p);
     for (const path of ['/', '/index.html']) {
       await navigate(p, path);
-      await p.until(path => location.pathname === path && !!document.querySelector('.mode-landing'), path);
-      await modes(p, '.mode-landing', locale);
+      await p.until(() => location.pathname === '/worlds.html' && location.hash === '#camp' && !!document.querySelector('[data-portal-camp]'));
       assert.deepEqual(await writes(p), []);
-      assert.ok((await rects(p, '.mode-landing a')).every(([left, top, right, bottom, , h]) => left >= 0 && top >= 0 && right <= width && bottom <= height && h >= 44));
+      assert.ok((await rects(p, '.camp-footer button')).every(([left, top, right, bottom, , h]) => left >= 0 && top >= 0 && right <= width && bottom <= height && h >= 44));
       await fit(p);
     }
-    await capture('launcher');
-    // A language gesture is the only write the launcher is allowed to make.
-    await p.tap('[data-locale="en"]');
+    await capture('camp-entry');
+    // Only an explicit language gesture writes the shared preference.
+    await settings(p); await p.tap(control('lang-en'));
     assert.deepEqual(await writes(p), [['storage', 'setItem', LOCALE_KEY]]);
-    await p.tap(locale === 'en' ? '[data-locale="en"]' : '[data-locale="zh"]');
-    // The UI has historically stored `zh`; install the baseline spelling for isolation checks.
+    await p.tap(locale === 'en' ? control('lang-en') : control('lang-zh'));
     if (locale === 'zh-CN') await p.evaluate(key => localStorage.setItem(key, 'zh-CN'), LOCALE_KEY);
-    await p.tap('.mode-landing [href="./worlds.html"]'); await ready(p, 'junction');
-    await settings(p); await modes(p, modal, locale, 'story'); await capture('story-settings');
+    await navigate(p); await reload(p, 'junction');
+    await settings(p); assert.deepEqual(await linkInfo(p, modal), []); await capture('story-settings');
     await sheetPack(p);
     assert.equal(await text(p, `${modal} h2`), locale === 'zh-CN' ? '本层卡池' : 'Floor Pack');
     assert.doesNotMatch(await p.evaluate(() => document.querySelector('.worlds-sheet').outerHTML), /researcher|patchwork-repairman|scavenger-in-the-rubble|watering-down-the-pot/);
     await capture('story-floor-pack'); await closeModal(p);
     assert.deepEqual(await writes(p), []);
-    await settings(p); await p.tap(`${modal} [href="./custom.html"]`); await ready(p, 'setup');
-    await modes(p, '.custom-setup', locale, 'custom');
-    await p.tap('.custom-setup [href="./worlds.html"]'); await ready(p, 'junction');
+    await openPortal(p, 'custom'); await ready(p, 'setup');
+    await portalLinks(p, locale);
+    await closePortal(p); await ready(p, 'base');
     assert.deepEqual(await baseline(p), slots); assert.deepEqual(await writes(p), []);
-    await settings(p); await p.tap(`${modal} [href="./custom.html"]`); await ready(p, 'setup');
+    await openPortal(p, 'custom'); await ready(p, 'setup');
     assert.deepEqual(await writes(p), []); await capture('setup-default');
-    const footer = await rects(p, '.custom-setup-footer, [data-control="start-custom"]');
+    const footer = await rects(p, '.portal-footer, [data-control="start-custom"]');
     const packs = await rects(p, '[data-pack]');
     assert.equal(packs.length, 11);
     assert.ok(packs.every(r => r[0] === packs[0][0] && r[4] === packs[0][4] && r[5] >= 44));
@@ -324,7 +326,7 @@ try {
     await reachPack(p, 'f21-3'); await reachPack(p, 'f21-0');
     assert.equal(await p.evaluate(() => document.querySelector('[data-control="start-custom"]').disabled), true);
     assert.equal(await text(p, '#setup-refusal'), locale === 'zh-CN' ? '请再选一个战斗卡包；这四处地点只提供事件。' : 'Add a combat pack; these four sites supply events only.');
-    assert.deepEqual(await rects(p, '.custom-setup-footer, [data-control="start-custom"]'), footer);
+    assert.deepEqual(await rects(p, '.portal-footer, [data-control="start-custom"]'), footer);
     await capture('setup-peaceful-only');
     await reachPack(p, 'f21-0'); await reachPack(p, 'f21-3'); await reachPack(p, 'f21-1');
     assert.match(await text(p, '[data-testid="available-counts"]'), locale === 'zh-CN' ? /战斗 6.*精英 2.*事件 8.*首领 2/ : /Combat 6.*Elite 2.*Event 8.*Boss 2/);
@@ -409,15 +411,17 @@ try {
     const tribute = customQuotes(state).deliver.gold;
     state = await act(p, state, ['deliver']);
     assert.equal(state.scene.result, 'victory-deliver');
-    assert.match(await text(p, '.custom-result'), new RegExp(`${seed}`));
-    assert.match(await text(p, '.custom-result h1'), locale === 'zh-CN' ? /胜利/ : /Victory/);
+    assert.equal((await saved(p)).seed, seed);
+    const outcome = locale === 'zh-CN' ? /交货胜利/ : /Delivery victory/;
+    assert.match(await text(p, '.camp-status'), outcome);
     assert.ok(tribute > 0);
     await capture('victory');
-    await reload(p, 'result'); assert.deepEqual(await saved(p), state); assert.deepEqual(await writes(p), []);
+    await reload(p, 'base'); await readyReceipt(p, state); assert.deepEqual(await saved(p), state); assert.deepEqual(await writes(p), []);
     const receipt = await customRaw(p);
-    await settings(p); await p.tap(`${modal} [href="./worlds.html"]`); await ready(p, 'junction');
-    assert.deepEqual(await writes(p), []);
-    await settings(p); await p.tap(`${modal} [href="./custom.html"]`); await ready(p, 'result');
+    await press(p, control('camp-returns')); await waitModal(p);
+    assert.match(await text(p, '[data-returns-group="custom"]'), outcome);
+    await closeModal(p); assert.deepEqual(await writes(p), []);
+    await navigate(p, '/custom.html'); await readyReceipt(p, state);
     assert.deepEqual(await writes(p), []); assert.equal(await customRaw(p), receipt);
     assert.deepEqual(await baseline(p), slots);
   }
@@ -425,7 +429,7 @@ try {
   // Corrupt envelopes and live replacements cannot be discarded by discovery, cancellation or mode switching.
   const p = browser;
   const corrupt = '{ Custom save deliberately broken';
-  await setCustom(p, corrupt); await reload(p, 'setup');
+  await setCustom(p, corrupt); await navigate(p, '/custom.html'); await ready(p, 'setup');
   const slots = await baseline(p);
   await p.tap(control('start-custom')); await waitModal(p); await closeModal(p);
   assert.equal(await customRaw(p), corrupt); assert.deepEqual(await writes(p), []);
@@ -433,19 +437,23 @@ try {
   const created = await saved(p);
   assert.ok(Number.isSafeInteger(created.seed)); assert.equal(created.revision, 0);
   await settings(p); assert.match(await text(p, modal), new RegExp(`${created.seed}`));
-  await p.tap(`${modal} ${control('new-custom')}`); await ready(p, 'setup');
+  await p.tap(control('suspend-custom')); await ready(p, 'base');
+  await openPortal(p, 'custom'); await ready(p, 'setup');
   const started = await customRaw(p);
   await p.tap(control('start-custom')); await waitModal(p); await closeModal(p);
   assert.equal(await customRaw(p), started);
   await p.tap(control('resume-custom')); await ready(p, 'map');
-  await settings(p); await p.tap(control('abandon')); await waitModal(p); await closeModal(p);
+  await settings(p); await p.tap(control('abandon')); await waitModal(p);
+  await press(p, `${modal} ${control('close-sheet')}`);
+  await p.until(() => document.activeElement?.dataset.control === 'abandon');
   assert.equal(await customRaw(p), started);
-  await settings(p); await p.tap(control('abandon')); await confirm(p); await ready(p, 'result');
+  await p.tap(control('abandon')); await confirm(p); await readyReceipt(p, await saved(p));
   assert.equal((await saved(p)).scene.result, 'abandoned'); assert.deepEqual(await baseline(p), slots);
 
   // Real browser previews of the extra sidecars; states are replayed from valid journals.
   for (const checkpoint of [jamFight(), halfClaspFight()]) {
-    await setCustom(p, customCodec.encode(checkpoint)); await reload(p, 'combat');
+    await setCustom(p, customCodec.encode(checkpoint));
+    await navigate(p, '/custom.html'); await ready(p, 'combat');
     const jam = inHand(checkpoint, FREQUENCY_JAM.id);
     const tiles = checkpoint.scene.combat.hand;
     const foe = checkpoint.scene.combat.enemies.find(e => e.hp > 0 && (jam ? resolveCustomOp(checkpoint, ['play', jam.id, e.id]).allowed : true));

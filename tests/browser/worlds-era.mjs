@@ -16,7 +16,7 @@ import { eraAction, eraFightAction, end, step, verb } from '../fixtures/world-er
 import { holdAdmission, observeTurns } from './r3-races.mjs';
 import { openChromium } from './chromium.mjs';
 import { assetCount, assertOtherSlots, card, carried, closeModal, control, embarkUI, encode, install, live, modal, monitor, navigate,
-  playFightAction, press, raw, ready, reload, saved, shots, target, text, viewport, waitModal, watch, writes } from './worlds.mjs';
+  playFightAction, press, raw, ready, reload, saved, shots, target, text, viewport, waitModal, watch, writes, openPortal, closePortal } from './worlds.mjs';
 
 const clock = performance.now();
 const shot = await shots('era');
@@ -436,7 +436,7 @@ function towerUICommand(state, action) {
 }
 
 async function organic(p) {
-  await install(p, null); await reload(p, 'brief');
+  await install(p, null); await reload(p, 'base'); await openPortal(p);
   assert.deepEqual(await writes(p), []);
   await p.evaluate(() => { const seed = document.querySelector('#worlds-seed'); seed.value = '0'; seed.dispatchEvent(new Event('input', { bubbles: true })); });
   await p.tap(control('start-warrior')); await ready(p, 'base');
@@ -468,7 +468,7 @@ const p = await openChromium(process.env.CHROMIUM_BIN ?? 'chromium', { touchPoin
 try {
   const b = await p.newPage();
   const counters = [p, b].map(watch);
-  for (const page of [p, b]) { await monitor(page); await navigate(page); await ready(page, 'brief'); }
+  for (const page of [p, b]) { await monitor(page); await navigate(page); await ready(page, 'base'); }
   await organic(p);
   for (const [index, [width, height, lang]] of [[390, 844, 'en'], [390, 844, 'zh'], [350, 740, 'en'], [350, 740, 'zh']].entries()) {
     const label = `${width}x${height}-${lang === 'zh' ? 'zh-CN' : 'en'}`;
@@ -602,7 +602,7 @@ try {
   assert.equal(districtCamp.base.treasury, data.district.gold);
   const districtRelic = districtCamp.base.vaultRelics.find(id => ordinaryEraRelic(id)?.faction === 'furnace-kin' && ordinaryEraRelic(id).rarity === 'common');
   assert.ok(districtRelic);
-  await press(p, control('hamlet-embark')); await press(p, control('hamlet-destination-kiln:epilogue0'));
+  await openPortal(p); await press(p, control('hamlet-destination-kiln:epilogue0'));
   await press(p, `${modal} input[name="relicIds"][value="${districtRelic}"]`);
   await p.evaluate(n => { document.querySelector('#hamlet-principal').value = n; }, Math.min(200, districtCamp.base.treasury));
   await press(p, control('hamlet-review')); await press(p, control('hamlet-depart')); await ready(p, 'district');
@@ -683,10 +683,10 @@ try {
 
   for (const [state, star, lang] of [[data.upper, 4, 'en'], [data.upper5, 5, 'zh']]) {
     await load(p, state, lang);
-    await press(p, control('hamlet-embark'));
+    await openPortal(p);
     assert.ok((await text(p, control('hamlet-destination-tower:21'))).includes(`${star} ★ · ${lang === 'zh' ? '叛军补给线' : 'Rebel Supply Route'}`));
     assert.ok(await has(p, `${control('hamlet-destination-side:marsh')}:enabled`));
-    await closeModal(p);
+    await closePortal(p);
     await embarkUI(p);
     assert.equal(await text(p, '.worlds-rating'), `${star} ★ · ${lang === 'zh' ? '补给线' : 'Supply'}`);
     assert.ok(await p.evaluate(() => {
@@ -704,10 +704,10 @@ try {
   await select(p, 'deliver', 'crown-anvil'); await waitModal(p);
   assert.match(await text(p, content), /5 ★.*叛军补给线.*6 ★.*新序确立/s);
   await confirm(p); await ready(p, 'base'); assert.deepEqual(await saved(p), data.order);
-  await press(p, control('hamlet-embark'));
+  await openPortal(p);
   assert.equal(await has(p, '[data-destination="preview"], [data-destination="tower:27"]'), false);
   assert.match(await text(p, '[data-tower-act2] [data-destination="tower:24"]:enabled'), /F24 潮根渡/);
-  await closeModal(p);
+  await closePortal(p);
   await embarkUI(p, 'kiln:epilogue6');
   const newOrder = towerEmbark(carried(data.order), 'kiln:epilogue6', newLoadout());
   assert.deepEqual(await saved(p), newOrder);
@@ -740,8 +740,8 @@ try {
   assert.deepEqual(await writes(p), []);
   await openChoice(p, 'skip-travel-marsh'); await confirm(p); await ready(p, 'base');
   assert.deepEqual(await saved(p), step(data.firstDraft, verb('skip-travel', 'marsh')));
-  await press(p, control('hamlet-embark'));
-  assert.match(await text(p, content), /Continue your Kiln history.*2 ★.*Year \+10.*Side-Route · Glass Marsh/s);
+  await openPortal(p);
+  assert.match(await text(p, '.portal-body'), /Continue your Kiln history.*2 ★.*Year \+10.*Side-Route · Glass Marsh/s);
   await shot.capture(p, 'base-unlocked-f22');
 
   await load(p, data.marshEndpoint, 'en');
@@ -751,12 +751,12 @@ try {
   const marshStop = await saved(p);
   assert.equal(marshStop.schema, 'worlds/5', 'the historical writer publishes its own boundary');
   assert.ok(eraDestinations(marshStop).includes('preview'));
-  await press(p, control('hamlet-embark'));
+  await openPortal(p);
   assert.ok(await has(p, '[data-destination="side:marsh"]'));
   assert.equal(await has(p, '[data-destination="preview"], [data-destination="tower:27"], [data-destination="tower:24"]'), false,
     'a Marsh clear alone does not open F24');
   await shot.capture(p, 'carried-marsh-stop');
-  await closeModal(p);
+  await closePortal(p);
   await embarkUI(p, 'side:marsh'); await ready(p, 'junction');
   assert.deepEqual(await saved(p), towerEmbark(carried(marshStop), 'side:marsh', newLoadout()));
   assert.equal(races, 4);

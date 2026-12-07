@@ -10,7 +10,7 @@ import { at, embark, recall, start, until } from '../fixtures/hamlet-policy.js';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
 import { assetCount, assertOtherSlots, carried, closeModal, control, encode, install, modal, monitor, navigate, press,
-  raw, ready, reload, saved, shots, text, viewport, watch, writes } from './worlds.mjs';
+  raw, ready, reload, saved, shots, text, viewport, watch, writes, openPortal, closePortal } from './worlds.mjs';
 
 const clock = performance.now(), shot = await shots('hamlet');
 const p = await openChromium(process.env.CHROMIUM_BIN ?? 'chromium');
@@ -127,7 +127,7 @@ async function dragBeforeRelease(page) {
 
 let requests;
 try {
-  requests = watch(p); await monitor(p); await navigate(p); await ready(p, 'brief');
+  requests = watch(p); await monitor(p); await navigate(p); await ready(p, 'base');
   for (const [w, h, lang] of cases) {
     const en = lang === 'en';
     const capture = async label => {
@@ -142,9 +142,9 @@ try {
     Array.from({ length: 4 }, () => [true, true, 1, 3]));
     assert.equal(await p.evaluate(() => new Set([...document.querySelectorAll('.hamlet-building')].map(b => b.offsetLeft)).size), 2);
     assert.equal(await p.evaluate(() => new Set([...document.querySelectorAll('.hamlet-building')].map(b => b.offsetTop)).size), 2);
-    assert.equal(await p.evaluate(() => document.querySelectorAll('progress, .hamlet-camp [data-hamlet-track]').length), 0);
-    await fit(p, '.hamlet-camp-content, .hamlet-building, .hamlet-hud, .era-nav'); await touchTargets(p, '.bands button');
-    assert.equal(await p.evaluate(() => { const c = document.querySelector('.hamlet-camp-content'); return c.scrollHeight <= c.clientHeight; }), true);
+    assert.equal(await p.evaluate(() => document.querySelectorAll('progress, .camp-stage [data-hamlet-track]').length), 0);
+    await fit(p, '.camp-stage, .hamlet-building, .hamlet-hud, .camp-footer'); await touchTargets(p, '.bands button');
+    assert.equal(await p.evaluate(() => { const c = document.querySelector('.camp-stage'); return c.scrollHeight <= c.clientHeight; }), true);
     await capture('camp');
     await tap(p, 'hamlet-building-training-hall');
     assert.equal(await p.evaluate(() => document.querySelectorAll('[data-hamlet-track]').length), 2);
@@ -173,6 +173,8 @@ try {
       try { treasury.textContent = '1200G'; return [stockedFits, hasGutter()]; }
       finally { treasury.textContent = original; }
     }), [true, true], 'injured camp keeps a right gutter with both three- and four-digit treasury balances');
+    assert.equal(await p.evaluate(() => !!document.querySelector('.hamlet-hud [data-control="hamlet-aid"]')), false);
+    await tap(p, 'hamlet-building-hearth-infirmary');
     await tap(p, 'hamlet-aid');
     assert.match(await text(p, drawer), /15.*20G|20G.*15/); await closeModal(p); await noWrites(p);
     await tap(p, 'hamlet-vault');
@@ -183,8 +185,10 @@ try {
     await tap(p, 'hamlet-vault'); await tap(p, `hamlet-salvage-${rare.relicId}`); await confirm(p); await p.settled();
     assert.deepEqual(await saved(p), towerAct(carried(stocked), 'salvage-relic', rare.relicId));
     await reload(p, 'base'); await noWrites(p);
-    await tap(p, 'hamlet-embark');
-    assert.match(await text(p, drawer), en ? /Act I.*Supply Echo.*does not alter the present/s : /第一幕.*回声委托.*不改变现在/s);
+    await openPortal(p);
+    assert.match(await text(p, '.portal-body'), en ? /Act I/ : /第一幕/);
+    await openPortal(p, 'echo');
+    assert.match(await text(p, '.portal-body'), en ? /Supply Echo.*the Chronicle does not change/is : /回声委托.*不改变正史/s);
     await capture('destinations');
     await tap(p, 'hamlet-destination-f21-3');
     assert.match(await text(p, '.hamlet-slots'), en ? /Core 10 \+ Extra 0\/2\s+Relics 0\/1/ : /核心 10 \+ 额外 0\/2\s+遗物 0\/1/);
@@ -257,7 +261,7 @@ try {
     await noWrites(p); await returnToCamp(p);
     assert.deepEqual(await saved(p), recall(clear, { finalDraftCardId, commissionRelicId }));
   }
-  await load(p, carryBytes, 'en', 'base'); await tap(p, 'hamlet-embark'); await tap(p, 'hamlet-destination-tower:21');
+  await load(p, carryBytes, 'en', 'base'); await openPortal(p); await tap(p, 'hamlet-destination-tower:21');
   assert.match(await text(p, drawer), /Frequency Jam/); await closeModal(p); await noWrites(p);
 
   const b = await p.newPage(); const countSecond = watch(b); await monitor(b); await navigate(b); await ready(b);

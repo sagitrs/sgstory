@@ -22,18 +22,22 @@ Strict headless separation: `src/engine/` and `src/worlds/` have zero DOM or bro
 ## Play SGStory 0.2.0-dev
 
 Run `npm start` (Node.js 22+) and open <http://127.0.0.1:4173>.
-The launcher offers two modes:
+The homepage opens [F20 · Ashen Crossroads](./worlds.html#camp). Inspect its four
+buildings, browse Returns, or take the Portal to the Chronicle Tower, Supply
+Echo commissions, or a Custom Expedition.
 
-- [Story Mode](./worlds.html) follows the campaign through Cinder Kiln and Glass Marsh.
-  It resumes the Story save (`sgstory.worlds.v1`), including an unfinished battle.
-- [Custom Mode](./custom.html) deals one 11-row expedition from your chosen Floor
-  Packs. Choose a hero and optionally enter a seed. Visit two events, then duel
-  or deliver at the endpoint. The separate `sgstory.custom.v1` slot remembers your
-  run and its resolved seed. Starting a replacement requires confirmation.
+- Register a Story traveler in the Tower or Echo section. [Opening Story directly](./worlds.html)
+  resumes an unfinished leg; visiting camp while upstairs does not recall the
+  traveler. Use Story Settings to recall and settle the leg.
+- [Custom Expedition](./custom.html#portal/custom) needs no Story traveler. Mix
+  Floor Packs for an 11-row run with two event visits and one endpoint.
+  Suspend from Settings to resume later, or finish or confirm abandonment
+  to return to F20 with a receipt. Replacing the Custom save requires confirmation.
 
 The Floor Pack inspector shows distinct available cards and remaining route
-slots without revealing unopened doors. Switching modes suspends play; it does
-not move progress, inventory, or gold between modes.
+slots without revealing unopened doors. Story (`sgstory.worlds.v1`) and Custom
+(`sgstory.custom.v1`) have separate saves; Custom never changes Story progress,
+camp gold, or the Vault.
 
 ## Resume an older save
 

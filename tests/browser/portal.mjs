@@ -1,0 +1,603 @@
+// CHROMIUM_BIN=... FONTCONFIG_FILE=... node tests/browser/portal.mjs [/external/screenshots]
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { openChromium } from './chromium.mjs';
+import { holdAdmission, observeTurns } from './r3-races.mjs';
+import { card, closeModal, control, install, modal, monitor, navigate, openPortal, press, raw,
+  ready, reload, target, text, viewport, waitModal, writes } from './worlds.mjs';
+import { portalOrigin, watch } from '../fixtures/portal-origin.mjs';
+import { at, crossMix, fight, inHand, serve, start, until } from '../fixtures/custom-policy.js';
+import { act as towerAct, embark, recall, select, start as startTower, step as towerStep } from '../fixtures/tower-policy.js';
+import { readyForAct3 } from '../fixtures/tower-act3-policy.js';
+import { createCustomRun, dispatchCustom, resolveCustomOp } from '../../src/engine/custom-run.js';
+import { sealTowerLedgerPages } from '../../src/engine/tower-serialize.js';
+import { MAX_ERA_INPUTS } from '../../src/worlds/era-rules.js';
+import { CUSTOM_SAVE_KEY, customCodec } from '../../src/ui/custom-storage.js';
+import { towerPageKey, WORLDS_SAVE_KEY, worldsTowerCodec } from '../../src/ui/tower-storage.js';
+import { campReturnHref } from '../../src/ui/portal-routes.js';
+import { portalTranslator } from '../../src/ui/portal-copy.js';
+import { SAVE_KEY } from '../../src/ui/storage.js';
+import { KILN_SAVE_KEY } from '../../src/ui/kiln-storage.js';
+
+const clock = performance.now();
+const mounts = ['/', '/sgstory/'];
+const sizes = [[350, 740], [360, 640], [390, 844]];
+const locales = ['en', 'zh-CN'];
+const binary = process.env.CHROMIUM_BIN ?? 'chromium';
+const run = (cmd, ...args) => execFileSync(cmd, args, { encoding: 'utf8' }).trimEnd();
+const checkout = await realpath(run('git', 'rev-parse', '--show-toplevel'));
+const external = path => {
+  const rel = relative(checkout, path);
+  assert.ok(isAbsolute(rel) || rel === '..' || rel.startsWith(`..${sep}`), `Screenshot path is inside the checkout: ${path}`);
+};
+async function outDirectory(arg) {
+  if (!arg) return null;
+  const dir = resolve(arg);
+  external(dir);
+  // Check the nearest existing ancestor BEFORE mkdir, including symlinks.
+  for (let ancestor = dir;; ancestor = dirname(ancestor)) {
+    try { external(resolve(await realpath(ancestor), relative(ancestor, dir))); break; }
+    catch (err) { if (err.code !== 'ENOENT') throw err; }
+  }
+  await mkdir(dir, { recursive: true });
+  const real = await realpath(dir);
+  external(real);
+  return real;
+}
+const dir = await outDirectory(process.argv[2]);
+const pngs = [];
+async function artifact(name) {
+  const path = join(dir, name);
+  const stat = await lstat(path).catch(err => { if (err.code !== 'ENOENT') throw err; });
+  assert.ok(!stat || stat.isFile() && stat.nlink === 1, `Refusing to overwrite a linked or non-file artifact: ${path}`);
+  return path;
+}
+
+const campSelector = '[data-portal-camp]';
+const receiptSelector = '.camp-status';
+const customPortal = 'custom.html#portal/custom';
+const click = (p, id) => press(p, control(id));
+const settings = async p => { await click(p, 'settings'); await waitModal(p); };
+const saveCustom = p => raw(p, CUSTOM_SAVE_KEY);
+const customState = async p => customCodec.decode(await saveCustom(p)).run.state;
+const untouched = async p => assert.deepEqual(await writes(p), [], 'unexpected localStorage mutation, IDB open or IDB write');
+const clearAudit = p => p.evaluate(() => { window.writes = []; window.reads = []; });
+const focus = (p, selector) => p.evaluate(sel => document.querySelector(sel).focus(), selector);
+const assertFocus = (p, id) => p.until(id => document.activeElement?.dataset.control === id, id);
+const locationOf = p => p.evaluate(() => location.pathname + location.hash);
+
+async function open(p, relativeURL, selector, prefix = '/sgstory/') {
+  const url = prefix + relativeURL;
+  const prior = await locationOf(p);
+  // Fixture installation itself does not notify the tab that installed it.
+  // Force a real load of a same-document checkpoint, not just hash routing.
+  if (prior.split('#')[0] === url.split('#')[0]) {
+    await p.evaluate(path => { window.reloading = true; history.replaceState(null, '', path); }, url);
+    await p.command('Page.reload');
+  } else await navigate(p, url);
+  await p.until((url, sel) => !window.reloading && location.pathname + location.hash === url && !!document.querySelector(sel), url, selector);
+}
+async function instrument(p) {
+  await monitor(p);
+  await p.command('Page.addScriptToEvaluateOnNewDocument', { source: `(${() => {
+    window.reads = [];
+    window.persistedPages = 0;
+    addEventListener('pageshow', event => { if (event.persisted) window.persistedPages++; });
+    const get = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (key) { window.reads.push(key); return get.call(this, key); };
+  }})();` });
+}
+const storyRecord = state => {
+  const sealed = sealTowerLedgerPages(state, { maxPageBytes: 24 * 1024 });
+  const pages = Object.fromEntries(sealed.sealedPages.map(page => [towerPageKey(page.campaignId, page.pageIndex), JSON.stringify(page)]));
+  return { bytes: worldsTowerCodec({ getItem: key => pages[key] ?? null }).encode(sealed.state), pages };
+};
+const freshStory = startTower(0);
+const storyFight = select(embark(freshStory, 'tower:21'));
+const injured = recall(towerStep(storyFight, { type: 'END_TURN' }));
+assert.ok(injured.base.hp < injured.base.maxHP && injured.lastReturn);
+const chronicle = storyRecord(readyForAct3(32, 'warrior'));
+assert.ok(Object.keys(chronicle.pages).length, 'the isolation witness must include sealed ledger pages');
+const openEcho = storyRecord(recall(embark(readyForAct3(32, 'warrior'), 'act3:f27', {}, 'commission')));
+const customFresh = createCustomRun({ seed: 10, runId: 'portal-fight', packIds: ['f21-3'] });
+const customFight = dispatchCustom(customFresh, ['node', 1, 0]);
+const mainStrike = inHand(customFight, 'strike');
+const mainTarget = customFight.scene.combat.enemies[0].id;
+assert.ok(resolveCustomOp(customFight, ['play', mainStrike.id, mainTarget]).allowed);
+const playStrike = ['play', mainStrike.id, mainTarget];
+
+async function setCustom(p, state) {
+  const bytes = typeof state === 'string' ? state : state ? customCodec.encode(state) : null;
+  await p.evaluate((key, bytes) => bytes === null ? localStorage.removeItem(key) : localStorage.setItem(key, bytes), CUSTOM_SAVE_KEY, bytes);
+}
+async function seed(p, story, custom, locale = 'en') {
+  const snapshot = story?.bytes ? story : story ? storyRecord(story) : { bytes: null, pages: {} };
+  await install(p, snapshot.bytes, locale);
+  await p.evaluate(pages => { for (const [key, bytes] of Object.entries(pages)) localStorage.setItem(key, bytes); }, snapshot.pages);
+  await setCustom(p, custom);
+}
+const isolated = p => p.evaluate((story, slots) => Object.fromEntries([...Object.keys(localStorage)].sort()
+  .filter(key => key.startsWith(`${story}.page.`) || slots.includes(key)).map(key => [key, localStorage.getItem(key)])),
+WORLDS_SAVE_KEY, [WORLDS_SAVE_KEY, SAVE_KEY, KILN_SAVE_KEY]);
+async function assertCamp(p, identity, locale) {
+  const t = portalTranslator(locale);
+  assert.deepEqual(await p.evaluate(() => {
+    const root = document.querySelector('[data-portal-camp]'), main = root.querySelector('main');
+    return [root.dataset.portalCamp, ...[...root.children].map(el => el.tagName), ...[...main.children].map(el => el.tagName)];
+  }), [identity, 'HEADER', 'MAIN', 'FOOTER', 'H1', 'BUTTON', 'DIV', 'ASIDE']);
+  assert.equal(await text(p, '.floor-chip'), 'F20');
+  assert.equal(await text(p, 'h1'), t('camp'));
+  assert.match(await text(p, control('camp-portal')), new RegExp(t('portal')));
+  assert.equal(await p.evaluate(() => document.querySelectorAll('.hamlet-building').length), 4);
+  if (locale === 'zh-CN') assert.match(await text(p, control('hamlet-building-hearth-infirmary')), /炉火医舍/);
+  assert.equal(await p.evaluate(() => !!document.querySelector('.custom-result, [data-control="hamlet-embark"], .hamlet-hud [data-control="hamlet-aid"]')), false);
+  if (identity !== 'ready') assert.equal(await p.evaluate(() => !!document.querySelector('.hud .health, .hud .hamlet-treasury')), false);
+}
+async function assertPortal(p) {
+  assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.portal-nav a')].map(a => [a.getAttribute('href'), a.getAttribute('aria-current')])),
+    [['./worlds.html#portal/chronicle', null], ['./worlds.html#portal/echo', null], ['./custom.html#portal/custom', 'page']]);
+  assert.equal(await p.evaluate(() => document.querySelector('.portal-back').getAttribute('href')), './worlds.html#camp');
+  assert.match(await text(p, '.portal-identity'), /^F20 · (Portal|传送门)$/);
+  assert.doesNotMatch(await text(p, '.portal-header'), /21\s*层|F21/);
+}
+async function abandonDialog(p, locale = 'en') {
+  const t = portalTranslator(locale);
+  await settings(p);
+  assert.equal(await p.evaluate(() => document.querySelectorAll('.worlds-sheet[open] a').length), 0);
+  await click(p, 'abandon');
+  assert.equal(await text(p, `${modal} .drawer-content`), t('abandonPrompt'));
+  assert.equal(await text(p, `${modal} ${control('close-sheet')}`), t('keepPlaying'));
+  assert.equal(await text(p, `${modal} ${control('confirm-custom')}`), t('confirmAbandon'));
+}
+async function waitReceipt(p, expected, locale, prefix = '/sgstory/') {
+  const href = new URL(campReturnHref(expected.runId, expected.revision), new URL(prefix, p.url));
+  await p.until(href => location.href === href && !!document.querySelector('[data-portal-camp] .camp-status'), href.href);
+  const t = portalTranslator(locale);
+  assert.equal(await text(p, receiptSelector), `${t('customReturn', t(expected.scene.result))} · ${t('unchangedRow', expected.scene.r)}`);
+  assert.deepEqual(await customState(p), expected);
+}
+async function verifyReceiptReload(p, expected, locale, prefix) {
+  const before = await text(p, receiptSelector), bytes = await saveCustom(p);
+  await reload(p, 'base');
+  await waitReceipt(p, expected, locale, prefix);
+  assert.equal(await text(p, receiptSelector), before);
+  await untouched(p);
+  assert.equal(await saveCustom(p), bytes);
+}
+async function ownerPath(p, identity, story, prefix, locale) {
+  await seed(p, story, null, locale);
+  const baseline = await isolated(p);
+  await navigate(p, prefix);
+  await p.until(path => location.pathname === path && location.hash === '#camp' && !!document.querySelector('[data-portal-camp]'), prefix + 'worlds.html');
+  await assertCamp(p, identity, locale);
+  await untouched(p);
+  assert.ok(!(await p.evaluate(() => window.reads)).includes(CUSTOM_SAVE_KEY), 'ordinary Camp boot reads no Custom slot');
+  await p.tap(control('camp-portal'));
+  await p.tap('.portal-nav a[href="./custom.html#portal/custom"]');
+  await ready(p, 'setup'); await assertPortal(p);
+  await click(p, 'floor-pack'); await closeModal(p);
+  await click(p, 'pack-f21-1'); await click(p, 'pack-f21-1');
+  await untouched(p);
+  await p.tap(control('start-custom')); await ready(p, 'map');
+  const created = await customState(p);
+  assert.equal(created.revision, 0);
+  assert.equal(await locationOf(p), prefix + 'custom.html');
+  await p.tap(control('node-1-0')); await ready(p, 'combat');
+  await abandonDialog(p, locale);
+  const expected = dispatchCustom(await customState(p), ['abandon']);
+  await p.tap(control('confirm-custom'));
+  await waitReceipt(p, expected, locale, prefix);
+  await assertCamp(p, identity, locale);
+  await verifyReceiptReload(p, expected, locale, prefix);
+  assert.deepEqual(await isolated(p), baseline);
+}
+
+// Step genuine journals to one operation before each terminal edge. The last
+// action goes through the browser; for duel, the browser also lands the kill.
+function nearWithdrawal() {
+  const reward = until(customFresh, s => at(s, 1, 'reward'));
+  const iron = dispatchCustom(dispatchCustom(reward, ['cache', null]), ['draft', 'iron-skin']);
+  let s = dispatchCustom(serve(iron, 3, 'researcher'), ['attack', 'torg']);
+  const foeId = s.scene.combat.enemies[0].id;
+  s = dispatchCustom(s, ['play', inHand(s, 'iron-skin').id, null]);
+  while (s.scene.inputCount < MAX_ERA_INPUTS - 2) {
+    const { combat, inputCount } = s.scene;
+    const foe = combat.enemies[0], strike = inHand(s, 'strike'), defend = inHand(s, 'defend');
+    s = dispatchCustom(s, strike && foe.hp > 6 && foe.block === 0 && inputCount <= 20 ? ['play', strike.id, foeId] :
+      defend && combat.player.energy && combat.player.block < 6 ? ['play', defend.id, null] : ['end']);
+    assert.equal(s.scene.kind, 'fight');
+  }
+  return dispatchCustom(s, ['end']);
+}
+async function combatOp(p, state, op) {
+  if (op[0] === 'end') return click(p, 'end-turn');
+  assert.equal(op[0], 'play');
+  const [, id, aim] = op;
+  for (let i = 0; i < 4 && !(await text(p, card(id))); i++) {
+    await press(p, await p.evaluate(() => !!document.querySelector('[data-control="next"]:enabled')) ? control('next') : control('prev'));
+  }
+  const def = state.scene.combat.cards.find(def => def.id === state.scene.combat.hand.find(instance => instance.id === id).cardId);
+  const hit = aim ?? (def.targetMode === 'all-enemies' ? state.scene.combat.enemies.find(foe => foe.hp > 0).id : 'player');
+  await p.evaluate((tile, hit) => { document.querySelector(tile).click(); document.querySelector(hit).click(); }, card(id), target(hit));
+}
+async function endings(p) {
+  const delivery = until(start(19, ['f21-1', 'f22-3']), s => at(s, 11, 'endpoint'), { deliver: true });
+  let beforeDuel;
+  const draft = until(start(0, crossMix), s => at(s, 11, 'reward'), { shop: true, engage: true }, s => { beforeDuel = s; });
+  let beforeDefeat = customFight;
+  while (dispatchCustom(beforeDefeat, ['end']).scene.kind !== 'result') beforeDefeat = dispatchCustom(beforeDefeat, ['end']);
+  const cases = [
+    ['victory-duel', beforeDuel, 'combat', async () => {
+      await combatOp(p, beforeDuel, fight(beforeDuel)); await ready(p, 'reward');
+      assert.deepEqual(await customState(p), draft);
+      assert.equal(await locationOf(p), '/sgstory/custom.html');
+      await reload(p, 'reward'); await untouched(p);
+      await click(p, 'skip-draft');
+      return dispatchCustom(draft, ['draft', null]);
+    }],
+    ['victory-deliver', delivery, 'endpoint', async () => {
+      await click(p, 'deliver'); await click(p, 'confirm-custom');
+      return dispatchCustom(delivery, ['deliver']);
+    }],
+    ['defeat', beforeDefeat, 'combat', async () => {
+      await click(p, 'end-turn'); return dispatchCustom(beforeDefeat, ['end']);
+    }],
+    ['abandoned', customFight, 'combat', async () => {
+      await abandonDialog(p); await click(p, 'confirm-custom'); return dispatchCustom(customFight, ['abandon']);
+    }],
+    ['withdrawn', nearWithdrawal(), 'combat', async before => {
+      assert.equal(before.scene.inputCount, MAX_ERA_INPUTS - 1);
+      await click(p, 'end-turn'); return dispatchCustom(before, ['end']);
+    }],
+  ];
+  for (const [ending, before, phase, finish] of cases) {
+    await seed(p, chronicle, before);
+    const baseline = await isolated(p);
+    await open(p, 'custom.html', `.bands[data-phase="${phase}"]`); await untouched(p);
+    const result = await finish(before);
+    assert.equal(result.scene.result, ending);
+    await waitReceipt(p, result, 'en'); await verifyReceiptReload(p, result, 'en');
+    assert.deepEqual(await isolated(p), baseline);
+    // An unrecognized fragment falls back to the terminal bookmark route.
+    await navigate(p, '/sgstory/custom.html#unrecognized');
+    await waitReceipt(p, result, 'en'); await untouched(p);
+  }
+}
+
+async function suspend(p) {
+  await seed(p, storyFight, customFight);
+  await open(p, 'custom.html', '.bands[data-phase="combat"]');
+  const board = p => p.evaluate(() => [document.querySelector('.hud-stats').innerText,
+    ...[...document.querySelectorAll('.hand [data-card-id]')].map(el => el.dataset.cardId)]);
+  const before = await board(p), bytes = await saveCustom(p), story = await isolated(p);
+  await abandonDialog(p);
+  await p.key('Escape'); await assertFocus(p, 'abandon'); await untouched(p);
+  await click(p, 'suspend-custom');
+  await p.until(() => !!document.querySelector('[data-portal-camp="away"]'));
+  await untouched(p); assert.equal(await saveCustom(p), bytes);
+  await openPortal(p, 'custom'); await ready(p, 'setup'); await assertPortal(p);
+  assert.match(await text(p, '.portal-resume'), /Saved expedition: Warrior · Row 1\/11/);
+  await focus(p, control('start-custom')); await click(p, 'start-custom');
+  assert.match(await text(p, `${modal} .drawer-content`), /Replace the Custom save\? This cannot be undone\. Your Story save is unchanged\./);
+  await closeModal(p); await assertFocus(p, 'start-custom'); await untouched(p);
+  await click(p, 'resume-custom'); await ready(p, 'combat');
+  assert.deepEqual(await board(p), before); assert.equal(await saveCustom(p), bytes);
+  assert.deepEqual(await customState(p), customFight); await untouched(p);
+  assert.deepEqual(await isolated(p), story);
+}
+
+async function queue(page, trigger) {
+  await trigger(page);
+  await page.until(() => window.race.queued === 1 && !!document.querySelector('#game[data-save-pending]'));
+}
+const release = p => p.evaluate(() => { window.releaseAdmission = true; });
+const conflicted = p => p.until(() => document.querySelector('.save-conflict')?.open);
+const publications = p => p.evaluate(() => window.race.writes.length);
+async function races(a, b) {
+  for (const replace of [false, true]) {
+    await seed(a, chronicle, replace ? customFight : null);
+    const isolatedBefore = await isolated(a);
+    await open(a, customPortal, '[data-portal-section="custom"]');
+    await open(b, customPortal, '[data-portal-section="custom"]');
+    const before = await saveCustom(a);
+    if (replace) for (const p of [a, b]) await click(p, 'start-custom');
+    await Promise.all([a, b].map(untouched));
+    await holdAdmission(a);
+    await Promise.all([a, b].map(p => observeTurns(p, false, CUSTOM_SAVE_KEY)));
+    const startUI = p => click(p, replace ? 'confirm-custom' : 'start-custom');
+    await queue(a, startUI); await queue(b, startUI);
+    assert.equal(await saveCustom(a), before);
+    await release(a); await Promise.all([a.settled(), b.settled()]);
+    const counts = await Promise.all([a, b].map(publications));
+    assert.deepEqual([...counts].sort(), [0, 1]);
+    const [winnerPage, loserPage] = counts[0] ? [a, b] : [b, a];
+    await ready(winnerPage, 'map'); await conflicted(loserPage);
+    assert.equal(await locationOf(loserPage), '/sgstory/' + customPortal);
+    const winner = await customState(winnerPage);
+    assert.equal(winner.revision, 0);
+    assert.notEqual(winner.runId, customFight.runId);
+    await reload(loserPage, 'setup', true);
+    assert.match(await text(loserPage, '.portal-resume'), /Saved expedition:/);
+    assert.equal(await pHas(loserPage, `${modal}[data-sheet="replace-custom"]`), false);
+    assert.deepEqual(await isolated(a), isolatedBefore);
+  }
+
+  await seed(a, chronicle, customFight);
+  await open(a, 'custom.html', '.bands[data-phase="combat"]'); await open(b, 'custom.html', '.bands[data-phase="combat"]');
+  await abandonDialog(a);
+  // History Back returns to an old active document whose slot has changed.
+  const oldRun = (await b.command('Page.getNavigationHistory'));
+  const oldEntry = oldRun.entries[oldRun.currentIndex].id;
+  const baseline = await isolated(a);
+  await holdAdmission(a);
+  await Promise.all([a, b].map(p => observeTurns(p, false, CUSTOM_SAVE_KEY)));
+  await queue(a, p => click(p, 'confirm-custom'));
+  await queue(b, p => combatOp(p, customFight, playStrike));
+  await release(a); await Promise.all([a.settled(), b.settled()]);
+  let beforeAbandon = customFight;
+  if (await publications(b)) {
+    assert.equal(await publications(a), 0);
+    await conflicted(a);
+    beforeAbandon = dispatchCustom(customFight, playStrike);
+    assert.deepEqual(await customState(b), beforeAbandon);
+    await reload(a, 'combat', true);
+    await abandonDialog(a); await click(a, 'confirm-custom');
+  }
+  const racedTerminal = dispatchCustom(beforeAbandon, ['abandon']);
+  await waitReceipt(a, racedTerminal, 'en');
+  if (beforeAbandon === customFight) { await conflicted(b); assert.equal(await publications(b), 0); }
+  assert.deepEqual(await isolated(a), baseline);
+  await open(b, 'worlds.html#camp', campSelector);
+  await b.command('Page.navigateToHistoryEntry', { entryId: oldEntry });
+  await waitReceipt(b, racedTerminal, 'en'); await untouched(b);
+  await openPortal(b, 'custom'); await click(b, 'start-custom');
+  await click(b, 'confirm-custom'); await ready(b, 'map');
+  await a.until(() => document.querySelector('.camp-status')?.textContent === 'This Custom record has been replaced.');
+  await click(a, 'camp-returns');
+  assert.equal(await text(a, '[data-return-highlight] .returns-card'), 'This Custom record has been replaced.');
+  await untouched(a);
+
+  // Different keys in the same real coordinator may serialize their IDB
+  // turns, but neither invalidates the other key's generation or publication.
+  await seed(a, injured, customFight);
+  await open(a, 'worlds.html#camp', campSelector);
+  await open(b, 'custom.html', '.bands[data-phase="combat"]');
+  await click(a, 'hamlet-building-training-hall'); await click(a, 'hamlet-upgrade-card-case');
+  await holdAdmission(a);
+  await observeTurns(a, false, WORLDS_SAVE_KEY); await observeTurns(b, false, CUSTOM_SAVE_KEY);
+  await queue(a, p => click(p, 'confirm-verb'));
+  await queue(b, p => combatOp(p, customFight, playStrike));
+  await release(a); await Promise.all([a.settled(), b.settled()]);
+  assert.deepEqual(await Promise.all([a, b].map(publications)), [1, 1]);
+  assert.deepEqual(await customState(a), dispatchCustom(customFight, playStrike));
+  const upgraded = worldsTowerCodec().decode(await raw(a)).run.state;
+  assert.deepEqual(upgraded, towerAct(injured, 'upgrade-track', 'card-case'));
+
+  // An abort AFTER the terminal localStorage setItem must not look like a win.
+  await seed(a, null, customFight);
+  await open(a, 'custom.html', '.bands[data-phase="combat"]');
+  await abandonDialog(a); await observeTurns(a, true, CUSTOM_SAVE_KEY);
+  await click(a, 'confirm-custom');
+  await a.until(() => window.race.writes.length === 1);
+  assert.equal(await locationOf(a), '/sgstory/custom.html');
+  await a.evaluate(() => window.race.tx.abort()); await conflicted(a);
+  assert.equal(await locationOf(a), '/sgstory/custom.html'); assert.equal(await publications(a), 1);
+  await click(a, 'reload-save'); await waitReceipt(a, dispatchCustom(customFight, ['abandon']), 'en'); await untouched(a);
+}
+const pHas = (p, sel) => p.evaluate(sel => !!document.querySelector(sel), sel);
+
+async function reentry(p, other) {
+  await seed(p, null, null);
+  await open(p, 'worlds.html#camp', campSelector);
+  await click(p, 'hamlet-building-hearth-infirmary'); await click(p, 'camp-register');
+  assert.equal(await locationOf(p), '/sgstory/worlds.html#portal/chronicle');
+  await openPortal(p, 'echo'); await untouched(p);
+  await click(p, 'start-warrior'); await p.settled();
+  assert.equal(await locationOf(p), '/sgstory/worlds.html#portal/echo');
+  const created = worldsTowerCodec().decode(await raw(p)).run.state;
+  assert.equal(created.activeLeg, null); assert.equal(created.revision, 0);
+  assert.deepEqual((await writes(p)).filter(([store]) => store === 'storage'), [['storage', 'setItem', WORLDS_SAVE_KEY]]);
+
+  const broken = '{unreadable Story';
+  await install(p, broken, 'en'); await open(p, 'worlds.html#camp', campSelector);
+  await assertCamp(p, 'recovery', 'en');
+  await click(p, 'hamlet-building-hearth-infirmary');
+  assert.equal(await pHas(p, `${control('hamlet-aid')}, [data-hamlet-track], ${control('camp-register')}`), false);
+  await closeModal(p);
+  await click(p, 'camp-recovery'); await closeModal(p);
+  assert.equal(await raw(p), broken); await untouched(p);
+
+  await seed(p, storyFight, customFight);
+  await open(p, 'worlds.html', '.bands[data-phase="combat"]');
+  const storyBytes = await raw(p);
+  await settings(p); await click(p, 'suspend-story'); await assertCamp(p, 'away', 'en');
+  await click(p, 'hamlet-building-hearth-infirmary');
+  assert.equal(await pHas(p, `${control('hamlet-aid')}, [data-hamlet-track]`), false);
+  await closeModal(p); await openPortal(p, 'echo');
+  assert.equal(await pHas(p, '[data-hamlet-destination]'), false);
+  await click(p, 'resume-story'); await ready(p, 'combat');
+  await p.evaluate(() => { location.hash = '#abandon=1'; });
+  await ready(p, 'combat');
+  assert.equal(await raw(p), storyBytes); await untouched(p);
+
+  // Deliver external storage changes to already open controls. A dismissed
+  // dialog cannot authorize a replacement or abandon on the refreshed slot.
+  await open(p, customPortal, '.portal-resume');
+  await click(p, 'start-custom'); await waitModal(p);
+  const next = dispatchCustom(customFight, playStrike);
+  await setCustom(other, next);
+  await p.until(() => !document.querySelector('.worlds-sheet')?.open);
+  assert.equal(await pHas(p, control('confirm-custom')), true); // Old markup is inert in the closed dialog.
+  await press(p, control('confirm-custom')); await untouched(p);
+  await click(p, 'resume-custom'); await ready(p, 'combat');
+  assert.deepEqual(await customState(p), next);
+  await abandonDialog(p);
+  const terminal = dispatchCustom(next, ['abandon']);
+  // In addition to actual browser history traversal in races(), exercise the
+  // persisted pageshow listener with a synchronous change queued at restore.
+  await setCustom(p, terminal); await clearAudit(p);
+  await p.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await waitReceipt(p, terminal, 'en'); await untouched(p);
+}
+
+async function auditGeometry(p, label, w, h, locale) {
+  const layout = await p.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.all([...document.images].map(image => image.decode().catch(() => {})));
+    const visible = el => el.checkVisibility({ visibilityProperty: true }) && !el.closest('[hidden]');
+    const describes = el => el.dataset.control || el.id || el.getAttribute('href') || el.textContent.trim().slice(0, 60);
+    const tiny = [...document.querySelectorAll('button, a[href], input:not([type="hidden"]), select')].filter(visible).flatMap(el => {
+      const hit = el.matches('input:is([type="checkbox"], [type="radio"])') ? el.closest('label') : el;
+      const { width, height } = hit.getBoundingClientRect();
+      return width < 43.9 || height < 43.9 ? [[describes(el), width, height]] : [];
+    });
+    return {
+      viewport: [innerWidth, innerHeight, document.documentElement.lang], tiny,
+      overflowing: [...document.querySelectorAll('html, body, #game, .bands, .portal-body, .camp-stage, dialog[open], .drawer-content')]
+        .filter(visible).filter(el => el.scrollWidth > el.clientWidth).map(el => el.className || el.tagName),
+      clipped: [...document.querySelectorAll('button, a[href], header, h1, h2, .floor-chip, .floor-pack-badge, .worlds-rating')]
+        .filter(visible).filter(el => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1).map(describes),
+    };
+  });
+  assert.deepEqual(layout, { viewport: [w, h, locale], tiny: [], overflowing: [], clipped: [] }, label);
+}
+const boxes = (p, selector) => p.evaluate(sel => [...document.querySelectorAll(sel)].map(el => {
+  const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height];
+}), selector);
+const point = async (p, sel) => {
+  const [[x, y, w, h]] = await boxes(p, sel);
+  return { x: x + w / 2, y: y + h / 2 };
+};
+const touch = (p, type, ...touchPoints) => p.command('Input.dispatchTouchEvent', { type, touchPoints });
+async function matrix(p) {
+  for (const [w, h] of sizes) for (const locale of locales) {
+    const t = portalTranslator(locale);
+    await viewport(p, w, h);
+    let captured = 0;
+    const snap = async state => {
+      const label = `${w}x${h}-${locale}-${state}`;
+      await auditGeometry(p, label, w, h, locale);
+      captured++;
+      if (dir) {
+        const path = await artifact(`${label}.png`);
+        await p.shot(path); pngs.push(path);
+      }
+    };
+    const load = async (story, custom, url = 'worlds.html#camp', selector = campSelector) => {
+      await seed(p, story, custom, locale); await open(p, url, selector); await untouched(p);
+    };
+    await load(null, null); await assertCamp(p, 'no-traveler', locale); await snap('01-camp-empty');
+    await click(p, 'hamlet-building-hearth-infirmary'); await waitModal(p);
+    assert.equal(await pHas(p, control('hamlet-aid')), false);
+    assert.equal(await text(p, control('camp-register')), t('registerTraveler'));
+    await closeModal(p); await untouched(p);
+    await load(injured, null); await assertCamp(p, 'ready', locale); await snap('02-camp-ready');
+    await load(storyFight, null); await assertCamp(p, 'away', locale); await snap('03-camp-away');
+    await load(injured, null); await click(p, 'hamlet-building-hearth-infirmary'); await waitModal(p);
+    assert.equal(await p.evaluate(() => document.querySelector('.camp-building-sheet').firstElementChild.dataset.control), 'hamlet-aid');
+    await snap('04-building-upgrades');
+    await load(chronicle, null); await openPortal(p);
+    assert.ok(await pHas(p, '[data-tower-side] button')); assert.ok(await pHas(p, '[data-destination^="kiln:epilogue"]'));
+    await snap('05-portal-chronicle');
+    await load(openEcho, null); await openPortal(p, 'echo');
+    assert.equal(await p.evaluate(() => document.querySelectorAll('[data-hamlet-destination]').length), 1);
+    assert.ok((await text(p, '[data-hamlet-destination]')).includes(t('resumeEcho')));
+    await snap('06-portal-echo');
+    await click(p, 'hamlet-destination-act3:f27'); await click(p, 'hamlet-review');
+    await snap('07-loadout-confirm'); await untouched(p);
+    await load(injured, null, customPortal, '.portal-shell'); await assertPortal(p);
+    const footer = '.portal-footer, [data-control="start-custom"]';
+    const beforeInput = await boxes(p, footer);
+    await focus(p, '#custom-seed');
+    await p.command('Input.imeSetComposition', { text: '種', selectionStart: 1, selectionEnd: 1 });
+    await p.evaluate(() => { const seed = document.querySelector('#custom-seed'); seed.blur(); seed.value = ''; seed.dispatchEvent(new Event('input', { bubbles: true })); });
+    assert.ok(await p.evaluate(() => document.activeElement.id !== 'custom-seed'));
+    assert.deepEqual(await boxes(p, footer), beforeInput);
+    await p.evaluate(() => { document.querySelector('.portal-body').scrollTop = 0; });
+    await snap('08-portal-custom-default');
+    await click(p, 'pack-f21-3'); await click(p, 'pack-f21-0');
+    assert.equal(await pHas(p, `${control('start-custom')}:disabled`), true);
+    assert.equal(await text(p, '#setup-refusal'), t('needCombat'));
+    assert.deepEqual(await boxes(p, footer), beforeInput);
+    await snap('09-portal-custom-peaceful-refused'); await untouched(p);
+    await load(injured, customFight, customPortal, '.portal-resume');
+    await snap('10-portal-custom-resume');
+    await load(injured, '{invalid', customPortal, '.portal-shell');
+    await focus(p, control('start-custom')); await click(p, 'start-custom'); await waitModal(p);
+    await snap('11-portal-custom-corrupt-replace'); await closeModal(p); await assertFocus(p, 'start-custom'); await untouched(p);
+    await load(injured, customFight, 'custom.html', '.bands[data-phase="combat"]');
+    const tile = card(mainStrike.id), hit = target(mainTarget), from = await point(p, tile), to = await point(p, hit);
+    const elements = '.bands button, [data-testid="stage"], [data-testid="tray-toolbar"], .hud, .worlds-forecast';
+    const idle = await boxes(p, elements);
+    await touch(p, 'touchStart', from); await touch(p, 'touchMove', { ...from, y: from.y - 35 }); await touch(p, 'touchMove', to);
+    await p.until(() => document.querySelector('.targeting-arrow').style.visibility === 'visible');
+    assert.deepEqual(await boxes(p, elements), idle, 'raw pre-release hit rectangle delta must equal 0.00px');
+    assert.equal(await p.evaluate(() => getComputedStyle(document.querySelector('.targeting-arrow .arrow-curve')).stroke), 'rgb(255, 219, 133)');
+    await snap('12-custom-combat-arrow'); await touch(p, 'touchCancel'); await untouched(p);
+    await abandonDialog(p, locale); await snap('13-custom-abandon-confirm');
+    await p.key('Escape'); await assertFocus(p, 'abandon'); await untouched(p);
+    await click(p, 'abandon'); await click(p, 'confirm-custom');
+    await waitReceipt(p, dispatchCustom(customFight, ['abandon']), locale); await snap('14-camp-after-terminal');
+    await click(p, 'camp-returns'); await waitModal(p);
+    assert.ok(await pHas(p, '[data-returns-group="story"]')); assert.ok(await pHas(p, '[data-returns-group="custom"][data-return-highlight]'));
+    assert.doesNotMatch(await text(p, '[data-returns-group="custom"]'), /Vault|deposit|仓库|入库/i);
+    await snap('15-returns-sheet'); await untouched(p);
+    await load(storyFight, null, 'worlds.html', '.bands[data-phase="combat"]');
+    await settings(p);
+    assert.equal(await text(p, `${modal} ${control('hamlet-recall')}`), t('recallStory'));
+    assert.equal(await text(p, `${modal} ${control('suspend-story')}`), t('suspendStory'));
+    assert.equal(await pHas(p, `${modal} a[href]`), false);
+    await snap('16-story-combat-settings'); await untouched(p);
+    assert.equal(captured, 16);
+  }
+}
+
+const server = await portalOrigin();
+const browser = await openChromium(binary, { url: server.url });
+const audit = [];
+try {
+  const a = browser, b = await a.newPage();
+  for (const page of [a, b]) { watch(page, { audit }); await instrument(page); }
+  await open(a, 'worlds.html#camp', campSelector, '/');
+  for (const prefix of mounts) {
+    // Distinguish entry script behavior from the destination document.
+    for (const path of [prefix, prefix + 'index.html']) {
+      await a.command('Emulation.setScriptExecutionDisabled', { value: true });
+      await navigate(a, path);
+      await a.until(() => !!document.querySelector('noscript a[href="./worlds.html#camp"]'));
+      await a.command('Emulation.setScriptExecutionDisabled', { value: false });
+      await a.tap('noscript a');
+      await a.until(p => location.pathname === p && location.hash === '#camp', prefix + 'worlds.html');
+    }
+    await ownerPath(a, 'no-traveler', null, prefix, 'zh-CN');
+    await ownerPath(a, 'ready', chronicle, prefix, 'zh-CN');
+    await ownerPath(a, 'away', storyFight, prefix, 'zh-CN');
+  }
+  console.log('Portal: owner path verified at both mounts for all three Story identities.');
+  await open(b, 'worlds.html#camp', campSelector);
+  await endings(a); await suspend(a);
+  console.log('Portal: all five terminal edges, reload, read-only suspension and receipt validation verified.');
+  await races(a, b);
+  await reentry(a, b);
+  console.log('Portal: real two-tab first-create, replace, abandon vs play, independent Story/Custom commits and post-setItem abort verified.');
+  await b.closePage();
+  await matrix(a);
+  for (const prefix of ['/', '/sgstory']) {
+    for (const doc of ['index.html', 'worlds.html', 'custom.html']) {
+      const start = prefix === '/' ? '/' : prefix + '/';
+      assert.ok(audit.some(request => request.from === start + doc && request.prefix === prefix));
+    }
+  }
+  assert.ok(server.requests.every(request => request.method === 'GET'));
+  assert.deepEqual(a.errors, []); assert.deepEqual(b.errors, []);
+  if (dir) {
+    assert.equal(pngs.length, 96);
+    await writeFile(await artifact('paths.txt'), `${run('git', 'log', '-1', '--format=HEAD %H%nTree %T%nCommit %s')}\n` +
+      `Checkout: ${checkout}\nBrowser: ${run(binary, '--version')}\n` +
+      `FONTCONFIG_FILE: ${process.env.FONTCONFIG_FILE ?? '(default)'}\n${run('fc-match', 'sans-serif')}\n${run('fc-match', 'sans-serif:lang=zh-cn')}\n` +
+      `Viewports: ${sizes.map(size => size.join('x')).join(', ')}; locales: ${locales.join(', ')}\n` + pngs.join('\n') + '\n');
+  }
+  console.log(`Portal: 96 geometry states${dir ? ' / 96 PNGs' : ''}; ${audit.length} allowlisted requests, ${server.requests.length} HTTP GETs, no Chromium errors (${((performance.now() - clock) / 1000).toFixed(2)}s).`);
+} finally { await browser.close(); await server.close(); }

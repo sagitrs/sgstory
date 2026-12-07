@@ -45,7 +45,8 @@ const addCurse = (state, curse) => addCard(state, curse.id, { combatsRemaining: 
 // Forecast, dispatch and ledger replay all run the same atomic plan.
 export function eventPlan(state, context, choice, target, selection, victory = false) {
   const next = { ...state, deck: structuredClone(state.deck), items: [...state.items] };
-  const { sourceWorld, eventId, quotes, boundId, maxHPCap, extraCards } = context;
+  const { sourceWorld, eventId, quotes, boundId, maxHPCap, extraCards, policy } = context;
+  const upgradeCard = policy?.upgrade ?? ((view, id) => eraUpgrade(view, id, extraCards));
   const forecast = [];
   const { give, remove, upgrade, pick } = selection ?? {};
   const used = new Set();
@@ -92,7 +93,7 @@ export function eventPlan(state, context, choice, target, selection, victory = f
       }
       case 'remove': {
         use('remove');
-        const eligible = eraRemovable(next, effect.filter, extraCards);
+        const eligible = policy?.removable?.(next, effect.filter) ?? eraRemovable(next, effect.filter, extraCards);
         if (!remove || remove.length < (effect.min ?? 1) || remove.length > (effect.max ?? 1) ||
           !remove.every(id => eligible.some(instance => instance.id === id))) return deny('invalidRemoval');
         forecast.push({ type, cards: eligible.filter(instance => remove.includes(instance.id)) });
@@ -100,23 +101,27 @@ export function eventPlan(state, context, choice, target, selection, victory = f
         break;
       }
       case 'upgrade': {
-        const eligible = next.deck.filter(instance => eraUpgrade(next, instance.id, extraCards)).map(instance => instance.id);
+        const eligible = next.deck.filter(instance => upgradeCard(next, instance.id)).map(instance => instance.id);
         const n = effect.count ?? 1;
         const ids = effect.random ? rng('upgrade').shuffle(eligible).slice(0, n) : upgrade;
         if (!effect.random) use('upgrade');
         if (ids?.length !== n || !ids.every(id => eligible.includes(id))) return deny('invalidUpgrade');
-        forecast.push({ type, cards: ids.map(id => eraUpgrade(next, id, extraCards)) });
-        next.deck.forEach(instance => { if (ids.includes(instance.id)) instance.upgraded = true; });
+        const upgrades = ids.map(id => upgradeCard(next, id));
+        forecast.push({ type, cards: upgrades.map(({ instance, ...preview }) => preview) });
+        next.deck = next.deck.map(instance => {
+          const change = upgrades.find(entry => entry.instanceId === instance.id);
+          return change ? change.instance ?? { ...instance, upgraded: true } : instance;
+        });
         break;
       }
       case 'card': {
-        if (!permanentEraCards(state.heroId).some(def => def.id === effect.cardId)) return deny('unknownEventCard');
+        if (!(policy?.canGrantCard?.(effect.cardId) ?? permanentEraCards(state.heroId).some(def => def.id === effect.cardId))) return deny('unknownEventCard');
         addCard(next, effect.cardId);
         forecast.push({ type, cardId: effect.cardId });
         break;
       }
       case 'card-offer': {
-        const pool = effect.pool === 'local' ? ERA_PACKS[sourceWorld].cards : getHeroClass(state.heroId).classCards;
+        const pool = effect.pool === 'local' ? policy?.localCards ?? ERA_PACKS[sourceWorld].cards : getHeroClass(state.heroId).classCards;
         const count = effect.choose ? 3 : 1;
         const offers = rng('cards').shuffle(pool.filter(card => card.rarity === effect.tier)).slice(0, count);
         if (offers.length !== count) return deny('notEnoughCards');
@@ -133,7 +138,7 @@ export function eventPlan(state, context, choice, target, selection, victory = f
         forecast.push({ type, cardId: HUNGOVER.id, combatsRemaining: HUNGOVER.combatsRemaining });
         break;
       case 'relic': {
-        const factions = effect.sameFaction ? [effect.faction] : [effect.faction, ...LOCAL_FACTIONS[sourceWorld].filter(f => f !== effect.faction)];
+        const factions = effect.sameFaction ? [effect.faction] : [effect.faction, ...(policy?.factions ?? LOCAL_FACTIONS[sourceWorld]).filter(f => f !== effect.faction)];
         const relic = factions.flatMap(f => relicOffers(f, effect.tier))[0];
         if (!relic && !victory) return deny('noUnownedRelic');
         if (relic) next.items.push(relic.id);
@@ -142,14 +147,14 @@ export function eventPlan(state, context, choice, target, selection, victory = f
       }
       case 'give': case 'salvage': case 'exchange': {
         use('give');
-        const relic = ordinaryEraRelic(give);
+        const relic = (policy?.ordinaryRelic ?? ordinaryEraRelic)(give);
         if (!relic || relic.world !== sourceWorld || !next.items.includes(give) ||
           (effect.faction && relic.faction !== effect.faction) || (effect.tiers && !effect.tiers.includes(relic.rarity))) return deny('invalidOrdinaryRelic');
         const tier = effect.outputTier === 'next' ? TIERS[TIERS.indexOf(relic.rarity) + 1] : effect.outputTier ?? relic.rarity;
         const n = effect.count ?? 1;
         const outputs = type === 'exchange' ? relicOffers(effect.outputFaction ?? relic.faction, tier).slice(0, n).map(item => item.id) : [];
         if (type === 'exchange' && outputs.length !== n) return deny('notEnoughDistinctRelics');
-        const gold = type === 'salvage' ? { common: 100, uncommon: 180, rare: 300 }[relic.rarity] : 0;
+        const gold = type === 'salvage' ? (policy?.salvagePrices ?? { common: 100, uncommon: 180, rare: 300 })[relic.rarity] : 0;
         next.items = [...next.items.filter(id => id !== give), ...outputs];
         next.gold += gold;
         forecast.push({ type, give, outputs, gold });
@@ -168,9 +173,9 @@ export function eventPlan(state, context, choice, target, selection, victory = f
       }
       case 'aid': {
         const side = effect.side ?? target?.aidSide;
-        const skill = EXPEDITION_WORLDS[sourceWorld].boundSkills.find(skill => skill.aid === side);
+        const skill = (policy?.boundSkills ?? EXPEDITION_WORLDS[sourceWorld].boundSkills).find(skill => skill.aid === side);
         const id = boundId;
-        const granted = skill && next.deck.filter(card => floorSkill(card.cardId)).length < 2 && !next.deck.some(card => card.id === id);
+        const granted = skill && next.deck.filter(card => (policy?.floorSkill ?? floorSkill)(card.cardId)).length < 2 && !next.deck.some(card => card.id === id);
         if (!granted && !victory) return deny('unavailableAid');
         const before = quotes(next);
         if (granted) next.deck.push({ id, cardId: skill.card.id, upgraded: false });
@@ -230,9 +235,8 @@ export function attackPlan(state, context, event, targetId) {
   if (context.peaceful) return deny('peacefulStop');
   if (context.lockedTarget && targetId !== context.lockedTarget) return deny('lockedAttackTarget');
   if (context.endpoint) {
-    const def = EXPEDITION_WORLDS[context.sourceWorld];
-    if (targetId !== def.endpoint.targets[0].id) return deny('wrongTarget');
     const quote = context.quotes(state);
+    if (targetId !== (context.policy ? quote.duel.championId : EXPEDITION_WORLDS[context.sourceWorld].endpoint.targets[0].id)) return deny('wrongTarget');
     return { allowed: true, targetId, encounter: context.endpoint(quote.aid), quote: quote.duel, transit: quote.transit };
   }
   const target = event?.cast.find(person => person.id === targetId && person.combatProfile);
@@ -247,7 +251,8 @@ export function attackPlan(state, context, event, targetId) {
   const reward = eventPlan(state, context, { id: outcomeKey ?? 'attack', effects }, ally, null, true);
   if (!reward.allowed) return reward;
   const encounter = { id: event.id, enemies, ...(event.summons && { summons: event.summons }) };
-  validateEraFactionCoverage([encounter]);
+  // Authored encounters have already been checked against their own catalog.
+  if (!context.policy?.authored) validateEraFactionCoverage([encounter]);
   return { ...reward, targetId, encounter,
     enemyCount: enemies.length, totalHP: enemies.reduce((sum, enemy) => sum + enemy.maxHp, 0),
     assistDef: makeEraAssist(event.id, ally), ally, outcomeKey };

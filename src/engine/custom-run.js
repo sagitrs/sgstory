@@ -1,7 +1,13 @@
 import { composePacks, customRngForFloor, CUSTOM_DEAL_RULES, dealFloorFromPacks, resolveFloorCard } from './floor-pack-deal.js';
-import { endLabTurn, inspectLabPlay, playLabCard, previewLabPlay, startLabCombat } from './lab-combat.js';
+import { endLabTurn, inspectLabPlay, playLabCard, previewLabEndTurn, previewLabPlay, startLabCombat } from './lab-combat.js';
 import { labExtraCards, labOpeningSamples, makeLabDraft, makeLabShop, normalizeLab } from './lab-run-policy.js';
 import { addCard, attackPlan, eraUpgrade, eventPlan, legalEraSelection } from './pack-event-plan.js';
+import { dealSandbox, sandboxPoolFromPreset, sandboxRng, SANDBOX_DEAL_RULES, SANDBOX_SCHEMA } from './sandbox-deal.js';
+import { sandboxEventContext, sandboxQuotes } from './sandbox-events.js';
+import { sandboxCardPools, sandboxCombatOptions, sandboxDraft, sandboxLabEncounter, sandboxShopCards, sandboxSkill, sandboxUpgrade } from './sandbox-policy.js';
+import { endTowerTurn, inspectTowerPlay, playTowerCard, previewTowerEndTurn, previewTowerPlay, startTowerCombat } from './tower-combat.js';
+import { ENCOUNTER_CATALOG_VERSION, encounterRewardProfile, resolveEncounterPrinting } from '../worlds/encounter-catalog.js';
+import { DEFAULT_ENCOUNTER_PRESET_ID } from '../worlds/encounter-presets.js';
 import { array, check, COMBAT_PHASES, deepFreeze, id } from './types.js';
 import { carriedEraHP, endEraTurn, inspectEraPlay, playEraCard, previewEraPlay, startEraCombat } from './world-era-combat.js';
 import { floorSkill, purgeFloorBoundCards, quoteEndpoint, validCampaignId, validWorldSeed } from './world-expedition.js';
@@ -35,7 +41,8 @@ export function customCommands(state) {
 }
 
 const cardDefs = new Map(Object.values(ERA_PACKS).flatMap(pack => pack.cards.map(card => [card.id, card])));
-export function createCustomRun({ runId = 'custom', heroId = 'warrior', seed = 0, packIds = ['f21-3'], lab: labConfig } = {}) {
+export function createCustomRun({ schema, runId = 'custom', heroId = 'warrior', seed = 0, packIds = ['f21-3'], pool, lab: labConfig } = {}) {
+  if (schema === SANDBOX_SCHEMA || pool !== undefined) return createSandboxRun({ runId, heroId, seed, pool, lab: labConfig });
   const hero = getHeroClass(heroId);
   need(hero && validCampaignId(runId) && validWorldSeed(seed), 'invalid hero, run identity or seed');
   if (Object.is(seed, -0)) seed = 0;
@@ -66,20 +73,53 @@ export function createCustomRun({ runId = 'custom', heroId = 'warrior', seed = 0
   return publish(state, floor);
 }
 
+export function createSandboxRun({ runId = 'custom', heroId = 'warrior', seed = 0,
+  pool = sandboxPoolFromPreset(DEFAULT_ENCOUNTER_PRESET_ID), lab: labConfig = null } = {}) {
+  const hero = getHeroClass(heroId);
+  need(hero && validCampaignId(runId) && validWorldSeed(seed), 'invalid hero, run identity or seed');
+  if (Object.is(seed, -0)) seed = 0;
+  const lab = labConfig === null ? null : normalizeLab(labConfig);
+  const deal = dealSandbox(pool, seed);
+  const cardPools = sandboxCardPools(deal.pool, heroId);
+  const floor = { deal, boss: deal.boss, rng: sandboxRng(seed), cardPools, relics: cardPools.relics };
+  const state = { schema: SANDBOX_SCHEMA, rules: SANDBOX_DEAL_RULES, catalog: ENCOUNTER_CATALOG_VERSION,
+    labCatalog: lab ? LAB_CATALOG_VERSION : null, runId, heroId, seed, pool: deal.pool, lab,
+    revision: 0, hp: hero.maxHp, maxHP: hero.maxHp, gold: STARTING_GOLD, deck: structuredClone(hero.starterDeck),
+    nextCardId: hero.starterDeck.length + 1, items: [], route: [], scene: { kind: 'map', r: 1 } };
+  if (lab) {
+    state.fightCount = 0;
+    floor.extraCards = labExtraCards(lab.mechanicIds);
+    floor.sampleIds = [];
+    if (lab.openingSamples) for (const cardId of labOpeningSamples(lab.mechanicIds)) {
+      addCard(state, cardId);
+      floor.sampleIds.push(state.deck.at(-1).id);
+    }
+  }
+  return publish(state, floor);
+}
+
+const isSandbox = state => state.schema === SANDBOX_SCHEMA;
 const floorOf = state => origins.get(state).floor;
+const resolveCard = (state, card) => isSandbox(state) ? resolveEncounterPrinting(card) : resolveFloorCard(card);
+const eraKernel = { inspect: inspectEraPlay, preview: previewEraPlay, start: startEraCombat, play: playEraCard, end: endEraTurn };
+const towerKernel = { inspect: inspectTowerPlay, preview: previewTowerPlay, start: startTowerCombat, play: playTowerCard, end: endTowerTurn };
+const labKernel = { inspect: inspectLabPlay, preview: previewLabPlay, start: startLabCombat, play: playLabCard, end: endLabTurn };
+const combatKernel = state => state.lab ? labKernel : isSandbox(state) ? towerKernel : eraKernel;
 export const customMap = state => floorOf(state).deal.playerVisible;
 export const customReachable = state => state.scene.kind === 'map' ? customMap(state).rows[state.scene.r - 1] : [];
 export const currentCustomNode = state => {
   const { r, col } = state.scene;
   return col == null ? null : floorOf(state).deal.internal.rows[r - 1][col];
 };
-export const currentCustomEvent = state => state.scene.kind === 'event' ? resolveFloorCard(currentCustomNode(state).card) : null;
+export const currentCustomEvent = state => state.scene.kind === 'event' ? resolveCard(state, currentCustomNode(state).card) : null;
 export const customStock = state => state.scene.kind === 'shop' ? state.scene.stock : [];
 export const customDraft = state => state.scene.kind === 'reward' ? state.scene.draft : [];
 export const customCache = state => state.scene.kind === 'reward' ? state.scene.cache : [];
 
 export const customQuotes = state => quotesFor(state, floorOf(state));
-function quotesFor(state, { boss, deal: { delivery } }) {
+function quotesFor(state, { boss, deal }) {
+  if (isSandbox(state)) return sandboxQuotes(state, deal);
+  const { delivery } = deal;
   const aid = state.deck.reduce((sum, instance) => {
     const skill = floorSkill(instance.cardId);
     return sum + (skill ? (skill.aid === 'order' ? 1 : -1) : 0);
@@ -131,6 +171,7 @@ function weightedCard(pool, used, weights, rng) {
 }
 
 function makeDraft(state, node) {
+  if (isSandbox(state)) return sandboxDraft(state, node, floorOf(state));
   const { rng, cardPools, extraCards } = floorOf(state);
   if (extraCards) return makeLabDraft(state, node, extraCards);
   const { r, type } = node;
@@ -143,42 +184,56 @@ function makeDraft(state, node) {
 
 const localRelics = (world, faction, tier) => ORDINARY_ERA_RELICS.filter(relic =>
   relic.world === world && relic.faction === faction && relic.rarity === tier);
-function makeCache(state, world) {
+function makeCache(state, card) {
   const { rng } = floorOf(state);
+  if (isSandbox(state)) {
+    const { factions, relics } = encounterRewardProfile(card);
+    return factions.flatMap(faction => {
+      const eligible = relics.filter(relic => relic.faction === faction && relic.rarity === 'common');
+      return eligible.length ? [rng('payout', 'cache', faction).pick(eligible).id] : [];
+    });
+  }
+  const world = card.sourceWorld;
   return LOCAL_FACTIONS[world].map(faction => rng('cache', faction).pick(localRelics(world, faction, 'common')).id);
 }
 
-function victoryRelic(state, { r, col, type, card: { sourceWorld } }) {
+function victoryRelic(state, { r, col, type, card }) {
   const { rng } = floorOf(state);
-  const factions = LOCAL_FACTIONS[sourceWorld];
+  const profile = isSandbox(state) ? encounterRewardProfile(card) : null;
+  const roll = (...domain) => profile ? rng('payout', ...domain) : rng(...domain);
+  const { sourceWorld } = card;
+  const factions = profile?.factions ?? LOCAL_FACTIONS[sourceWorld];
   const boss = type === 'endpoint';
-  const faction = boss ? factions[1] : rng('drop', r, col, 'faction').pick(factions);
-  const tier = boss || rng('drop', r, col, 'tier').nextInt(1, 4) === 4 ? 'rare' : 'uncommon';
+  const faction = boss ? factions[1] : roll('drop', r, col, 'faction').pick(factions);
+  const tier = boss || roll('drop', r, col, 'tier').nextInt(1, 4) === 4 ? 'rare' : 'uncommon';
   for (const rarity of [tier, ...[...TIERS].reverse().filter(other => other !== tier)]) {
     for (const maker of [faction, factions.find(other => other !== faction)]) {
-      const eligible = localRelics(sourceWorld, maker, rarity).filter(relic => !state.items.includes(relic.id));
-      if (eligible.length) return rng('drop', r, col, 'relic').pick(eligible).id;
+      const stock = profile ? profile.relics.filter(relic => relic.faction === maker && relic.rarity === rarity) : localRelics(sourceWorld, maker, rarity);
+      const eligible = stock.filter(relic => !state.items.includes(relic.id));
+      if (eligible.length) return roll('drop', r, col, 'relic').pick(eligible).id;
     }
   }
   return null;
 }
 
 function makeShop(state) {
-  const { rng, cardPools, deal: { delivery }, relics, extraCards } = floorOf(state);
+  const floor = floorOf(state);
+  const { rng, cardPools, deal: { delivery }, relics, extraCards } = floor;
+  const roll = (...domain) => isSandbox(state) ? rng('payout', ...domain) : rng(...domain);
   const excluded = new Set(state.items);
   const price = (kind, tier) => ERA_PRICES[kind][TIERS.indexOf(tier)];
   return [
     { slot: 'good', kind: 'good', id: delivery.itemId, price: delivery.price, sold: false },
-    ...(extraCards ? makeLabShop(state, extraCards) : cardPools.map((pool, i) => {
+    ...(isSandbox(state) ? sandboxShopCards(state, floor) : extraCards ? makeLabShop(state, extraCards) : cardPools.map((pool, i) => {
       const slot = i ? 'local-card' : 'class-card';
       const def = weightedCard(pool, [], DRAFT_WEIGHTS.normal, rng('shop', slot, 'card'));
       return { slot, kind: 'card', id: def.id, tier: def.rarity, price: price('card', def.rarity), sold: false };
     })),
     ...['relic-a', 'relic-b'].map((slot, i) => {
-      const roll = rng('shop', slot, 'tier').nextInt(1, 4);
-      const tier = TIERS[i ? (roll <= 3 ? 1 : 2) : (roll <= 2 ? 0 : 1)];
+      const tierRoll = roll('shop', slot, 'tier').nextInt(1, 4);
+      const tier = TIERS[i ? (tierRoll <= 3 ? 1 : 2) : (tierRoll <= 2 ? 0 : 1)];
       const eligible = relics.filter(relic => relic.rarity === tier && !excluded.has(relic.id));
-      const id = eligible.length ? rng('shop', slot, 'relic').pick(eligible).id : null;
+      const id = eligible.length ? roll('shop', slot, 'relic').pick(eligible).id : null;
       if (id) excluded.add(id);
       return { slot, kind: 'relic', id, tier, price: id ? price('relic', tier) : null, sold: false };
     }),
@@ -186,6 +241,7 @@ function makeShop(state) {
 }
 
 function eventContext(state, node) {
+  if (isSandbox(state)) return sandboxEventContext(state, node, floorOf(state));
   const { r, col, card } = node;
   const { sourceWorld, sourceStar, eventId, site, variantKey } = card;
   const floor = floorOf(state);
@@ -202,7 +258,8 @@ function eventContext(state, node) {
 const targetsFor = (state, event) => {
   if (event) return [...event.cast.map(person => ({ ...person, entityKind: 'character' })),
     ...event.fixtures.map(prop => ({ ...prop, entityKind: 'object' }))];
-  if (state.scene.kind === 'endpoint') return EXPEDITION_WORLDS[customQuotes(state).sourceWorld].endpoint.targets;
+  if (state.scene.kind === 'endpoint') return isSandbox(state) ? floorOf(state).deal.contract.targets :
+    EXPEDITION_WORLDS[customQuotes(state).sourceWorld].endpoint.targets;
   const fixture = ERA_ROW_FIXTURES[state.scene.kind];
   return fixture ? [fixture] : [];
 };
@@ -213,13 +270,22 @@ export function resolveCustomDiscovery(state, verb, targetId) {
   if (!target || (verb !== 'talk' && verb !== 'observe') || target.entityKind !== (verb === 'talk' ? 'character' : 'object')) {
     return deny('wrongTarget');
   }
-  const world = currentCustomNode(state)?.card?.sourceWorld;
+  const card = currentCustomNode(state)?.card;
+  const world = card?.source?.worldId ?? card?.sourceWorld;
   return { allowed: true, readOnly: true, command: null, lore: target.lore ?? EXPEDITION_LORE[`lore.${world}.${targetId}.contested`] };
 }
 
 export function previewCustomPlay(state, instanceId, targetId = null) {
   need(state.scene.kind === 'fight', 'not in a fight');
-  return (state.lab ? previewLabPlay : previewEraPlay)(state.scene, instanceId, targetId, state.items);
+  return combatKernel(state).preview(state.scene, instanceId, targetId, state.items);
+}
+
+export function previewCustomEndTurn(state) {
+  need(state.scene.kind === 'fight', 'not in a fight');
+  if (state.lab) return previewLabEndTurn(state.scene);
+  if (isSandbox(state)) return previewTowerEndTurn(state.scene);
+  const { combat } = endEraTurn(state.scene);
+  return { playable: true, outcome: combat.phase, hpAfter: combat.player.hp, blockAfter: combat.player.block };
 }
 
 const allow = (params = {}) => ({ allowed: true, params });
@@ -231,7 +297,7 @@ function plan(state, [verb, first, targetId, selection]) {
   if (kind === 'fight') {
     if (verb === 'end') return allow();
     if (verb !== 'play') return deny('fightPending');
-    const { reason } = (state.lab ? inspectLabPlay : inspectEraPlay)(state.scene, first, targetId, state.items);
+    const { reason } = combatKernel(state).inspect(state.scene, first, targetId, state.items);
     return reason === null ? allow() : deny(reason);
   }
   if (kind === 'reward') {
@@ -264,7 +330,7 @@ function plan(state, [verb, first, targetId, selection]) {
   }
   if (verb === 'rest' && kind === 'rest') {
     if (first === null) return allow({ heal: Math.min(state.maxHP - state.hp, Math.ceil(0.30 * state.maxHP)) });
-    const upgrade = eraUpgrade(state, first, floorOf(state).extraCards);
+    const upgrade = isSandbox(state) ? sandboxUpgrade(state, first) : eraUpgrade(state, first, floorOf(state).extraCards);
     return upgrade ? allow({ upgrade }) : deny('invalidUpgrade');
   }
   if (verb === 'deliver' && kind === 'endpoint') {
@@ -288,11 +354,15 @@ export function resolveCustomOp(state, op) {
     params.attack = details;
   }
   if (bargain) params.bargain = { forecast: bargain.forecast, outcomeKey: bargain.outcomeKey };
+  if (params.upgrade?.instance) {
+    const { instance, ...preview } = params.upgrade;
+    params.upgrade = preview;
+  }
   return { allowed: true, params, requiresConfirm: op[0] === 'abandon', command: structuredClone(op) };
 }
 
 function terminal(next, result) {
-  next.deck = purgeFloorBoundCards(next.deck);
+  next.deck = isSandbox(next) ? next.deck.filter(card => !sandboxSkill(card.cardId)) : purgeFloorBoundCards(next.deck);
   next.scene = { kind: 'result', result, r: next.scene.r };
 }
 const advance = next => { next.scene = { kind: 'map', r: next.scene.r + 1 }; };
@@ -314,7 +384,7 @@ function settle(state, next, node, fight, record) {
   next.hp = carriedEraHP(fight.entryHP, fight.combat);
   if (node.type === 'event') {
     // Re-evaluate at terminal custody, after countdowns tick and real HP is known.
-    const reward = attackPlan(next, eventContext(state, node), resolveFloorCard(node.card), fight.targetId);
+    const reward = attackPlan(next, eventContext(state, node), resolveCard(state, node.card), fight.targetId);
     need(reward.allowed, 'invalid victory reward');
     Object.assign(next, reward.economy);
     return advance(next);
@@ -323,13 +393,17 @@ function settle(state, next, node, fight, record) {
   next.gold += floorOf(state).rng('payout', r, col).nextInt(...VICTORY_GOLD[type]);
   const relic = type === 'normal' ? null : victoryRelic(state, node);
   if (relic) next.items = [...next.items, relic];
-  next.scene = { kind: 'reward', r, col, draft: makeDraft(state, node), cache: r === 1 ? makeCache(state, node.card.sourceWorld) : [] };
+  next.scene = { kind: 'reward', r, col, draft: makeDraft(state, node), cache: r === 1 ? makeCache(state, node.card) : [] };
 }
 
 function beginFight(state, next, node, encounter, record, targetId = null, assistDef = null) {
-  const { rng, boundCards, sampleIds } = floorOf(state);
-  const { visit, inputs, ...fight } = (state.lab ? startLabCombat : startEraCombat)(state, node, encounter, {
-    targetId, assistDef, boundCards, startRng: rng('combat', node.r, node.col, targetId), ...(state.lab && { sampleIds }),
+  const floor = floorOf(state);
+  const { rng, boundCards, sampleIds } = floor;
+  const sandbox = isSandbox(state);
+  const activeEncounter = sandbox && state.lab ? sandboxLabEncounter(encounter) : encounter;
+  const { visit, inputs, ...fight } = combatKernel(state).start(state, node, activeEncounter, {
+    targetId, assistDef, ...(sandbox ? sandboxCombatOptions(state, floor) : { boundCards }),
+    startRng: rng('combat', node.r, node.col, targetId), ...(state.lab && { sampleIds }),
   }, record);
   if (state.lab) next.fightCount++;
   settle(state, next, node, { ...fight, col: node.col, targetId, inputCount: 0 }, record);
@@ -342,7 +416,8 @@ function commit(state, next, [verb, first, targetId], params, record) {
       const { node } = params;
       const { r, col, type, card } = node;
       next.route = [...state.route, node.id];
-      if (type === 'normal' || type === 'elite') return beginFight(state, next, node, resolveFloorCard(card), record);
+      if (type === 'normal' || type === 'elite') return beginFight(state, next, node, resolveCard(state, card), record);
+      if (type === 'move') return advance(next);
       next.scene = { kind: type, r, col, ...(type === 'shop' && { stock: makeShop(state) }) };
       break;
     }
@@ -351,8 +426,8 @@ function commit(state, next, [verb, first, targetId], params, record) {
       return beginFight(state, next, currentCustomNode(state), encounter, record, first, assistDef);
     }
     case 'play': case 'end': {
-      const fight = verb === 'play' ? (state.lab ? playLabCard : playEraCard)(scene, first, targetId, state.items, record) :
-        (state.lab ? endLabTurn : endEraTurn)(scene, record);
+      const kernel = combatKernel(state);
+      const fight = verb === 'play' ? kernel.play(scene, first, targetId, state.items, record) : kernel.end(scene, record);
       fight.inputCount++;
       return settle(state, next, currentCustomNode(state), fight, record);
     }
@@ -375,7 +450,7 @@ function commit(state, next, [verb, first, targetId], params, record) {
       Object.assign(next, params.bargain.economy);
       return advance(next);
     case 'rest':
-      if (params.upgrade) next.deck = state.deck.map(card => card.id === first ? { ...card, upgraded: true } : card);
+      if (params.upgrade) next.deck = state.deck.map(card => card.id === first ? params.upgrade.instance ?? { ...card, upgraded: true } : card);
       else next.hp += params.heal;
       return advance(next);
     case 'pass': return advance(next);
@@ -405,7 +480,7 @@ export function dispatchCustom(state, op, record) {
 // Statistics are a projection of the journal, not a field in the run/save.
 export function summarizeLabRun(state) {
   need(isCustomRun(state) && state.lab, 'expected a Card Lab run');
-  const { seed, packIds, lab, scene } = state;
+  const { seed, packIds, pool, lab, scene } = state;
   const cardStats = {};
   const stat = cardId => cardStats[cardId] ??= { plays: 0, triggers: {} };
   const record = fact => {
@@ -422,16 +497,17 @@ export function summarizeLabRun(state) {
     }
     replay = dispatchCustom(replay, command, record);
   }
-  return deepFreeze({ seed, packIds, ...lab, outcome: scene.result ?? 'in-progress', rowReached: scene.r, cardStats });
+  return deepFreeze({ seed, ...(pool ? { pool } : { packIds }), ...lab, outcome: scene.result ?? 'in-progress', rowReached: scene.r, cardStats });
 }
 
 export function formatLabSummary(summary, locale = 'en') {
   const zh = locale === 'zh-CN' || locale === 'zh';
   const labels = zh ? ['种子', '楼层包', '机制包', '首手试牌', '诅咒压力', '结果', '抵达行', '打出'] :
     ['Seed', 'Floor packs', 'Mechanics', 'Opening samples', 'Curse stress', 'Outcome', 'Row reached', 'Plays'];
-  const { seed, packIds, mechanicIds, openingSamples, curseStress, outcome, rowReached, cardStats } = summary;
+  if (summary.pool) labels[1] = zh ? '遭遇池' : 'Encounter pool';
+  const { seed, packIds, pool, mechanicIds, openingSamples, curseStress, outcome, rowReached, cardStats } = summary;
   const toggle = on => zh ? (on ? '开' : '关') : (on ? 'On' : 'Off');
-  const values = [seed, packIds.join(', '), mechanicIds.join(', '), toggle(openingSamples), toggle(curseStress), outcome, rowReached];
+  const values = [seed, (packIds ?? Object.values(pool).flat()).join(', '), mechanicIds.join(', '), toggle(openingSamples), toggle(curseStress), outcome, rowReached];
   return [...values.map((value, i) => `${labels[i]}: ${value}`),
     ...Object.entries(cardStats).map(([id, { plays, triggers }]) =>
       `${labCard(id).names[zh ? 'zh-CN' : 'en']} — ${labels[7]}: ${plays}${Object.entries(triggers).map(([key, value]) => `; ${key}: ${value}`).join('')}`),

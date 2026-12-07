@@ -686,5 +686,77 @@
   overflow-wrap: anywhere;
 }
 .portal-returns [data-return-highlight] .returns-card { border-color: var(--accent); }
+
+/* Card Lab owns its setup and combat presentation, not the Story tracks. */
+.lab-drawer {
+  border: 1px solid var(--line); border-radius: 9px; background: var(--panel); min-width: 0;
+}
+.lab-drawer summary {
+  min-height: 44px; padding: 12px 10px; cursor: pointer; font-weight: 750; color: var(--target);
+}
+.lab-drawer summary:focus-visible { outline: 2px solid var(--target); outline-offset: -2px; }
+.lab-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 0 10px 9px; }
+.lab-options :is(fieldset, p) { grid-column: 1 / -1; }
+.lab-options fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.lab-options legend { font-size: .82rem; color: var(--muted); margin-bottom: 4px; }
+.lab-packs { display: flex; flex-wrap: wrap; gap: 5px; }
+.lab-packs button {
+  flex: 1 0 auto; padding-inline: 6px; border: 1px solid var(--line); border-radius: 6px;
+}
+.lab-packs button[aria-pressed="true"] { border-color: var(--target); color: var(--target); background: var(--surface); }
+.lab-switch {
+  display: flex; align-items: center; gap: 8px; min-height: 44px; padding-inline: 5px;
+  border-radius: 6px; background: var(--surface); cursor: pointer; font-size: .88rem;
+}
+.portal-shell .lab-switch input { min-width: 0; min-height: 0; width: 17px; height: 17px; margin: 0 6px; accent-color: var(--accent); }
+.lab-switch:focus-within { outline: 2px solid var(--target); outline-offset: -2px; }
+.lab-options p { font-size: .79rem; color: var(--muted); }
+.lab-summary-text {
+  display: block; width: 100%; min-height: min(250px, 42vh); resize: vertical;
+  font: inherit; line-height: 1.5; color: var(--text); background: var(--panel);
+  border: 1px solid var(--line); border-radius: 6px; padding: 8px;
+}
+.lab-shop-cost { font-size: .75em; color: var(--target); white-space: nowrap; }
+[data-lab-copy-status] { min-height: 1.4em; color: var(--target); font-size: .85rem; }
+
+[data-card-lab] .enemy .actor-face {
+  grid-template-rows: minmax(18px, auto) auto minmax(16px, 1fr) 15px 5px 26px minmax(16px, auto); gap: 1px;
+}
+[data-card-lab] [data-enemy-count="3"] .enemy .actor-face {
+  grid-template-rows: minmax(18px, auto) auto minmax(16px, 1fr) 15px 5px 34px 28px;
+}
+.lab-doom-bar { position: absolute; inset: 0 auto 0 0; background: #c387f6; box-shadow: inset 0 1px #ead1ff; }
+.lab-doom-strip { grid-row: 6; align-self: start; line-height: 11px; color: #e6c2ff; font-size: 10px; }
+.lab-doom-strip .lab-doom-chip { font-size: inherit; background: #3d2259; border-color: #af72dc; padding: 0 3px; }
+.lab-executes { display: block; font-weight: 750; padding-top: 2px; }
+[data-card-lab] .enemy .status-list { grid-row: 7; }
+[data-card-lab] .enemy[data-lab-spill] .preview { border-color: #e7b7fc; }
+[data-card-lab] .enemy .preview { padding-inline: 2px; }
+[data-card-lab] .tray-toolbar { align-items: center; }
+[data-card-lab] .tray-toolbar :is([data-control="prev"], [data-control="next"]) { min-width: 44px; }
+[data-card-lab] .tray-toolbar [data-control="details"] { width: 61px; }
+[data-card-lab] .tray-toolbar [data-control="end-turn"] { width: 78px; }
+[data-card-lab] .card-face { transform: none !important; gap: 2px; }
+[data-card-lab] .custom-combat-tray .card-head {
+  position: absolute; inset: 4px 4px auto; width: auto; z-index: 1;
+}
+[data-card-lab] .custom-combat-tray .card-copy { gap: 1px; }
+[data-card-lab] .custom-combat-tray .card[data-lab-card] .art { background: transparent; }
+[data-card-lab] .custom-combat-tray .card[data-lab-card] .emblem { font-size: clamp(16px, 80cqh, 30px); }
+[data-card-lab] .card[data-lab-accent="finale"] .card-face { box-shadow: inset 0 0 0 2px #ffcf71, 0 0 8px #ffbd7766; }
+[data-card-lab] .card[data-lab-accent="combo"] .card-face { box-shadow: inset 0 0 0 2px #ebb18c; }
+[data-card-lab] .card[data-lab-accent="edge"] .card-face { box-shadow: inset 0 0 0 2px #8be6cf; }
+[data-card-lab] .card[data-lab-held] .card-face { box-shadow: inset 0 0 0 2px #b6efb9; }
+[data-card-lab] .card[data-lab-held] .card-micro { color: #d9ffda; background: #27452f; }
+[data-lab-card][data-card-type="curse"] .card-face { background: linear-gradient(155deg, #493155, #271b36); border-color: #af72dc; }
+[data-lab-card][data-card-type="curse"] .card-micro { color: #ffe2ff; background: #372346; }
+.custom .worlds-forecast:has(#lab-end-preview) { grid-template-rows: minmax(0, 1fr) auto; align-content: start; }
+.custom .worlds-forecast:has(#lab-end-preview) [data-forecast-lane="narrative"] { display: none; }
+.custom .worlds-forecast:has(#lab-end-preview) [data-forecast-lane="mechanics"] { grid-row: 1; }
+#lab-end-preview {
+  display: grid; gap: 1px; padding: 3px 6px; border-inline-start: 2px solid #ba85ea;
+  background: var(--preview-bg, #35263e); color: var(--preview-ink, #eccef9); font-size: .75rem; line-height: 1.15;
+}
+[data-card-lab] [data-control="end-turn"][data-lab-lethal] { color: #ffb1c1; box-shadow: inset 0 0 0 1px #ff8391; }
 .worlds-sheet[data-sheet="preferences"] [data-control^="suspend-"] { border-color: var(--target); }
 .worlds-sheet[data-sheet="preferences"] [data-control="abandon"] { border-color: #da948e; }

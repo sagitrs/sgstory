@@ -30,7 +30,12 @@ Echo commissions, or a Custom Expedition.
   resumes an unfinished leg; visiting camp while upstairs does not recall the
   traveler. Use Story Settings to recall and settle the leg.
 - [Custom Expedition](./custom.html#portal/custom) needs no Story traveler. Mix
-  Floor Packs for an 11-row run with two event visits and one endpoint.
+  Floor Packs for an 11-row run with two event visits and one endpoint. Open the
+  **Card Lab** drawer to try Cadence, Verdict, and Margins. Opening samples put
+  three test cards in your first hand; optional Curse stress adds a combat-only
+  challenge. Lab packs filter draft and shop cards, not starters or explicit
+  event rewards. Copy a playtest summary from Settings → Lab Summary; nothing is
+  uploaded.
   Suspend from Settings to resume later, or finish or confirm abandonment
   to return to F20 with a receipt. Replacing the Custom save requires confirmation.
 

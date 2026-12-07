@@ -476,7 +476,8 @@ try {
 
   // Queue two real tabs behind the same IndexedDB lock. The stale tab never
   // publishes a speculative stock/room transition and reloads the winner.
-  const loser = await browser.newPage(); watch(loser); await monitor(loser);
+  const otherPage = await browser.newPage(); watch(otherPage); await monitor(otherPage);
+  let readOnlyPage;
   const shop = until(start(10), s => at(s, 4, 'shop'));
   const labMap = until(boxRoute(), s => at(s, 6), { deliver: true });
   const lab = dispatchCustom(labMap, door(labMap, 'central-lab'));
@@ -487,14 +488,15 @@ try {
   ]) {
     const bytes = customCodec.encode(state);
     await setCustom(p, bytes); await install(p, storyBytes, locale);
-    await reload(p, state.scene.kind); await navigate(loser, '/custom.html'); await ready(loser, state.scene.kind);
+    await reload(p, state.scene.kind); await navigate(otherPage, '/custom.html'); await ready(otherPage, state.scene.kind);
     const other = await baseline(p);
-    assert.deepEqual(await writes(p), []); assert.deepEqual(await writes(loser), []);
+    assert.deepEqual(await writes(p), []); assert.deepEqual(await writes(otherPage), []);
     const board = page => page.evaluate(() => [document.querySelector('.bands').dataset.phase,
       document.querySelector('.hud-stats').textContent, document.querySelector('.worlds-arrival')?.textContent,
       document.querySelector('[data-testid="stage"]')?.innerText]);
-    const loserBoard = await board(loser);
-    await holdAdmission(p); await observeTurns(p, abort, KEY); await observeTurns(loser, false, KEY);
+    const boards = await Promise.all([p, otherPage].map(board));
+    const publications = page => page.evaluate(() => window.race.writes.length);
+    await holdAdmission(p); await observeTurns(p, abort, KEY); await observeTurns(otherPage, abort, KEY);
     const queue = async (page, id) => {
       if (id === 'decode') {
         if (await page.evaluate(s => !!document.querySelector(s), control('event-choices'))) await press(page, control('event-choices'));
@@ -503,27 +505,47 @@ try {
       else await press(page, control(id));
       await page.until(() => window.race.queued === 1 && document.querySelector('#game[data-save-pending]'));
     };
-    await queue(p, win); await queue(loser, lose);
+    await queue(p, win); await queue(otherPage, lose);
     assert.equal(await customRaw(p), bytes);
     await p.evaluate(() => { window.releaseAdmission = true; });
+    // CDP acknowledgment of a queued request does not order separate renderer
+    // processes' IDB IPC. Either admission order must produce one publication.
+    await p.until((key, bytes) => localStorage.getItem(key) !== bytes, KEY, bytes);
+    const first = await publications(p);
+    const [winner, loser, command] = first ? [p, otherPage, win] : [otherPage, p, lose];
     if (abort) {
-      await p.until(() => window.race.writes.length === 1);
-      assert.equal(await p.evaluate(() => document.querySelector('[data-control="buy-good"]').disabled), false);
-      await p.evaluate(() => window.race.tx.abort());
-      await p.until(() => document.querySelector('.save-conflict').open);
+      assert.equal(await winner.evaluate(id => document.querySelector(`[data-control="${id}"]`).disabled, command), false);
+      await winner.evaluate(() => window.race.tx.abort());
+      await winner.until(() => document.querySelector('.save-conflict').open);
     }
-    await p.settled(); await loser.until(() => document.querySelector('.save-conflict').open);
-    assert.deepEqual(await Promise.all([p, loser].map(page => page.evaluate(() => window.race.writes.length))), [1, 0]);
-    const won = dispatchCustom(state, win === 'decode' ? choice(state, win) : ['buy', 'good']);
+    await winner.settled(); await loser.until(() => document.querySelector('.save-conflict').open);
+    assert.deepEqual(await Promise.all([winner, loser].map(publications)), [1, 0]);
+    const won = dispatchCustom(state, command === 'decode' ? choice(state, command) : command === 'pass' ? ['pass'] : ['buy', command.slice(4)]);
     assert.deepEqual(await saved(loser), won);
-    assert.deepEqual(await board(loser), loserBoard);
+    assert.deepEqual(await board(loser), boards[first ? 1 : 0]);
     assert.equal(await text(loser, '.save-conflict h2'), translator(locale === 'en' ? 'en' : 'zh')('saveConflictTitle'));
     await loser.key('Escape'); assert.equal(await loser.evaluate(() => document.querySelector('.save-conflict').open), true);
     await reload(loser, won.scene.kind, true);
     assert.deepEqual(await saved(loser), won); assert.deepEqual(await writes(loser), []);
     assert.deepEqual(await baseline(loser), other);
+    if (abort) await reload(winner, won.scene.kind, true);
+    readOnlyPage = loser;
   }
-  assert.deepEqual(loser.errors, []); assert.deepEqual(p.errors, []);
+  // The ordinary expedition still owns its one Start control and the new
+  // draft-only UI cannot affect an existing ordinary journal.
+  const loser = readOnlyPage;
+  await navigate(loser, '/custom.html#portal/custom'); await ready(loser, 'setup');
+  const ordinary = await customRaw(loser);
+  await clearWrites(loser);
+  assert.equal(await text(loser, '[data-lab-toggle]'), 'Card Lab · Off');
+  await press(loser, '[data-lab-toggle]');
+  await press(loser, control('lab-pack-verdict'));
+  assert.equal(await text(loser, control('start-custom')), 'Start lab run');
+  await press(loser, control('lab-pack-verdict'));
+  assert.equal(await text(loser, control('start-custom')), 'Start expedition');
+  assert.equal(await customRaw(loser), ordinary);
+  assert.deepEqual(await writes(loser), []);
+  assert.deepEqual(otherPage.errors, []); assert.deepEqual(p.errors, []);
   await screenshot.finish();
   console.log(`Custom: bilingual phone matrix, two mixed expeditions, exact aims, isolation, shop/Lab/abort races (${((performance.now() - clock) / 1000).toFixed(2)}s).`);
 } finally { await browser.close(); }

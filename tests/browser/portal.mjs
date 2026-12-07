@@ -516,6 +516,12 @@ async function matrix(p) {
     assert.ok(await p.evaluate(() => document.activeElement.id !== 'custom-seed'));
     assert.deepEqual(await boxes(p, footer), beforeInput);
     await p.evaluate(() => { document.querySelector('.portal-body').scrollTop = 0; });
+    assert.equal(await text(p, '[data-lab-toggle]'), locale === 'zh-CN' ? '卡牌手感试验场 · 关闭' : 'Card Lab · Off');
+    assert.equal(await p.evaluate(() => {
+      const form = document.querySelector('.portal-custom-form'), drawer = form.querySelector('.lab-drawer');
+      return !drawer.open && drawer.previousElementSibling.matches('.custom-fields') &&
+        drawer.nextElementSibling.matches('.portal-pack-heading');
+    }), true);
     await snap('08-portal-custom-default');
     await click(p, 'pack-f21-3'); await click(p, 'pack-f21-0');
     assert.equal(await pHas(p, `${control('start-custom')}:disabled`), true);

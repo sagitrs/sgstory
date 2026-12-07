@@ -1,4 +1,5 @@
-import { createCustomRun, currentCustomEvent, dispatchCustom, previewCustomPlay, resolveCustomDiscovery, resolveCustomOp } from '../engine/custom-run.js';
+import { createCustomRun, currentCustomEvent, dispatchCustom, formatLabSummary, previewCustomPlay, resolveCustomDiscovery, resolveCustomOp, summarizeLabRun } from '../engine/custom-run.js';
+import { LAB_CATALOG } from '../worlds/lab-catalog.js';
 import { CUSTOM_SAVE_KEY, openCoordinatedCustomSlot, readCustomSlot } from './custom-storage.js';
 import { deriveCombatImpact } from './combat-impact.js';
 import { mountCombatImpact } from './combat-impact-view.js';
@@ -8,6 +9,8 @@ import { customTranslator } from './custom-copy.js';
 import { customForecast, customMarkup, customModel, customPicker, customSetup, deliveryText, setupSummary } from './custom-view.js';
 import { floorPackButton, floorPackMarkup, floorPackTitle } from './floor-pack-view.js';
 import { LOCALE_KEY, loadLocale, saveLocale } from './i18n.js';
+import { labLanguage, labTranslator } from './lab-copy.js';
+import { copyLabText, labCombatPreview, labToggleText, paintLabDoom, paintLabHeld } from './lab-view.js';
 import { bindInteraction, dropStates } from './interaction.js';
 import { mountTargetingArrow } from './overlay-arrow.js';
 import { eraCombatPreview, paintDelta } from './worlds-era-view.js';
@@ -24,6 +27,8 @@ let { raw: initialBytes, run: { state, recovery = false } } = readCustomSlot(sto
 let failed = initialBytes === undefined, saving = false, departing = false, setup, slot, renderedHash, closingToSettings;
 let locale = loadLocale(storage, navigator), t = customTranslator(locale), pt = portalTranslator(locale);
 let ids = ['f21-3'], hero = 'warrior', seed = '', page = 0, group = false;
+const lab = { mechanicIds: [], openingSamples: false, curseStress: false };
+let drawerOpen = false;
 let vm, selected, confirm, picker, opener, narrative, previewCache = new Map();
 
 root.innerHTML = `<div class="bands"></div><p class="notice" role="status" hidden></p>
@@ -101,9 +106,10 @@ function render() {
   bands.dataset.band = vm.band;
   root.dataset.world = vm.palette;
   bands.toggleAttribute('data-f20-entry', setup);
+  bands.toggleAttribute('data-card-lab', !setup && Boolean(state?.lab));
   const scroller = setup ? '.portal-body' : vm.phase === 'shop' ? '.climb-story' : null;
   const scroll = scroller && bands.querySelector(scroller)?.scrollTop;
-  bands.innerHTML = setup ? customSetup(locale, { ids, hero, seed, panel: entry.panel, state, failed }) :
+  bands.innerHTML = setup ? customSetup(locale, { ids, hero, seed, panel: entry.panel, state, failed, lab, drawerOpen }) :
     customMarkup(state, vm, { page, narrative: narrative?.(t, locale) });
   if (scroll != null) bands.querySelector(scroller).scrollTop = scroll;
   bands.querySelector('[data-testid="card-detail"]')?.removeAttribute('aria-live');
@@ -127,12 +133,12 @@ function sheet(id, title, content, foot = '', origin, cancelLabel = t(foot ? 'ca
 modal.addEventListener('close', () => {
   if (modal.open) return;
   const origin = opener;
-  const restoreSettings = closingToSettings && !conflict.open;
+  const restoreSettings = !conflict.open && closingToSettings;
   closingToSettings = false;
   opener = confirm = picker = null;
   if (restoreSettings) {
     settings(origin);
-    modal.querySelector('[data-control="abandon"]').focus({ preventScroll: true });
+    modal.querySelector(`[data-control="${restoreSettings}"]`)?.focus({ preventScroll: true });
   } else if (!conflict.open && origin?.isConnected) origin.focus({ preventScroll: true });
 });
 const ask = (id, title, content, act, origin) => {
@@ -260,7 +266,7 @@ function start(origin) {
     const typed = seed.trim();
     const number = Number(typed);
     const resolved = typed ? (/^(?:0|-?[1-9]\d*)$/.test(typed) && Number.isSafeInteger(number) ? number : typed) : crypto.getRandomValues(new Uint32Array(1))[0];
-    void persist(createCustomRun({ runId, heroId: hero, seed: resolved, packIds: ids }), { replace: !!state || recovery });
+    void persist(createCustomRun({ runId, heroId: hero, seed: resolved, packIds: ids, lab }), { replace: !!state || recovery });
   };
   if (state || recovery) ask('replace-custom', pt('replaceCustomTitle'), p(pt('replaceCustom')), begin, origin);
   else begin();
@@ -269,7 +275,22 @@ function settings(origin) {
   const languages = `<div class="settings-languages">${['zh', 'en'].map(id => button(`lang-${id}`, id === 'zh' ? '中文' : 'EN',
     `lang="${id === 'zh' ? 'zh-CN' : 'en'}" aria-pressed="${id === locale}"`)).join('')}</div>`;
   sheet('preferences', t('settings'), languages + p(state ? t('seedLabel', state.seed) : t('noSeed')) + floorPackButton(locale) +
-    (!setup ? button('suspend-custom', esc(pt('suspendCustom'))) + button('abandon', esc(pt('abandonCustom')), 'aria-haspopup="dialog"') : ''), '', origin);
+    (!setup ? (state.lab ? button('lab-summary', esc(labTranslator(locale)('summary')), 'aria-haspopup="dialog"') : '') +
+      button('suspend-custom', esc(pt('suspendCustom'))) + button('abandon', esc(pt('abandonCustom')), 'aria-haspopup="dialog"') : ''), '', origin);
+}
+function labSummary(origin) {
+  const title = labTranslator(locale)('summary');
+  const summary = formatLabSummary(summarizeLabRun(state), labLanguage(locale));
+  if (modal.dataset.sheet === 'preferences' && modal.open) closingToSettings = 'lab-summary';
+  sheet('lab-summary', title, `<textarea class="lab-summary-text" aria-label="${esc(title)}" readonly>${esc(summary)}</textarea>
+    <p data-lab-copy-status role="status"></p>`, button('copy-lab', esc(labTranslator(locale)('copy'))), origin, t('close'));
+}
+async function copySummary() {
+  const status = modal.querySelector('[data-lab-copy-status]');
+  const text = modal.querySelector('textarea').value;
+  const lt = labTranslator(locale);
+  const copied = await copyLabText(modal, text);
+  status.textContent = lt(copied ? 'copied' : 'copyFailed');
 }
 function floorPack(origin) {
   const info = setup ? { ids, ...(ids.length === 1 && ids[0] === 'f21-0' && { services: 4 }) } :
@@ -296,7 +317,8 @@ const center = rect => ({ x: (rect.left + rect.right) / 2, y: (rect.top + rect.b
 function preview(card, id) {
   if (!card?.playable || id == null) return null;
   const key = `${card.id}:${id}`;
-  if (!previewCache.has(key)) previewCache.set(key, eraCombatPreview(state, card, id, locale, previewCustomPlay));
+  if (!previewCache.has(key)) previewCache.set(key, state.lab ? labCombatPreview(state, vm, card, id) :
+    eraCombatPreview(state, card, id, locale, previewCustomPlay));
   return previewCache.get(key);
 }
 function roomForecast(card, id) {
@@ -304,21 +326,24 @@ function roomForecast(card, id) {
   if (card.verb === 'attack' && id) return customForecast(state, locale, ['attack', id]).join(' · ');
   return card.disabledReason || card.forecast?.join(' · ') || (id && `${card.name} → ${vm.entities.find(entity => entity.id === id)?.name}`) || card.micro || t('aimTarget');
 }
-function paint(gesture) {
-  const combat = vm.phase === 'combat', dragging = gesture.mode === 'dragging';
+function paint(gesture, hoverCard, hoverTarget) {
+  const combat = vm.phase === 'combat', dragging = gesture.mode === 'dragging', isLab = combat && state.lab;
   const card = vm.cards.find(card => card.id === (dragging ? gesture.cardId : gesture.selectedId));
   selected = gesture.mode === 'idle' ? card : null;
   const drops = dropStates(gesture, vm);
   const activeId = dragging ? gesture.activeId : null;
-  const focus = document.activeElement?.dataset.targetId;
-  const aimed = card?.legalTargets?.includes(focus) ? focus : card?.legalTargets?.length === 1 ? card.legalTargets[0] : null;
-  const quote = combat && preview(card, dragging ? activeId : aimed);
+  const focus = hoverTarget ?? document.activeElement?.dataset.targetId;
+  const source = card ?? hoverCard;
+  const aimed = source?.legalTargets?.includes(focus) ? focus : isLab || source?.legalTargets?.length === 1 ? source?.legalTargets?.[0] : null;
+  const quote = combat && preview(source, dragging ? activeId : aimed);
+  const reactions = isLab && (quote ?? preview(source, aimed))?.handReactions;
   let active, origin;
   for (const node of bands.querySelectorAll('[data-target-id]')) {
     const id = node.dataset.targetId;
     node.dataset.dropState = drops[id] ?? 'idle';
     if (id === activeId) active = node;
     if (combat) paintDelta(node, quote?.targetDeltas[id]);
+    if (isLab) paintLabDoom(node, vm.enemies.find(enemy => enemy.id === id), quote?.targetDeltas[id], locale);
   }
   for (const node of bands.querySelectorAll('[data-card-id]')) {
     const match = node.dataset.cardId === card?.id;
@@ -327,9 +352,11 @@ function paint(gesture) {
     node.dataset.cardState = !match ? 'idle' : gesture.armed ? 'armed' : dragging ? 'dragging' : 'selected';
     if (match && gesture.armed) node.dataset.armed = 'true';
     else delete node.dataset.armed;
+    if (isLab) paintLabHeld(node, reactions?.find(reaction => reaction.instanceId === node.dataset.cardId));
   }
   const lane = bands.querySelector('[data-forecast-lane="mechanics"]');
-  if (lane) lane.textContent = combat ? quote?.lineText || card?.disabledReason || card?.rules || t('aimTarget') : roomForecast(card, activeId ?? gesture.hoveredId);
+  if (lane) lane.textContent = combat ? quote?.lineText || source?.disabledReason || source?.rules || t('aimTarget') :
+    roomForecast(card, activeId ?? gesture.hoveredId);
   if (combat) {
     const toolbar = bands.querySelector('.tray-toolbar');
     toolbar.querySelector('.armed-prompt').hidden = !gesture.armed;
@@ -338,18 +365,31 @@ function paint(gesture) {
   }
   if (!dragging || !origin) return arrow.hide();
   const bounds = bands.querySelector('.stage').getBoundingClientRect();
-  const labels = [...bands.querySelectorAll('.actor :is(.intent,.actor-name,.vitals,.hp-bar,.preview,strong,small), .energy, .piles, .worlds-arrival, .climb-story, [data-forecast-lane]')]
-    .filter(node => !node.hidden);
+  const labels = [...bands.querySelectorAll(
+    '.actor :is(.intent,.actor-name,.vitals,.hp-bar,.preview,strong,small), ' +
+    '[data-card-lab] .actor :is(.status-list:has(.chip),.chip), ' +
+    '.energy, .piles, .worlds-arrival, .climb-story, [data-forecast-lane], .lab-doom-strip, #lab-end-preview')]
+    .filter(node => !node.closest('[hidden]'));
   const avoid = labels.map(node => node.getBoundingClientRect());
-  const ink = labels.flatMap((node, i) => {
-    if (!node.matches('.preview, [data-forecast-lane]')) return avoid[i];
+  const textRects = (node, i) => {
+    if (!node.matches('.preview, [data-forecast-lane]')) return [avoid[i]];
     const range = document.createRange();
     range.selectNodeContents(node);
     return [...range.getClientRects()];
-  });
+  };
+  // Keep the pill out of the whole status row; mask the curve only at chips.
+  const ink = labels.flatMap((node, i) => node.matches('.status-list') ? [] : textRects(node, i));
   const { x, y } = gesture.point;
-  arrow.show(center(origin.getBoundingClientRect()), active ? center(active.getBoundingClientRect()) : gesture.point,
-    active && quote, bounds, [...avoid, { left: x - 26, right: x + 26, top: y - 26, bottom: y + 26 }], ink);
+  const from = center(origin.getBoundingClientRect());
+  const to = active ? center(active.getBoundingClientRect()) : gesture.point;
+  const pointer = { left: x - 26, right: x + 26, top: y - 26, bottom: y + 26 };
+  const placed = arrow.show(from, to, active && quote, bounds, [...avoid, pointer], ink);
+  if (!placed && isLab && active && quote?.compactText) {
+    // On tight boards the short callout may use empty status-grid cells, but
+    // each occupied chip remains an obstacle.
+    const tight = avoid.filter((_, i) => !labels[i].matches('.status-list'));
+    arrow.show(from, to, { ...quote, lineText: quote.compactText }, bounds, [...tight, pointer], ink);
+  }
 }
 const input = bindInteraction(root, {
   getContext: () => vm, onChange: paint, inputBlocked: blocked, cancelOnSecondContact: true,
@@ -377,6 +417,12 @@ const input = bindInteraction(root, {
 for (const type of ['focusin', 'pointerover']) bands.addEventListener(type, event => {
   if (!vm || blocked() || modal.open || event.buttons) return;
   const target = event.target.closest('[data-target-id]');
+  if (vm.phase === 'combat' && state.lab) {
+    const tile = event.target.closest('.hand [data-card-id]');
+    if (tile || target) paint({ mode: 'idle', selectedId: selected?.id },
+      tile && vm.cards.find(card => card.id === tile.dataset.cardId), target?.dataset.targetId);
+    return;
+  }
   if (vm.phase === 'combat' && target && selected) {
     paint({ mode: 'idle', selectedId: selected.id });
     return;
@@ -387,8 +433,20 @@ for (const type of ['focusin', 'pointerover']) bands.addEventListener(type, even
   if (card) bands.querySelector('[data-forecast-lane="mechanics"]').textContent = roomForecast(card, card.legalTargets?.[0]);
 });
 
+for (const type of ['focusout', 'pointerout']) bands.addEventListener(type, event => {
+  if (vm?.phase !== 'combat' || !state.lab || blocked() || modal.open || event.buttons || selected) return;
+  const tile = event.target.closest('.hand [data-card-id]');
+  if (tile && !tile.contains(event.relatedTarget)) paint({ mode: 'idle' });
+});
 root.addEventListener('input', event => { if (event.target.id === 'custom-seed') seed = event.target.value; });
-root.addEventListener('change', event => { if (event.target.id === 'custom-hero') hero = event.target.value; });
+root.addEventListener('change', event => {
+  if (event.target.id === 'custom-hero') hero = event.target.value;
+  const key = event.target.dataset.labSetting;
+  if (setup && Object.hasOwn(lab, key)) lab[key] = event.target.checked;
+});
+bands.addEventListener('toggle', event => {
+  if (event.target.matches('.lab-drawer')) drawerOpen = event.target.open;
+}, true);
 root.addEventListener('click', event => {
   const clicked = event.target.closest('[data-control]'), id = clicked?.dataset.control;
   if (!id) return;
@@ -403,6 +461,8 @@ root.addEventListener('click', event => {
     return settings();
   }
   if (id === 'settings') return settings(clicked);
+  if (id === 'lab-summary' && state?.lab) return labSummary(clicked);
+  if (id === 'copy-lab' && modal.open && modal.dataset.sheet === 'lab-summary') return void copySummary();
   if (id === 'floor-pack') return floorPack(clicked);
   if (id === 'close-sheet') return modal.close();
   if (id === 'confirm-custom' && modal.open) return confirm?.();
@@ -414,7 +474,7 @@ root.addEventListener('click', event => {
   }
   if (id === 'suspend-custom' && !setup) return location.assign(CAMP_HREF);
   if (id === 'abandon' && !setup && modal.open && modal.dataset.sheet === 'preferences') {
-    closingToSettings = true;
+    closingToSettings = 'abandon';
     confirm = () => commit(['abandon']);
     return sheet('abandon', pt('abandonCustom'), p(pt('abandonPrompt')),
       button('confirm-custom', esc(pt('confirmAbandon'))), clicked, pt('keepPlaying'));
@@ -422,6 +482,18 @@ root.addEventListener('click', event => {
   if (setup) {
     if (id === 'resume-custom' && route().panel === 'resume') return resume();
     if (id === 'start-custom') start(clicked);
+    if (clicked.dataset.mechanicPack) {
+      const pack = clicked.dataset.mechanicPack;
+      const selected = lab.mechanicIds.includes(pack);
+      if (!lab.mechanicIds.length) {
+        lab.openingSamples = true;
+        bands.querySelector('[data-lab-setting="openingSamples"]').checked = true;
+      }
+      lab.mechanicIds = LAB_CATALOG.mechanicIds.filter(id => id === pack ? !selected : lab.mechanicIds.includes(id));
+      clicked.setAttribute('aria-pressed', String(!selected));
+      bands.querySelector('[data-lab-toggle]').textContent = labToggleText(lab, locale);
+      control('start-custom').textContent = lab.mechanicIds.length ? labTranslator(locale)('start') : pt('startExpedition');
+    }
     if (clicked.dataset.pack) {
       const pack = clicked.dataset.pack;
       ids = ids.includes(pack) ? ids.filter(id => id !== pack) : [...ids, pack];

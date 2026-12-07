@@ -5,7 +5,7 @@ import { EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
 import { SCENE_EVENT_POOLS } from '../worlds/expedition-event-pools.js';
 import { getHeroClass, listHeroClasses } from '../worlds/heroes.js';
 import { art, cardTile, esc, icon } from './components/primitives.js';
-import { stage, tray } from './components/screens.js';
+import { battleStage } from './battle-stage-view.js';
 import { label, modeNames, worldCopy } from './i18n.js';
 import { artSlot, cardView, combatViews, enemyIntentView, inspectorCards, inspectorModifier, statusesOf } from './viewmodel.js';
 import { poolRoomCopy, worldsTranslator } from './worlds-copy.js';
@@ -171,7 +171,7 @@ export function worldsModel(state, locale, legacyProjection) {
     world, floor: places[world]?.floor ?? (kind === 'previewBoundary' ? 23 : 20), stars, maxHp: hero.maxHp, inspectorZones, print });
   if (isCombat(kind)) {
     const actor = (raw, name, image) => ({ ...raw, name, ...image, statuses: statusesOf(raw, locale) });
-    return { ...vm, cards: combatViews(combatContext(state), locale, print), handDensity: 'normal',
+    return { ...vm, cards: combatViews(combatContext(state), locale, print), enemyRoster: combat.enemies, handDensity: 'normal',
       battle: { type: 'combat', name: t(battleRoom ? poolRoomCopy[world][battleRoom.id].title : places[world].endpoint),
         turn: combat.turn, ...backdrop(world) },
       player: actor(combat.player, worldCopy(locale, hero), artSlot('player', hero)),
@@ -275,7 +275,6 @@ function forecastDock(vm, t, narrative) {
 export const storyLocale = locale => locale === 'zh' ? 'zh-CN' : 'en';
 
 function sceneMarkup(state, vm, t) {
-  if (vm.phase === 'combat') return `<div class="worlds-duel-rating">${rating(t, vm.stars)}</div>${stage(vm)}`;
   if (!state) return `<p class="worlds-kicker">${esc(t('floorChip', 20))} — ${esc(t('base'))}</p>${heading(modeNames.story[vm.locale === 'zh' ? 1 : 0])}${caption(t('brief'))}`;
   const arrivalCaption = caption(storyText(arrival(state), storyLocale(vm.locale)));
   if (vm.phase === 'base') return `${heading(vm.title)}${arrivalCaption}<div class="worlds-route" data-testid="campaign-summary">${Object.keys(places).map(world =>
@@ -301,8 +300,7 @@ export function travelerChoices(t, locale, { seed = '', replacing = false, regis
     }).join('')}</div>`;
 }
 
-function actionMarkup(state, vm, t, { seed, page, recovery, narrative }) {
-  if (vm.phase === 'combat') return tray(vm, page);
+function actionMarkup(state, vm, t, { seed, recovery, narrative }) {
   if (!state) return `<h2>${esc(t('chooseHero'))}</h2>${recovery ? button('new-campaign', esc(t('newCampaign'))) :
     travelerChoices(t, vm.locale, { seed })}`;
   const fixed = (id, key = id) => button(id, esc(t(key)), `data-world-fixed="${id}"`);
@@ -322,19 +320,21 @@ function actionMarkup(state, vm, t, { seed, page, recovery, narrative }) {
 export function worldsHud(state, vm, t) {
   return `<header class="hud" data-testid="hud">
     <div class="hud-stats"><strong class="floor-chip">${esc(t('floorChip', vm.floor))}</strong>
-      ${state ? `<span class="health" aria-label="${esc(t('healthLabel', state.hp, vm.maxHp))}">♥ ${state.hp}/${vm.maxHp}</span>
+      ${state ? `<span class="health" aria-label="${esc(t('healthLabel', vm.player?.hp ?? state.hp, vm.player?.maxHp ?? vm.maxHp))}">♥ ${vm.player?.hp ?? state.hp}/${vm.player?.maxHp ?? vm.maxHp}</span>
         <span class="gold">${esc(t('goldShort', state.gold))}</span>` : esc(t('campaign'))}</div>
     <nav aria-label="${esc(t('inspectRun'))}">${state ? button('items', `◈ ${state.items.length}`,
       `aria-haspopup="dialog" aria-label="${esc(t('inspectItems', state.items.length))}"`) +
       button('deck', esc(t('deck')), 'aria-haspopup="dialog"') : ''}
       ${button('settings', icon('settings'), `aria-haspopup="dialog" aria-label="${esc(t('settings'))}"`)}</nav>
-    ${vm.phase === 'combat' ? '<div class="forecast-dock" data-forecast-dock="hud" hidden></div>' : ''}</header>`;
+    </header>`;
 }
 
 export function worldsMarkup(state, vm, options) {
   const t = worldsTranslator(vm.locale);
-  return `${worldsHud(state, vm, t)}
-    <main class="stage" data-testid="stage">${vm.phase === 'combat' ? '' : art(backdrop(vm.palette), 'backdrop')}
+  const hud = worldsHud(state, vm, t);
+  if (vm.phase === 'combat') return battleStage(vm, { hud, job: state.heroId, ...options, meta: rating(t, vm.stars) });
+  return `${hud}
+    <main class="stage" data-testid="stage">${art(backdrop(vm.palette), 'backdrop')}
       <div class="stage-content">${sceneMarkup(state, vm, t)}</div></main>
     <section class="tray worlds-tray" aria-label="${esc(t('cardTray'))}" data-testid="tray">${actionMarkup(state, vm, t, options)}</section>`;
 }

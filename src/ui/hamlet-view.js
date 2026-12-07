@@ -12,7 +12,7 @@ import { ACTIVE_KEEPSAKES, classifyHamletRelic, HAMLET_BUILDINGS, HAMLET_TRACKS,
 import { art, cardTile, esc, icon } from './components/primitives.js';
 import { campBuildingName } from './portal-copy.js';
 import { campMarkup } from './portal-view.js';
-import { stage, tray } from './components/screens.js';
+import { battleStage } from './battle-stage-view.js';
 import { packTitle, sourceBadge } from './floor-pack-view.js';
 import { hamletLocale, hamletTranslator, trackEffect } from './hamlet-copy.js';
 import { artSlot } from './viewmodel.js';
@@ -399,9 +399,8 @@ export function hamletMarkup(state, vm, { page, narrative }) {
   const rating = `<span class="worlds-rating" data-chaos="${vm.stars}">${esc(pack ? eraRating(locale, vm.world, vm.stars, true) : t('previewF23'))}</span>`;
   const echo = leg.routeKind === 'commission' ? `<span class="hamlet-echo-badge">${esc(t('commission'))}</span>` : '';
   const block = (body, cls = '') => `<main class="stage ${cls}" data-testid="stage">${art(backdrop(vm.palette), 'backdrop')}${body}</main>`;
-  if (phase === 'combat') return `${hud}<main class="stage" data-testid="stage"><div class="stage-content">
-    <div class="worlds-duel-rating hamlet-combat-nav"><div>${rating} ${badge} ${echo}</div>${recall}</div>${stage(vm)}</div></main>
-    <section class="tray worlds-tray" data-testid="tray" aria-label="${esc(t('cardTray'))}">${tray(vm, page, true)}</section>`;
+  if (phase === 'combat') return battleStage(vm, { hud, job: state.heroId, page, narrative,
+    meta: `${rating} ${badge} ${echo}`, action: recall });
   const title = heading(vm.title), paragraphs = vm.paragraphs.map(p).join('');
   if (['climb-junction', 'climb-map'].includes(vm.band)) return `${hud}${block(`<div class="hamlet-map">
     <div class="climb-map-heading">${title}<div>${rating} ${badge} ${echo}</div>${echo ? p(t('echoLine')) : ''}</div>${routeMarkup(state, vm, t)}</div>`)}${nav(recall)}`;

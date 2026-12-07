@@ -16,7 +16,7 @@ import { masterworkLoanFace, TOWER_CARDS, TOWER_CURSES, TOWER_STATUSES } from '.
 import { getHeroClass } from '../worlds/heroes.js';
 import { campBuildingName } from './portal-copy.js';
 import { art, cardTile, esc, icon } from './components/primitives.js';
-import { stage, tray } from './components/screens.js';
+import { battleStage } from './battle-stage-view.js';
 import { floorPackMarkup, packTitle, sourceBadge } from './floor-pack-view.js';
 import { hamletLocale, trackEffect } from './hamlet-copy.js';
 import { hamletMarkup, hamletScene, principalMax, toggleLoadout } from './hamlet-view.js';
@@ -405,14 +405,8 @@ export function towerMarkup(state, vm, { page, narrative }) {
   const rating = `<span class="worlds-rating"${vm.authored ? '' : ` data-chaos="${vm.stars}"`}>${esc(vm.authored ? t(vm.world) : eraRating(locale, vm.world, vm.stars, true))}</span>`;
   const echo = leg.routeKind === 'commission' ? `<span class="hamlet-echo-badge">${esc(t('commission'))}</span>` : '';
   const block = (body, cls = '') => `<main class="stage ${cls}" data-testid="stage">${art(towerBackdrop(vm), 'backdrop')}${body}</main>`;
-  if (phase === 'combat') return `${hud}<main class="stage" data-testid="stage"><div class="stage-content">
-    <div class="worlds-duel-rating hamlet-combat-nav"><div>${rating} ${badge} ${echo}
-      ${vm.statusCue ? `<span class="tower-energy-cue${vm.act3 ? ' tower-act3-cue' : ''}" data-testid="${vm.act3 ? 'tower-status-cue' : 'next-turn-energy'}"
-        title="${esc(vm.statusCue.detail.join(' · '))}">${vm.statusCue.line.map(({ text, id }) =>
-          id ? `<span data-testid="${id}">${esc(text)}</span>` : esc(text)).join(' · ')}</span>` : ''}
-    </div>${recall}</div>${towerBattle(vm)}</div></main>
-    <section class="tray worlds-tray${vm.costDock ? ' tower-cost-tray' : ''}" data-testid="tray" aria-label="${esc(t('cardTray'))}">
-      ${vm.costDock ? '<div class="tower-cost-forecast forecast-dock" data-testid="tower-cost-forecast" hidden></div>' : ''}${towerTray(vm, page)}</section>`;
+  if (phase === 'combat') return battleStage(vm, { hud, job: state.heroId, page, narrative,
+    meta: `${rating} ${badge} ${echo}`, action: recall, cues: towerBattleCues(vm) });
   const title = heading(vm.title), paragraphs = vm.paragraphs.map(p).join('');
   if (['climb-junction', 'climb-map'].includes(vm.band)) return `${hud}${block(`<div class="hamlet-map">
     <div class="climb-map-heading">${title}<div>${rating} ${badge} ${echo}</div>${echo ? p(t('echoLine')) : ''}</div>${routeMarkup(state, vm, t)}</div>`)}${nav(recall)}`;
@@ -727,34 +721,18 @@ function combatCues(state, vm, t, tidal) {
   return { doubtCue, statusCue: line.length ? { line, detail } : null };
 }
 
-function towerBattle(vm) {
-  let html = stage(vm);
-  if (vm.authored) {
-    let i = 0;
-    html = html.replaceAll('<span class="portrait">', marker => factionMark(vm.enemies[i++].faction, vm.locale) + marker);
-    for (const { id, intent } of vm.enemies) if (intent.morningRite) {
-      html = html.replace(`data-testid="intent-${esc(id)}"`, `data-testid="intent-${esc(id)}" data-morning-rite`);
-    }
-  }
-  if (vm.tidalChips.length) {
-    // Keep the shared hero's one existing status strip; prioritize the tidal
-    // counters here and leave the full status list in the actor inspector.
-    const chips = vm.tidalChips.map(({ id, label, short, amount }) =>
-      `<span class="chip" data-tidal-status="${id}" aria-label="${esc(label)} ${amount}" title="${esc(label)}">${esc(vm.tidalChips.length > (vm.locale === 'zh' ? 2 : 1) ?
-        (TOWER_STATUSES[id]?.icon ?? short) : short)}${id === 'blood-cost' ? '' : ` ${amount}`}</span>`).join('');
-    html = html.replace(/(<span class="self-effect">[\s\S]*?)<span class="status-list">[\s\S]*?<\/span><\/span><\/button>/,
-      `$1<span class="status-list tower-tidal-chips">${chips}</span></span></button>`);
-  }
-  const riteLabel = TOWER_STATUSES[rite][hamletLocale(vm.locale)] ?? TOWER_STATUSES[rite].name;
-  return html.replaceAll(`class="chip" aria-label="${esc(riteLabel)} `, `class="chip" data-morning-rite aria-label="${esc(riteLabel)} `);
-}
-
-function towerTray(vm, page) {
-  const accents = new Map(vm.cards.filter(card => card.tidalMode).map(card => [esc(card.id), card.tidalMode]));
-  const html = tray(vm, page, true).replaceAll(/data-card-id="([^"]+)"/g, (attr, id) =>
-    accents.has(id) ? `${attr} data-tidal-mode="${accents.get(id)}"` : attr);
-  return vm.doubtCue ? html.replace('data-control="end-turn"',
-    `data-control="end-turn" aria-description="${esc(vm.doubtCue)}" title="${esc(vm.doubtCue)}"`) : html;
+const shortBossNames = { varna: ['Varna', '瓦尔娜'], orrun: ['Orrun', '奥伦'], neris: ['Neris', '涅里斯'] };
+function towerBattleCues(vm) {
+  return {
+    cost: vm.costDock, mechanism: vm.statusCue, endTurn: vm.doubtCue,
+    playerStatuses: vm.tidalChips.map(status => ({ ...status, glyph: TOWER_STATUSES[status.id]?.icon, showAmount: status.id !== 'blood-cost' })),
+    enemies: new Map(vm.enemies.map(enemy => {
+      const faction = factions[enemy.faction];
+      return [enemy.id, { morningRite: enemy.intent.morningRite,
+        shortName: shortBossNames[enemy.definition.id]?.[vm.locale === 'zh' ? 1 : 0],
+        faction: faction && { ...faction, path: factionPaths[faction.emblem], name: factionName(faction.id, vm.locale) } }];
+    })),
+  };
 }
 
 function towerBattleModel(state, vm, battleEvent, defs, pileZones) {
@@ -802,7 +780,7 @@ function towerBattleModel(state, vm, battleEvent, defs, pileZones) {
       explicitTarget: def.id === FREQUENCY_JAM.id, repeatable: checked.targetMode !== 'single-enemy',
       temper: def.temper };
   });
-  return { ...vm, ...cues, handDensity: 'normal', tidalChips,
+  return { ...vm, ...cues, enemyRoster: combat.enemies, handDensity: 'normal', tidalChips,
     costDock: vm.authored || cards.some(card => card.tidalMode || card.scaled),
     battle: { type: 'combat', name: eraText(battleEvent?.title, locale) ?? (vm.authored ? eraText(vm.pack.title, locale) :
       world === 'kiln' && vm.floor > 21 ? floorLabel(`tower:${vm.floor}`, locale) : t(world)), turn: combat.turn, ...towerBackdrop(vm) },

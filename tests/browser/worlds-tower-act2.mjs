@@ -97,7 +97,7 @@ const point = (p, sel) => p.evaluate(s => {
   const { x, y, width, height } = document.querySelector(s).getBoundingClientRect();
   return { x: x + width / 2, y: y + height / 2 };
 }, sel);
-const combatControls = '.bands button, .bands :is(.stage, .hand, .tray-toolbar, .tower-cost-tray, .hamlet-combat-nav)';
+const combatControls = '.bands button, .bands :is(.stage, .hand, .tray-toolbar, .battle-forecast, .battle-header)';
 const boxes = p => p.evaluate(sel => [...document.querySelectorAll(sel)].map(el => {
   const { x, y, width, height } = el.getBoundingClientRect(); return [x, y, width, height];
 }), combatControls);
@@ -138,14 +138,14 @@ async function layout(p, scope, ink = '') {
       const r = rect(el.closest('.card-face, .actor-face, .tower-target-faction, button, .climb-story') ?? el);
       const range = document.createRange(); range.selectNodeContents(el);
       const lines = [...range.getClientRects()];
-      const paddedButton = el.matches('.tray-toolbar button, .hamlet-combat-nav [data-control="hamlet-recall"]');
+      const paddedButton = el.matches('.tray-toolbar button, .battle-header [data-control="hamlet-recall"]');
       if (lines.some(line => !inside(line, r) || paddedButton && (line.left < r.left + 3 || line.right > r.right - 3))) {
         out.push(`clipped or missing button gutter: ${el.textContent.trim()} ${JSON.stringify([lines.map(b => [b.x, b.y, b.width, b.height]), [r.x, r.y, r.width, r.height]])}`);
       }
       if (el.matches('.climb-story p') && r.bottom < rect(el).bottom) out.push(`intro extends below story: ${el.textContent}`);
     }
-    const recall = document.querySelector('.hamlet-combat-nav [data-control="hamlet-recall"]');
-    if (recall) for (const el of document.querySelectorAll('.actor, .hand, .hud nav, .tray-toolbar, .hamlet-combat-nav > div, .tower-energy-cue, .tower-cost-forecast')) {
+    const recall = document.querySelector('.battle-header [data-control="hamlet-recall"]');
+    if (recall) for (const el of document.querySelectorAll('.actor, .hand, .hud nav, .tray-toolbar, .battle-heading-group, .tower-energy-cue, .tower-cost-forecast')) {
       if (visible(el) && overlap(rect(recall), rect(el))) out.push(`Recall overlap: ${label(el)}`);
     }
     return out;
@@ -153,7 +153,7 @@ async function layout(p, scope, ink = '') {
   assert.deepEqual(problems, []);
 }
 const combatInk = '.battle-heading, .actor-name, .tower-faction, .intent > span, .tower-tidal-chips .chip, .tower-energy-cue, ' +
-  '.hand :is(.card-name, .card-micro, .card-rule), .tower-cost-forecast, .tray-toolbar button, .hamlet-combat-nav [data-control="hamlet-recall"]';
+  '.hand :is(.card-name, .card-micro, .card-rule), .tower-cost-forecast, .tray-toolbar button, .battle-header [data-control="hamlet-recall"]';
 const sceneInk = '.climb-story p:first-child, .worlds-target :is(strong, .tower-faction), .worlds-hand :is(.card-name, .card-micro)';
 const cost = '[data-testid="tower-cost-forecast"]';
 const energyCue = '[data-testid="next-turn-energy"]';

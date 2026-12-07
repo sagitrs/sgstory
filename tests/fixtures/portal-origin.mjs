@@ -44,7 +44,8 @@ const hamletModules = [...js('engine', 'hamlet-base hamlet-return hamlet-run ham
 const towerModules = [...js('engine', 'tower-combat tower-run tower-serialize'),
   ...js('worlds', 'tower-catalog tower-keywords tower-act2 tower-act3'), ...js('ui', 'tower-storage tower-copy tower-view')];
 const storyModules = [
-    ...common, ...hamletModules, ...towerModules, '/src/ui/styles/worlds.css',
+    ...common, ...hamletModules, ...towerModules, '/src/ui/styles/worlds.css', '/src/ui/styles/battle-stage.css',
+    ...js('ui', 'battle-stage-view battle-standees battle-stage-copy'),
     ...js('engine', 'custom-run custom-serialize lab-combat lab-run-policy sandbox-deal sandbox-events sandbox-policy'),
     ...js('worlds', 'lab-catalog lab-batch1 encounter-catalog encounter-presets'),
     ...js('engine', `world-expedition world-expedition-serialize world-pool world-pool-serialize world-v3 world-v3-serialize

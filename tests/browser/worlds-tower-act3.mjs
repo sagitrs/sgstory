@@ -89,7 +89,7 @@ const point = (p, sel) => p.evaluate(s => {
   const { x, y, width, height } = document.querySelector(s).getBoundingClientRect();
   return { x: x + width / 2, y: y + height / 2 };
 }, sel);
-const geometry = p => p.evaluate(() => [...document.querySelectorAll('.bands button, .stage, .hand, .tray-toolbar, .tower-cost-tray')]
+const geometry = p => p.evaluate(() => [...document.querySelectorAll('.bands button, .stage, .hand, .tray-toolbar, .battle-forecast, .battle-header')]
   .map(el => { const { x, y, width, height } = el.getBoundingClientRect(); return [x, y, width, height]; }));
 const stable = async (p, rects) => assert.deepEqual(await geometry(p), rects, 'unrounded pre-release hit-rect delta = 0.00px');
 const cost = '[data-testid="tower-cost-forecast"]';
@@ -116,7 +116,7 @@ async function load(p, checkpoint, locale, phase) {
 }
 
 const combatInk = '.battle-heading, .actor-name, .tower-faction, .intent > span, .chip, .tower-energy-cue, ' +
-  '.hand :is(.card-name, .card-micro, .card-rule), .tower-cost-forecast, .tray-toolbar button, .hamlet-combat-nav button';
+  '.hand :is(.card-name, .card-micro, .card-rule), .tower-cost-forecast, .tray-toolbar button, .battle-header button';
 const sceneInk = '.climb-story p:first-child, .worlds-target :is(strong, .tower-faction), .worlds-hand :is(.card-name, .card-micro)';
 async function layout(p, buttons, ink) {
   assert.deepEqual(await p.evaluate(async (buttons, ink) => {
@@ -144,14 +144,17 @@ async function layout(p, buttons, ink) {
       const r = rect(parent), range = document.createRange();
       range.selectNodeContents(el);
       // Check text fragments, not whitespace spans or decorative SVG boxes.
-      const gutter = el.matches('.tray-toolbar button, .hamlet-combat-nav button') ? 3 : -.5;
+      const gutter = el.matches('.tray-toolbar button, .battle-header button') ? 3 : -.5;
       for (const b of range.getClientRects()) {
         if (b.width && (b.left < r.left + gutter || b.right > r.right - gutter || b.top < r.top - .5 || b.bottom > r.bottom + .5)) {
           errors.push(`clipped ink / gutter: ${el.textContent.trim()} ${JSON.stringify([b, r])}`);
         }
       }
-      if (el.matches('.tower-energy-cue') && rect(el).right > rect(document.querySelector('.hamlet-combat-nav button')).left - 2) {
-        errors.push('combat cue overlaps Recall');
+      if (el.matches('.tower-energy-cue')) {
+        const cue = rect(el), recall = rect(document.querySelector('.battle-header button'));
+        if (cue.left < recall.right && cue.right > recall.left && cue.top < recall.bottom && cue.bottom > recall.top) {
+          errors.push('combat cue overlaps Recall');
+        }
       }
     }
     return errors;

@@ -8,7 +8,7 @@ import { CLIMB_ROWS, CLIMB_SERVICE_FIXTURES, RESEARCH_TRADES } from '../worlds/c
 import { EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
 import { getHeroClass } from '../worlds/heroes.js';
 import { art, cardTile, esc, icon } from './components/primitives.js';
-import { stage, tray } from './components/screens.js';
+import { battleStage } from './battle-stage-view.js';
 import { label, worldCopy } from './i18n.js';
 import { artSlot, cardView, combatViews, enemyIntentView, inspectorCards, inspectorModifier, smithDiff, statusesOf } from './viewmodel.js';
 import { climbOutcome, climbStory, eventOnRow, outcomeParagraphs } from './worlds-climb-story.js';
@@ -277,7 +277,7 @@ export function climbModel(state, locale, { subhand, dismissed } = {}) {
     inspectorZones: [zone('run', state.deck), inspectorZone('items', state.items.map(id => itemView(id, locale, defs)), t('items')), ...pileZones] };
   if (combat) {
     const actor = (raw, name, image) => ({ ...raw, name, ...image, statuses: statusesOf(raw, locale) });
-    return { ...vm, cards: combatViews(combatContext(state), locale, print), handDensity: 'normal',
+    return { ...vm, cards: combatViews(combatContext(state), locale, print), enemyRoster: combat.enemies, handDensity: 'normal',
       battle: { type: 'combat', name: localeName(battleEvent?.title, locale) || t(r === 11 ? world === 'kiln' ? 'foundry' : 'shoal' : world),
         turn: combat.turn, ...backdrop(world) },
       player: actor(combat.player, worldCopy(locale, hero), artSlot('player', hero)),
@@ -330,9 +330,7 @@ export function climbMarkup(state, vm, { page, narrative }) {
   const title = heading(vm.title);
   const stars = vm.phase === 'stop' ? `<span class="worlds-rating" data-chaos="${vm.stars}">${esc(t('climbEnding', vm.stars))}</span>` :
     vm.world ? rating(t, vm.stars) : '';
-  if (vm.phase === 'combat') return `${hud}<main class="stage" data-testid="stage"><div class="stage-content">
-    <div class="worlds-duel-rating">${stars}</div>${stage(vm)}</div></main>
-    <section class="tray worlds-tray" data-testid="tray" aria-label="${esc(t('cardTray'))}">${tray(vm, page)}</section>`;
+  if (vm.phase === 'combat') return battleStage(vm, { hud, job: state.heroId, page, narrative, meta: stars });
   const scene = (body, cls = '') => `<main class="stage ${cls}" data-testid="stage">${bg}${body}</main>`;
   const paragraphs = (lines = vm.paragraphs) => lines.map(text => `<p>${esc(text)}</p>`).join('');
   if (vm.phase === 'map') return `${hud}${scene(`<div class="climb-map-heading">${title}${stars}</div>${mapMarkup(state, vm, t)}`)}${nav(extract)}`;

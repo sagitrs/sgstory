@@ -5,14 +5,14 @@ import { CUSTOM_SELECTABLE_PACK_IDS, floorCardPack } from '../worlds/floor-card-
 import { EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
 import { ERA_ROW_FIXTURES } from '../worlds/era-rules.js';
 import { art, cardTile, esc, icon } from './components/primitives.js';
-import { stage, tray } from './components/screens.js';
+import { battleStage } from './battle-stage-view.js';
 import { portalTranslator } from './portal-copy.js';
 import { portalMarkup } from './portal-view.js';
 import { customCustodyMicro, customTranslator } from './custom-copy.js';
 import { countLine, floorPackButton, packCounts, packTitle, sourceBadge } from './floor-pack-view.js';
 import { artSlot } from './viewmodel.js';
 import { labTranslator } from './lab-copy.js';
-import { labBattleModel, labConfigText, labDrawer, labEndCue, labFormatting, labStage, labTray } from './lab-view.js';
+import { labBattleCues, labBattleModel, labConfigText, labDrawer, labFormatting } from './lab-view.js';
 import { choiceSteps, cardPrinter, effectsText, eraBattleModel, eraCardCatalog, eraPickerOptions, itemView } from './worlds-era-view.js';
 import { eraText, eraStory } from './worlds-era-story.js';
 import { backdrop, button, heading, inspectorZone, worldsHud } from './worlds-view.js';
@@ -177,14 +177,15 @@ export function customMarkup(state, vm, { page, narrative }) {
     <span>${vm.card?.site === 'peaceful' ? `<strong class="custom-peaceful">${esc(t('peaceful'))}</strong> ` : ''}${badge}</span></div>`;
   const block = (body, cls = '') => `<main class="stage ${cls}" data-testid="stage">${art(backdrop(vm.world), 'backdrop')}${body}</main>`;
   const forecast = (line = '') => `<div class="worlds-forecast" data-testid="worlds-forecast">
-    <div data-forecast-lane="narrative">${esc(narrative)}</div><div data-forecast-lane="mechanics">${esc(line)}</div>${labEndCue(vm)}</div>`;
+    <div data-forecast-lane="narrative">${esc(narrative)}</div><div data-forecast-lane="mechanics">${esc(line)}</div></div>`;
   const hand = (cards, draft = false) => `<div class="hand worlds-hand" data-testid="hand" data-count="${cards.length}" style="--wide-columns:${Math.max(cards.length, 1)}"><div class="card-row">${cards.map(card => {
     const tile = cardTile(card, { locale, lod: draft ? 'draft' : undefined, microOnly: !draft });
     const direct = card.custody ? 'data-custody data-control=' : 'data-control=';
     return card.direct ? tile.replace('data-card-id=', direct).replace(' aria-pressed="false"', '') : tile;
   }).join('')}</div></div>`;
-  if (phase === 'combat') return `${hud}${arrival}<main class="stage" data-testid="stage"><div class="stage-content">${state.lab ? labStage(vm) : stage(vm)}</div></main>
-    ${forecast(t('aimTarget'))}<section class="tray worlds-tray custom-combat-tray" data-testid="tray" aria-label="${esc(t('cardTray'))}">${state.lab ? labTray(vm, page) : tray(vm, page, true)}</section>`;
+  if (phase === 'combat') return battleStage(vm, { hud, job: state.heroId, page, narrative,
+    meta: `<span class="battle-stop" data-testid="worlds-arrival">${esc(t('climbRow', state.scene.r))} · ${badge}</span>`,
+    action: floorPackButton(locale), cues: state.lab ? labBattleCues(vm) : undefined });
   if (phase === 'map') return `${hud}${block(`<div class="climb-map-heading">${heading(t('climbMap'))}${p(deliveryText(state, t))}${narrative ? p(narrative) : ''}</div>${routeMarkup(state, t)}`)}${nav(floorPackButton(locale))}`;
   if (phase === 'reward') {
     const cache = customCache(state);

@@ -36,7 +36,7 @@ export function comparison() {
 
 // Execute in an isolated browser document. A controlled opening draw and
 // formation stress the view without introducing a production save/engine seam.
-export async function mountStageFixture({ locale: lang, cards, seed, formation, factions, motion }) {
+export async function mountStageFixture({ locale: lang, cards, seed, formation, factions, motion, pace }) {
   const load = path => import(new URL(`/src/${path}.js`, location.origin));
   const [stage, view, worlds, ink, game, rng, effects, heroes, input, targeting, fx, impact, era, copy] = await Promise.all([
     load('ui/battle-stage-view'), load('ui/viewmodel'), load('ui/worlds-view'), load('ui/i18n'), load('engine/combat'),
@@ -52,7 +52,7 @@ export async function mountStageFixture({ locale: lang, cards, seed, formation, 
   document.body.innerHTML = `<div id="game" class="worlds" data-tower data-world="${formation.world}">
     <div class="bands" data-band="combat"></div><dialog></dialog></div>`;
   const root = document.querySelector('#game'), bands = root.querySelector('.bands'), modal = root.querySelector('dialog');
-  const arrow = targeting.mountTargetingArrow(root), fxLayer = fx.mountCombatImpact(root);
+  const arrow = targeting.mountTargetingArrow(root), fxLayer = fx.mountCombatImpact(root, { getPace: () => pace });
   const hero = heroes.getHeroClass('warrior');
   const defs = [...hero.starterCards, ...hero.classCards];
   const deck = Array.from({ length: cards }, (_, i) => ({ id: `card-${i + 1}`,
@@ -146,11 +146,18 @@ export async function mountStageFixture({ locale: lang, cards, seed, formation, 
     stage.paintBattleForecast(bands, { card, preview: quote, details: selected, armed: gesture.armed });
     stage.aimBattleStage(bands, arrow, gesture, origin, target, quote);
   }
-  function commit(action) {
-    const before = { phase: 'combat', combat }, old = fxLayer.capture();
+  function commit(action, redraw = true) {
+    const before = { phase: 'combat', combat }, old = fxLayer.capture(action.cardInstanceId);
     combat = action.type === 'END_TURN' ? game.endTurn(combat) : game.playCard(combat, action.cardInstanceId, action.targetId);
-    render();
-    fxLayer.play(impact.deriveCombatImpact(before, { phase: 'combat', combat }, { action }), old, t);
+    if (combat === before.combat) return;
+    if (redraw) render();
+    else {
+      // Retire decoded art as a real redraw would, without requesting the replacement art.
+      for (const { visual } of old.actors.values()) {
+        if (visual?.art.localName === 'img') visual.art.remove();
+      }
+    }
+    fxLayer.play(impact.deriveCombatImpact(before, { phase: 'combat', combat }, { action }), old, t, action.targetId);
     root.dataset.released = 'true';
   }
   const binding = input.bindInteraction(root, {

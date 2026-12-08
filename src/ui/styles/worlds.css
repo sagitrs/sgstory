@@ -867,18 +867,23 @@
 .worlds-sheet:is([data-sheet^="traveler-"], [data-sheet="preferences"]) footer {
   padding: 8px 10px; flex-wrap: wrap; border-top: 1px solid var(--line); background: var(--surface);
 }
-.traveler-appearance {
+.traveler-appearance, .combat-pace {
   min-width: 0; margin: 0; padding: 4px 7px 7px; border-radius: 8px; border: 1px solid #688885;
   background: #26383a;
 }
-.traveler-appearance legend { padding-inline: 4px; color: #c6e5dc; font-weight: 750; font-size: .89rem; }
-.traveler-persona-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-.traveler-persona-options button { padding-inline: 5px; }
-.traveler-persona-options button[aria-pressed="true"] { border-color: #a6d7c9; color: #d1f3ea; }
-.traveler-persona-options button[aria-pressed="false"] span { visibility: hidden; }
-.traveler-persona-options button span { margin-inline-end: 4px; }
-.traveler-appearance [data-persona-status]:not([hidden]) {
+:is(.traveler-appearance, .combat-pace) legend { padding-inline: 4px; color: #c6e5dc; font-weight: 750; font-size: .89rem; }
+:is(.traveler-persona-options, .combat-pace-options) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+:is(.traveler-persona-options, .combat-pace-options) button { padding-inline: 5px; }
+:is(.traveler-persona-options, .combat-pace-options) button[aria-pressed="true"] { border-color: #a6d7c9; color: #d1f3ea; }
+:is(.traveler-persona-options, .combat-pace-options) button[aria-pressed="false"] span { visibility: hidden; }
+:is(.traveler-persona-options, .combat-pace-options) button span { margin-inline-end: 4px; }
+.traveler-appearance [data-persona-status]:not([hidden]), .combat-pace [data-pace-status]:not([hidden]) {
   min-height: 18px; margin-block-start: 3px; color: #ffdfb0; font-size: .8rem;
+}
+.combat-pace [data-pace-description] {
+  margin: 4px 0 0; color: var(--muted);
+  font-size: clamp(.625rem, calc((100vw - 78px) / 28), .75rem);
+  letter-spacing: -.015em;
 }
 .traveler-job-group { display: grid; gap: 6px; }
 .traveler-job-group > h3 { margin: 0; }

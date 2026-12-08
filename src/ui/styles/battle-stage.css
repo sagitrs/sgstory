@@ -66,11 +66,11 @@
   aspect-ratio: var(--art-ratio, 120 / 144);
 }
 .battle-stage .standee[data-feather] { --art-ratio: 1; width: min(100cqw, 110cqh); max-height: 100%; }
-.standee > :is(img, svg) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; }
+:is(.standee, .impact-afterimage) > :is(img, svg) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; }
 .standee[data-persona] { --art-ratio: 4 / 5; }
-.standee[data-persona] > :is(img, svg) { object-fit: contain; }
+:is(.standee, .impact-afterimage)[data-persona] > :is(img, svg) { object-fit: contain; }
 .standee:has(> .standee-overlay:not([hidden])) > svg { visibility: hidden; }
-.standee img[data-mirror] { transform: scaleX(-1); }
+:is(.standee, .impact-afterimage) img[data-mirror] { transform: scaleX(-1); }
 /* Keep the pending overlay on the same animation clock as the fallback. */
 .battle-stage .standee > .standee-overlay[hidden] { display: block !important; visibility: hidden; }
 .battle-stage .standee:has(> .standee-overlay:not([hidden])) { --breath-y: var(--webp-feet-y, 96.875%) !important; }
@@ -98,7 +98,7 @@
 @media (prefers-reduced-motion: reduce) {
   .battle-stage .actor .standee > :is(img, svg, .standee-shadow) { animation: none; }
 }
-.standee[data-feather] img {
+:is(.standee, .impact-afterimage)[data-feather] img {
   mask-image: radial-gradient(ellipse var(--radius-x) var(--radius-y) at var(--focus-x) var(--focus-y), #000 36%, #000e 54%, #0008 71%, transparent 94%),
     linear-gradient(90deg, transparent, #000 14% 86%, transparent),
     linear-gradient(0deg, transparent, #000 16% 85%, transparent);
@@ -203,4 +203,29 @@
 .impact-fx[data-stage-impact] .impact-shield {
   --edge: #8fdcff; --core: #dcf5ff;
   filter: drop-shadow(0 0 3px var(--edge));
+}
+
+.impact-fx[data-stage-impact] .impact-card-fly {
+  --trail: #ffcf79;
+  --trail-core: #fff2bb;
+  display: grid;
+  place-items: center;
+}
+.impact-fx[data-stage-impact] .impact-card-fly[data-card-type="skill"] { --trail: #7dd7ff; --trail-core: #dcf6ff; }
+.impact-fx[data-stage-impact] .impact-card-fly[data-card-type="power"] { --trail: #d6a9ff; --trail-core: #ffe6ab; }
+.impact-fx[data-stage-impact] .impact-card-fly::before {
+  content: "";
+  width: 44%;
+  height: 58%;
+  border: 2px solid var(--trail-core);
+  border-radius: 4px;
+  background: linear-gradient(155deg, var(--trail-core), var(--trail) 45%, transparent);
+  box-shadow: 0 0 10px 2px var(--trail), 0 9px 12px var(--trail);
+}
+.impact-fx[data-stage-impact] .impact-card-fly::after {
+  content: "";
+  position: absolute;
+  inset: 62% 32% 0;
+  background: linear-gradient(var(--trail), transparent);
+  clip-path: polygon(0 0, 100% 0, 52% 100%);
 }

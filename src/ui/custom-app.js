@@ -423,6 +423,8 @@ function paint(gesture, hoverCard, hoverTarget) {
 const input = bindInteraction(root, {
   getContext: () => vm, inputBlocked: blocked, cancelOnSecondContact: true,
   onChange(gesture) {
+    if (vm?.phase === 'combat' && gesture.mode === 'dragging' &&
+        bands.querySelector('.battle-stage .battlefield:not([data-stage-aiming])')) impacts.clear();
     battlePointer = vm.phase === 'combat' && gesture.mode !== 'idle';
     if (!battlePointer && deferredPersona) {
       deferredPersona = false;

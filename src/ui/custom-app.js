@@ -1,4 +1,5 @@
-import { createCustomRun, currentCustomEvent, dispatchCustom, formatLabSummary, previewCustomPlay, resolveCustomDiscovery, resolveCustomOp, SANDBOX_MIX_SCHEMA, SANDBOX_MIX_RULES, summarizeLabRun } from '../engine/custom-run.js';
+import { rewardDetailCopy, rewardDetailMarkup } from './reward-detail.js';
+import { createCustomRun, currentCustomEvent, customStock, dispatchCustom, formatLabSummary, previewCustomPlay, resolveCustomDiscovery, resolveCustomOp, SANDBOX_MIX_SCHEMA, SANDBOX_MIX_RULES, summarizeLabRun } from '../engine/custom-run.js';
 import { encounterPrinting } from '../worlds/encounter-catalog.js';
 import { LAB_CATALOG } from '../worlds/lab-catalog.js';
 import { TRAVELER_JOBS, TRAVELER_JOB_CATALOG } from '../worlds/traveler-jobs.js';
@@ -174,10 +175,21 @@ modal.addEventListener('close', () => {
     else if (origin?.dataset.control) focusBoard(origin.dataset.control);
   }
 });
-const ask = (id, title, content, act, origin) => {
+const ask = (id, title, content, act, origin, label = t('confirm')) => {
   confirm = act;
-  sheet(id, title, content, button('confirm-custom', esc(t('confirm'))), origin);
+  sheet(id, title, content, button('confirm-custom', esc(label)), origin);
 };
+function inspectReward(verb, selection, origin) {
+  const op = [verb, selection];
+  if (!resolveCustomOp(state, op).allowed) return;
+  const stock = verb === 'buy' ? customStock(state).find(offer => offer.slot === selection) :
+    { id: selection, kind: verb === 'draft' ? 'card' : 'relic' };
+  const { id, kind, price } = stock;
+  const view = kind === 'card' ? vm.print({ id, cardId: id }) : vm.item(id);
+  const copy = rewardDetailCopy(verb, locale);
+  ask(`${verb}-confirm`, copy.title, rewardDetailMarkup(view, { kind, locale, price, gold: state.gold }),
+    () => commit(op), origin, copy.confirm);
+}
 function showConflict() {
   closingToSettings = false;
   input.clear();
@@ -569,9 +581,10 @@ root.addEventListener('click', event => {
   if (id === 'prev' || id === 'next') { page += id === 'prev' ? -1 : 1; render(); return focusBoard(id); }
   if (clicked.dataset.rowPick) return commit(['node', Number(clicked.dataset.rowPick), Number(clicked.dataset.col)]);
   if (id === 'pass') return propose(['pass'], t('pass'), clicked);
-  if (id.startsWith('cache-') || id === 'skip-cache') return commit(['cache', id === 'skip-cache' ? null : id.slice(6)]);
-  if (id.startsWith('draft-') || id === 'skip-draft') return commit(['draft', id === 'skip-draft' ? null : id.slice(6)]);
-  if (clicked.dataset.stockSlot) return commit(['buy', clicked.dataset.stockSlot]);
+  if (id === 'skip-cache' || id === 'skip-draft') return commit([id.slice(5), null]);
+  if (id.startsWith('cache-')) return inspectReward('cache', id.slice(6), clicked);
+  if (id.startsWith('draft-')) return inspectReward('draft', id.slice(6), clicked);
+  if (clicked.dataset.stockSlot) return inspectReward('buy', clicked.dataset.stockSlot, clicked);
   if (id === 'read-story') return sheet('story-reader', vm.title,
     `<div class="climb-reader" tabindex="0">${(vm.sandbox && ['shop', 'endpoint'].includes(vm.phase) ? [...vm.paragraphs, ...vm.endpointLines] :
       vm.phase === 'shop' ? [...vm.paragraphs, deliveryText(state, t)] : vm.paragraphs).map(p).join('')}</div>`, '', clicked);

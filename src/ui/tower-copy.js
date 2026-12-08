@@ -112,7 +112,6 @@ const copy = {
   overheat: ['Overheat', '过热'],
   overheatRule: ['When drawn into hand, lose 1 Energy (minimum 0). Ethereal; cannot be played.', '抽入手牌时失去 1 点能量（最低为 0）。虚无，不可打出。'],
   overheatMicro: ['Draw: −1 Energy', '抽入：−1 能量'],
-  anvilRule: ['The first time Temper upgrades a card each combat, gain 3 Block.', '每场战斗首次以锻打强化牌时，获得 3 点格挡。'],
   needsVaultPick: ['Choose a viable loadout from the vault before embarking.', '请选择仓库牌，组成可用牌组后再出征。'],
 };
 

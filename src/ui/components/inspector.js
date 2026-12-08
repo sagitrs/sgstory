@@ -6,10 +6,11 @@ import { localeToggle } from './screens.js';
 const button = (action, content, { value = '', pressed, className = '' } = {}) =>
   `<button type="button" class="${className}" data-inspector-action="${action}" data-value="${esc(value)}"${
     pressed === undefined ? '' : ` aria-pressed="${pressed}"`}>${content}</button>`;
-const timings = stack => [stack.pickup, ...stack.hooks].filter(Boolean);
+const timings = stack => [stack.pickup, ...(stack.hooks ?? [])].filter(Boolean);
 
 function tile(stack, t, tangible) {
   const passive = stack.category !== 'card';
+  const sections = timings(stack);
   const cargo = tangible && stack.category === 'cargo';
   const count = stack.count > 1 ? `<span class="inspector-count">×${stack.count}</span>` : '';
   const cost = cargo ? tag(stack.typeLabel, 'type-pill') : passive ? (stack.costLabel ? `<span class="auto-badge">${esc(stack.costLabel)}</span>` :
@@ -20,8 +21,9 @@ function tile(stack, t, tangible) {
     <span class="card-head">${cost || ''}${count}</span>
     ${art(stack)}
     <span class="card-name">${printedName(stack)}</span>
-    ${cargo ? tag(stack.origin.full, 'origin-pill') : passive ? `<span class="inspector-timings">${timings(stack).map(({ label, effects }) =>
-      `<span><strong>${esc(label)}</strong><span>${esc(effects.join(' · '))}</span></span>`).join('')}</span>
+    ${cargo && stack.origin ? tag(stack.origin.full, 'origin-pill') : ''}
+    ${passive ? `<span class="inspector-timings">${sections.length ? sections.map(({ label, effects }) =>
+      `<span><strong>${esc(label)}</strong><span>${esc(effects.join(' · '))}</span></span>`).join('') : esc(stack.description ?? '')}</span>
       ${stack.scopeLabel && stack.costLabel ? tag(stack.scopeLabel, 'scope-pill') : ''}` :
     `<span class="inspector-rarity">${rarityGem(stack)}${esc(stack.rarityType)}</span>
       ${tag(stack.micro || stack.unplayable || t('seeRules'), 'inspector-micro')}`}
@@ -36,7 +38,7 @@ function grid(model, t) {
 
 function detail(stack, t, tangible) {
   const card = stack.category === 'card';
-  const cargo = tangible && stack.category === 'cargo';
+  const sections = timings(stack);
   const cost = card ? stack.unplayable ?? t('energyAmount', stack.cost) : stack.costLabel;
   return `<article class="inspector-detail"${cardAttributes(stack, 'detail', tangible)}>
     <div class="inspector-detail-art">${art(stack)}</div>
@@ -47,13 +49,13 @@ function detail(stack, t, tangible) {
       !card && (stack.scopeLabel ? tag(stack.scopeLabel, 'scope-pill') : cost && tag(cost, 'auto-badge')),
       tag(stack.origin?.full ?? t('noOrigin'), 'origin-pill'),
     ].filter(Boolean).join('')}</div>
-    ${cargo ? `<p class="inspector-item-description">${esc(stack.description)}</p>` : card ? `<dl class="inspector-facts"><div><dt>${esc(t('inspectorCost'))}</dt><dd>${esc(cost)}</dd></div>
+    ${card ? `<dl class="inspector-facts"><div><dt>${esc(t('inspectorCost'))}</dt><dd>${esc(cost)}</dd></div>
       <div><dt>${esc(t('upgradeState'))}</dt><dd>${esc(t(stack.upgraded ? 'upgraded' : 'notUpgraded'))}</dd></div></dl>
       <section><h4>${esc(t('inspectorRules'))}</h4><p>${esc(stack.rules)}</p></section>
       ${stack.keywordDetails.length ? `<section><h4>${esc(t('inspectorKeywords'))}</h4><dl class="inspector-keywords">${
         stack.keywordDetails.map(({ name, text }) => `<dt>${esc(name)}</dt><dd>${esc(text)}</dd>`).join('')}</dl></section>` : ''}` :
-    `${stack.scopeLabel && cost ? `<p>${tag(cost, 'auto-badge')}</p>` : ''}${timings(stack).map(({ label, effects }) =>
-      `<section class="inspector-hook"><h4>${esc(label)}</h4><ul>${effects.map(effect => `<li>${esc(effect)}</li>`).join('')}</ul></section>`).join('')}`}
+    `${stack.scopeLabel && cost ? `<p>${tag(cost, 'auto-badge')}</p>` : ''}${sections.length ? sections.map(({ label, effects }) =>
+      `<section class="inspector-hook"><h4>${esc(label)}</h4><ul>${effects.map(effect => `<li>${esc(effect)}</li>`).join('')}</ul></section>`).join('') : stack.description ? `<p class="inspector-item-description">${esc(stack.description)}</p>` : ''}`}
   </article>`;
 }
 

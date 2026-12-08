@@ -441,7 +441,7 @@ async function verifyOtherSurfaces(p) {
       assert.equal(await text(p, `${control(`draft-${id}`)} .card-name`), name(id));
       assert.equal(await text(p, `${control(`draft-${id}`)} .card-rule`), labCard(id).rules[locale]);
     }
-    await tap(p, 'draft-lc-step-dial'); await ready(p, 'map');
+    await tap(p, 'draft-lc-step-dial'); await waitModal(p); await tap(p, 'confirm-custom'); await ready(p, 'map');
     assert.deepEqual(await saved(p), step(draft, ['draft', 'lc-step-dial']));
     await show(shop);
     for (const { slot, id } of customStock(shop).filter(offer => offer.kind === 'card')) {
@@ -541,8 +541,11 @@ async function races(a, b, baseline) {
     await setSlot(a, shop);
     for (const p of [a, b]) await showRun(p, shop);
     const [x, y] = customStock(shop).filter(offer => offer.kind === 'card').map(offer => offer.slot);
-    const buy = slot => p => tap(p, `buy-${slot}`);
-    const { winner, loser } = await race(a, b, buy(x), buy(y), { abort });
+    for (const [p, slot] of [[a, x], [b, y]]) {
+      await tap(p, `buy-${slot}`); await waitModal(p); await clean(p);
+    }
+    const buy = p => tap(p, 'confirm-custom');
+    const { winner, loser } = await race(a, b, buy, buy, { abort });
     await reload(loser, 'shop', true); await clean(loser);
     assert.deepEqual(await saved(loser), step(shop, ['buy', winner === a ? x : y]));
     if (abort) { await reload(winner, 'shop', true); await clean(winner); }

@@ -2,6 +2,7 @@ import { quoteSalvage, quoteUpgradeTrack, validateEmbarkLoadout } from '../engin
 import { currentHamletEvent, currentHamletNode, hamletCommissionPacks, hamletDestinations, hamletDistrictSlots,
   hamletDraft, hamletMap, hamletQuotes, hamletReachable, hamletStock, hasHamletKilnSenateSeat, quoteReturn,
   resolveHamletVerb } from '../engine/hamlet-run.js';
+import { formatRelicRules } from './relic-format.js';
 import { eraNodesAt } from '../engine/world-era-map.js';
 import { ERA_EVENTS, ERA_ROW_FIXTURES, eraPeacefulSite } from '../worlds/era-rules.js';
 import { EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
@@ -78,7 +79,7 @@ const groupsOfCards = cards => {
 };
 const row = (title, detail, action = '') => `<div class="hamlet-row"><strong>${esc(title)}</strong>${action}${detail ? `<small>${esc(detail)}</small>` : ''}</div>`;
 const cardName = (vm, card) => vm.print(card).name;
-const relicDetail = item => [item.scopeLabel, item.description, ...item.hooks.flatMap(hook => hook.effects)].filter(Boolean).join(' · ');
+const relicDetail = (item, locale, hint) => [item.scopeLabel, formatRelicRules(item, locale), hint].filter(Boolean).join(' · ');
 
 export function vaultMarkup(state, vm) {
   const { base } = state, { locale, print, item } = vm, t = hamletTranslator(locale);
@@ -86,7 +87,7 @@ export function vaultMarkup(state, vm) {
     const { allowed, gold } = quoteSalvage(base, { kind, id }, state.activeLeg);
     return allowed ? fixed(`hamlet-salvage-${id}`, `${t('salvage')} ${gold}G`, `salvage-${kind}`, id) : '';
   };
-  const relicRow = id => row(item(id).name, unlockHint(base, 'relic', id, locale) || relicDetail(item(id)), salvage('relic', id));
+  const relicRow = id => row(item(id).name, relicDetail(item(id), locale, unlockHint(base, 'relic', id, locale)), salvage('relic', id));
   const ordinary = base.vaultRelics.filter(id => classifyHamletRelic(id).kind === 'ordinary');
   const rare = base.vaultRelics.filter(id => classifyHamletRelic(id).storyRare);
   const jam = base.linkedJamId && { id: base.linkedJamId, cardId: FREQUENCY_JAM.id, upgraded: false };
@@ -94,7 +95,7 @@ export function vaultMarkup(state, vm) {
     `${print(card).name}${rest.length ? ` ×${rest.length + 1}` : ''}`,
     unlockHint(base, 'card', card, locale) || print(card).rules, salvage('card', card.id))),
   vaultRelics: ordinary.map(relicRow), storyRares: rare.map(relicRow),
-  keepsakes: base.keepsakes.map(id => row(item(id).name, relicDetail(item(id)))),
+  keepsakes: base.keepsakes.map(id => row(item(id).name, relicDetail(item(id), locale))),
   curses: [...base.curses, ...(jam ? [jam] : [])].map(card => row(print(card).name, print(card).micro)),
   }).map(([key, items]) => panel(t(key), items.join('') || p(t('emptyVault')), `vault-group="${key}"`)).join('');
 }
@@ -163,12 +164,12 @@ export function loadoutMarkup(state, vm, route, confirm = false) {
     }).join('')) : ''}
     ${base.vaultRelics.length ? panel(t('relics'), base.vaultRelics.map(id => {
       const tiers = relicIds.includes(id) ? relicTiers : [...relicTiers, classifyHamletRelic(id)];
-      return pick('relicIds', id, item(id).name, unlockHint(base, 'relic', id, locale, {
+      return pick('relicIds', id, item(id).name, relicDetail(item(id), locale, unlockHint(base, 'relic', id, locale, {
         uncommonCount: tiers.filter(r => r.rarity === 'uncommon').length, rareCount: tiers.filter(r => r.rarity === 'rare').length,
-      }) || item(id).scopeLabel);
+      })));
     }).join('')) : ''}
     ${actives.length ? panel(t('active'), [pick('activeKeepsake', '', t('none'), '', true), ...actives.map(id =>
-      pick('activeKeepsake', id, item(id).name, relicDetail(item(id)), true))].join('')) : ''}`;
+      pick('activeKeepsake', id, item(id).name, relicDetail(item(id), locale), true))].join('')) : ''}`;
 }
 
 export function recallSheet(state, vm, picks = {}) {
@@ -180,9 +181,11 @@ export function recallSheet(state, vm, picks = {}) {
   const normalDraft = scene.kind === 'reward';
   const nameOf = spoil => spoil.kind === 'relic' ? item(spoil.relicId).name : spoil.card ? cardName(vm, spoil.card) :
     cardName(vm, { ...byId(deck, spoil.instanceId), upgraded: true });
-  const optional = (title, key, ids, name) => ids.length ? panel(t(title),
+  const detailOf = spoil => spoil.kind === 'relic' ? relicDetail(item(spoil.relicId), locale) :
+    print(spoil.card ?? { ...byId(deck, spoil.instanceId), upgraded: true }).rules;
+  const optional = (title, key, ids, name, detail) => ids.length ? panel(t(title),
     field(key, '', t('none'), '', !picks[key], false, { radio: true }) + ids.map(id =>
-      field(key, id, name(id), '', picks[key] === id, false, { radio: true })).join('')) : '';
+      field(key, id, name(id), detail(id), picks[key] === id, false, { radio: true })).join('')) : '';
   const kept = picks.keptIds ?? [];
   return { title: t(clear ? 'finishReturn' : 'recallTitle'), label: t(normalDraft ? 'skipRecall' : clear || peaceful ? 'finishReturn' : 'recall'), normalDraft, quote,
     body: `<div class="hamlet-manifest">${p(t(clear ? 'clearReturn' : peaceful ? 'peacefulReturn' : 'principalReturn', quote.principalReturned))}
@@ -192,10 +195,12 @@ export function recallSheet(state, vm, picks = {}) {
       ${reason === 'emergency-recall' ? p(t('emergency')) : ''}
       ${!clear && !peaceful ? quote.d < 2 ? p(t('earlyReturn')) : !keepCap || !eligibleSpoils.length ? p(t('noSpoils')) : '' : ''}
       ${!clear && !peaceful && keepCap && eligibleSpoils.length ? panel(t('keepChoice', keepCap), eligibleSpoils.map(spoil =>
-        field('keptIds', spoil.id, nameOf(spoil), '', kept.includes(spoil.id), kept.length >= keepCap && !kept.includes(spoil.id))).join('')) : ''}
+        field('keptIds', spoil.id, nameOf(spoil), detailOf(spoil), kept.includes(spoil.id), kept.length >= keepCap && !kept.includes(spoil.id))).join('')) : ''}
       ${quote.autoVaultedStoryRares.length ? p(`${t('guaranteed')}: ${quote.autoVaultedStoryRares.map(id => item(id).name).join(', ')}`) : ''}
-      ${clear ? optional('clearDraft', 'finalDraftCardId', quote.draft, id => print({ id, cardId: id }).name) +
-        optional('clearRelic', 'commissionRelicId', quote.commissionRelics, id => `${item(id).name} · ${item(id).scopeLabel}`) : ''}` };
+      ${clear ? optional('clearDraft', 'finalDraftCardId', quote.draft, id => print({ id, cardId: id }).name,
+        id => print({ id, cardId: id }).rules) +
+        optional('clearRelic', 'commissionRelicId', quote.commissionRelics, id => item(id).name,
+          id => relicDetail(item(id), locale)) : ''}` };
 }
 
 function findChoice(state, verb) { return currentHamletEvent(state)?.choices.find(choice => choice.id === verb); }
@@ -228,7 +233,7 @@ export function hamletForecast(state, vm, verb, result) {
   if (verb === 'deliver') return [delivery(t, quote), ...endpoint(1)];
   if (offer) {
     const name = offer.kind === 'card' ? print({ id: offer.id, cardId: offer.id }) : item(offer.id);
-    return [t('buyExact', name.name, t('goldShort', offer.price)), name.rules || relicDetail(name)].filter(Boolean);
+    return [t('buyExact', name.name, t('goldShort', offer.price)), name.category === 'relic' ? relicDetail(name, locale) : name.rules || name.description].filter(Boolean);
   }
   if (bargain) return [warning && t('closesAddress', item(warning.closesAddressWith).name),
     ...effectsText(vm.view, locale, bargain.forecast, findChoice(state, verb))].filter(Boolean);

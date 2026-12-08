@@ -23,9 +23,11 @@ import { battleStage } from './battle-stage-view.js';
 import { floorPackMarkup, packTitle, sourceBadge } from './floor-pack-view.js';
 import { hamletLocale, trackEffect } from './hamlet-copy.js';
 import { hamletMarkup, hamletScene, principalMax, toggleLoadout } from './hamlet-view.js';
+import { cardMechanicDetails } from './reward-detail.js';
+import { formatRelicRules, modernRelicView } from './relic-format.js';
 import { label, translateReason, worldCopy } from './i18n.js';
 import { towerTranslator } from './tower-copy.js';
-import { artSlot, cardView, enemyIntentView, formatCardRules, inspectorModifier, smithDiff, statusesOf } from './viewmodel.js';
+import { artSlot, cardView, enemyIntentView, formatCardRules, smithDiff, statusesOf } from './viewmodel.js';
 import { eraRating } from './worlds-era-copy.js';
 import { eraEventOnNode, eraStory, eraText, storyParagraphs } from './worlds-era-story.js';
 import { cardPrinter, choiceSteps, effectsText, eraCardCatalog, eraCombatPreview, itemView } from './worlds-era-view.js';
@@ -77,7 +79,7 @@ const groupsOfCards = cards => {
 };
 const row = (title, detail, action = '') => `<div class="hamlet-row"><strong>${esc(title)}</strong>${action}${detail ? `<small>${esc(detail)}</small>` : ''}</div>`;
 const cardName = (vm, card) => vm.print(card).name;
-const relicDetail = item => [item.scopeLabel, item.description, ...item.hooks.flatMap(hook => hook.effects)].filter(Boolean).join(' · ');
+const relicDetail = (item, locale, hint) => [item.scopeLabel, formatRelicRules(item, locale), hint].filter(Boolean).join(' · ');
 
 export function towerVaultMarkup(state, vm) {
   const { base } = state, { locale, print, item } = vm, t = towerTranslator(locale);
@@ -85,7 +87,7 @@ export function towerVaultMarkup(state, vm) {
     const { gold } = resolveTowerVerb(state, `salvage-${kind}`, id).params?.camp ?? {};
     return gold ? fixed(`hamlet-salvage-${id}`, `${t('salvage')} ${gold}G`, `salvage-${kind}`, id) : '';
   };
-  const relicRow = id => row(item(id).name, relicHint(base, id, locale) || relicDetail(item(id)), salvage('relic', id));
+  const relicRow = id => row(item(id).name, relicDetail(item(id), locale, relicHint(base, id, locale)), salvage('relic', id));
   const ordinary = base.vaultRelics.filter(id => classifyTowerRelic(id).kind === 'ordinary');
   const rare = base.vaultRelics.filter(id => classifyTowerRelic(id).storyRare);
   const jam = base.linkedJamId && { id: base.linkedJamId, cardId: FREQUENCY_JAM.id, upgraded: false };
@@ -101,7 +103,7 @@ export function towerVaultMarkup(state, vm) {
       <small>${esc(face.rules)}</small></div>`;
   }),
   vaultRelics: ordinary.map(relicRow), storyRares: rare.map(relicRow),
-  keepsakes: base.keepsakes.map(id => row(item(id).name, relicDetail(item(id)))),
+  keepsakes: base.keepsakes.map(id => row(item(id).name, relicDetail(item(id), locale))),
   curses: [...base.curses, ...(jam ? [jam] : [])].map(card => row(print(card).name, print(card).micro)),
   }).map(([key, items]) => panel(t(key), items.join('') || p(t('emptyVault')), `vault-group="${key}"`)).join('');
 }
@@ -155,12 +157,12 @@ export function towerLoadoutMarkup(state, vm, route, confirm = false) {
     }).join('')) : ''}
     ${base.vaultRelics.length ? panel(t('relics'), base.vaultRelics.map(id => {
       const tiers = relicIds.includes(id) ? relicTiers : [...relicTiers, classifyTowerRelic(id)];
-      return pick('relicIds', id, item(id).name, relicHint(base, id, locale, {
+      return pick('relicIds', id, item(id).name, relicDetail(item(id), locale, relicHint(base, id, locale, {
         uncommonCount: tiers.filter(r => r.rarity === 'uncommon').length, rareCount: tiers.filter(r => r.rarity === 'rare').length,
-      }) || item(id).scopeLabel);
+      })));
     }).join('')) : ''}
     ${actives.length ? panel(t('active'), [pick('activeKeepsake', '', t('none'), '', true), ...actives.map(id =>
-      pick('activeKeepsake', id, item(id).name, relicDetail(item(id)), true))].join('')) : ''}`;
+      pick('activeKeepsake', id, item(id).name, relicDetail(item(id), locale), true))].join('')) : ''}`;
 }
 
 export function towerRecallSheet(state, vm, picks = {}) {
@@ -173,9 +175,11 @@ export function towerRecallSheet(state, vm, picks = {}) {
   const nameOf = spoil => spoil.kind === 'relic' ? item(spoil.relicId).name : spoil.card ? cardName(vm, spoil.card) :
     spoil.forgeRankDelta ? `${cardName(vm, byId(deck, spoil.instanceId))} · ${t('forgeGain', spoil.forgeRankDelta)}` :
     cardName(vm, { ...byId(deck, spoil.instanceId), upgraded: true });
-  const optional = (title, key, ids, name) => ids.length ? panel(t(title),
+  const detailOf = spoil => spoil.kind === 'relic' ? relicDetail(item(spoil.relicId), locale) :
+    print(spoil.card ?? { ...byId(deck, spoil.instanceId), upgraded: true }).rules;
+  const optional = (title, key, ids, name, detail) => ids.length ? panel(t(title),
     field(key, '', t('none'), '', !picks[key], false, { radio: true }) + ids.map(id =>
-      field(key, id, name(id), '', picks[key] === id, false, { radio: true })).join('')) : '';
+      field(key, id, name(id), detail(id), picks[key] === id, false, { radio: true })).join('')) : '';
   const kept = picks.keptIds ?? [];
   return { title: t(clear ? 'finishReturn' : 'recallTitle'), label: t(normalDraft ? 'skipRecall' : clear || peaceful ? 'finishReturn' : 'recall'), normalDraft, quote,
     body: `<div class="hamlet-manifest">${p(t(clear ? 'clearReturn' : peaceful ? 'peacefulReturn' : 'principalReturn', quote.principalReturned))}
@@ -185,10 +189,12 @@ export function towerRecallSheet(state, vm, picks = {}) {
       ${reason === 'emergency-recall' ? p(t('emergency')) : ''}
       ${!clear && !peaceful ? quote.d < 2 ? p(t('earlyReturn')) : !keepCap || !eligibleSpoils.length ? p(t('noSpoils')) : '' : ''}
       ${!clear && !peaceful && keepCap && eligibleSpoils.length ? panel(t('keepChoice', keepCap), eligibleSpoils.map(spoil =>
-        field('keptIds', spoil.id, nameOf(spoil), '', kept.includes(spoil.id), kept.length >= keepCap && !kept.includes(spoil.id))).join('')) : ''}
+        field('keptIds', spoil.id, nameOf(spoil), detailOf(spoil), kept.includes(spoil.id), kept.length >= keepCap && !kept.includes(spoil.id))).join('')) : ''}
       ${quote.autoVaultedStoryRares.length ? p(`${t('guaranteed')}: ${quote.autoVaultedStoryRares.map(id => item(id).name).join(', ')}`) : ''}
-      ${clear ? optional('clearDraft', 'finalDraftCardId', quote.draft, id => print({ id, cardId: id }).name) +
-        optional('clearRelic', 'commissionRelicId', quote.commissionRelics, id => `${item(id).name} · ${item(id).scopeLabel}`) : ''}` };
+      ${clear ? optional('clearDraft', 'finalDraftCardId', quote.draft, id => print({ id, cardId: id }).name,
+        id => print({ id, cardId: id }).rules) +
+        optional('clearRelic', 'commissionRelicId', quote.commissionRelics, id => item(id).name,
+          id => relicDetail(item(id), locale)) : ''}` };
 }
 
 function findChoice(state, verb) { return currentTowerEvent(state)?.choices.find(choice => choice.id === verb); }
@@ -213,7 +219,7 @@ export function towerForecast(state, vm, verb, result) {
   if (verb === 'deliver') return [delivery(t, quote), ...endpoint(1)];
   if (offer) {
     const name = offer.kind === 'card' ? print({ id: offer.id, cardId: offer.id }) : item(offer.id);
-    return [t('buyExact', name.name, t('goldShort', offer.price)), name.rules || relicDetail(name)].filter(Boolean);
+    return [t('buyExact', name.name, t('goldShort', offer.price)), name.category === 'relic' ? relicDetail(name, locale) : name.rules || name.description].filter(Boolean);
   }
   if (bargain) return [warning && t('closesAddress', item(warning.closesAddressWith).name),
     ...towerEffectsText(vm, bargain.forecast, findChoice(state, verb))].filter(Boolean);
@@ -553,27 +559,24 @@ function cardHint(base, card, locale, counts) {
   }
   return unlockHint(base, 'card', card, locale, counts);
 }
-const relicHint = (base, id, locale, counts) => id === 'thin-anvil-plate' ? towerTranslator(locale)('anvilRule') :
-  unlockHint(base, 'relic', id, locale, counts);
+const relicHint = (base, id, locale, counts) => unlockHint(base, 'relic', id, locale, counts);
 
 function towerItem(id, locale, defs) {
   const t = towerTranslator(locale), def = towerRelicDefinition(id);
   if (Object.hasOwn(freightRules, id)) return { ...artSlot('treasure'), category: 'cargo', type: 'cargo', definitionId: id,
     stackKey: `cargo:${id}`, name: t(id), typeLabel: t('cargo'), displayRarity: 'none', description: t(freightRules[id]), hooks: [] };
-  if (authoredRelics[def?.world]) return { ...inspectorModifier({ ...def, name: def.name.en,
-    // Custom status labels are not in the shared relic formatter; use authored prose.
-    hooks: def.id === 'names-in-brass' ? {} : def.hooks }, def.world === 'act3' ? 27 : 24, 'relic', defs, locale),
-    name: eraText(def.name, locale), displayRarity: def.rarity, description: eraText(def.description, locale),
-    scopeLabel: `${factionName(def.faction, locale)} · ${label(locale, 'rarity', def.rarity)}` };
-  if (id !== 'thin-anvil-plate') return itemView(id, locale, defs);
-  return { ...inspectorModifier(def, 22, 'relic', defs, locale), name: locale === 'zh' ? def['zh-CN'] : def.name,
-    displayRarity: def.rarity,
-    scopeLabel: `${t(def.faction)} · ${label(locale, 'rarity', def.rarity)}`, description: t('anvilRule') };
+  if (authoredRelics[def?.world] || id === 'thin-anvil-plate') return modernRelicView(def, locale, {
+    floor: { kiln: 22, act2: 24, act3: 27 }[def.world],
+    faction: factionName(def.faction, locale) ?? t(def.faction),
+    origin: authoredRelics[def.world] && t(def.world), definitions: defs,
+  });
+  return itemView(id, locale, defs);
 }
 
 function copyCard(def, instance, defs, locale, heroId, hpLossCount) {
   const t = towerTranslator(locale);
   const view = { ...cardView(def, instance.id, defs, locale, heroId),
+    mechanicDetails: cardMechanicDetails(def, locale),
     name: locale === 'zh' ? `${def['zh-CN']}${def.flags.upgraded ? '+' : ''}` : def.name };
   const plate = def.effects.find(effect => effect.status === 'temper-plate');
   const base = plate ? formatCardRules({ ...def, effects: def.effects.filter(effect => effect !== plate) }, defs, locale) : view.rules;
@@ -670,7 +673,10 @@ export function towerPicker(state, locale, verb, entityId, selection = null) {
       const relic = towerRelicDefinition(id);
       return classifyTowerRelic(id).kind === 'ordinary' && (!effect.faction || relic.faction === effect.faction) &&
         (!effect.tiers || effect.tiers.includes(relic.rarity));
-    }).map(id => ({ id, name: towerItem(id, locale, defs).name, detail: relicDetail(towerItem(id, locale, defs)) })) :
+    }).map(id => {
+      const item = towerItem(id, locale, defs);
+      return { id, name: item.name, detail: relicDetail(item, locale) };
+    }) :
       key === 'pick' ? (resolve(partial).offers ?? []).map(def => {
         const card = print({ id: def.id, cardId: def.id, upgraded: effect.upgraded });
         return { id: def.id, name: card.name, detail: `${t('energyAmount', card.cost)} · ${card.rules}` };

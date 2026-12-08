@@ -8,6 +8,7 @@ import { deriveCombatImpact } from './combat-impact.js';
 import { aimBattleStage, mountBattleTiles, paintBattleForecast } from './battle-stage-view.js';
 import { syncTravelerStandees } from './battle-standees.js';
 import { mountTravelerPersona } from './traveler-persona.js';
+import { combatPaceMarkup, mountCombatPace, paintCombatPacePreferences } from './combat-pace.js';
 import { appearanceMarkup, paintTravelerPreferences, travelerTranslator } from './traveler-copy.js';
 import { mountCombatImpact } from './combat-impact-view.js';
 import { mountInspector } from './components/inspector.js';
@@ -59,7 +60,8 @@ const appearance = mountTravelerPersona(storage, window, () => {
   syncTravelerStandees(root, appearance.persona, { deferBattle: battlePointer });
   deferredPersona = battlePointer;
 });
-const impacts = mountCombatImpact(root);
+const pace = mountCombatPace(storage, window, () => paintCombatPacePreferences(root, pace, locale));
+const impacts = mountCombatImpact(root, { getPace: () => pace.pace });
 const arrow = mountTargetingArrow(root);
 const inspector = mountInspector(root.querySelector('.inspector'), () => vm, id => control(id)?.focus({ preventScroll: true }));
 const p = value => `<p>${esc(value)}</p>`;
@@ -246,7 +248,7 @@ const writerStorage = storage && {
   getItem: key => storage.getItem(key),
   setItem(key, bytes) { storage.setItem(key, bytes); publishedBytes = bytes; },
 };
-async function persist(next, { replace = false, op, facts = [], text } = {}) {
+async function persist(next, { replace = false, op, facts = [], text, old } = {}) {
   if (blocked()) return;
   if (readBytes() !== initialBytes) return showConflict();
   saving = true;
@@ -268,8 +270,6 @@ async function persist(next, { replace = false, op, facts = [], text } = {}) {
       departing = true;
       return location.replace(campReturnHref(next.runId, next.revision));
     }
-    const wasCombat = state?.scene.kind === 'fight' && ['play', 'end'].includes(op?.[0]);
-    const old = wasCombat && impacts.capture();
     const action = op?.[0] === 'end' ? { type: 'END_TURN' } : { type: 'PLAY_CARD', cardInstanceId: op?.[1], targetId: op?.[2] };
     const impact = old && deriveCombatImpact(combatContext(state), next.scene.kind === 'fight' ? combatContext(next) : {
       phase: next.scene.result === 'defeat' ? 'defeat' : next.scene.result === 'withdrawn' ? 'result' : 'victory', player: { hp: next.hp },
@@ -286,7 +286,7 @@ async function persist(next, { replace = false, op, facts = [], text } = {}) {
     render();
     focusBoard(focus?.dataset.control);
     live.textContent = [text?.(t, locale), ...facts.filter(f => f.key === 'eraCurseCleared').map(f => t(f.key))].filter(Boolean).join(' ');
-    if (impact) impacts.play(impact, old, t);
+    if (impact) impacts.play(impact, old, t, action.targetId);
   } finally {
     saving = false;
     root.removeAttribute('data-save-pending');
@@ -302,7 +302,9 @@ function commit(op) {
   const text = op[0] === 'choice' && op[1] === 'decode' ? lang => lang('localDecode') :
     outcome && ((_t, locale) => eraText(outcome, locale));
   const facts = [];
-  void persist(dispatchCustom(state, result.command, fact => facts.push(fact)), { op, facts, text });
+  const combatAction = state.scene.kind === 'fight' && ['play', 'end'].includes(op[0]);
+  const old = combatAction ? impacts.capture(op[0] === 'play' ? op[1] : null) : null;
+  void persist(dispatchCustom(state, result.command, fact => facts.push(fact)), { op, facts, text, old });
 }
 function start(origin) {
   if (!setup || failed || !canStartSandbox(pool) || !canStartMix(mix)) return;
@@ -324,7 +326,8 @@ function settings(origin) {
   const languages = `<div><h3>${esc(travelerTranslator(locale)('language'))}</h3>
     <div class="settings-languages">${['zh', 'en'].map(id => button(`lang-${id}`, id === 'zh' ? '中文' : 'EN',
     `lang="${id === 'zh' ? 'zh-CN' : 'en'}" aria-pressed="${id === locale}"`)).join('')}</div></div>`;
-  sheet('preferences', t('settings'), languages + appearanceMarkup(appearance, locale) + p(state ? t('seedLabel', state.seed) : t('noSeed')) +
+  const preferences = appearanceMarkup(appearance, locale) + combatPaceMarkup(pace, locale);
+  sheet('preferences', t('settings'), languages + preferences + p(state ? t('seedLabel', state.seed) : t('noSeed')) +
     (!setup ? (isSandboxRun(state) ? runPoolButton(locale) : floorPackButton(locale)) + (state.lab ? button('lab-summary', esc(labTranslator(locale)('summary')), 'aria-haspopup="dialog"') : '') +
       button('suspend-custom', esc(pt('suspendCustom'))) + button('abandon', esc(pt('abandonCustom')), 'aria-haspopup="dialog"') : ''), '', origin);
 }
@@ -503,6 +506,9 @@ root.addEventListener('click', event => {
   if (!id) return;
   if (id === 'reload-save') return location.reload();
   if (!vm || blocked()) return;
+  if (clicked.dataset.paceChoice && modal.open && modal.contains(clicked)) {
+    return pace.select(clicked.dataset.paceChoice);
+  }
   if (clicked.dataset.personaChoice && modal.open && modal.contains(clicked)) {
     return appearance.select(clicked.dataset.personaChoice);
   }

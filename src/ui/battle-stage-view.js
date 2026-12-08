@@ -127,7 +127,8 @@ export function mountBattleTiles(bands, vm) {
   if (vm.phase !== 'combat') return;
   const cards = new Map(vm.cards.map(card => [card.id, card]));
   for (const tile of bands.querySelectorAll('.battle-tray [data-card-id]')) {
-    const { tidalMode, labId, accent } = cards.get(tile.dataset.cardId);
+    const { tidalMode, labId, accent, targetMode } = cards.get(tile.dataset.cardId);
+    if (targetMode) tile.dataset.cardTarget = targetMode;
     if (tidalMode) tile.dataset.tidalMode = tidalMode;
     if (labId) tile.dataset.labCard = labId;
     if (accent) tile.dataset.labAccent = accent;

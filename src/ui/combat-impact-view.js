@@ -18,30 +18,62 @@ const svg = 'http://www.w3.org/2000/svg';
 const center = ({ left, top, width, height }) => [left + width / 2, top + height / 2];
 const neutral = { translate: '0px 0px', scale: '1 1' };
 const pose = ([x, y], distance, scale) => ({ translate: `${x * distance}px ${y * distance}px`, scale });
-const stageContact = 65;
+const aim = tile => tile.aim ?? tile.rect;
 
-export function stageStrike(from, targets, start) {
-  const aim = tile => tile.aim ?? tile.rect;
+function aimCentroid(targets) {
   const [x, y] = targets.reduce(([x, y], tile) => {
     const [tx, ty] = center(aim(tile));
     return [x + tx, y + ty];
   }, [0, 0]);
-  const centroid = { left: x / targets.length, top: y / targets.length, width: 0, height: 0 };
-  const vector = direction(aim(from), centroid);
-  const at = start + stageContact;
-  const strike = pose(vector, from.hero ? 12 : 9, '0.98 1.02');
-  return {
-    at,
-    attack: [[start, neutral], [start + 30, pose(vector, -3, '1.03 0.97')], [at, strike],
-      [at + 30, strike, 'ease-out'], [start + 215, neutral]],
-    recoils: targets.map(tile => {
-      const recoil = pose(direction(aim(from), aim(tile)), 5, '0.96 1.03');
-      return [[at - 1, neutral], [at, recoil], [at + 30, recoil, 'ease-out'], [at + 100, neutral]];
-    }),
-  };
+  return { left: x / targets.length, top: y / targets.length, width: 0, height: 0 };
 }
 
-function stageMotion({ impact, actor, live, delays, animate, overlay, localRect, vfx }) {
+export const stageStagger = pace => pace === 'fast' ? 0 : 260;
+
+export function stageStrike(from, targets, start, pace = 'standard') {
+  const target = aimCentroid(targets);
+  const vector = direction(aim(from), target);
+  const fast = pace === 'fast';
+  const [x, y] = center(aim(from));
+  const dist = Math.hypot(x - target.left, y - target.top);
+  const dash = fast ? (from.hero ? 7 : 5) : Math.min(from.hero ? 36 : 26, dist * (from.hero ? .34 : .30));
+  const at = start + (fast ? 32 : 135);
+  const strike = pose(vector, dash, fast ? '0.99 1.01' : '0.96 1.04');
+  const attack = fast
+    ? [[start, neutral], [at, strike, 'ease-out'], [start + 95, neutral]]
+    : [[start, neutral], [start + 60, pose(vector, -6, '1.05 0.95')], [at, strike],
+      [at + 60, strike, 'ease-out'], [start + 375, neutral]];
+  const recoils = targets.map(tile => {
+    const away = direction(aim(from), aim(tile));
+    const recoil = pose(away, fast ? 3 : 9, fast ? '0.97 1.02' : '0.93 1.06');
+    return fast
+      ? [[at - 1, neutral], [at, recoil, 'ease-out'], [at + 68, neutral]]
+      : [[at - 1, neutral], [at, recoil], [at + 60, recoil, 'ease-out'], [at + 165, neutral]];
+  });
+  return { at, attack, recoils, vector, dash };
+}
+
+const artProperties = ['--art-ratio', '--focus-x', '--focus-y', '--radius-x', '--radius-y'];
+
+function afterimage(visual, vector, dash, start, overlay, animate) {
+  if (!visual) return;
+  const { art, rect, feather, persona, properties } = visual;
+  // Cloning an img can re-fetch even decoded art served with no-store.
+  // The board repaint has retired this image. Move it with its decoded pixels.
+  const image = art.localName === 'img';
+  if (image && art.isConnected) return;
+  const [x, y] = vector;
+  const ghost = overlay({ ...rect, left: rect.left + x * dash / 2, top: rect.top + y * dash / 2 },
+    'impact-afterimage', 'damage');
+  ghost.toggleAttribute('data-feather', feather);
+  ghost.toggleAttribute('data-persona', persona);
+  for (const [name, value] of properties) ghost.style.setProperty(name, value);
+  ghost.append(image ? art : art.cloneNode(true));
+  animate(ghost, [{ opacity: .42 }, { opacity: 0 }], 140, start + 85, true);
+}
+
+function stageMotion({ impact, actor, old, live, delays, animate, overlay, localRect, vfx, pace }) {
+  const fast = pace === 'fast';
   const movements = new Map();
   const contacts = new Map();
   const fallen = new Set(impact.fallen);
@@ -55,25 +87,34 @@ function stageMotion({ impact, actor, live, delays, animate, overlay, localRect,
     if (!tile || (fallen.has(id) && flashed.has(id))) return;
     flashed.add(id);
     const silhouette = fallen.has(id);
-    const node = overlay(silhouette ? tile.rect : localRect(tile, 68), silhouette ? 'impact-silhouette' : 'impact-tint', kind);
-    animate(node, [{ opacity: 0 }, { opacity: silhouette ? .65 : .57, offset: .05 }, { opacity: 0 }],
-      silhouette ? 150 : 90, at, true);
+    const node = overlay(silhouette ? tile.rect : localRect(tile, fast ? 62 : 78),
+      silhouette ? 'impact-silhouette' : 'impact-tint', kind);
+    animate(node, [{ opacity: 0 }, { opacity: silhouette ? .65 : .72, offset: .05 }, { opacity: 0 }],
+      fast ? 60 : 115, at, true);
   }
   impact.lunges.forEach((lunge, index) => {
     const from = actor(lunge.id);
     const targets = lunge.targets.filter(id => actor(id));
     if (!from || !targets.length) return;
-    const { at, attack, recoils } = stageStrike(from, targets.map(actor), index * 110);
+    const start = index * stageStagger(pace);
+    const { at, attack, recoils, vector, dash } = stageStrike(from, targets.map(actor), start, pace);
     contacts.set(lunge.delay + contact, at);
     move(lunge.id, attack);
+    if (!fast) afterimage(old.actors.get(lunge.id)?.visual, vector, dash, start, overlay, animate);
     targets.forEach((id, i) => {
-      if (!delays.has(id)) delays.set(id, at);
-      move(id, recoils[i]);
-      flash(id, at, 'damage');
-      const slash = vfx(actor(id), 'slash', 58, [-32, 28, -18][i % 3]);
+      // Simultaneous enemy hits share one recoil and flash on their target.
+      const first = !delays.has(id);
+      if (first) delays.set(id, at);
+      if (first || !fast) {
+        move(id, recoils[i]);
+        flash(id, at, 'damage');
+      }
+      const duration = fast ? 95 : 220;
+      const angle = [-32, 28, -18][(fast ? index + i : i) % 3];
+      const slash = vfx(actor(id), 'slash', fast ? 46 : 72, angle);
       slash.dataset.actor = from.hero ? 'hero' : 'enemy';
-      animate(slash, [{ opacity: 0, strokeDashoffset: 1 }, { opacity: 1, strokeDashoffset: 0, offset: 8 / 160 },
-        { opacity: .88, strokeDashoffset: 0, offset: .32 }, { opacity: 0, strokeDashoffset: 0 }], 160, at, true);
+      animate(slash, [{ opacity: 0, strokeDashoffset: 1 }, { opacity: 1, strokeDashoffset: 0, offset: 8 / duration },
+        { opacity: .88, strokeDashoffset: 0, offset: .32 }, { opacity: 0, strokeDashoffset: 0 }], duration, at, true);
     });
   });
   for (const { id, kind, delay } of impact.pulses) {
@@ -87,11 +128,13 @@ function stageMotion({ impact, actor, live, delays, animate, overlay, localRect,
     const tile = actor(id);
     if (!tile) continue;
     const at = kind === 'blocked' ? delays.get(id) ?? 0 : 0;
-    const shield = vfx(tile, 'shield', 56);
-    animate(shield, [{ opacity: 0, scale: .78 }, { opacity: 1, scale: .93, offset: 25 / 220 },
-      { opacity: .9, scale: 1, offset: 90 / 220 }, { opacity: 0, scale: 1.12 }], 220, at, true);
-    if (!movements.has(id)) move(id, [[at, neutral], [at + 35, { ...neutral, scale: '1.03 0.97' }, 'ease-out'],
-      [at + 120, neutral]]);
+    const duration = fast ? 120 : 290;
+    const shield = vfx(tile, 'shield', fast ? 46 : 66);
+    animate(shield, [{ opacity: 0, scale: .78 }, { opacity: 1, scale: .97, offset: 25 / duration },
+      { opacity: .97, scale: 1, offset: (fast ? 45 : 110) / duration }, { opacity: 0, scale: 1.12 }], duration, at, true);
+    if (!movements.has(id)) move(id, [[at, neutral],
+      [at + (fast ? 20 : 45), { ...neutral, scale: fast ? '1.02 0.98' : '1.05 0.95' }, 'ease-out'],
+      [at + (fast ? 75 : 190), neutral]]);
   }
   for (const [id, poses] of movements) {
     const art = live?.actors.get(id)?.artNodes;
@@ -138,7 +181,7 @@ function pillNode({ kind, amount }, t) {
   return pill;
 }
 
-export function mountCombatImpact(root) {
+export function mountCombatImpact(root, { getPace = () => 'standard' } = {}) {
   const host = document.createElement('div');
   host.className = 'impact-fx';
   host.setAttribute('aria-hidden', 'true');
@@ -159,7 +202,7 @@ export function mountCombatImpact(root) {
   document.addEventListener('visibilitychange', clear);
   motion.addEventListener('change', clear);
 
-  function capture() {
+  function capture(cardInstanceId = null) {
     const battlefield = root.querySelector('.battlefield');
     if (!battlefield) return null;
     const game = root.getBoundingClientRect();
@@ -178,19 +221,34 @@ export function mountCombatImpact(root) {
       if (modern) {
         const aim = button.querySelector('[data-stage-aim]');
         tile.aim = aim && relative(aim.getBoundingClientRect());
-        tile.artNodes = [...button.querySelectorAll('.standee > :is(img, svg)')];
+        const standee = button.querySelector('.standee');
+        tile.artNodes = [...standee.querySelectorAll(':scope > :is(img, svg)')];
+        const art = tile.artNodes.find(node => node.matches('img:not([hidden])') && node.complete && node.naturalWidth > 0) ??
+          tile.artNodes.find(node => node.matches('svg:not([hidden])') && getComputedStyle(node).visibility === 'visible');
+        if (art) {
+          const style = getComputedStyle(standee);
+          tile.visual = { art, rect: relative(standee.getBoundingClientRect()),
+            feather: standee.hasAttribute('data-feather'), persona: standee.hasAttribute('data-persona'),
+            properties: artProperties.map(name => [name, style.getPropertyValue(name)]) };
+        }
         tile.hero = button.matches('.hero');
       }
       return [button.dataset.targetId, tile];
     }));
-    return { rect, actors, modern, dense: battlefield.dataset.enemyCount === '3' };
+    const card = modern && cardInstanceId !== null &&
+      [...root.querySelectorAll('.battle-tray [data-card-id]')].find(node => node.dataset.cardId === cardInstanceId);
+    const playedCard = card && { rect: relative(card.getBoundingClientRect()), type: card.dataset.cardType,
+      targetMode: card.dataset.cardTarget };
+    return { rect, actors, modern, playedCard, dense: battlefield.dataset.enemyCount === '3' };
   }
 
-  function play(impact, old, t) {
+  function play(impact, old, t, targetId) {
     clear();
     if (!old || document.hidden || !shown(old.rect)) return;
     const reduced = motion.matches;
-    if (!impact.pills.length && (reduced || (!impact.lunges.length && !impact.pulses.length))) return;
+    const pace = old.modern && getPace() === 'fast' ? 'fast' : 'standard';
+    const launch = !reduced && pace === 'standard' && old.playedCard;
+    if (!launch && !impact.pills.length && (reduced || (!impact.lunges.length && !impact.pulses.length))) return;
     const live = capture();
     const bounds = live?.rect ?? old.rect;
     if (!shown(bounds)) return;
@@ -232,12 +290,12 @@ export function mountCombatImpact(root) {
       const { left, top, width, height } = localRect(tile, diameter);
       const node = document.createElementNS(svg, 'svg');
       node.classList.add(`impact-${kind}`);
-      node.setAttribute('viewBox', `0 0 ${diameter} ${diameter}`);
+      node.setAttribute('viewBox', '0 0 56 56');
       node.setAttribute('focusable', 'false');
       const group = document.createElementNS(svg, 'g');
       group.setAttribute('fill', 'none');
       group.setAttribute('stroke-linecap', 'round');
-      if (angle) group.setAttribute('transform', `rotate(${angle} ${diameter / 2} ${diameter / 2})`);
+      if (angle) group.setAttribute('transform', `rotate(${angle} 28 28)`);
       for (const attrs of stagePaths[kind]) {
         const path = document.createElementNS(svg, 'path');
         for (const [key, value] of Object.entries(attrs)) path.setAttribute(key, value);
@@ -248,6 +306,24 @@ export function mountCombatImpact(root) {
       size(node, width, height);
       host.append(node);
       return node;
+    }
+    if (launch) {
+      const actors = [...old.actors.values()];
+      const target = old.actors.get(targetId) ?? actors.find(tile => tile.hero);
+      const enemies = launch.targetMode === 'all-enemies' ? actors.filter(tile => !tile.hero) : [];
+      const [x, y] = center(enemies.length ? aimCentroid(enemies) : aim(target));
+      const edge = Math.min(44, bounds.right - bounds.left, bounds.bottom - bounds.top);
+      const left = clamp(center(launch.rect)[0] - edge / 2, bounds.left, bounds.right - edge);
+      const top = bounds.bottom - edge;
+      const toX = clamp(x - edge / 2, bounds.left, bounds.right - edge);
+      const toY = clamp(y - edge / 2, bounds.top, bounds.bottom - edge);
+      const card = overlay({ left, top, width: edge, height: edge }, 'impact-card-fly', 'launch');
+      card.dataset.cardType = launch.type;
+      const angle = Math.atan2(toX - left, top - toY);
+      card.style.rotate = `${angle}rad`;
+      animate(card, [{ opacity: .92, scale: .85, translate: '0px 0px' },
+        { opacity: .88, scale: .68, offset: .52 },
+        { opacity: 0, scale: .35, translate: `${toX - left}px ${toY - top}px` }], 120, 0, true);
     }
     const delays = new Map();
     const tints = new Map();
@@ -261,7 +337,7 @@ export function mountCombatImpact(root) {
     }
     if (!reduced && old.modern) {
       stageMotion({ impact, actor: id => fallen.has(id) ? old.actors.get(id) : actor(id),
-        live, delays, animate, overlay, localRect, vfx });
+        old, live, delays, animate, overlay, localRect, vfx, pace });
     } else if (!reduced) {
       for (const lunge of impact.lunges) {
         const from = actor(lunge.id);
@@ -331,7 +407,8 @@ export function mountCombatImpact(root) {
       const atContact = ['damage', 'blocked', 'thorns'].includes(cue.kind);
       const delay = atContact ? delays.get(cue.id) ?? 0 : 0;
       const effect = old.modern && !reduced && (cue.kind === 'block' || cue.kind === 'blocked' || (atContact && delays.has(cue.id)));
-      const clearance = effect && localRect(tile, 58);
+      const diameter = pace === 'fast' ? 46 : (cue.kind === 'block' ? 66 : 72);
+      const clearance = effect && localRect(tile, diameter);
       positioned.push({ pill, column, rect: tile.rect, delay, clearance });
     }
     // Batch popup size reads before positioning any of them.
@@ -353,8 +430,12 @@ export function mountCombatImpact(root) {
       place(pill, x - bounds.left, y - bounds.top);
       if (reduced) animate(pill, [{ opacity: 0 }, { opacity: 1, offset: 40 / 300 },
         { opacity: 1, offset: 220 / 300 }, { opacity: 0 }], 300, 0, true);
-      else animate(pill, [{ opacity: 1, transform: stop }, { opacity: 1, transform: stop, offset: 160 / 420 },
-        { opacity: 0, transform: 'translateY(-10px)' }], 420, delay, true);
+      else {
+        const duration = old.modern ? (pace === 'fast' ? 240 : 540) : 420;
+        const rise = old.modern ? (pace === 'fast' ? 8 : 14) : 10;
+        animate(pill, [{ opacity: 1, transform: stop }, { opacity: 1, transform: stop, offset: 160 / 420 },
+          { opacity: 0, transform: `translateY(-${rise}px)` }], duration, delay, true);
+      }
     });
     if (!batch.size) active = null;
   }

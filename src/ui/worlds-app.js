@@ -25,6 +25,7 @@ import { towerPageKey } from './tower-storage.js';
 import { openWorldsTravelerSlot, travelerCarryKey, worldsTravelerCodec, WORLDS_SAVE_KEY } from './traveler-storage.js';
 import { syncTravelerStandees } from './battle-standees.js';
 import { mountTravelerPersona } from './traveler-persona.js';
+import { combatPaceMarkup, mountCombatPace, paintCombatPacePreferences } from './combat-pace.js';
 import { appearanceMarkup, paintTravelerPreferences, travelerIdentity, travelerTranslator } from './traveler-copy.js';
 import { jobLockLabel, travelerJobSheet } from './traveler-view.js';
 import { towerTranslator } from './tower-copy.js';
@@ -126,7 +127,8 @@ const notice = root.querySelector('.notice');
 const storyLive = root.querySelector('[data-testid="story-live"]');
 const modal = root.querySelector('.worlds-sheet');
 const conflict = root.querySelector('.save-conflict');
-const impacts = mountCombatImpact(root);
+const pace = mountCombatPace(storage, window, () => paintCombatPacePreferences(root, pace, locale));
+const impacts = mountCombatImpact(root, { getPace: () => pace.pace });
 const arrow = mountTargetingArrow(root);
 const climbAim = root.querySelector('.climb-aim');
 const control = id => bands.querySelector(`[data-control="${id}"]`);
@@ -272,7 +274,7 @@ for (const type of ['pointerdown', 'click', 'keydown', 'cancel']) root.addEventL
   event.stopImmediatePropagation();
 }, true);
 
-async function persist(nextSnapshot, { replacing = false, action, facts = [] } = {}) {
+async function persist(nextSnapshot, { replacing = false, action, facts = [], old } = {}) {
   if (saving || conflict.open) return;
   if (storyChanged()) return showConflict();
   const before = state;
@@ -302,7 +304,6 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [] } =
     const nextSession = baseSession(published), next = presented(nextSession);
     const wasCombat = before && isCombat(before.scene.kind);
     const combatAction = wasCombat && (action?.type === 'PLAY_CARD' || action?.type === 'END_TURN');
-    const old = combatAction ? impacts.capture() : null;
     const leftCombat = wasCombat && !isCombat(next.scene.kind);
     const defeat = combatAction && leftCombat && next.scene.kind === 'base' && (hasCamp(nextSession) ?
       nextSession.lastReturn?.reason === 'defeat' : !facts.some(fact => fact.key === 'eraInputLimitRetreat'));
@@ -352,7 +353,7 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [] } =
       ['control', 'targetId', 'cardId'].some(key => focused?.[key] && focused[key] === node.dataset[key]));
     focusHeading(same?.getAttribute('aria-disabled') === 'true' ? null : same);
     announceEcho();
-    if (impact) impacts.play(impact, old, t);
+    if (impact) impacts.play(impact, old, t, action.targetId);
   } finally {
     saving = false;
     root.removeAttribute('data-save-pending');
@@ -383,12 +384,14 @@ function commit(action) {
   const facts = [];
   let next;
   const record = fact => facts.push(fact);
+  const combatAction = state && isCombat(state.scene.kind) && ['PLAY_CARD', 'END_TURN'].includes(action.type);
+  const old = combatAction ? impacts.capture(action.cardInstanceId) : null;
   try {
     next = isTraveler(snapshot) ? dispatchTraveler(snapshot, action, record, switchContext()) :
       dispatchWorldsV7Session(snapshot, action, record);
   }
   catch { message = 'changed'; renderNotice(); return; }
-  void persist(next, { action, facts });
+  void persist(next, { action, facts, old });
 }
 
 const closeButton = (key = 'close') => button('close-sheet', esc(t(key)), 'autofocus');
@@ -428,6 +431,7 @@ function settings() {
     <div class="settings-languages">${['zh', 'en'].map(id => button(
     `lang-${id}`, id === 'zh' ? '中文' : 'English', `lang="${id === 'zh' ? 'zh-CN' : 'en'}" aria-pressed="${locale === id}"`)).join('')}</div></div>
     ${appearanceMarkup(appearance, locale)}
+    ${combatPaceMarkup(pace, locale)}
     ${paragraph(state ? t('seedLabel', state.seed) : t('noSeed'))}${floorPackButton(locale)}
     ${state || recovery ? button('new-campaign', esc(t('newCampaign')), failed ? 'disabled' : '') : ''}
     ${entry.kind === 'resume-story' && !hamlet() && ['sceneCombat', 'fight'].includes(state?.scene.kind) ? paragraph(t('allyExtract') + t('carryCap', state.scene.entryHP)) : ''}
@@ -857,6 +861,9 @@ root.addEventListener('click', event => {
   if (!id) return;
   if (id === 'reload-save') return location.reload();
   if (blocked()) return;
+  if (clicked.dataset.paceChoice && modal.open && modal.contains(clicked)) {
+    return pace.select(clicked.dataset.paceChoice);
+  }
   if (clicked.dataset.personaChoice && modal.open && modal.contains(clicked)) {
     return appearance.select(clicked.dataset.personaChoice);
   }

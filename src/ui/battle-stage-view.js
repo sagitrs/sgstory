@@ -159,8 +159,9 @@ export function paintBattleForecast(bands, { card, preview, cost, tone, details,
 }
 
 export function aimBattleStage(bands, arrow, gesture, origin, target, preview) {
+  const board = bands.querySelector('.battle-stage .battlefield');
+  board?.toggleAttribute('data-stage-aiming', gesture.mode === 'dragging' && Boolean(origin));
   if (gesture.mode !== 'dragging' || !origin) return arrow.hide();
-  const board = bands.querySelector('.battlefield');
   const { x, y } = gesture.point;
   const pointer = { left: x - 26, right: x + 26, top: y - 26, bottom: y + 26 };
   const ink = [...bands.querySelectorAll('.actor :is(.actor-overhead, .vitals, .hp-bar, .lab-doom-strip, .chip, .preview), .battle-bar, [data-forecast-lane], #lab-end-preview')]

@@ -71,6 +71,33 @@
 .standee[data-persona] > :is(img, svg) { object-fit: contain; }
 .standee:has(> .standee-overlay:not([hidden])) > svg { visibility: hidden; }
 .standee img[data-mirror] { transform: scaleX(-1); }
+/* Keep the pending overlay on the same animation clock as the fallback. */
+.battle-stage .standee > .standee-overlay[hidden] { display: block !important; visibility: hidden; }
+.battle-stage .standee:has(> .standee-overlay:not([hidden])) { --breath-y: var(--webp-feet-y, 96.875%) !important; }
+.battle-stage .standee > :is(img, svg) { transform-origin: 50% var(--breath-y, 92%); }
+.battle-stage .hero .standee > :is(img, svg) { animation: stage-breathe-hero 2.8s ease-in-out infinite; }
+.battle-stage .hero .standee-shadow { animation: stage-breathe-shadow 2.8s ease-in-out infinite; }
+.battle-stage .enemy .standee > :is(img, svg) { animation: stage-breathe-enemy 3.1s ease-in-out infinite; }
+.battle-stage .enemy .standee-shadow { animation: stage-breathe-shadow 3.1s ease-in-out infinite; }
+.battle-stage .enemy:nth-of-type(3) .standee > :is(img, svg, .standee-shadow) { animation-delay: -.9s; }
+.battle-stage .enemy:nth-of-type(4) .standee > :is(img, svg, .standee-shadow) { animation-delay: -1.7s; }
+@keyframes stage-breathe-hero {
+  0%, 100% { scale: 1 1; translate: 0 0; }
+  50% { scale: .992 1.016; translate: 0 -.6px; }
+}
+@keyframes stage-breathe-enemy {
+  0%, 100% { scale: 1 1; translate: 0 0; }
+  50% { scale: 1.012 .988; translate: 0 -.8px; }
+}
+@keyframes stage-breathe-shadow {
+  0%, 100% { opacity: 1; scale: 1; }
+  50% { opacity: .92; scale: .97; }
+}
+.battle-stage .battlefield[data-stage-aiming] .standee > :is(img, svg),
+.battle-stage .battlefield[data-stage-aiming] .standee-shadow { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .battle-stage .actor .standee > :is(img, svg, .standee-shadow) { animation: none; }
+}
 .standee[data-feather] img {
   mask-image: radial-gradient(ellipse var(--radius-x) var(--radius-y) at var(--focus-x) var(--focus-y), #000 36%, #000e 54%, #0008 71%, transparent 94%),
     linear-gradient(90deg, transparent, #000 14% 86%, transparent),
@@ -164,7 +191,16 @@
 #game .battle-actions > [data-control="end-turn"] { grid-area: 1 / 3; width: 100%; }
 .battle-actions .pager button { min-width: 44px; }
 .battle-actions .hand-count { font-size: 11px; color: var(--muted); }
-#game:has(.battle-stage) :is(.impact-tint, .impact-silhouette) {
+.impact-fx[data-stage-impact] :is(.impact-tint, .impact-silhouette) {
   border: none; border-radius: 50%; box-shadow: none;
   background: radial-gradient(ellipse, var(--impact-ink), transparent 68%);
+}
+.impact-fx[data-stage-impact] .impact-slash {
+  --edge: #ffe7a8; --core: #fff8de;
+  filter: drop-shadow(0 0 3px var(--edge));
+}
+.impact-fx[data-stage-impact] .impact-slash[data-actor="enemy"] { --edge: #ff8c7a; --core: #ffd4c7; }
+.impact-fx[data-stage-impact] .impact-shield {
+  --edge: #8fdcff; --core: #dcf5ff;
+  filter: drop-shadow(0 0 3px var(--edge));
 }

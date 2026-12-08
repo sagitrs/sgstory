@@ -36,18 +36,19 @@ export function comparison() {
 
 // Execute in an isolated browser document. A controlled opening draw and
 // formation stress the view without introducing a production save/engine seam.
-export async function mountStageFixture({ locale: lang, cards, seed, formation, factions }) {
+export async function mountStageFixture({ locale: lang, cards, seed, formation, factions, motion }) {
   const load = path => import(new URL(`/src/${path}.js`, location.origin));
   const [stage, view, worlds, ink, game, rng, effects, heroes, input, targeting, fx, impact, era, copy] = await Promise.all([
     load('ui/battle-stage-view'), load('ui/viewmodel'), load('ui/worlds-view'), load('ui/i18n'), load('engine/combat'),
     load('engine/rng'), load('engine/effects'), load('worlds/heroes'), load('ui/interaction'), load('ui/overlay-arrow'),
     load('ui/combat-impact-view'), load('ui/combat-impact'), load('ui/worlds-era-view'), load('ui/worlds-copy'),
   ]);
+  const art = motion && await load('ui/battle-standees');
   const locale = lang === 'zh-CN' ? 'zh' : lang;
   const t = ink.translator(locale);
   document.documentElement.lang = lang;
   const styles = ['main', 'worlds', 'battle-stage'].map(name => `<link rel="stylesheet" href="/src/ui/styles/${name}.css">`).join('');
-  document.head.innerHTML = `<meta name="viewport" content="width=device-width,initial-scale=1">${styles}`;
+  document.head.innerHTML = `${motion ? '<base href="/">' : ''}<meta name="viewport" content="width=device-width,initial-scale=1">${styles}`;
   document.body.innerHTML = `<div id="game" class="worlds" data-tower data-world="${formation.world}">
     <div class="bands" data-band="combat"></div><dialog></dialog></div>`;
   const root = document.querySelector('#game'), bands = root.querySelector('.bands'), modal = root.querySelector('dialog');
@@ -59,7 +60,14 @@ export async function mountStageFixture({ locale: lang, cards, seed, formation, 
   let combat = game.startCombat({ deck, cards: defs, encounter: formation,
     player: { hp: hero.maxHp, maxHp: hero.maxHp, drawPerTurn: cards, maxEnergy: 3 }, rng: rng.createRng(seed).serialize() });
   combat.hand.sort((a, b) => Number(a.id.slice(5)) - Number(b.id.slice(5)));
-  if (formation.enemies.length === 3) {
+  if (motion) {
+    for (const enemy of combat.enemies) {
+      enemy.definition.intents = [{ name: 'Strike', 'zh-CN': '攻击', type: 'attack', effects: [{ type: 'attack', amount: 5 }] }];
+      enemy.intentIndex = 0;
+    }
+    if (motion === 'blocked') combat.enemies[0].block = 20;
+    if (motion === 'fallen') combat.enemies[0].hp = 1;
+  } else if (formation.enemies.length === 3) {
     combat.enemies[0].statuses = { ...combat.enemies[0].statuses, doom: 24, strength: 1, weak: 2, vulnerable: 2, frail: 1 };
     combat.enemies[0].hp = 24;
   }
@@ -101,6 +109,7 @@ export async function mountStageFixture({ locale: lang, cards, seed, formation, 
       narrative: locale === 'zh' ? '旅人踏入古老的战场。' : 'The Traveler steps into the old arena.',
       cues: { enemies: cueMap } });
     stage.mountBattleTiles(bands, vm);
+    if (art) art.syncTravelerStandees(bands, 'male');
   }
   const show = (title, body) => {
     modal.innerHTML = '<h2></h2><p></p><form method="dialog"><button>OK</button></form>';
@@ -110,6 +119,7 @@ export async function mountStageFixture({ locale: lang, cards, seed, formation, 
   };
   let selected;
   function paint(gesture) {
+    if (motion && gesture.mode === 'dragging' && !bands.querySelector('[data-stage-aiming]')) fxLayer.clear();
     const card = vm.cards.find(c => c.id === (gesture.mode === 'dragging' ? gesture.cardId : gesture.selectedId));
     selected = gesture.mode === 'idle' ? card : null;
     const activeId = gesture.activeId;
@@ -136,28 +146,32 @@ export async function mountStageFixture({ locale: lang, cards, seed, formation, 
     stage.paintBattleForecast(bands, { card, preview: quote, details: selected, armed: gesture.armed });
     stage.aimBattleStage(bands, arrow, gesture, origin, target, quote);
   }
+  function commit(action) {
+    const before = { phase: 'combat', combat }, old = fxLayer.capture();
+    combat = action.type === 'END_TURN' ? game.endTurn(combat) : game.playCard(combat, action.cardInstanceId, action.targetId);
+    render();
+    fxLayer.play(impact.deriveCombatImpact(before, { phase: 'combat', combat }, { action }), old, t);
+    root.dataset.released = 'true';
+  }
   const binding = input.bindInteraction(root, {
     getContext: () => vm, onChange: paint,
     onInspectActor: id => show('Inspect actor', [vm.player, ...vm.enemies].find(e => e.id === id).name),
     onAction({ cardInstanceId, targetId }) {
-      const before = { phase: 'combat', combat }, old = fxLayer.capture();
-      combat = game.playCard(combat, cardInstanceId, targetId);
-      render();
-      fxLayer.play(impact.deriveCombatImpact(before, { phase: 'combat', combat },
-        { action: { type: 'PLAY_CARD', cardInstanceId, targetId } }), old, t);
-      root.dataset.released = 'true';
+      commit({ type: 'PLAY_CARD', cardInstanceId, targetId });
     },
   });
   bands.addEventListener('click', event => {
     const id = event.target.closest('[data-control]')?.dataset.control;
     if (id === 'next' || id === 'prev') { binding.clear(); page += id === 'next' ? 1 : -1; render(); }
     if (id === 'details' && selected) show('Card details', selected.name);
+    if (motion && id === 'end-turn') { binding.clear(); commit({ type: 'END_TURN' }); }
   });
+  if (motion) window.stageFixture = { commit };
   render();
   await Promise.all([...document.querySelectorAll('link')].map(link => link.sheet ? null : new Promise((resolve, reject) => {
     link.addEventListener('load', resolve, { once: true });
     link.addEventListener('error', reject, { once: true });
   })));
   await document.fonts.ready;
-  await Promise.all([...document.images].map(image => image.decode()));
+  await Promise.all([...document.images].filter(image => !motion || !image.hidden).map(image => image.decode()));
 }

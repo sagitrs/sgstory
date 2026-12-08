@@ -225,10 +225,10 @@ try {
       await p.evaluate(() => {
         // Freeze the released contact frame so captures are timing-independent.
         for (const animation of document.querySelector('#game').getAnimations({ subtree: true })) {
-          if (!(animation.effect.target.matches('.actor-face, .impact-fx > *'))) continue;
+          if (!(animation.effect.target.matches('.standee > :is(img, svg, .standee-shadow), .impact-fx > *'))) continue;
           animation.pause();
           const { delay } = animation.effect.getTiming();
-          animation.currentTime = delay + 65;
+          animation.currentTime = animation instanceof CSSAnimation ? 0 : Math.max(75, delay);
         }
       });
       assert.deepEqual((await hitRects(p)).slice(0, foes + 1), baseline.slice(0, foes + 1));

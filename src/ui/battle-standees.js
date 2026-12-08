@@ -192,7 +192,7 @@ export function standee(actor, travelerJob, persona = 'male') {
   const artKey = travelerJob ? `traveler-${persona}-${travelerJob}` : key;
   const facing = travelerJob ? 'right' : 'left';
   const art = Object.hasOwn(StandeeArt, artKey) ? StandeeArt[artKey] : null;
-  let drawing, aim = [52, 49], feet = [50, 93], alpha = '';
+  let drawing, aim = [52, 49], feet = [50, 93], alpha = '', artStyle = '';
   if (travelerJob) {
     const rogue = travelerJob === 'rogue';
     drawing = traveler(persona, rogue);
@@ -204,13 +204,13 @@ export function standee(actor, travelerJob, persona = 'male') {
       // Keep the target point fixed through loading and fallback.
       aim = artPoint(art.aim, mirror);
       const [x, y] = artPoint(art.feet, mirror);
-      alpha += ` style="--webp-feet-x:${x}%;--webp-feet-y:${y}%"`;
+      artStyle = `--webp-feet-x:${x}%;--webp-feet-y:${y}%;`;
     }
   } else if (art) {
     const mirror = art.facing !== facing;
     aim = artPoint(art.aim, mirror);
     feet = artPoint(art.feet, mirror);
-    alpha = ` style="--art-ratio:${art.canvas[0]} / ${art.canvas[1]}"`;
+    artStyle = `--art-ratio:${art.canvas[0]} / ${art.canvas[1]};`;
     drawing = `<img src="${esc(art.src)}" alt="" draggable="false"${mirror ? ' data-mirror' : ''}>`;
   } else if (Object.hasOwn(palettes, actor.faction ?? '')) {
     drawing = authoredStandee(key, actor.faction);
@@ -225,7 +225,7 @@ export function standee(actor, travelerJob, persona = 'male') {
   } else {
     drawing = authoredStandee('well-listener', 'old-gods');
   }
-  return `<span class="standee" data-standee="${esc(key)}" data-facing="${facing}"${alpha} aria-hidden="true">
+  return `<span class="standee" data-standee="${esc(key)}" data-facing="${facing}"${alpha} style="${artStyle}--breath-y:${feet[1]}%" aria-hidden="true">
     <span class="standee-shadow" style="--feet-x:${feet[0]}%;--feet-y:${feet[1]}%"></span>${drawing}
     <span data-stage-aim style="left:${aim[0]}%;top:${aim[1]}%"></span></span>`;
 }
@@ -294,6 +294,8 @@ export function syncTravelerStandees(root, persona, { deferBattle = false } = {}
       node.remove();
       node = replacement;
     }
-    observeArt(node);
+    // Append the pending battle overlay before an impact can capture the art layers.
+    if (node.closest('.battle-stage')) void mountTravelerArt(node);
+    else observeArt(node);
   }
 }

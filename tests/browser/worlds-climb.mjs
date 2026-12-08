@@ -64,7 +64,7 @@ try {
       const choice = options[0];
       assert.ok(await text(p, `${control(choice)} .climb-card-origin`));
       expected = dispatchWorldsV5(checkpoint, resolveClimbVerb(old, 'draft', null, choice).command);
-      await press(p, control(choice)); await p.settled();
+      await press(p, control(choice)); await waitModal(p); await confirm(p); await p.settled();
       assert.equal((await wire(p)).rules, 'w4.0', 'the boundary-producing draft still uses the historical writer');
       assert.equal(expected.mode, 'eras');
     } else {

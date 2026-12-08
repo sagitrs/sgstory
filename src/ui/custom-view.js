@@ -1,3 +1,4 @@
+import { formatRelicRules } from './relic-format.js';
 import { currentCustomEvent, currentCustomNode, customCache, customDraft, customMap, customQuotes, customStock,
   resolveCustomDiscovery, resolveCustomOp } from '../engine/custom-run.js';
 import { resolveFloorCard } from '../engine/floor-pack-deal.js';
@@ -186,7 +187,7 @@ export function customMarkup(state, vm, { page, narrative }) {
     const cache = customCache(state);
     if (cache.length) return `${hud}${arrival}${block(`<div class="stage-content custom-cache">${heading(t('cacheTitle'))}${p(t('cacheHint'))}
       ${cache.map(id => { const view = vm.item(id); return button(`cache-${id}`, `${art(view)}<span><strong>${esc(view.name)}</strong>
-        <small>${esc(view.scopeLabel)}</small><span>${esc(view.description || view.hooks.flatMap(h => h.effects).join(' · '))}</span></span>`); }).join('')}</div>`)}
+        <small>${esc(view.scopeLabel)}</small><span>${esc(formatRelicRules(view, locale))}</span></span>`); }).join('')}</div>`)}
       ${nav(button('skip-cache', esc(t('skipCache'))), poolButton)}`;
     return `${hud}${arrival}${block(`<div class="stage-content">${heading(t('draftTitle'))}${p(t('draftHint'))}</div>`)}
       ${hand(customDraft(state).map(id => ({ ...vm.print({ id: `draft-${id}`, cardId: id }), direct: true, playable: true })), true)}
@@ -198,7 +199,7 @@ export function customMarkup(state, vm, { page, narrative }) {
     const allowed = resolveCustomOp(state, ['buy', slot]).allowed;
     const origin = state.loot && kind === 'card' && view?.origin?.short;
     return `<li>${button(`buy-${slot}`, `<strong>${esc(view?.name ?? t('emptyStockSlot'))}${origin ? ` <span class="sandbox-loot-origin">${esc(origin)}</span>` : ''}${view?.labId ? ` <span class="lab-shop-cost">${esc(t('energyAmount', view.cost))}</span>` : ''}</strong><span>${esc(sold ? t('soldStockSlot') : price != null ? t('goldShort', price) : '')}</span>
-      ${view && !sold ? `<small>${esc(view.rules || view.description || view.hooks?.flatMap(h => h.effects).join(' · '))}</small>` : ''}`, `data-stock-slot="${slot}" ${allowed ? '' : 'disabled'}`)}</li>`;
+      ${view && !sold ? `<small>${esc(kind === 'relic' ? formatRelicRules(view, locale) : view.rules || view.description)}</small>` : ''}`, `data-stock-slot="${slot}" ${allowed ? '' : 'disabled'}`)}</li>`;
   }).join('')}</ul>` : '';
   return `${hud}${arrival}${block(`<div class="climb-story-heading">${heading(vm.title)}${button('read-story', icon('observe'), `aria-label="${esc(t('readStory'))}" aria-haspopup="dialog"`)}</div>
       <div class="climb-story" tabindex="0" role="region" aria-label="${esc(t('storyRegion'))}">${phase === 'shop' ? quote : `${vm.sandbox && phase === 'endpoint' ? quote : ''}${vm.paragraphs.map(p).join('')}`}${stock}</div>

@@ -266,7 +266,7 @@ try {
       }
       await capture('02-victory-cross-job-draft');
       if (full) {
-        await p.tap(control('draft-blade-dance')); await ready(p, 'map');
+        await p.tap(control('draft-blade-dance')); await click(p, 'confirm-custom'); await ready(p, 'map');
         assert.deepEqual(await saved(p), warrior.acquired);
       }
       await open(p, warrior.shop, locale);
@@ -286,7 +286,7 @@ try {
       await capture('03-shop-cross-job-cards');
       if (full) {
         const other = offers.find(o => jobs[o.id].heroId === 'rogue');
-        await click(p, `buy-${other.slot}`); await ready(p, 'shop');
+        await click(p, `buy-${other.slot}`); await click(p, 'confirm-custom'); await ready(p, 'shop');
         assert.deepEqual(await saved(p), step(warrior.shop, ['buy', other.slot]));
       }
       await play(p, warrior, locale, capture, full);

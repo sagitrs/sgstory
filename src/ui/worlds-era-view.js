@@ -4,7 +4,7 @@ import { currentEraEvent, currentEraNode, eraDestinations, eraDistrictSlots, era
   eraRemovable, eraReward, eraStock, eraUpgrade, eraWorldCleared, resolveEraVerb } from '../engine/world-era.js';
 import { eraNodeId } from '../engine/world-era-map.js';
 import { CURSE_CARDS } from '../worlds/affliction-cards.js';
-import { BOX, CLASP, ERA_COUNTDOWN_CURSES, ERA_RELICS, FREQUENCY_JAM } from '../worlds/era-items.js';
+import { CLASP, ERA_COUNTDOWN_CURSES, ERA_RELICS, FREQUENCY_JAM } from '../worlds/era-items.js';
 import { ERA_EVENTS, ERA_ROWS, ERA_ROW_FIXTURES, eraPeacefulSite, FIRST_KILN_PAY } from '../worlds/era-rules.js';
 import { EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
 import { getHeroClass } from '../worlds/heroes.js';
@@ -12,7 +12,9 @@ import { art, cardTile, esc, icon } from './components/primitives.js';
 import { battleStage } from './battle-stage-view.js';
 import { sourceBadge } from './floor-pack-view.js';
 import { label, translateReason, worldCopy } from './i18n.js';
-import { artSlot, cardView, enemyIntentView, formatPreview, inspectorCards, inspectorModifier, smithDiff, statusesOf } from './viewmodel.js';
+import { artSlot, cardView, enemyIntentView, formatPreview, inspectorCards, smithDiff, statusesOf } from './viewmodel.js';
+import { cardMechanicDetails } from './reward-detail.js';
+import { formatRelicRules, modernRelicView } from './relic-format.js';
 import { eraRating, eraTranslator } from './worlds-era-copy.js';
 import { eraEventOnNode, eraOutcome, eraSeat, eraStory, eraText } from './worlds-era-story.js';
 import { backdrop, button, decorateCard, heading, inspectorZone, worldsHud } from './worlds-view.js';
@@ -37,19 +39,14 @@ const fixtureIcons = { 'shop-counter': 'shop', 'rest-bench': 'rest', 'crown-anvi
 export function itemView(id, locale, defs) {
   const t = eraTranslator(locale);
   const relic = defOf(ERA_RELICS, id);
-  if (relic) {
-    const view = inspectorModifier({ ...relic, name: relic.name.en }, floors[relic.world], 'relic', defs, locale);
-    const special = id === CLASP ? t('claspRule') : id === BOX ? t('boxRule') : null;
-    return { ...view, name: eraText(relic.name, locale), displayRarity: relic.rarity,
-      scopeLabel: `${t(relic.faction)} · ${rarity(locale, relic.rarity)}`,
-      hooks: special ? [{ id: 'custody', label: rarity(locale, 'special'), effects: [special] }] : view.hooks };
-  }
+  if (relic) return modernRelicView(relic, locale, {
+    floor: floors[relic.world], faction: t(relic.faction), definitions: defs,
+  });
   const [world, description] = cargo[id];
   return { ...artSlot(id === 'furnace-cipher-log' ? 'observe' : 'treasure'), name: t(id), category: 'cargo', type: 'cargo',
     definitionId: id, stackKey: `cargo:${id}`, displayRarity: 'none', typeLabel: t('cargo'), description: t(description), hooks: [],
     origin: { kind: 'world', floor: floors[world], short: t(world), full: `${t('floorChip', floors[world])} · ${t(world)}` } };
 }
-const hookText = view => view.hooks.map(({ label: timing, effects }) => `${timing}: ${effects.join(' · ')}`).join(' · ');
 
 export function cardPrinter(state, locale, defs, ally, { formatCard } = {}) {
   const t = eraTranslator(locale);
@@ -64,7 +61,11 @@ export function cardPrinter(state, locale, defs, ally, { formatCard } = {}) {
     return { ...view, name: eraText(curse.name, locale), micro: countdown, unplayable: countdown, rules: t('hungoverRule'),
       keywordDetails: [], ...(view.stackKey && { stackKey: `${view.stackKey}:${remaining}` }) };
   };
-  const finish = (view, instance) => formatCard ? formatCard(view, defOf(defs, instance.cardId), instance) : view;
+  const finish = (view, instance) => {
+    const def = defOf(defs, instance.cardId);
+    const face = formatCard ? formatCard(view, def, instance) : view;
+    return { ...face, mechanicDetails: cardMechanicDetails(resolveCardDefinition(def, instance.upgraded), locale) };
+  };
   const print = instance => {
     const { id, cardId, upgraded } = instance;
     return finish(apply(cardView(resolveCardDefinition(defOf(defs, cardId), upgraded),
@@ -115,7 +116,7 @@ export function eraPickerOptions(state, locale, verb, entityId, selection = null
         return relic && (!effect.faction || effect.faction === relic.faction) && (!effect.tiers || effect.tiers.includes(relic.rarity));
       }).map(id => {
         const item = getItem(id, locale, defs);
-        return { id, name: item.name, detail: [item.scopeLabel, item.description, hookText(item)].filter(Boolean).join(' · ') };
+        return { id, name: item.name, detail: [item.scopeLabel, formatRelicRules(item, locale)].filter(Boolean).join(' · ') };
       }); break;
       case 'remove': options = removable(state, effect.filter, extraCards).filter(card => absent(card.id)).map(card => ({ id: card.id,
         name: print(card).name, detail: `${print(card).rules} · #${card.id.split('-').at(-1)}` })); break;
@@ -147,7 +148,7 @@ export function effectsText(state, locale, effects, choice, custom = false,
   const { print } = cardPrinter(state, locale, defs, undefined, { formatCard });
   const item = id => getItem(id, locale, defs);
   const card = (id, upgraded) => print({ id, cardId: id, upgraded }).name;
-  const give = id => [t('giveExact', item(id).name), hookText(item(id))].filter(Boolean).join(' · ');
+  const give = id => [t('giveExact', item(id).name), formatRelicRules(item(id), locale)].filter(Boolean).join(' · ');
   return effects.flatMap(effect => {
     const custom = formatEffect?.(effect, { print, item });
     if (custom != null) return custom;
@@ -177,7 +178,7 @@ export function effectsText(state, locale, effects, choice, custom = false,
         effect.removed ? t('reservedLabReward') : effect.outputs.map(id => t('receive', item(id).name)).join(' · '),
         effect.removed && (custom ? t('decodedTapes') : `${t('decodedTapes')} · ${t('permanentSeat')}`),
         effect.card && t('receive', print(effect.card).name) + (effect.card.combatsRemaining ? ` · ${t('hungoverCount', effect.card.combatsRemaining)}` : ''),
-        effect.outputs.includes(CLASP) && t('claspRule')].filter(Boolean);
+        effect.outputs.includes(CLASP) && formatRelicRules(item(CLASP), locale)].filter(Boolean);
       case 'aid': return effect.cardId ? [`${t('floorBound')} · ${t(effect.cardId)}`,
         t('duelQuote', effect.after.duel.hp), t('deliverQuote', t(effect.after.deliver.itemId), t('goldShort', effect.after.deliver.gold))] : [t('noExtraSkill')];
       default: return [];
@@ -216,7 +217,7 @@ export function eraForecast(state, locale, verb, result) {
   if (offer) {
     const view = offer.kind === 'card' ? cardPrinter(state, locale, defs).print({ id: offer.id, cardId: offer.id }) : itemView(offer.id, locale, defs);
     return [t('buyExact', view.name, t('goldShort', offer.price)), offer.kind === 'card' ?
-      [t('energyAmount', view.cost), view.rules, ...view.keywords].join(' · ') : hookText(view) || view.description];
+      [t('energyAmount', view.cost), view.rules, ...view.keywords].join(' · ') : formatRelicRules(view, locale)];
   }
   if (event) return [warning && t('closesAddress', itemView(warning.closesAddressWith, locale, defs).name),
     ...effectsText(state, locale, event.forecast, namedChoice(state, verb))].filter(Boolean);
@@ -409,9 +410,10 @@ export function eraModel(state, locale, { subhand, dismissed } = {}) {
   const phase = combat ? 'combat' : outcome && kind === 'map' ? 'outcome' : kind;
   const room = phase === 'outcome' || kind === 'node' || service || !!address || (kind === 'junction' && !!node);
   const band = combat ? 'combat' : room ? 'climb-node' : `climb-${phase}`;
-  const vm = { locale, phase, band, world, stars, node, service, event, outcome, palette: world ?? kind,
+  const item = id => itemView(id, locale, defs);
+  const vm = { locale, phase, band, item, world, stars, node, service, event, outcome, palette: world ?? kind,
     floor: floors[world] ?? (kind === 'previewBoundary' ? 23 : 20), maxHp: state.maxHP, print, cards: [], entities: [],
-    inspectorZones: [zone('run', state.deck), inspectorZone('items', state.items.map(id => itemView(id, locale, defs)), t('items')), ...pileZones] };
+    inspectorZones: [zone('run', state.deck), inspectorZone('items', state.items.map(item), t('items')), ...pileZones] };
   if (combat) return eraBattleModel(state, vm, { battleEvent, defs, pileZones });
   const site = service || (node?.type === 'endpoint' ? EXPEDITION_WORLDS[world].endpoint : null);
   const fixture = ERA_ROW_FIXTURES[node?.type];

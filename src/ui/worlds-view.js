@@ -8,7 +8,8 @@ import { art, cardTile, esc, icon } from './components/primitives.js';
 import { battleStage } from './battle-stage-view.js';
 import { standee } from './battle-standees.js';
 import { label, modeNames, worldCopy } from './i18n.js';
-import { artSlot, cardView, combatViews, enemyIntentView, inspectorCards, inspectorModifier, statusesOf } from './viewmodel.js';
+import { artSlot, cardView, combatViews, enemyIntentView, inspectorCards, statusesOf } from './viewmodel.js';
+import { formatRelicRules, modernRelicView } from './relic-format.js';
 import { poolRoomCopy, worldsTranslator } from './worlds-copy.js';
 import { arrival, storyText } from './worlds-story.js';
 
@@ -81,7 +82,7 @@ export function decorateCard(view, cardId, t, tile, ally, locale) {
 
 function inventoryItem(id, t, defs, locale) {
   const relic = relicFloors.get(id);
-  if (relic) return inspectorModifier(relic.def, relic.floor, 'relic', defs, locale);
+  if (relic) return modernRelicView(relic.def, locale, { floor: relic.floor, definitions: defs });
   const [world, glyph, description] = goods[id];
   return { ...artSlot(glyph), category: 'cargo', type: 'cargo', definitionId: id, stackKey: `cargo:${id}`,
     name: t(id), typeLabel: t('cargo'), displayRarity: 'none', costLabel: null, origin: origin(t, world),
@@ -245,8 +246,8 @@ export function forecast(state, verb, entityId, result, t, locale) {
     return t('prizeForecast', view.name, t('goldCost', cost), rules);
   }
   if (verb === 'buy-relic') {
-    const view = inspectorModifier(def, places[world].floor, 'relic', permanentCardDefs(state), locale);
-    const rules = view.hooks.map(({ label, effects }) => `${label}: ${effects.join(' · ')}`).join(' · ');
+    const view = inventoryItem(def.id, t, permanentCardDefs(state), locale);
+    const rules = formatRelicRules(view, locale);
     return `${t('prizeForecast', view.name, t('goldCost', cost), rules)}. ${clue[storyLocale(locale)]}`;
   }
   if (verb === 'sealed-tin') {

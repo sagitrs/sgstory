@@ -181,7 +181,7 @@ async function ui(p, state, action) {
       for (const id of [selection[key]].flat().filter(Boolean)) await pick(p, id);
     }
   }
-  if (result.requiresConfirm) await confirm(p);
+  if (result.requiresConfirm || (id === 'draft' && selection != null)) await confirm(p);
   await p.settled();
 }
 

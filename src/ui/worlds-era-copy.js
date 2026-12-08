@@ -54,8 +54,6 @@ const copy = {
   jamMicro: ['Stun Furnace-kin', '眩晕熔炉族'],
   noDamage: ['0 HP damage', '0 生命伤害'],
   claspBlock: [n => `Steam Clasp: +${n} Block`, n => `蒸汽卡扣：+${n} 格挡`],
-  claspRule: ['First Attack each fight: gain 4 Block before damage, or 8 at half HP or less.', '每战首次攻击牌在造成伤害前获得 4 格挡；生命不超过一半时改为 8。'],
-  boxRule: ['Carries Frequency Jam. Surrendering the Box also removes that card.', '携带同频干扰。交出解密盒也会移除这张牌。'],
   eraCurseCleared: ['The countdown ended. The curse left your deck.', '倒计时结束，诅咒已从牌组移除。'],
   eraInputLimitRetreat: ['Combat input limit reached. Returned to F20 without rewards; the encounter is still open.', '已达战斗操作上限。无奖励返回 F20，仍可继续挑战。'],
   chooseRemove: [n => `Choose a card to remove (${n})`, n => `选择要移除的牌（${n}）`],

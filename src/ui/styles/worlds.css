@@ -958,3 +958,50 @@
 .custom[data-sandbox-mix] [data-phase="shop"] .sandbox-quote p + p { margin-block-start: 4px; }
 .custom[data-sandbox-mix] [data-phase="shop"] .worlds-forecast { grid-template-rows: 1fr; }
 .custom[data-sandbox-mix] [data-phase="shop"] .worlds-forecast [data-forecast-lane="narrative"]:empty { display: none; }
+
+.worlds .worlds-sheet:has(.reward-detail)[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.worlds-sheet:has(.reward-detail) :is(header, footer) { flex: none; }
+.worlds-sheet:has(.reward-detail) .drawer-content {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 10px 14px;
+}
+.worlds-sheet:has(.reward-detail) footer {
+  border-top: 1px solid var(--line);
+  padding: 8px 12px;
+}
+.worlds-sheet:has(.reward-detail) [data-control="confirm-custom"] {
+  border-color: var(--target);
+  color: var(--target);
+}
+.reward-detail { display: grid; gap: 10px; min-width: 0; }
+.reward-face {
+  display: grid;
+  grid-template-columns: clamp(52px, 19vw, 82px) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.reward-face > .art { height: clamp(58px, 22vw, 94px); }
+.reward-print { display: grid; gap: 5px; justify-items: start; }
+.reward-print .card-pills { display: flex; flex-wrap: wrap; gap: 4px; }
+.reward-print .card-title { grid-row: 1; font-size: 1.15rem; }
+.reward-detail :is(.chip, .inspector-keywords dt) { white-space: normal; }
+.reward-price { display: flex; flex-wrap: wrap; gap: 5px 12px; color: var(--gold); }
+.reward-detail :is(h3, p, ul, dl, dd) { margin: 0; }
+.reward-detail h3 { font-size: .92rem; }
+.reward-detail .inspector-hook { padding: 7px 9px; }
+.reward-detail .inspector-hook ul { padding-inline-start: 1.1em; }
+.reward-glossary {
+  border-top: 1px solid var(--line);
+  padding-top: 7px;
+}
+.reward-glossary dl { margin-top: 4px; }
+
+.worlds .inspector-tile[data-card-category="relic"] { min-height: 185px; }
+.worlds .inspector-tile[data-card-category="relic"] .art { flex: 0 0 62px; min-height: 62px; }
+.worlds .inspector-tile[data-card-category="relic"] .art .emblem { font-size: 2.75rem; }

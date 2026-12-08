@@ -56,7 +56,7 @@ const storyModules = [
     ...js('worlds', `expedition-defs expedition-event-pools climb-afflictions climb-event-copy climb-events-kiln climb-events-marsh climb-relics climb-rules
       era-event-copy era-events-kiln era-events-marsh era-factions era-items era-rules floor-card-packs`),
     ...js('ui', `worlds-app worlds-view worlds-copy worlds-storage worlds-story worlds-climb-view worlds-climb-story
-      worlds-era-storage worlds-era-view worlds-era-story worlds-era-copy floor-pack-view portal-copy portal-routes portal-view custom-copy custom-storage`)];
+      worlds-era-storage worlds-era-view worlds-era-story worlds-era-copy floor-pack-view portal-copy portal-routes portal-view custom-copy custom-storage relic-format reward-detail`)];
 const launcher = ['/src/ui/mode-launcher.js', '/assets/icon.svg', '/manifest.webmanifest'];
 const storyOnly = new Set([...js('ui', 'worlds-app worlds-storage worlds-climb-view worlds-climb-story worlds-era-storage hamlet-view hamlet-storage tower-storage tower-view'),
   ...js('engine', 'world-expedition-serialize world-pool-serialize world-v3-serialize world-climb-serialize world-era-serialize')]);

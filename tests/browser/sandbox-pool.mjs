@@ -242,7 +242,7 @@ async function runScenarios(p) {
     assert.match(await text(p, control('buy-good')), /Bell Clapper.*30G/s);
     assert.doesNotMatch(await text(p, '.custom-stock'), /Tide Flask/);
     if (lab) for (const offer of customStock(shop).filter(o => o.kind === 'card')) assert.ok(labPack('verdict').orderedCards.some(def => def.id === offer.id));
-    await tap(p, control('buy-good')); await p.settled(); assert.ok((await snapshot(p)).items.includes('bell-clapper'));
+    await tap(p, control('buy-good')); await waitModal(p); await click(p, 'confirm-custom'); await p.settled(); assert.ok((await snapshot(p)).items.includes('bell-clapper'));
     const endpoint = atStop(initial, 'endpoint', 11);
     const attack = ['attack', 'bell-arbiter'];
     let fight = dispatchCustom(endpoint, attack);

@@ -140,7 +140,7 @@ async function act(p, state, op) {
   const [verb, value, targetId, selection] = op;
   switch (verb) {
     case 'node': await press(p, control(`node-${value}-${targetId}`)); break;
-    case 'buy': await press(p, control(`buy-${value}`)); break;
+    case 'buy': await press(p, control(`buy-${value}`)); await confirm(p); break;
     case 'end': await press(p, control('end-turn')); break;
     case 'play': {
       const instance = state.scene.combat.hand.find(c => c.id === value);
@@ -161,7 +161,10 @@ async function act(p, state, op) {
       }
       await confirm(p); break;
     }
-    case 'cache': case 'draft': await press(p, control(value == null ? `skip-${verb}` : `${verb}-${value}`)); break;
+    case 'cache': case 'draft':
+      await press(p, control(value == null ? `skip-${verb}` : `${verb}-${value}`));
+      if (value != null) await confirm(p);
+      break;
     case 'rest':
       if (value == null) await press(p, control('heal'));
       else {
@@ -382,8 +385,8 @@ try {
       assert.equal(await p.evaluate(() => !!document.querySelector('[data-card-id="attack"], [data-control="next-floor"]')), false);
       await oneLineMicro(p, 'decode', locale === 'zh-CN' ? '失同频干扰' : 'Lose Jam');
       await fit(p); await capture('peaceful-event');
-      const custody = locale === 'zh-CN' ? /携带同频干扰.*交出解密盒也会移除这张牌/s :
-        /Carries Frequency Jam.*Surrendering the Box also removes that card/s;
+      const custody = locale === 'zh-CN' ? /携带特殊牌「同频干扰」.*交出解密盒时一并移除/s :
+        /Carries Frequency Jam.*surrendering the Box also removes it/s;
       await p.evaluate(s => document.querySelector(s).focus(), control('decode'));
       assert.match(await text(p, '[data-forecast-lane="mechanics"]'), custody);
       await press(p, control('decode')); await waitModal(p);
@@ -493,8 +496,9 @@ try {
       if (id === 'decode') {
         if (await page.evaluate(s => !!document.querySelector(s), control('event-choices'))) await press(page, control('event-choices'));
         await press(page, control(id)); await waitModal(page); await press(page, control('confirm-custom'));
-      } else if (id === 'pass') { await press(page, control(id)); await waitModal(page); await press(page, control('confirm-custom')); }
-      else await press(page, control(id));
+      } else {
+        await press(page, control(id)); await waitModal(page); await press(page, control('confirm-custom'));
+      }
       await page.until(() => window.race.queued === 1 && document.querySelector('#game[data-save-pending]'));
     };
     await queue(p, win); await queue(otherPage, lose);

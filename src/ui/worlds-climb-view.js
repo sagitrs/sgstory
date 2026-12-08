@@ -10,7 +10,8 @@ import { getHeroClass } from '../worlds/heroes.js';
 import { art, cardTile, esc, icon } from './components/primitives.js';
 import { battleStage } from './battle-stage-view.js';
 import { label, worldCopy } from './i18n.js';
-import { artSlot, cardView, combatViews, enemyIntentView, inspectorCards, inspectorModifier, smithDiff, statusesOf } from './viewmodel.js';
+import { artSlot, cardView, combatViews, enemyIntentView, inspectorCards, smithDiff, statusesOf } from './viewmodel.js';
+import { formatRelicRules, modernRelicView } from './relic-format.js';
 import { climbOutcome, climbStory, eventOnRow, outcomeParagraphs } from './worlds-climb-story.js';
 import { worldsTranslator } from './worlds-copy.js';
 import { endpointConfirm, storyText } from './worlds-story.js';
@@ -32,17 +33,13 @@ const siteFor = ({ scene: { world, kind, r }, chaosByWorld }) => kind === 'stop'
   EXPEDITION_WORLDS[world].settled[chaosByWorld[world] === 0 ? 'order' : 'chaos'] :
   kind === 'node' && r === 11 ? EXPEDITION_WORLDS[world].endpoint : null;
 const reasonText = (result, t, locale) => localeName(result.refusal, locale) || t(result.reasonKey);
-const hookText = view => view.hooks.map(({ label: timing, effects }) => `${timing}: ${effects.join(' · ')}`).join(' · ');
 
 function itemView(id, locale, defs) {
   const t = worldsTranslator(locale);
   const relic = climbRelic(id);
-  if (relic) {
-    const def = { ...relic, name: relic.name.en };
-    const view = inspectorModifier(def, floors[relic.world], 'relic', defs, locale);
-    return { ...view, name: localeName(relic.name, locale), displayRarity: relic.rarity,
-      scopeLabel: `${t(relic.faction)} · ${tierName(relic.rarity, locale)}` };
-  }
+  if (relic) return modernRelicView(relic, locale, {
+    floor: floors[relic.world], faction: t(relic.faction), definitions: defs,
+  });
   const [world, glyph, description] = cargo[id];
   const floor = floors[world];
   return { ...artSlot(glyph), name: t(id), category: 'cargo', type: 'cargo', definitionId: id, stackKey: `cargo:${id}`,
@@ -90,7 +87,7 @@ export function pickerOptions(state, locale, verb, entityId) {
     return relic?.faction === 'furnace-kin' && relic.rarity === trade.inputTier;
   }).map(id => {
     const view = itemView(id, locale, defs);
-    return { id, name: view.name, detail: `${view.scopeLabel} · ${hookText(view)}` };
+    return { id, name: view.name, detail: `${view.scopeLabel} · ${formatRelicRules(view, locale)}` };
   }) : state.deck.filter(instance => climbUpgrade(state, instance.id)).map(instance => {
     const def = defs.find(def => def.id === instance.cardId);
     const diff = smithDiff(def, defs, locale);
@@ -135,7 +132,7 @@ function effectsText(state, locale, effects = []) {
         t('duelQuote', effect.after.duel.hp), t('deliverQuote', t(effect.after.deliver.itemId), t('goldShort', effect.after.deliver.gold))] : t('noExtraSkill');
       case 'exchange': {
         const view = itemView(effect.sacrifice.id, locale, defs);
-        return [`${t('sacrifice', view.name)} ${hookText(view)}`, t('randomResearch', tierName(effect.outputTier, locale), effect.count)];
+        return [`${t('sacrifice', view.name)} ${formatRelicRules(view, locale)}`, t('randomResearch', tierName(effect.outputTier, locale), effect.count)];
       }
       default: return [];
     }
@@ -169,7 +166,7 @@ export function climbForecast(state, locale, verb, result) {
     const view = offer.kind === 'card' ? cardView(resolveCardDefinition(defs.find(def => def.id === offer.id)), offer.id, defs, locale, state.heroId) : itemView(offer.id, locale, defs);
     return [t('buyExact', view.name, t('goldShort', offer.price)), offer.kind === 'card' ?
       [t('energyAmount', view.cost), view.rules, ...view.keywords].join(' · ') :
-      hookText(view) ? `${view.scopeLabel} · ${hookText(view)}` : view.description];
+      [view.scopeLabel, formatRelicRules(view, locale)].filter(Boolean).join(' · ')];
   }
   if (event) return effectsText(state, locale, event.forecast);
   if (upgrade) return [cost != null && t('goldShort', cost), upgradeDetails(state, locale, upgrade.instanceId)].filter(Boolean);
@@ -271,10 +268,11 @@ export function climbModel(state, locale, { subhand, dismissed } = {}) {
   const event = currentClimbEvent(state);
   const outcome = dismissed === state.revision ? null : climbOutcome(state);
   const phase = combat ? 'combat' : outcome ? 'outcome' : kind;
-  const vm = { locale, phase, band: combat ? 'combat' : `climb-${phase}`, palette: world ?? kind,
+  const item = id => itemView(id, locale, defs);
+  const vm = { locale, item, phase, band: combat ? 'combat' : `climb-${phase}`, palette: world ?? kind,
     world, floor: floors[world] ?? (kind === 'previewBoundary' ? 23 : 20), stars: state.chaosByWorld[world],
     maxHp: hero.maxHp, print, cards: [], entities: [], event, outcome,
-    inspectorZones: [zone('run', state.deck), inspectorZone('items', state.items.map(id => itemView(id, locale, defs)), t('items')), ...pileZones] };
+    inspectorZones: [zone('run', state.deck), inspectorZone('items', state.items.map(item), t('items')), ...pileZones] };
   if (combat) {
     const actor = (raw, name, image) => ({ ...raw, name, ...image, statuses: statusesOf(raw, locale) });
     return { ...vm, cards: combatViews(combatContext(state), locale, print), enemyRoster: combat.enemies, handDensity: 'normal',

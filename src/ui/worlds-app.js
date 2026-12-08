@@ -1,3 +1,4 @@
+import { rewardDetailCopy, rewardDetailMarkup } from './reward-detail.js';
 import { resolveWorldVerb, worldLore } from '../engine/world-v3.js';
 import { resolveClimbVerb } from '../engine/world-climb.js';
 import { resolveEraVerb } from '../engine/world-era.js';
@@ -449,9 +450,20 @@ function confirmation(verb, entityId, result) {
     (result.params.plan?.kind === 'duel' ? paragraph(t('noAlly')) : '');
 }
 
+function inspectReward(verb, result, origin, selection) {
+  const stock = verb === 'buy' ? result.params.offer : { id: selection, kind: 'card' };
+  const { id, kind, price } = stock;
+  const view = kind === 'card' ? vm.print({ id, cardId: id }) : vm.item(id);
+  const copy = rewardDetailCopy(verb, locale);
+  offer = { command: result.command };
+  sheet(verb, copy.title, rewardDetailMarkup(view, { kind, locale, price, gold: vm.view?.gold ?? state.gold }),
+    closeButton('cancel') + button('confirm-verb', esc(copy.confirm)), origin);
+}
+
 function connectClimb(verb, entityId, origin, selection, title) {
   const result = resolveClimbVerb(state, verb, entityId, selection);
   if (!result.allowed) return;
+  if (verb === 'buy' || (verb === 'draft' && selection != null)) return inspectReward(verb, result, origin, selection);
   const lore = result.lore?.[storyLocale(locale)];
   if (result.readOnly) {
     if (lore) sheet('lore', entityTitle(entityId), paragraph(lore), closeButton(), origin);
@@ -480,6 +492,7 @@ function connectEra(verb, entityId, origin, selection, title) {
   if (hamlet() && verb === 'next-floor') return openRecall(origin);
   const result = resolveModern(verb, entityId, selection);
   if (!result.allowed) return;
+  if (verb === 'buy' || (verb === 'draft' && selection != null)) return inspectReward(verb, result, origin, selection);
   if (result.readOnly) return reader(entityTitle(entityId), eraDiscovery(result, locale), origin);
   if (result.requiresConfirm) {
     offer = { command: result.command };

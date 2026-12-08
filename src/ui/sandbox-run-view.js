@@ -7,11 +7,12 @@ import { ENCOUNTER_CATALOG, encounterEndpoint, encounterOrdinaryRelic, resolveEn
 import { ACT2_FACTIONS, ACT2_FREIGHT } from '../worlds/tower-act2.js';
 import { ACT3_FACTIONS, ACT3_FREIGHT } from '../worlds/tower-act3.js';
 import { getTravelerJob } from '../worlds/traveler-jobs.js';
-import { towerCardDefinition } from '../worlds/tower-catalog.js';
+import { towerCardDefinition, towerRelicDefinition } from '../worlds/tower-catalog.js';
 import { TOWER_CURSES, TOWER_STATUSES, masterworkRank } from '../worlds/tower-keywords.js';
 import { esc } from './components/primitives.js';
 import { labBattleCues, labBattleModel, labCombatPreview, labFormatting } from './lab-view.js';
 import { sandboxName, sandboxText, sandboxTranslator } from './sandbox-pool-copy.js';
+import { modernRelicView } from './relic-format.js';
 import { towerTranslator } from './tower-copy.js';
 import { artSlot, enemyIntentView, formatCardRules } from './viewmodel.js';
 import { eraBattleModel, eraCombatPreview, itemView } from './worlds-era-view.js';
@@ -40,13 +41,16 @@ export function endpointLines(boss, { duel, deliver }, locale) {
 export const endpointPanel = lines => `<div class="sandbox-quote" data-testid="endpoint-quotes">${lines.map(line => `<p>${esc(line)}</p>`).join('')}</div>`;
 
 function sandboxItem(id, locale, defs) {
-  const t = towerTranslator(locale), relic = encounterOrdinaryRelic(id);
+  const t = towerTranslator(locale), relic = encounterOrdinaryRelic(id) ?? towerRelicDefinition(id);
   if (Object.hasOwn(freight, id)) return { ...artSlot('treasure'), name: t(id), description: t(freight[id]),
     category: 'cargo', type: 'cargo', typeLabel: t('cargo'), definitionId: id, stackKey: `cargo:${id}`, hooks: [] };
-  if (!['act2', 'act3'].includes(relic?.world)) return itemView(id, locale, defs);
-  return { ...artSlot('relic', relic), name: sandboxName(relic, locale), description: sandboxText(relic.description, locale),
-    scopeLabel: sandboxName(factions[relic.faction], locale), displayRarity: relic.rarity,
-    category: 'relic', type: 'relic', typeLabel: t('relic'), definitionId: id, stackKey: `relic:${id}`, hooks: [] };
+  if (!relic || !(factions[relic.faction] || id === 'thin-anvil-plate')) return itemView(id, locale, defs);
+  return modernRelicView(relic, locale, {
+    floor: { kiln: 21, act2: 24, act3: 27 }[relic.world],
+    faction: sandboxName(factions[relic.faction], locale) ?? t(relic.faction),
+    origin: factions[relic.faction] && t(relic.world),
+    definitions: defs,
+  });
 }
 
 function statusText(id, amount, t) {
@@ -89,7 +93,9 @@ export function sandboxFormatting(state, locale) {
       if (formatted.labId) return formatted;
       const job = state.loot && def.pool === 'class' && getTravelerJob(def.heroId);
       const face = towerFace(formatted, resolveCardDefinition(def, instance.upgraded), instance, locale);
-      return job ? { ...face, origin: { ...face.origin, short: sandboxText(job.name, locale) } } : face;
+      if (!job) return face;
+      const name = sandboxText(job.name, locale);
+      return { ...face, origin: { ...face.origin, short: name, full: name } };
     },
     upgradeText(def, defs, lang, entry) {
       if (entry.forgeRankAfter != null) return `${t('forgeRank', entry.forgeRankBefore)} → ${t('forgeRank', entry.forgeRankAfter)}`;

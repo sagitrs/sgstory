@@ -493,6 +493,8 @@ const boxes = (p, selector) => p.evaluate(sel => [...document.querySelectorAll(s
   const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height];
 }), selector);
 async function auditCampGrid(p, w, h) {
+  assert.equal(await p.evaluate(() => document.querySelector('.camp-tavern-badge').textContent.trim()),
+    await p.evaluate(() => document.documentElement.lang === 'zh-CN' ? '3 桌开放' : '3 tables'));
   const cards = await boxes(p, '.camp-entrances > *, .camp-utility > *, .hamlet-buildings > *');
   const [[left, top, width], [right], [, outfitY], , [, upgradesY]] = cards;
   assert.equal(left, 12); assert.equal(width, (w - 32) / 2); assert.equal(right, left + width + 8);

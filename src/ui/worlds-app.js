@@ -1,3 +1,5 @@
+import { isDigCellAction } from '../engine/dwarven-vein-dig.js';
+import { FORGE_OVERHEAT } from '../engine/forge-overheat.js';
 import { KILN_CUP_DUEL } from '../engine/kiln-cup-duel.js';
 import { waitForSaveTurn } from './storage.js';
 import { handleMinigameControl, hasMinigameJournal, minigameAnnouncement, minigameControl, minigameRules, minigameText } from './minigame-view.js';
@@ -882,15 +884,17 @@ root.addEventListener('click', event => {
   if (entry.kind === 'resume-story' && isTraveler(snapshot)) {
     const scene = session.activeLeg?.scene;
     const gameId = towerMinigameEntry(session);
-    const submit = (verb, target = null) => {
-      const result = resolveModern(verb, target);
+    const submit = (verb, target = null, cell, rot) => {
+      const slot = Number.isInteger(target) ? String(target) : target;
+      const selection = isDigCellAction(verb) ? (verb === 'mg-place' ? { cell, rot } : { cell }) : undefined;
+      const result = resolveModern(verb, slot, selection);
       if (result.allowed) commit(result.command);
     };
     const entrySheet = minigameControl(gameId, 'entry');
     const startId = minigameControl(gameId, 'start');
     if (gameId && id === minigameControl(gameId, 'enter') && !modal.open) {
       const details = gameId === KILN_CUP_DUEL ? { prize: towerCupPrize(session) } :
-        { upgrades: towerMinigameUpgrades(session).length };
+        gameId === FORGE_OVERHEAT ? { upgrades: towerMinigameUpgrades(session).length } : {};
       return sheet(entrySheet, minigameText('title', locale, gameId), minigameRules(gameId, locale, details),
         closeButton('cancel') + button(startId, esc(minigameText('start', locale, gameId))), clicked);
     }

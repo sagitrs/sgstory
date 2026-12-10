@@ -1,3 +1,4 @@
+import { DWARVEN_VEIN_DIG, isDigCellAction } from './dwarven-vein-dig.js';
 import { cupPrize, KILN_CUP_DUEL } from './kiln-cup-duel.js';
 import { FORGE_OVERHEAT } from './forge-overheat.js';
 import { allowsMinigameAction, isMinigameVerb, minigameRng, openMinigame, playMinigame } from './minigames.js';
@@ -190,8 +191,9 @@ export function towerMinigameEntry(state) {
       leg.peaceful || leg.transit) return null;
   const cup = leg.depthId === 'tower:21' && leg.routeId === 'kiln:year0';
   const forge = leg.depthId === 'tower:23' && ['kiln:year20', 'kiln:rebel2'].includes(leg.routeId);
-  if (!cup && !forge) return null;
-  const gameId = cup ? KILN_CUP_DUEL : FORGE_OVERHEAT;
+  const dig = leg.depthId === 'tower:22' && ['kiln:year10', 'kiln:rebel1'].includes(leg.routeId);
+  if (!cup && !forge && !dig) return null;
+  const gameId = cup ? KILN_CUP_DUEL : dig ? DWARVEN_VEIN_DIG : FORGE_OVERHEAT;
   const { scene } = leg;
   const row = rowOf(state);
   if (scene.kind !== 'event' || scene.r !== 6 || !row || row.done || row.attack || row.gameId) return null;
@@ -522,13 +524,28 @@ export function towerCupPrize(state) {
   return cupPrize(context.classCards, minigameRng(KILN_CUP_DUEL, context, 'reward/class'));
 }
 
+function minigameAction(verb, entity, selection) {
+  if (isDigCellAction(verb) || verb === 'mg-discard') {
+    need(typeof entity === 'string' && /^[012]$/.test(entity), 'wrongTarget');
+    const slot = Number(entity);
+    if (isDigCellAction(verb)) {
+      shape(selection, verb === 'mg-place' ? ['cell', 'rot'] : ['cell'], [], path);
+      return verb === 'mg-place' ? [verb, slot, selection.cell, selection.rot] : [verb, slot, selection.cell];
+    }
+    need(selection === undefined, 'invalidSelection');
+    return [verb, slot];
+  }
+  need(selection === undefined, 'invalidSelection');
+  const hasTarget = ['mg-start', 'mg-claim', 'mg-drink', 'mg-trick'].includes(verb);
+  need(hasTarget ? typeof entity === 'string' : entity === null, 'wrongTarget');
+  return hasTarget ? [verb, entity] : [verb];
+}
+
 function planMinigame(state, verb, entity, selection) {
-  if (selection !== undefined) return deny('invalidSelection');
-  if (verb === 'mg-start') return typeof entity === 'string' && towerMinigameEntry(state) === entity ? allow() : deny('wrongScene');
-  const hasTarget = ['mg-claim', 'mg-drink', 'mg-trick'].includes(verb);
-  if (hasTarget ? typeof entity !== 'string' : entity !== null) return deny('wrongTarget');
+  const action = minigameAction(verb, entity, selection);
+  if (verb === 'mg-start') return towerMinigameEntry(state) === entity ? allow() : deny('wrongScene');
   const { scene } = state.activeLeg;
-  if (!allowsMinigameAction(scene, [verb, entity])) return deny('invalidMinigameAction');
+  if (!allowsMinigameAction(scene, action)) return deny('invalidMinigameAction');
   if (verb === 'mg-claim') {
     const allowed = scene.gameId === KILN_CUP_DUEL ? entity === 'gold' || acquire(state, 'event', 'kiln', entity) :
       entity === 'skip' || minigameUpgrade(state, entity);
@@ -1005,7 +1022,7 @@ function settleReturn(state, claim) {
   let minigameReceipt;
   if (state.activeLeg?.scene.kind === 'minigame') {
     const tx = transaction(state);
-    commitMinigame(tx, ['mg-forfeit', null]);
+    commitMinigame(tx, ['mg-forfeit']);
     state = tx.flush();
     minigameReceipt = rowOf(state).receipt[1];
   }
@@ -1278,13 +1295,14 @@ function commitVerb(state, { verbId, entityId, selection }, params, record) {
   const { scene } = leg;
   if (verbId === 'mg-start') {
     const context = entityId === KILN_CUP_DUEL ? towerCupContext(state) :
-      { seed: state.seed, source: leg.routeId, r: scene.r, col: scene.col, upgrades: towerMinigameUpgrades(state) };
+      { seed: state.seed, source: leg.routeId, r: scene.r, col: scene.col,
+        ...(entityId === FORGE_OVERHEAT && { upgrades: towerMinigameUpgrades(state) }) };
     leg.scene = openMinigame(entityId, context);
     patchRow(next, { gameId: entityId });
     return tx.publish();
   }
   if (isMinigameVerb(verbId)) {
-    commitMinigame(tx, [verbId, entityId]);
+    commitMinigame(tx, minigameAction(verbId, entityId, selection));
     return tx.publish();
   }
   if (params.node) {
@@ -1385,7 +1403,8 @@ function reduceTower(state, command, record, maxAct) {
   if (command.type === 'VERB') {
     shape(command, [...stampFields, 'verbId', 'entityId'], ['selection', 'confirmed'], path);
     if (isMinigameVerb(command.verbId)) {
-      need(!Object.hasOwn(command, 'confirmed') && !Object.hasOwn(command, 'selection'), 'unexpected minigame command field');
+      need(!Object.hasOwn(command, 'confirmed') &&
+        (isDigCellAction(command.verbId) || !Object.hasOwn(command, 'selection')), 'unexpected minigame command field');
     }
     const result = plan(state, command.verbId, command.entityId, command.selection, maxAct);
     need(result.allowed && !result.readOnly, result.reasonKey ?? 'discovery is read-only');

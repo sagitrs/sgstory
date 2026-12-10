@@ -195,3 +195,91 @@
 .custom .era-nav:has([data-control="cup-enter"]) {
   grid-template-columns: minmax(0, 1.15fr) minmax(44px, .65fr) minmax(0, 1.2fr);
 }
+
+.dig-scene {
+  --mine-line: #a98c69;
+  --mine-light: #f1ca7c;
+  background: radial-gradient(ellipse at 50% 42%, #463733, #20191b 79%);
+}
+.dig-scene h1 { font-size: 1.14rem; }
+.dig-scene header button { flex-basis: 62px; }
+.dig-board-space { container-type: size; display: grid; place-items: center; }
+.dig-board {
+  --cell: min(64px, calc((100cqw - 16px) / 5), calc((100cqh - 12px) / 4));
+  display: grid;
+  grid-template: repeat(4, var(--cell)) / repeat(5, var(--cell));
+  gap: 4px;
+}
+.dig-scene .dig-cell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid #64534c;
+  border-radius: 5px;
+  background: #302729;
+}
+.dig-scene .dig-cell[data-kind="empty"] {
+  background: radial-gradient(circle, #625044 1px, transparent 2px) center / 11px 11px, #322a2c;
+}
+.dig-scene .dig-cell[data-kind="bedrock"] { color: #a08e80; background: #282326; }
+.dig-scene .dig-cell[data-kind="entrance"] { color: var(--mine-light); background: #413227; }
+.dig-scene .dig-cell[data-kind="goal"] { color: #d5b291; background: #392b2a; }
+.dig-scene .dig-cell[data-connected="true"] { color: var(--mine-light); background: #4e382a; }
+.dig-scene .dig-cell[data-connected="false"] { color: #b9a399; border-style: dashed; }
+.dig-scene .dig-cell[data-vein="gold-vein"], .dig-result[data-outcome="gold-vein"] { color: #ffdb77; }
+.dig-scene .dig-cell[data-vein="minor-ore"], .dig-result[data-outcome="minor-ore"] { color: #bfe0e2; }
+.dig-scene .dig-cell[data-vein="cave-in"], .dig-result[data-outcome="cave-in"] { color: #ffaf98; }
+.dig-scene .dig-cell[data-target] {
+  border-color: #ffe09a;
+  box-shadow: inset 0 0 0 2px #e9b75b, inset 0 0 18px #ffc76d83, 0 0 7px #ffbf626e;
+  cursor: pointer;
+}
+.dig-cell small {
+  position: absolute;
+  inset: 3px auto auto 4px;
+  color: #fff3e3;
+  font-size: 10px;
+  line-height: 12px;
+}
+.dig-cell .dig-glyph { width: 66%; }
+.dig-glyph { fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.dig-passage { display: block; width: 100%; height: 100%; }
+.dig-passage path { fill: none; stroke: currentColor; stroke-width: 10; }
+.dig-passage circle { fill: #fff3e3; }
+.dig-cell[data-connected="false"] .dig-passage path { stroke-dasharray: 7 4; }
+.dig-feedback { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; text-align: start; font-size: .79rem; }
+.dig-feedback span { border: 1px solid var(--mine-line); border-radius: 5px; padding: 3px 6px; white-space: nowrap; }
+.dig-hand { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.dig-hand button { display: grid; align-content: center; justify-items: center; row-gap: 2px; }
+.dig-hand button[aria-pressed="true"] { background: #58422e; box-shadow: inset 0 0 0 2px var(--mine-light); }
+.dig-hand strong, .dig-hand small { white-space: nowrap; }
+.dig-hand small { color: #f0cfb4; }
+.dig-card-glyph { display: block; width: 28px; height: 28px; color: var(--mine-light); }
+.dig-result {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  border: 1px solid var(--mine-line);
+  border-radius: 10px;
+  background: #2d2425;
+  color: var(--mine-light);
+  font-size: 1.45rem;
+}
+.dig-result svg { width: 84px; }
+.worlds .worlds-sheet[data-sheet^="dig-"][open] { display: flex; flex-direction: column; overflow: hidden; }
+.worlds-sheet[data-sheet^="dig-"] .drawer-content { overflow: auto; min-height: 0; overscroll-behavior: contain; padding: 12px; }
+.worlds-sheet[data-sheet^="dig-"] :is(header, footer) { flex: none; }
+.custom .era-nav:has([data-control="dig-enter"]) {
+  grid-template-columns: minmax(0, 1.15fr) minmax(44px, .65fr) minmax(0, 1.2fr);
+}
+.dig-vein-label {
+  position: absolute;
+  inset: auto 1px 2px;
+  background: #2d2425;
+  color: inherit;
+  border-radius: 3px;
+  font-size: 10px;
+  line-height: 12px;
+}

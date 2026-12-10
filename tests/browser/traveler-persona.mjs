@@ -185,6 +185,8 @@ async function geometry(p, w, h, lang, label) {
   assert.deepEqual(audit, { viewport: [w, h, lang], small: [], overflow: [], unreachable: false, unfitted: false, invalid: [] }, label);
 }
 async function campGeometry(p, w, h, identity) {
+  assert.equal(await p.evaluate(() => document.querySelector('.camp-tavern-badge').textContent.trim()),
+    await p.evaluate(() => document.documentElement.lang === 'zh-CN' ? '3 桌开放' : '3 tables'));
   assert.ok(await has(p, `[data-portal-camp="${identity}"]`));
   const items = await rects(p, '.camp-entrances > *, .camp-utility > *, .hamlet-buildings > *');
   const [[, top], , [, outfitTop], , [, upgradeTop]] = items;

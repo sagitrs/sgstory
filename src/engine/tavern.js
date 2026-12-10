@@ -1,3 +1,4 @@
+import { isDigVerb, validDigCommand } from './dwarven-vein-dig.js';
 import { PRACTICE_JOBS, TAVERN_TABLES, TAVERN_V1_GAME_IDS } from '../worlds/tavern-tables.js';
 import { allowsMinigameAction, minigameArity, openMinigame, playMinigame } from './minigames.js';
 
@@ -22,8 +23,10 @@ export function createTavernRules(catalog = TAVERN_TABLES, engine = {
 
   function step(table, scene, context, command) {
     const [verb, choice] = command;
+    const typed = isDigVerb(verb) ? validDigCommand(command) :
+      command.length === 1 || (command.length === 2 && typeof choice === 'string');
     if (typeof verb !== 'string' || !Object.hasOwn(engine.minigameArity, verb) ||
-        command.length !== engine.minigameArity[verb] || (command.length === 2 && typeof choice !== 'string') ||
+        command.length !== engine.minigameArity[verb] || !typed ||
         !scene || !engine.allowsMinigameAction(scene, command)) throw new TypeError('Invalid Tavern command');
     const { scene: next, plan } = engine.playMinigame(scene, command, context);
     return { scene: next, receipt: plan?.receipt, table };
@@ -39,7 +42,7 @@ export function createTavernRules(catalog = TAVERN_TABLES, engine = {
       source: `tavern/${descriptor.printingId}`, r: 1, col: 0 };
     let result = { table, scene: engine.openMinigame(table.gameId, context) };
     for (const command of table.commands) {
-      if (!Array.isArray(command)) throw new TypeError('Invalid Tavern command');
+      if (!Array.isArray(command) || Reflect.ownKeys(command).length !== command.length + 1) throw new TypeError('Invalid Tavern command');
       result = step(table, result.scene, context, command);
     }
     return result;

@@ -1,8 +1,10 @@
 import { KILN_CUP_DUEL, kilnCupDuel } from './kiln-cup-duel.js';
 import { FORGE_OVERHEAT, forgeOverheat } from './forge-overheat.js';
+import { DWARVEN_VEIN_DIG, dwarvenVeinDig } from './dwarven-vein-dig.js';
 import { createRng } from './rng.js';
 
-export const MINIGAMES = Object.freeze({ [FORGE_OVERHEAT]: forgeOverheat, [KILN_CUP_DUEL]: kilnCupDuel });
+export const MINIGAMES = Object.freeze({ [FORGE_OVERHEAT]: forgeOverheat, [KILN_CUP_DUEL]: kilnCupDuel,
+  [DWARVEN_VEIN_DIG]: dwarvenVeinDig });
 export const minigameArity = Object.freeze(Object.assign({ 'mg-start': 2, 'mg-claim': 2, 'mg-forfeit': 1 },
   ...Object.values(MINIGAMES).map(game => game.actions)));
 export const isMinigameVerb = verb => Object.hasOwn(minigameArity, verb);
@@ -26,8 +28,11 @@ export function openMinigame(gameId, context) {
   }));
 }
 
-export function allowsMinigameAction(scene, [verb, choice]) {
+export function allowsMinigameAction(scene, action) {
+  const [verb, choice] = action;
   if (!games.has(scene) || !scene.view.legal.includes(verb)) return false;
+  const kernel = MINIGAMES[scene.gameId];
+  if (kernel.allows) return kernel.allows(scene.view, action);
   if (scene.view.choices) return scene.view.choices[verb]?.includes(choice) ?? (choice == null);
   return verb !== 'mg-claim' || choice === 'skip' || scene.view.upgrades.some(card => card.instanceId === choice);
 }

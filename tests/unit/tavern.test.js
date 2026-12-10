@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createTavernRules, tavernRules } from '../../src/engine/tavern.js';
-import { TAVERN_TABLES, buildTavernCatalog } from '../../src/worlds/tavern-tables.js';
+import { DWARVEN_VEIN_DIG as dig } from '../../src/engine/dwarven-vein-dig.js';
+import { tavernCodec } from '../../src/ui/tavern-storage.js';
+import { TAVERN_TABLES, TAVERN_V1_GAME_IDS, buildTavernCatalog } from '../../src/worlds/tavern-tables.js';
 import { campMarkup } from '../../src/ui/portal-view.js';
 import { advance, cup, cupSeed, duel, forge, forgeSeed, perfectForge, table } from '../fixtures/tavern.js';
 
@@ -11,7 +13,7 @@ const view = state => tavernRules.replay(state.active).scene.view;
 const receipt = state => tavernRules.replay(state.last).receipt;
 
 test('Tavern catalog is immutable and its starter contexts use stable individual card IDs', () => {
-  assert.deepEqual(TAVERN_TABLES.map(t => t.gameId), [forge, cup]);
+  assert.deepEqual(TAVERN_TABLES.map(t => t.gameId), [forge, cup, dig]);
   assert.ok(Object.isFrozen(TAVERN_TABLES[0].metricLabels));
   for (const [job, count] of [['warrior', 10], ['rogue', 12]]) {
     const forgeTable = opening(forge, 0, job);
@@ -23,7 +25,7 @@ test('Tavern catalog is immutable and its starter contexts use stable individual
     assert.equal(view(opening(cup, 0, job)).prize.heroId, job);
   }
   for (const options of [{}, { storyState: null, storyAway: true }, { storyRecovery: true }]) {
-    assert.match(campMarkup({ locale: 'en', ...options }), /href="\.\/tavern\.html"[\s\S]*?2 tables<\/span>/);
+    assert.match(campMarkup({ locale: 'en', ...options }), /href="\.\/tavern\.html"[\s\S]*?3 tables<\/span>/);
   }
 });
 
@@ -112,18 +114,32 @@ test('Cold load rejects unknown, malformed and impossible snapshots', () => {
   assert.throws(() => advance(advance(opening(forge, forgeSeed), ...perfectForge), ['mg-claim', 'foreign']));
 });
 
-test('A third descriptor participates in catalog order, replay and record aggregation', () => {
+test('An original two-table tavern/1 cold-decodes and seeds an unopened third record', () => {
+  assert.deepEqual(TAVERN_V1_GAME_IDS, [forge, cup]);
+  const oldRules = createTavernRules(TAVERN_TABLES.slice(0, 2));
+  const original = oldRules.advance(oldRules.open(null, table()), ['mg-coal']);
+  const raw = JSON.stringify({ revision: 'a'.repeat(32), snapshot: JSON.stringify(original) });
+  assert.deepEqual(Object.keys(JSON.parse(JSON.parse(raw).snapshot).ledger), [forge, cup]);
+  const decoded = tavernCodec.decode(raw).run.state;
+  assert.deepEqual(decoded.active, original.active);
+  assert.deepEqual(decoded.ledger[forge], original.ledger[forge]);
+  assert.deepEqual(decoded.ledger[cup], original.ledger[cup]);
+  assert.deepEqual(decoded.ledger[dig], { played: 0, finished: 0, abandoned: 0, wins: 0, perfects: 0, bests: { bestGold: null } });
+  assert.deepEqual(tavernRules.replay(decoded.active).scene.view, oldRules.replay(original.active).scene.view);
+});
+
+test('A fourth descriptor participates in catalog order, replay and record aggregation', () => {
   const gameId = 'test-table/1', printingId = 'test-printing';
-  const [first, second] = TAVERN_TABLES;
-  const catalog = buildTavernCatalog([second, first, {
-    gameId, printingId, order: 3, practiceContext: () => ({}), hook: ['Test', '测试'],
+  const [first, second, third] = TAVERN_TABLES;
+  const catalog = buildTavernCatalog([second, third, first, {
+    gameId, printingId, order: 4, practiceContext: () => ({}), hook: ['Test', '测试'],
     recordFromReceipt: ({ gold }) => ({ win: true, perfect: true, bests: { bestGold: gold, bestScore: 15 } }),
     metricLabels: { bestGold: ['Gold', '金'], bestScore: ['Score', '分'] }, maxCommands: 32,
   }], {
-    printingFor: id => ({ [first.printingId]: first.printing, [second.printingId]: second.printing, [printingId]: { gameId } })[id],
-    kernels: { [forge]: {}, [cup]: {}, [gameId]: {} },
+    printingFor: id => ({ [first.printingId]: first.printing, [second.printingId]: second.printing, [third.printingId]: third.printing, [printingId]: { gameId } })[id],
+    kernels: { [forge]: {}, [cup]: {}, [dig]: {}, [gameId]: {} },
   });
-  assert.deepEqual(catalog.map(entry => entry.gameId), [forge, cup, gameId]);
+  assert.deepEqual(catalog.map(entry => entry.gameId), [forge, cup, dig, gameId]);
   const rules = createTavernRules(catalog, {
     minigameArity: { 'mg-test': 1 }, openMinigame: () => ({ phase: 'play' }),
     allowsMinigameAction: (_, [verb]) => verb === 'mg-test',

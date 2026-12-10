@@ -4,7 +4,7 @@ import { activeExpedition, currentRoom, dealRoom, floorSkill, legacyDealIds, per
 import { EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
 import { SCENE_EVENT_POOLS } from '../worlds/expedition-event-pools.js';
 import { getHeroClass, listHeroClasses } from '../worlds/heroes.js';
-import { art, cardTile, esc, icon } from './components/primitives.js';
+import { button, art, cardTile, esc, icon } from './components/primitives.js';
 import { battleStage } from './battle-stage-view.js';
 import { standee } from './battle-standees.js';
 import { label, modeNames, worldCopy } from './i18n.js';
@@ -49,8 +49,7 @@ const alignment = (t, world, side) => `${t(side)} · ${faction(t, world, side)}`
 export const backdrop = key => artSlot('portal', { art: `./assets/art/worlds/${backdrops[key]}.webp` });
 const enemyArt = (glyph, file) => artSlot(glyph, file && { art: `./assets/art/enemies/${file}.webp` });
 
-export const button = (id, content, attrs = '') =>
-  `<button type="button" data-control="${id}" data-testid="${id}" ${attrs}>${content}</button>`;
+export { button };
 export const isCombat = kind => ['duel', 'sceneCombat', 'fight'].includes(kind);
 export const combatContext = ({ scene, heroId }) => ({ phase: 'combat', combat: scene.combat, heroId });
 export const boundCount = state => state?.deck.filter(card => floorSkill(card.cardId)).length ?? 0;

@@ -275,7 +275,7 @@ test('Building display names do not alter Hamlet rules', async () => {
 
 test('Camp markup has the fixed DOM order, correct icons, real stats and no competing embark or aid', () => {
   const html = campMarkup({ storyState, locale: 'zh-CN', customReceipt: terminal, requestedReturn: returned });
-  assert.match(html, /<header class="hud hamlet-hud">[\s\S]*<\/header>\s*<main[^>]*>\s*<h1>灰烬十字口 · F20<\/h1>\s*<div class="camp-entrances">[\s\S]*<\/div>\s*<button type="button" data-control="camp-outfitter"[\s\S]*?<\/button>\s*<div class="hamlet-buildings">[\s\S]*<aside class="camp-status"[^>]*>自定义：已放弃 · 第 1\/11 站 · 营地资产未变<\/aside>\s*<\/main>\s*<footer class="camp-footer">/);
+  assert.match(html, /<header class="hud hamlet-hud">[\s\S]*<\/header>\s*<main[^>]*>\s*<h1>灰烬十字口 · F20<\/h1>\s*<div class="camp-entrances">[\s\S]*<\/div>\s*<div class="camp-utility">\s*<button type="button" data-control="camp-outfitter"[\s\S]*?<\/button>\s*<a class="camp-tavern" data-control="camp-tavern" href="\.\/tavern\.html">[\s\S]*?<\/a><\/div>\s*<div class="hamlet-buildings">[\s\S]*<aside class="camp-status"[^>]*>自定义：已放弃 · 第 1\/11 站 · 营地资产未变<\/aside>\s*<\/main>\s*<footer class="camp-footer">/);
   for (const [locale, portal, subtitle, sandbox, lab] of [
     ['en', 'Portal', 'Chronicle open through F21', 'Sandbox', 'Custom &amp; Card Lab'],
     ['zh-CN', '传送门', '正史已开放至 F21', '远征沙盘', '自定义 · 试验场'],

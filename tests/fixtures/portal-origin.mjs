@@ -6,7 +6,7 @@ const prefixOf = path => path.startsWith('/sgstory/') ? '/sgstory' : '';
 const relativePath = path => path.slice(prefixOf(path).length);
 
 // Reuse the production static request handler; only the mount point differs.
-export async function portalOrigin() {
+export async function portalOrigin({ cacheControl } = {}) {
   const server = createStaticServer();
   const [serve] = server.listeners('request');
   const requests = [];
@@ -14,6 +14,11 @@ export async function portalOrigin() {
   server.on('request', (req, res) => {
     requests.push({ path: req.url, method: req.method, referer: req.headers.referer });
     req.url = relativePath(req.url);
+    if (cacheControl) {
+      if (req.url === '/favicon.ico') req.url = '/assets/icon.svg';
+      const setHeader = res.setHeader.bind(res);
+      res.setHeader = (name, value) => setHeader(name, name.toLowerCase() === 'cache-control' ? cacheControl : value);
+    }
     void serve(req, res);
   });
   server.listen(0, '127.0.0.1');
@@ -48,7 +53,7 @@ const travelerModules = [...js('engine', 'traveler-run traveler-serialize'),
 const storyModules = [
     ...common, ...hamletModules, ...towerModules, '/src/ui/styles/worlds.css', '/src/ui/styles/battle-stage.css',
     ...js('ui', 'battle-stage-view battle-standees battle-stage-copy minigame-view kiln-cup-view'), '/src/ui/styles/minigame.css',
-    ...js('engine', 'forge-overheat kiln-cup-duel minigames'), ...js('worlds', 'minigame-printings'),
+    ...js('engine', 'forge-overheat kiln-cup-duel minigames'), ...js('worlds', 'minigame-printings tavern-tables'),
     ...js('engine', 'custom-run custom-serialize lab-combat lab-run-policy sandbox-deal sandbox-events sandbox-policy'),
     ...js('worlds', 'lab-catalog lab-batch1 encounter-catalog encounter-presets'),
     ...js('engine', `world-expedition world-expedition-serialize world-pool world-pool-serialize world-v3 world-v3-serialize
@@ -72,6 +77,19 @@ const paths = {
     ...images('relics', 'brass-ephemeris falling-pin morning-lens')]),
   '/custom.html': new Set(['/custom.html', '/src/ui/traveler-persona.js', '/src/ui/combat-pace.js', '/src/ui/traveler-copy.js', ...storyModules.filter(path => !storyOnly.has(path)), ...travelerStandees,
     ...js('ui', 'custom-app custom-view custom-copy custom-storage lab-view lab-copy sandbox-pool-view sandbox-pool-copy sandbox-run-view'), ...js('engine', 'custom-run custom-serialize')]),
+  '/tavern.html': new Set(['/tavern.html', '/assets/icon.svg', '/src/ui/styles/main.css', '/src/ui/styles/worlds.css', '/src/ui/styles/minigame.css',
+    '/src/ui/styles/tavern.css', ...js('ui/components', 'primitives'),
+    ...images('cards', 'grit twin-cut cleave opening marked-cut riposte brace hold-fast shield-bash venom-blade deadly-flask viper-strike quick-shiv fan-of-knives blade-dance blur-step caltrops evasive-roll'),
+    ...js('engine', `combat effects floor-pack-deal forge-overheat job-policy kiln-cup-duel lab-run-policy minigames rng run
+      sandbox-deal sandbox-policy serialize tavern topology types world-climb-combat world-climb-events world-climb-map
+      world-era-combat world-era-events world-era-map world-expedition`),
+    ...js('worlds', `affliction-cards builders climb-afflictions climb-event-copy climb-events-kiln climb-events-marsh climb-relics
+      climb-rules encounter-catalog encounter-presets era-event-copy era-events-kiln era-events-marsh era-factions era-items era-rules
+      expedition-defs expedition-event-pools floor-card-packs floor20-base floor21-kiln floor22-marsh floor23-spire hamlet-rules
+      hero-rogue hero-warrior heroes index lab-batch1 lab-catalog minigame-printings starter tavern-tables tower-act2 tower-act3
+      tower-catalog tower-keywords traveler-jobs`),
+    ...js('ui', `combat-pace feedback hamlet-copy i18n kiln-cup-view minigame-view portal-routes relic-format reward-detail storage
+      tavern-app tavern-copy tavern-storage tower-copy traveler-copy traveler-persona viewmodel worlds-copy worlds-era-copy`)]),
   '/kiln.html': new Set([...common, '/kiln.html', '/src/ui/styles/kiln.css', '/src/ui/styles/worlds.css', ...js('engine', 'kiln-contract kiln-serialize'),
     ...js('worlds', 'kiln-contract-data'), ...js('ui', 'kiln-app kiln-view kiln-copy kiln-storage')]),
 };

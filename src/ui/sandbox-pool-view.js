@@ -52,6 +52,8 @@ function printingRow(printing, locale, checked) {
     ${button('encounter-details', esc(t('details')), `data-encounter-details="${id}" aria-label="${esc(t('details'))} · ${name}" aria-haspopup="dialog"`)}</li>`;
 }
 
+const trialNotice = locale => locale === 'zh' ? '沙盘试桌，使用沙盘存档' : 'Sandbox trial using Sandbox save';
+
 export function encounterPicker(pool, locale) {
   const t = sandboxTranslator(locale), n = counts(pool);
   return `<section class="sandbox-picker" aria-labelledby="sandbox-pool-heading"><h2 id="sandbox-pool-heading">${esc(t('pool'))}</h2>
@@ -60,6 +62,7 @@ export function encounterPicker(pool, locale) {
       ${MINIGAME_PRINTINGS.map(printing => `<div><strong>${esc(sandboxText(printing.title, locale))}</strong>
         ${printingMeta(printing, locale)}${paragraph(minigameText('intro', locale, printing.gameId))}
         ${paragraph(printing.gameId === KILN_CUP_DUEL ? cupText('prize', locale) : locale === 'zh' ? '0–17 金 · 完美出炉可升级' : '0–17G · Perfect can upgrade a card')}
+        ${paragraph(trialNotice(locale))}
         <label><input type="checkbox" data-printing="${printing.id}">${esc(minigameText('include', locale))}</label>
         <div class="sandbox-actions">${button('encounter-details', esc(minigameText('rules', locale)),
           `data-encounter-details="${printing.id}" aria-haspopup="dialog"`)}
@@ -143,7 +146,7 @@ export function filterPool(select) {
 }
 
 export function encounterDetails(printing, locale) {
-  if (printing.gameId) return paragraph(sourceTitle(printing, locale)) + minigameRules(printing.gameId, locale);
+  if (printing.gameId) return paragraph(sourceTitle(printing, locale)) + paragraph(trialNotice(locale)) + minigameRules(printing.gameId, locale);
   const t = sandboxTranslator(locale), tt = towerTranslator(locale);
   const def = resolveEncounterPrinting(printing), endpoint = encounterEndpoint(printing);
   const names = list => list.map(person => sandboxName(person, locale)).join(locale === 'zh' ? '、' : ', ');

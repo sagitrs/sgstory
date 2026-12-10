@@ -180,6 +180,10 @@
 .cup-empty { color: #d6b89f; border-style: dashed; font-size: .8rem; }
 .cup-result { grid-template-rows: 76px auto minmax(0, 1fr); }
 .cup-result > div > strong { color: var(--forge-gold); font-size: 2.5rem; }
+.cup-result > div > .cup-result-card {
+  font-size: clamp(1.5rem, 6vw, 2.2rem);
+  overflow-wrap: anywhere;
+}
 .worlds .worlds-sheet[data-sheet^="cup-"][open] { display: flex; flex-direction: column; overflow: hidden; }
 .worlds-sheet[data-sheet^="cup-"] .drawer-content { overflow: auto; min-height: 0; overscroll-behavior: contain; padding: 12px; }
 .worlds-sheet[data-sheet^="cup-"] :is(header, footer) { flex: none; }

@@ -161,20 +161,22 @@ async function openCoordinator() {
 
 // A storage event can arrive before the writer's IDB completion callback.
 // Reveal-sensitive readers wait behind that transaction without updating metadata.
-export async function waitForSaveTurn(slotKey) {
-  if (!globalThis.indexedDB) return;
+export async function waitForSaveTurn(slotKey, { requireCoordinator = false } = {}) {
+  if (!globalThis.indexedDB) return { status: 'failed' };
   try {
-    if (indexedDB.databases && !(await indexedDB.databases()).some(db => db.name === coordinatorName)) return;
+    if (!requireCoordinator && indexedDB.databases && !(await indexedDB.databases()).some(db => db.name === coordinatorName)) {
+      return { status: 'ready', generation: null };
+    }
     const db = await openCoordinator();
     try {
-      await new Promise((resolve, reject) => {
+      return await new Promise((resolve, reject) => {
         const tx = db.transaction(coordinatorStore, 'readonly');
-        tx.oncomplete = resolve;
+        const request = tx.objectStore(coordinatorStore).get(slotKey);
+        tx.oncomplete = () => resolve({ status: 'ready', generation: request.result?.generation ?? null });
         tx.onabort = reject;
-        tx.objectStore(coordinatorStore).get(slotKey);
       });
     } finally { db.close(); }
-  } catch { /* The stored envelope remains the read-only recovery boundary. */ }
+  } catch { return { status: 'failed' }; }
 }
 
 function exclusiveTurn(db, slotKey, operate) {
@@ -203,10 +205,11 @@ export async function openRunSlot(storage) {
   return openKeyedSlot(storage, SAVE_KEY, runCodec);
 }
 
-export async function openKeyedSlot(storage, slotKey, codec) {
+export async function openKeyedSlot(storage, slotKey, codec, admission) {
   // Always use IndexedDB in the browser, including on insecure LAN origins.
   const db = await openCoordinator().catch(() => null);
-  return openKeyedCoordinatedSlot(storage, operate => exclusiveTurn(db, slotKey, operate), slotKey, codec);
+  const slot = await openKeyedCoordinatedSlot(storage, operate => exclusiveTurn(db, slotKey, operate), slotKey, codec, admission);
+  return Object.assign(slot, { close: () => db?.close() });
 }
 
 const rawDigest = raw => raw === null ? null : snapshotKey(raw);
@@ -218,13 +221,17 @@ export async function openCoordinatedSlot(storage, exclusive) {
   return openKeyedCoordinatedSlot(storage, exclusive, SAVE_KEY, runCodec);
 }
 
-export async function openKeyedCoordinatedSlot(storage, exclusive, slotKey, { decode, encode }) {
+export async function openKeyedCoordinatedSlot(storage, exclusive, slotKey, { decode, encode }, admission) {
   let expected = readSlot(storage, slotKey);
-  let generation;
+  let generation, rejected = false;
   try {
     ({ raw: expected, generation } = await exclusive((meta, put) => {
       const raw = readSlot(storage, slotKey);
       if (raw === undefined) throw new Error('Cannot read save slot');
+      if (admission && (admission.raw !== raw || admission.generation !== (meta?.generation ?? null))) {
+        rejected = true;
+        return { raw, generation: undefined };
+      }
       if (!meta || meta.digest !== rawDigest(raw)) {
         meta = nextMeta(meta, raw);
         put(meta); // Reconcile external writes or a writer lost after setItem.
@@ -248,8 +255,11 @@ export async function openKeyedCoordinatedSlot(storage, exclusive, slotKey, { de
     run,
     repair,
     unavailable: generation === undefined,
+    rejected,
+    get generation() { return generation; },
+    get raw() { return expected; },
     async commit(state, history, feedback, { replace = false } = {}) {
-      if (halted) return 'stale';
+      if (halted || rejected) return 'stale';
       if (generation === undefined || busy) return failed();
       let wrote = false;
       const stale = () => {

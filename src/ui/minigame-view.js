@@ -1,10 +1,18 @@
 import { KILN_CUP_DUEL } from '../engine/kiln-cup-duel.js';
 import { cupAnnouncement, cupCardDetail, cupMarkup, cupReceiptText, cupRules, cupText, handleCupControl } from './kiln-cup-view.js';
-import { FORGE_TECHNIQUES, forgeBand } from '../engine/forge-overheat.js';
-import { esc } from './components/primitives.js';
+import { FORGE_OVERHEAT, FORGE_TECHNIQUES, forgeBand } from '../engine/forge-overheat.js';
+import { button, esc } from './components/primitives.js';
 import { worldCopy } from './i18n.js';
 import { formatCardRules } from './viewmodel.js';
-import { button } from './worlds-view.js';
+
+const views = Object.freeze({
+  [FORGE_OVERHEAT]: { prefix: 'forge', markup: forgeMarkup, control: handleForgeControl,
+    announcement: forgeAnnouncement, receipt: forgeReceiptText, rules: (locale, { upgrades }) => forgeRules(locale, upgrades) },
+  [KILN_CUP_DUEL]: { prefix: 'cup', markup: cupMarkup, control: handleCupControl,
+    announcement: cupAnnouncement, receipt: cupReceiptText, rules: cupRulesMarkup },
+});
+const viewFor = gameId => Object.hasOwn(views, gameId) ? views[gameId] : views[FORGE_OVERHEAT];
+export const MINIGAME_VIEWS = Object.freeze(Object.keys(views));
 
 const copy = {
   title: ['Forge Overheat', '炉温淬火'], group: ['Kiln Minigames', '熔炉小游戏'],
@@ -30,20 +38,23 @@ const copy = {
 };
 export const minigameText = (key, locale, gameId) =>
   gameId === KILN_CUP_DUEL && ['title', 'enter', 'start', 'intro', 'loss'].includes(key) ? cupText(key, locale) : copy[key][locale === 'zh' ? 1 : 0];
-export const minigameControl = (gameId, suffix) => `${gameId === KILN_CUP_DUEL ? 'cup' : 'forge'}-${suffix}`;
+export const minigameControl = (gameId, suffix) => `${viewFor(gameId).prefix}-${suffix}`;
 
-export function minigameRules(gameId, locale, { upgrades, prize } = {}) {
-  if (gameId !== KILN_CUP_DUEL) return forgeRules(locale, upgrades);
-  const preview = prize ? `<section><h3>${esc(cupText('prizeLabel', locale))}</h3>${cupCardDetail(prize, locale)}</section>` : '';
-  return preview + cupRules(locale);
+export function minigameRules(gameId, locale, options = {}) {
+  return viewFor(gameId).rules(locale, options);
+}
+
+function cupRulesMarkup(locale, { prize, host }) {
+  const preview = prize ? `<section><h3>${esc(host?.prize ?? cupText('prizeLabel', locale))}</h3>${cupCardDetail(prize, locale)}</section>` : '';
+  return preview + cupRules(locale, host);
 }
 
 export function minigameAnnouncement(scene, locale) {
-  return scene.gameId === KILN_CUP_DUEL ? cupAnnouncement(scene.view, locale) : forgeAnnouncement(scene.view, locale);
+  return viewFor(scene.gameId).announcement(scene.view, locale);
 }
 
 export function handleMinigameControl(clicked, gameId, options) {
-  return gameId === KILN_CUP_DUEL ? handleCupControl(clicked, options) : handleForgeControl(clicked, options);
+  return viewFor(gameId).control(clicked, options);
 }
 // The journal stores explicit actions, while revision-zero playtests carry the
 // printing ID in the pool. Either may arrive through a storage event.
@@ -64,10 +75,13 @@ const techniques = {
   'mg-quench': ['After your first draw, draw one coal at −2° (minimum 0°) and finish immediately. Stoker still applies.', '首次添炭后可用。抽一块炭，温升减 2°（最低 0°），立即出炉。鼓风仍生效。'],
 };
 const gold = (amount, locale) => locale === 'zh' ? `${amount} 金` : `${amount}G`;
-export function minigameReceiptText(receipt, locale) {
-  if (receipt.gameId === KILN_CUP_DUEL) return cupReceiptText(receipt, locale);
+export function minigameReceiptText(receipt, locale, host) {
+  return viewFor(receipt.gameId).receipt(receipt, locale, host);
+}
+
+function forgeReceiptText(receipt, locale, host) {
   return `${minigameText(receipt.outcome, locale)} · ${receipt.temperature}° · ${gold(receipt.gold, locale)}${receipt.upgrade ?
-    ` · ${locale === 'zh' ? '已升级 1 张牌' : 'Card upgraded'}` : ''}`;
+    ` · ${host?.upgrade ?? (locale === 'zh' ? '已升级 1 张牌' : 'Card upgraded')}` : ''}`;
 }
 
 export function forgeRules(locale, upgrades) {
@@ -94,18 +108,21 @@ export function forgeAnnouncement(view, locale) {
   return `${t(verb)} · ${heat}${view.temperature}°`;
 }
 
-export function minigameMarkup(view, locale, { story = false, receipt, gameId = receipt?.gameId } = {}) {
-  if (gameId === KILN_CUP_DUEL) return cupMarkup(view, locale, { story, receipt });
+export function minigameMarkup(view, locale, { story = false, receipt, gameId = receipt?.gameId, host } = {}) {
+  return viewFor(gameId).markup(view, locale, { story, receipt, host });
+}
+
+function forgeMarkup(view, locale, { story, receipt, host }) {
   const t = key => minigameText(key, locale), primary = (id, label = t(id), attrs = '') => button(id, esc(label), attrs);
   const action = id => primary(id, t(id), `aria-disabled="${!view.legal.includes(id)}"`);
   const header = `<header><h1>${esc(t('title'))}</h1>${primary('forge-rules', t('rules'), 'aria-haspopup="dialog"')}
-    ${receipt ? '' : primary(story ? 'hamlet-recall' : 'settings', t(story ? 'recall' : 'settings'), 'aria-haspopup="dialog"')}</header>`;
+    ${host ? host.settings : receipt ? '' : primary(story ? 'hamlet-recall' : 'settings', t(story ? 'recall' : 'settings'), 'aria-haspopup="dialog"')}</header>`;
   if (receipt) return `<main class="minigame-scene" data-testid="forge-receipt">${header}
-    <div class="forge-intro">${line(t(receipt.outcome))}</div>
+    <div class="forge-intro">${line(host ? `${host.practice} · ${host.prize}` : t(receipt.outcome))}</div>
     <div class="forge-table"><strong class="forge-temperature">${receipt.temperature}°</strong>
     <p class="forge-band">${esc(gold(receipt.gold, locale))}</p></div>
-    <div class="forge-feedback">${line(minigameReceiptText(receipt, locale))}</div><div></div>
-    <nav>${primary('forge-again', t('again'))}${primary('forge-picker', t('picker'))}</nav></main>`;
+    <div class="forge-feedback">${line(minigameReceiptText(receipt, locale, host))}</div><div></div>
+    <nav>${primary('forge-again', t('again'), host?.againDisabled ? 'aria-disabled="true"' : '')}${primary('forge-picker', host?.back ?? t('picker'))}</nav></main>`;
   const { phase, temperature, remaining, stoker, peek, used, outcome, upgrades } = view;
   const known = peek ?? (remaining.length === 1 ? remaining[0] : null);
   const modifier = stoker ? 2 : 0;
@@ -114,14 +131,14 @@ export function minigameMarkup(view, locale, { story = false, receipt, gameId = 
   const prizeText = (band, amount) => {
     if (band !== 'perfect') return gold(amount, locale);
     if (!upgrades.length) return gold(17, locale);
-    return `${gold(amount, locale)} + ${locale === 'zh' ? '升级' : 'Upgrade'}`;
+    return `${gold(amount, locale)} + ${host?.upgrade ?? (locale === 'zh' ? '升级' : 'Upgrade')}`;
   };
   const nextPrize = temperature >= 21 ? `${threshold} · ${t(tier)}` : `${t('next')} · ${threshold} ${t(tier)}`;
   const forecast = known == null ? '—' : `+${known}° → ${temperature + known + modifier}°`;
   const quench = known == null || !view.legal.includes('mg-quench') ? '' :
     ` · ${t('mg-quench')} ${temperature + Math.max(0, known + modifier - 2)}°`;
   return `<main class="minigame-scene" data-testid="forge-table">${header}
-    <div class="forge-intro">${line(t('intro'))}${line(t('risk'))}</div>
+    <div class="forge-intro">${line(host?.practice ?? t('intro'))}${line(host ? t('intro') : t('risk'))}</div>
     <div class="forge-table">
       <div class="forge-heat"><span>${esc(t('temperature'))}</span><strong class="forge-temperature">${temperature}°</strong></div>
       <p class="forge-band">${esc(`${t(outcome)} · ${prizeText(outcome, view.gold)}`)}</p>
@@ -135,8 +152,8 @@ export function minigameMarkup(view, locale, { story = false, receipt, gameId = 
     <div class="forge-techniques" aria-label="${locale === 'zh' ? '技法' : 'Techniques'}">${FORGE_TECHNIQUES.map((verb, i) =>
       button(verb, `<span aria-hidden="true">${['◇', '↟', '↓', '◈'][i]}</span><strong>${esc(t(verb))}</strong>
         <small>${esc(used.includes(verb) ? t('used') : techniqueMicro[verb][locale === 'zh' ? 1 : 0])}</small>`, `aria-disabled="${!view.legal.includes(verb)}"`)).join('')}</div>
-    <nav>${phase === 'claim' ? primary('forge-claim', t('choose'), 'aria-haspopup="dialog"') +
-      primary('forge-skip', t('skip')) : action('mg-coal') + action('mg-take-out')}${action('mg-forfeit')}</nav>
+    <nav>${phase === 'claim' ? primary('forge-claim', host?.upgrade ?? t('choose'), 'aria-haspopup="dialog"') +
+      primary('forge-skip', t('skip')) : action('mg-coal') + action('mg-take-out')}${host ? primary('mg-forfeit', host.abandon, 'aria-haspopup="dialog"') : action('mg-forfeit')}</nav>
   </main>`;
 }
 
@@ -161,8 +178,8 @@ export function forgeClaimMarkup(upgrades, locale, index) {
       ${line(formatCardRules(def, [before, after], locale))}</section>`).join('')}</div>`;
 }
 
-// Both applications supply their own stamped/tuple dispatch and saved-slot render.
-export function handleForgeControl(clicked, { view, receipt, locale, modal, sheet, submit }) {
+// Each host supplies its own dispatch and renders after its save completes.
+export function handleForgeControl(clicked, { view, receipt, locale, modal, sheet, submit, host }) {
   const id = clicked.dataset.control, t = key => minigameText(key, locale);
   if (id === 'forge-rules' && (view || receipt)) {
     sheet(id, t('title'), forgeRules(locale, view?.upgrades.length), '', clicked);
@@ -171,17 +188,19 @@ export function handleForgeControl(clicked, { view, receipt, locale, modal, shee
   if (!view) return false;
   if (clicked.getAttribute('aria-disabled') === 'true') return true;
   if (id === 'forge-claim' && view.phase === 'claim') {
-    sheet(id, t('choose'), forgeClaimMarkup(view.upgrades, locale), '', clicked);
+    sheet(id, host?.upgrade ?? t('choose'), forgeClaimMarkup(view.upgrades, locale), '', clicked);
   } else if (id.startsWith('forge-upgrade-') && modal.open && view.phase === 'claim') {
     const index = Number(id.slice('forge-upgrade-'.length));
-    if (view.upgrades[index]) sheet('forge-upgrade', t('choose'), forgeClaimMarkup(view.upgrades, locale, index),
-      button(`forge-award-${index}`, esc(t('upgrade'))), clicked);
+    if (view.upgrades[index]) sheet('forge-upgrade', host?.upgrade ?? t('choose'), forgeClaimMarkup(view.upgrades, locale, index),
+      button(`forge-award-${index}`, esc(host?.awardUpgrade ?? t('upgrade'))), clicked);
   } else if (id.startsWith('forge-award-') && modal.open && modal.dataset.sheet === 'forge-upgrade') {
     const card = view.upgrades[Number(id.slice('forge-award-'.length))];
     if (card) submit('mg-claim', card.instanceId);
+  } else if (host && id === 'forge-confirm-leave' && modal.open && modal.dataset.sheet === 'forge-leave') {
+    submit('mg-forfeit');
   } else if (modal.open) return false;
   else if (id === 'forge-skip') submit('mg-claim', 'skip');
-  else if (id === 'mg-forfeit') sheet('forge-leave', t(id), line(t('loss')), button('forge-confirm-leave', esc(t(id))), clicked);
+  else if (id === 'mg-forfeit') sheet('forge-leave', host?.abandon ?? t(id), line(host?.abandonText ?? t('loss')), button('forge-confirm-leave', esc(host?.abandon ?? t(id))), clicked);
   else if (id === 'forge-back') submit('mg-coal');
   else if (view.legal.includes(id)) submit(id);
   else return false;

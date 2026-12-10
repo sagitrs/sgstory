@@ -19,7 +19,7 @@ import { LAB_CATALOG } from '../../src/worlds/lab-catalog.js';
 import { MAX_ERA_INPUTS } from '../../src/worlds/era-rules.js';
 import { CUSTOM_SAVE_KEY, customCodec } from '../../src/ui/custom-storage.js';
 import { towerPageKey, WORLDS_SAVE_KEY, worldsTowerCodec } from '../../src/ui/tower-storage.js';
-import { campReturnHref, SANDBOX_HREF } from '../../src/ui/portal-routes.js';
+import { campReturnHref, SANDBOX_HREF, TAVERN_HREF } from '../../src/ui/portal-routes.js';
 import { portalTranslator } from '../../src/ui/portal-copy.js';
 import { SAVE_KEY } from '../../src/ui/storage.js';
 import { KILN_SAVE_KEY } from '../../src/ui/kiln-storage.js';
@@ -132,12 +132,15 @@ async function assertCamp(p, identity, locale) {
   assert.deepEqual(await p.evaluate(() => {
     const root = document.querySelector('[data-portal-camp]'), main = root.querySelector('main');
     return [root.dataset.portalCamp, ...[...root.children].map(el => el.tagName), ...[...main.children].map(el => el.tagName)];
-  }), [identity, 'HEADER', 'MAIN', 'FOOTER', 'H1', 'DIV', 'BUTTON', 'DIV', 'ASIDE']);
+  }), [identity, 'HEADER', 'MAIN', 'FOOTER', 'H1', 'DIV', 'DIV', 'DIV', 'ASIDE']);
   assert.equal(await text(p, '.floor-chip'), 'F20');
   assert.equal(await text(p, 'h1'), t('camp'));
   assert.deepEqual(await p.evaluate(() => [...document.querySelector('.camp-entrances').children]
     .map(el => [el.tagName, el.dataset.control, el.getAttribute('href')])),
   [['BUTTON', 'camp-portal', null], ['A', 'camp-sandbox', SANDBOX_HREF]]);
+  assert.deepEqual(await p.evaluate(() => [...document.querySelector('.camp-utility').children]
+    .map(el => [el.tagName, el.dataset.control, el.getAttribute('href')])),
+  [['BUTTON', 'camp-outfitter', null], ['A', 'camp-tavern', TAVERN_HREF]]);
   assert.equal(await text(p, '.camp-portal strong'), t('portal'));
   assert.equal(await text(p, '.camp-sandbox strong'), t('sandbox'));
   assert.equal(await text(p, '.camp-sandbox small'), t('sandboxSubtitle'));
@@ -490,17 +493,17 @@ const boxes = (p, selector) => p.evaluate(sel => [...document.querySelectorAll(s
   const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height];
 }), selector);
 async function auditCampGrid(p, w, h) {
-  const cards = await boxes(p, '.camp-entrances > *, .camp-outfitter, .hamlet-buildings > *');
-  const [[left, top, width], [right], [, outfitY], [, upgradesY]] = cards;
-  assert.equal(left, 12); assert.equal(right, left + width + 8);
+  const cards = await boxes(p, '.camp-entrances > *, .camp-utility > *, .hamlet-buildings > *');
+  const [[left, top, width], [right], [, outfitY], , [, upgradesY]] = cards;
+  assert.equal(left, 12); assert.equal(width, (w - 32) / 2); assert.equal(right, left + width + 8);
   assert.deepEqual(cards, [
-    [left, top, width, 104], [right, top, width, 104], [left, outfitY, w - 24, 64],
+    [left, top, width, 104], [right, top, width, 104], [left, outfitY, width, 64], [right, outfitY, width, 64],
     [left, upgradesY, width, 88], [right, upgradesY, width, 88],
     [left, upgradesY + 96, width, 88], [right, upgradesY + 96, width, 88],
   ]);
   assert.equal(outfitY, top + 112); assert.equal(upgradesY, outfitY + 72);
   const [[, statusY, , statusH], [, footerY, , footerH]] = await boxes(p, '.camp-status, .camp-footer');
-  assert.ok(cards[6][1] + cards[6][3] < statusY && statusY + statusH <= footerY && footerY + footerH === h);
+  assert.ok(cards[7][1] + cards[7][3] < statusY && statusY + statusH <= footerY && footerY + footerH === h);
   assert.equal(await p.evaluate(() => {
     const main = document.querySelector('.camp-stage');
     return main.scrollHeight - main.clientHeight;

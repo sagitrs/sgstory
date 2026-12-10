@@ -1,11 +1,10 @@
 import { CUP_TYPES } from '../engine/kiln-cup-duel.js';
 import { storyCardDefinition } from '../engine/job-policy.js';
 import { listHeroClasses } from '../worlds/heroes.js';
-import { esc } from './components/primitives.js';
+import { button, esc } from './components/primitives.js';
 import { worldCopy } from './i18n.js';
 import { cardMechanicDetails, rewardDetailMarkup } from './reward-detail.js';
 import { cardView } from './viewmodel.js';
-import { button } from './worlds-view.js';
 
 const copy = {
   title: ['Kiln Cup Duel', '熔炉拼酒局'], enter: ['Sit for a Drink', '坐下拼酒'], start: ['Start Duel', '开桌'],
@@ -37,11 +36,11 @@ const knownCard = id => storyCardDefinition(id) ?? listHeroClasses().flatMap(her
 const goldText = (gold, locale) => locale === 'zh' ? `${gold} 金` : `${gold}G`;
 const roundText = (round, locale) => locale === 'zh' ? `第 ${round}/2 盘` : `Round ${round}/2`;
 
-export function cupReceiptText(receipt, locale) {
+export function cupReceiptText(receipt, locale, host) {
   const card = receipt.cardId && knownCard(receipt.cardId);
   return [cupText(receipt.outcome, locale), `${cupText('player', locale)} ${receipt.playerTipsy}/5`,
     `${cupText('keeper', locale)} ${receipt.keeperTipsy}/5`, goldText(receipt.gold, locale),
-    card && cardName(card, locale), receipt.curse && cupText('hungover', locale)].filter(Boolean).join(' · ');
+    card && cardName(card, locale), receipt.curse && (host?.hungover ?? cupText('hungover', locale))].filter(Boolean).join(' · ');
 }
 
 export function cupCardDetail(prize, locale) {
@@ -49,14 +48,14 @@ export function cupCardDetail(prize, locale) {
   return rewardDetailMarkup({ ...view, mechanicDetails: cardMechanicDetails(prize, locale) }, { kind: 'card', locale });
 }
 
-export function cupRules(locale) {
+export function cupRules(locale, host) {
   if (locale === 'zh') return [
     '每盘各有 2 杯清水（醉意−1）、1 杯琥珀（+1）、2 杯炉红（+2）。醉意最低为 0，达到 5 即晕倒。第一盘旅人先手，第二盘司炉人先手。',
     '每回合可先出一张戏法，然后决定自己喝或递杯。自己喝到清水可再行动一次；其余情况交换。杯喝完先换盘或结算。',
     '起手各一张牌，首次达到醉意 1 和 3 时各摸一张。上限两张，满手时公开弃掉新牌。换盘仅清除锡盖，醉意、手牌和门槛保留。',
     '闻香：公开下一杯。已知杯型或只剩一种杯型时不可用。冷布：自己的醉意减 1，醉意为 0 时不可用。锡盖：本盘下一杯自己喝到的酒减 1，清水不消耗锡盖。已有锡盖时不可用。',
     '司炉人每回合选第一项可用戏法：醉意至少 3 用冷布；下杯未知且同时剩水和酒时用闻香；无锡盖且还剩酒时用锡盖；否则跳过。已知是水就自己喝，已知是酒就递杯。未知时，余水至少占一半就自己喝，否则递杯。',
-    '司炉人晕倒或十杯后旅人醉意更低即胜，选择公示普通职业牌或 12 金。平局 4 金，点数落败或离桌 0 金。旅人晕倒即获得醉酒（不可打出，结算两个不同战斗节点后移除）。',
+    `司炉人晕倒或十杯后旅人醉意更低即胜，选择公示普通职业牌或 12 金。平局 4 金，点数落败或离桌 0 金。${host ? '旅人晕倒时记作醉酒（仅模拟）。' : '旅人晕倒即获得醉酒（不可打出，结算两个不同战斗节点后移除）。'}`,
   ].map(line).join('');
   return [
     'Each round has 2 Water (Tipsy −1), 1 Amber (+1), and 2 Kiln-Red (+2). Tipsy bottoms out at 0. At 5, you pass out. The Traveler starts round 1 and the Keeper starts round 2.',
@@ -64,7 +63,7 @@ export function cupRules(locale) {
     'Each seat starts with one trick and draws on first reaching Tipsy 1 and 3. If your two slots are full, you publicly discard the new trick. Tipsy, thresholds and hands carry into round 2. Tin Lids clear.',
     'Nose reveals the next cup. It is unavailable when the type is known or only one type remains. Cool Rag lowers your Tipsy by 1 and requires positive Tipsy. Tin Lid reduces your next alcohol cup by 1 this round. Water leaves it armed. You can only use it while unshielded.',
     'Keeper plays the first legal trick in this order: Cool Rag at Tipsy 3 or higher, Nose if the cup is unknown and both water and alcohol remain, Tin Lid if unshielded and alcohol remains. Otherwise the Keeper skips the trick. The Keeper drinks known water and serves known alcohol. If the cup is unknown, the Keeper drinks when at least half the remaining cups are water and serves otherwise.',
-    'Win if the Keeper passes out or your Tipsy is lower after ten cups. Choose the disclosed common class card or 12G. A draw pays 4G. Losing on points or leaving pays 0G. Passing out adds Hungover, an unplayable card that clears after two distinct combat nodes.',
+    `Win if the Keeper passes out or your Tipsy is lower after ten cups. Choose the disclosed common class card or 12G. A draw pays 4G. Losing on points or leaving pays 0G. ${host ? 'Passing out records Hungover (Practice only).' : 'Passing out adds Hungover, an unplayable card that clears after two distinct combat nodes.'}`,
   ].map(line).join('');
 }
 
@@ -98,31 +97,35 @@ function gauges(view, locale, receipt) {
   }).join('')}</div>`;
 }
 
-export function cupMarkup(view, locale, { story, receipt }) {
+export function cupMarkup(view, locale, { story, receipt, host }) {
   const t = key => cupText(key, locale);
   const b = (id, key, attrs = '') => button(id, esc(t(key)), attrs);
   const dialog = 'aria-haspopup="dialog"';
   const header = `<header><h1>${t('title')}</h1>${b('cup-rules', 'rules', dialog)}
-    ${receipt ? '' : story ? b('hamlet-recall', 'recall', dialog) : b('settings', 'settings', dialog)}</header>`;
+    ${host ? host.settings : receipt ? '' : story ? b('hamlet-recall', 'recall', dialog) : b('settings', 'settings', dialog)}</header>`;
   const recap = receipt ? [...(receipt.last ?? []), ...(receipt.recap ?? [])] :
     [...view.last.filter(event => event.threshold), ...view.recap];
   const recapList = `<ol class="cup-recap" id="cup-recap" hidden>${recap.map(event =>
     `<li>${esc(describeEvent(event, locale))}</li>`).join('')}</ol>`;
   const recapButton = b('cup-toggle-recap', 'recap',
     `aria-expanded="false" aria-controls="cup-recap" aria-disabled="${!recap.length}"`);
-  if (receipt) return `<main class="minigame-scene cup-scene" data-testid="cup-receipt">${header}
-    <div class="forge-intro">${line(t(receipt.outcome))}</div>
-    <div class="cup-table cup-result">${gauges(null, locale, receipt)}
-      <div><strong>${goldText(receipt.gold, locale)}</strong>
-        ${receipt.curse ? line(locale === 'zh' ? '醉酒 · 两场不同战斗后清除' : 'Hungover · clears after 2 distinct combats') : ''}</div>
-      ${recapList}</div>
-    <div class="forge-feedback cup-feedback">${line(cupReceiptText(receipt, locale))}${recapButton}</div><div></div>
-    <nav>${b('cup-again', 'again')}${b('cup-picker', 'picker')}</nav></main>`;
+  if (receipt) {
+    const card = receipt.cardId && knownCard(receipt.cardId);
+    return `<main class="minigame-scene cup-scene" data-testid="cup-receipt">${header}
+      <div class="forge-intro">${line(host ? `${host.practice} · ${host.prize}` : t(receipt.outcome))}</div>
+      <div class="cup-table cup-result">${gauges(null, locale, receipt)}
+        <div>${card ? `<strong class="cup-result-card">${esc(cardName(card, locale))}</strong>${line(host?.prize ?? t('prizeLabel'))}`
+          : `<strong>${goldText(receipt.gold, locale)}</strong>`}
+          ${receipt.curse ? line(host?.hungover ?? (locale === 'zh' ? '醉酒 · 两场不同战斗后清除' : 'Hungover · clears after 2 distinct combats')) : ''}</div>
+        ${recapList}</div>
+      <div class="forge-feedback cup-feedback">${line(cupReceiptText(receipt, locale, host))}${recapButton}</div><div></div>
+      <nav>${b('cup-again', 'again', host?.againDisabled ? 'aria-disabled="true"' : '')}${button('cup-picker', esc(host?.back ?? t('picker')))}</nav></main>`;
+  }
 
   const claim = view.phase === 'claim';
   const micro = { nose: 'peek', 'cool-rag': 'cool', 'tin-lid': 'lid' };
   return `<main class="minigame-scene cup-scene" data-testid="cup-table">${header}
-    <div class="forge-intro">${line(t('intro'))}${line(t('risk'))}</div>
+    <div class="forge-intro">${line(host?.practice ?? t('intro'))}${line(t('risk'))}</div>
     <div class="cup-table">
       <div class="cup-round"><strong>${roundText(view.round, locale)}</strong>
         <div class="cup-counts">${CUP_TYPES.map(type => `<span>${t(type)} <b>${view.remaining[type]}</b></span>`).join('')}</div></div>
@@ -130,7 +133,7 @@ export function cupMarkup(view, locale, { story, receipt }) {
       <div class="cup-face-row">
         <div class="cup-face" data-known="${view.known !== null}"><small>${t('next')}</small>
           <strong>${claim ? '—' : t(view.known ?? 'unknown')}</strong></div>
-        ${view.prize ? button('cup-prize', `<small>${t('prizeLabel')}</small><strong>${esc(cardName(view.prize, locale))}</strong>`, dialog) : `<span>${t('gold')}</span>`}
+        ${view.prize ? button('cup-prize', `<small>${esc(host?.prize ?? t('prizeLabel'))}</small><strong>${esc(cardName(view.prize, locale))}</strong>`, dialog) : `<span>${t('gold')}</span>`}
       </div>
       ${recapList}
     </div>
@@ -145,14 +148,14 @@ export function cupMarkup(view, locale, { story, receipt }) {
         `<span class="cup-empty">${t('empty')}</span>`;
     }).join('')}</div>
     <nav>${claim ? b('cup-claim', 'claim', `${dialog} aria-disabled="${!view.prize}"`) + b('cup-gold', 'gold') :
-      b('cup-drink', 'drink') + b('cup-serve', 'serve')}${b('mg-forfeit', 'leave', dialog)}</nav>
+      b('cup-drink', 'drink') + b('cup-serve', 'serve')}${button('mg-forfeit', esc(host?.abandon ?? t('leave')), dialog)}</nav>
   </main>`;
 }
 
-export function handleCupControl(clicked, { view, receipt, locale, modal, sheet, submit }) {
+export function handleCupControl(clicked, { view, receipt, locale, modal, sheet, submit, host }) {
   const id = clicked.dataset.control, t = key => cupText(key, locale);
   if (id === 'cup-rules' && (view || receipt)) {
-    sheet(id, t('title'), cupRules(locale), '', clicked);
+    sheet(id, t('title'), cupRules(locale, host), '', clicked);
     return true;
   }
   if (clicked.getAttribute('aria-disabled') === 'true') return true;
@@ -172,7 +175,7 @@ export function handleCupControl(clicked, { view, receipt, locale, modal, sheet,
   } else if (id === 'cup-gold') submit('mg-claim', 'gold');
   else if (id === 'cup-drink' || id === 'cup-serve') submit('mg-drink', id === 'cup-drink' ? 'self' : 'keeper');
   else if (clicked.dataset.trick) submit('mg-trick', clicked.dataset.trick);
-  else if (id === 'mg-forfeit') sheet('cup-leave', t('leave'), line(t('loss')), button('cup-confirm-leave', esc(t('leave'))), clicked);
+  else if (id === 'mg-forfeit') sheet('cup-leave', host?.abandon ?? t('leave'), line(host?.abandonText ?? t('loss')), button('cup-confirm-leave', esc(host?.abandon ?? t('leave'))), clicked);
   else return false;
   return true;
 }

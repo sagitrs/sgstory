@@ -186,10 +186,10 @@ async function geometry(p, w, h, lang, label) {
 }
 async function campGeometry(p, w, h, identity) {
   assert.ok(await has(p, `[data-portal-camp="${identity}"]`));
-  const items = await rects(p, '.camp-entrances > *, .camp-outfitter, .hamlet-buildings > *');
-  const [[, top], , [, outfitTop], [, upgradeTop]] = items;
+  const items = await rects(p, '.camp-entrances > *, .camp-utility > *, .hamlet-buildings > *');
+  const [[, top], , [, outfitTop], , [, upgradeTop]] = items;
   const side = (w - 32) / 2, right = side + 20;
-  assert.deepEqual(items, [[12, top, side, 104], [right, top, side, 104], [12, outfitTop, w - 24, 64],
+  assert.deepEqual(items, [[12, top, side, 104], [right, top, side, 104], [12, outfitTop, side, 64], [right, outfitTop, side, 64],
     [12, upgradeTop, side, 88], [right, upgradeTop, side, 88], [12, upgradeTop + 96, side, 88], [right, upgradeTop + 96, side, 88]]);
   assert.equal(outfitTop, top + 112); assert.equal(upgradeTop, outfitTop + 72);
   const [[, , , hudH], [, statusY, , statusH], [, footY, , footH]] = await rects(p, '.hamlet-hud, .camp-status, .camp-footer');

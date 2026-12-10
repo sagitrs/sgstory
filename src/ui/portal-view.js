@@ -5,7 +5,8 @@ import { HAMLET_BUILDINGS, HAMLET_TRACKS } from '../worlds/hamlet-rules.js';
 import { kilnRouteForStar, TOWER_DEPTHS } from '../worlds/tower-catalog.js';
 import { esc, icon } from './components/primitives.js';
 import { campBuildingName, portalLanguage, portalTranslator } from './portal-copy.js';
-import { CAMP_HREF, PORTAL_HREFS, SANDBOX_HREF, campIdentity, campReturnHref } from './portal-routes.js';
+import { CAMP_HREF, PORTAL_HREFS, SANDBOX_HREF, TAVERN_HREF, campIdentity, campReturnHref } from './portal-routes.js';
+import { TAVERN_TABLES } from '../worlds/tavern-tables.js';
 import { jobName, outfitterBadge, travelerTranslator } from './traveler-copy.js';
 
 const unpromotedBridge = state => Boolean(state) &&
@@ -121,6 +122,12 @@ export function campMarkup(options = {}) {
     <strong>${esc(jt('outfitter'))}</strong><small>${esc(jt('outfitterSubtitle'))}</small></span>
     <span class="camp-outfitter-badge" data-outfitter-job="${esc(outfitJob)}">${esc(outfitterBadge(persona, outfitJob, locale))}</span>`,
   `class="camp-outfitter" ${dialog}`);
+  const zh = portalLanguage(locale) === 'zh-CN';
+  const tavern = `<a class="camp-tavern" data-control="camp-tavern" href="${TAVERN_HREF}">
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
+      <path d="M4 5h12v8a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 7h3a2 2 0 0 1 0 4h-3M3 21h15M7 8h6"/>
+    </svg><strong>${zh ? '营地酒馆' : 'Camp Tavern'}</strong><small>${zh ? '自由游玩' : 'Free play'}</small>
+    <span class="camp-tavern-badge">${TAVERN_TABLES.length} ${zh ? '桌开放' : 'tables'}</span></a>`;
   const notice = camp.identity === 'recovery' ? t('recoverReplace') : '';
   // The ordinary Camp never needs to read the Custom slot for its status or subtitle.
   const receipt = projectReturnsView({ storyState, locale, requestedReturn,
@@ -152,7 +159,7 @@ export function campMarkup(options = {}) {
         <a class="camp-sandbox" href="${SANDBOX_HREF}" data-control="camp-sandbox">${icon('star-orbit')}
           <strong>${esc(t('sandbox'))}</strong><small>${esc(t('sandboxSubtitle'))}</small></a>
       </div>
-      ${outfitter}
+      <div class="camp-utility">${outfitter}${tavern}</div>
       <div class="hamlet-buildings">${buildingCards}</div>
       <aside class="camp-status" role="status"${!customReturn && receipt.story && camp.identity === 'ready' ? ' data-testid="last-return"' : ''}>${esc(status)}</aside>
     </main>

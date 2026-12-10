@@ -641,21 +641,30 @@
 .camp-sandbox .icon { color: #e1ccff; }
 .camp-entrances strong { font-size: 1.05rem; }
 .camp-entrances small { min-height: 2.4em; color: var(--muted); font-size: .78rem; }
-.camp-outfitter {
-  display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 8px;
-  height: 64px; padding: 6px 10px; text-align: start;
-  border: 1px solid #81aaa8; border-radius: 12px; color: var(--text);
-  background: linear-gradient(130deg, #365357, #283a40 70%);
+.camp-utility { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.camp-utility > * {
+  display: grid; grid-template-columns: 20px minmax(0, 1fr); grid-template-rows: 16px 15px 18px;
+  align-content: center; align-items: center; gap: 1px 5px; box-sizing: border-box;
+  height: 64px; padding: 4px 6px; text-align: start; text-decoration: none;
+  border: 1px solid; border-radius: 12px; color: var(--text);
   box-shadow: inset 0 0 0 3px #19272c77, 0 3px 12px #100c0a77;
 }
-.camp-outfitter .icon { width: 28px; height: 28px; color: #bfe1d8; }
-.camp-outfitter-copy { display: grid; gap: 2px; }
-.camp-outfitter-copy strong { font-size: 14px; line-height: 18px; }
-.camp-outfitter-copy small { color: #c5d4d2; font-size: 12px; line-height: 15px; }
-.camp-outfitter-badge {
-  padding: 3px 7px; border-radius: 6px; border: 1px solid #688885;
-  background: #1e3034; color: #d1f3ea; font-size: 12px; line-height: 16px;
+.camp-outfitter { border-color: #81aaa8; background: linear-gradient(130deg, #365357, #283a40 70%); }
+.camp-tavern { border-color: #c38a60; background: linear-gradient(130deg, #67422f, #3c2721 75%); }
+.camp-utility svg { grid-area: 2 / 1 / 4 / 2; width: 20px; height: 20px; }
+.camp-outfitter .icon { color: #bfe1d8; }
+.camp-tavern svg { color: #ffc27d; }
+.camp-outfitter-copy { display: contents; }
+.camp-utility strong { grid-area: 1 / 1 / 2 / 3; font-size: 14px; line-height: 16px; }
+.camp-utility small { grid-area: 2 / 2; color: #c5d4d2; font-size: 12px; line-height: 15px; }
+.camp-tavern small { color: #f0cfb4; }
+.camp-utility :is(.camp-outfitter-badge, .camp-tavern-badge) {
+  grid-area: 3 / 2; justify-self: start;
+  padding: 0 4px; border-radius: 6px; border: 1px solid; font-size: 12px; line-height: 16px;
 }
+.camp-outfitter-badge { border-color: #688885; background: #1e3034; color: #d1f3ea; }
+.camp-tavern-badge { border-color: #ad7950; background: #3b2921; color: #ffd6a0; }
+.camp-utility > :focus-visible { outline: 2px solid var(--target); outline-offset: -3px; }
 .worlds[data-portal-camp] .hamlet-buildings { gap: 8px; }
 .worlds[data-portal-camp] .hamlet-building { height: 88px; min-height: 0; gap: 3px; padding: 4px; }
 .worlds[data-portal-camp] .camp-status {

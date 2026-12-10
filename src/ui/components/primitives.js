@@ -132,3 +132,6 @@ export function targetButton(target, extra = '') {
   return `<button type="button" class="scene-target" data-testid="target-${esc(target.id)}" data-target-id="${esc(target.id)}">
     ${art(target)} <span><strong>${esc(target.name)}</strong>${extra}</span></button>`;
 }
+
+export const button = (id, content, attrs = '') =>
+  `<button type="button" data-control="${id}" data-testid="${id}" ${attrs}>${content}</button>`;

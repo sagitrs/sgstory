@@ -1,4 +1,5 @@
 export const WORLDS_HREF = './worlds.html';
+export const TAVERN_HREF = './tavern.html';
 export const CUSTOM_HREF = './custom.html';
 export const SANDBOX_HREF = `${CUSTOM_HREF}#sandbox`;
 export const CAMP_HREF = `${WORLDS_HREF}#camp`;

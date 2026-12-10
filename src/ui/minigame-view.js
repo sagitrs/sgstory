@@ -1,3 +1,5 @@
+import { KILN_CUP_DUEL } from '../engine/kiln-cup-duel.js';
+import { cupAnnouncement, cupCardDetail, cupMarkup, cupReceiptText, cupRules, cupText, handleCupControl } from './kiln-cup-view.js';
 import { FORGE_TECHNIQUES, forgeBand } from '../engine/forge-overheat.js';
 import { esc } from './components/primitives.js';
 import { worldCopy } from './i18n.js';
@@ -26,7 +28,23 @@ const copy = {
   picker: ['Return to Picker', '返回选池'], loss: ['Leaving forfeits any unclaimed forge rewards.', '离开将放弃所有未领取的炉桌奖品。'],
   include: ['Include in pool', '加入遭遇池'],
 };
-export const minigameText = (key, locale) => copy[key][locale === 'zh' ? 1 : 0];
+export const minigameText = (key, locale, gameId) =>
+  gameId === KILN_CUP_DUEL && ['title', 'enter', 'start', 'intro', 'loss'].includes(key) ? cupText(key, locale) : copy[key][locale === 'zh' ? 1 : 0];
+export const minigameControl = (gameId, suffix) => `${gameId === KILN_CUP_DUEL ? 'cup' : 'forge'}-${suffix}`;
+
+export function minigameRules(gameId, locale, { upgrades, prize } = {}) {
+  if (gameId !== KILN_CUP_DUEL) return forgeRules(locale, upgrades);
+  const preview = prize ? `<section><h3>${esc(cupText('prizeLabel', locale))}</h3>${cupCardDetail(prize, locale)}</section>` : '';
+  return preview + cupRules(locale);
+}
+
+export function minigameAnnouncement(scene, locale) {
+  return scene.gameId === KILN_CUP_DUEL ? cupAnnouncement(scene.view, locale) : forgeAnnouncement(scene.view, locale);
+}
+
+export function handleMinigameControl(clicked, gameId, options) {
+  return gameId === KILN_CUP_DUEL ? handleCupControl(clicked, options) : handleForgeControl(clicked, options);
+}
 // The journal stores explicit actions, while revision-zero playtests carry the
 // printing ID in the pool. Either may arrive through a storage event.
 export const hasMinigameJournal = bytes => typeof bytes === 'string' && /"mg-|minigame\//.test(bytes);
@@ -47,6 +65,7 @@ const techniques = {
 };
 const gold = (amount, locale) => locale === 'zh' ? `${amount} 金` : `${amount}G`;
 export function minigameReceiptText(receipt, locale) {
+  if (receipt.gameId === KILN_CUP_DUEL) return cupReceiptText(receipt, locale);
   return `${minigameText(receipt.outcome, locale)} · ${receipt.temperature}° · ${gold(receipt.gold, locale)}${receipt.upgrade ?
     ` · ${locale === 'zh' ? '已升级 1 张牌' : 'Card upgraded'}` : ''}`;
 }
@@ -75,7 +94,8 @@ export function forgeAnnouncement(view, locale) {
   return `${t(verb)} · ${heat}${view.temperature}°`;
 }
 
-export function minigameMarkup(view, locale, { story = false, receipt } = {}) {
+export function minigameMarkup(view, locale, { story = false, receipt, gameId = receipt?.gameId } = {}) {
+  if (gameId === KILN_CUP_DUEL) return cupMarkup(view, locale, { story, receipt });
   const t = key => minigameText(key, locale), primary = (id, label = t(id), attrs = '') => button(id, esc(label), attrs);
   const action = id => primary(id, t(id), `aria-disabled="${!view.legal.includes(id)}"`);
   const header = `<header><h1>${esc(t('title'))}</h1>${primary('forge-rules', t('rules'), 'aria-haspopup="dialog"')}

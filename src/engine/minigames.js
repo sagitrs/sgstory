@@ -1,7 +1,8 @@
+import { KILN_CUP_DUEL, kilnCupDuel } from './kiln-cup-duel.js';
 import { FORGE_OVERHEAT, forgeOverheat } from './forge-overheat.js';
 import { createRng } from './rng.js';
 
-export const MINIGAMES = Object.freeze({ [FORGE_OVERHEAT]: forgeOverheat });
+export const MINIGAMES = Object.freeze({ [FORGE_OVERHEAT]: forgeOverheat, [KILN_CUP_DUEL]: kilnCupDuel });
 export const minigameArity = Object.freeze(Object.assign({ 'mg-start': 2, 'mg-claim': 2, 'mg-forfeit': 1 },
   ...Object.values(MINIGAMES).map(game => game.actions)));
 export const isMinigameVerb = verb => Object.hasOwn(minigameArity, verb);
@@ -27,6 +28,7 @@ export function openMinigame(gameId, context) {
 
 export function allowsMinigameAction(scene, [verb, choice]) {
   if (!games.has(scene) || !scene.view.legal.includes(verb)) return false;
+  if (scene.view.choices) return scene.view.choices[verb]?.includes(choice) ?? (choice == null);
   return verb !== 'mg-claim' || choice === 'skip' || scene.view.upgrades.some(card => card.instanceId === choice);
 }
 
@@ -35,6 +37,6 @@ export function playMinigame(scene, action, economyContext) {
   const kernel = MINIGAMES[gameId];
   const game = kernel.step(games.get(scene), action);
   if (game.phase !== 'terminal') return { scene: sceneFor(gameId, r, col, game) };
-  const plan = kernel.settle(game, action[1], economyContext);
+  const plan = kernel.settle(game, action[0] === 'mg-claim' ? action[1] : undefined, economyContext);
   return { plan: { ...plan, receipt: { gameId, r, col, ...plan.receipt } } };
 }

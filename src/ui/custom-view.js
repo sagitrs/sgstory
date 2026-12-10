@@ -1,4 +1,4 @@
-import { minigameMarkup, minigameReceiptText, minigameText } from './minigame-view.js';
+import { minigameControl, minigameMarkup, minigameReceiptText, minigameText } from './minigame-view.js';
 import { formatRelicRules } from './relic-format.js';
 import { currentCustomEvent, currentCustomNode, customCache, customDraft, customMap, customMinigameEntry, customQuotes, customStock, isInstantPlaytest,
   resolveCustomDiscovery, resolveCustomOp } from '../engine/custom-run.js';
@@ -165,8 +165,9 @@ function routeMarkup(state, t, locale) {
 }
 
 export function customMarkup(state, vm, { page, narrative }) {
+  const gameId = customMinigameEntry(state);
   const { locale, phase } = vm, t = customTranslator(locale);
-  if (phase === 'minigame') return minigameMarkup(state.scene.view, locale, { receipt: state.minigameReceipt });
+  if (phase === 'minigame') return minigameMarkup(state.scene.view, locale, { receipt: state.minigameReceipt, gameId: state.scene.gameId });
   narrative = state.minigameReceipt ? minigameReceiptText(state.minigameReceipt, locale) : narrative;
   const hud = worldsHud(state, vm, vm.sandbox ? (key, ...args) => key === 'floorChip' ? vm.stop : t(key, ...args) : t);
   const poolButton = vm.sandbox ? runPoolButton(locale) : floorPackButton(locale);
@@ -211,6 +212,7 @@ export function customMarkup(state, vm, { page, narrative }) {
       <div class="climb-story" tabindex="0" role="region" aria-label="${esc(t('storyRegion'))}">${phase === 'shop' ? quote : `${vm.sandbox && phase === 'endpoint' ? quote : ''}${vm.paragraphs.map(p).join('')}`}${stock}</div>
       <div class="worlds-targets" style="--targets:${vm.entities.length}">${vm.entities.map(entity => `<button type="button" class="actor worlds-target" data-target-id="${esc(entity.id)}" data-testid="target-${esc(entity.id)}">
         ${art(entity)}<span><strong>${esc(entity.name)}</strong><small>${esc(t(entity.entityKind))}</small></span></button>`).join('')}</div>`, 'climb-story-stage')}
-    ${forecast(t('gesture'))}${hand(vm.cards)}${nav(customMinigameEntry(state) && button('forge-enter', esc(minigameText('enter', locale)), 'aria-haspopup="dialog"'),
+    ${forecast(t('gesture'))}${hand(vm.cards)}${nav(gameId && button(minigameControl(gameId, 'enter'),
+      esc(minigameText('enter', locale, gameId)), 'aria-haspopup="dialog"'),
       phase !== 'endpoint' ? button('pass', esc(t('pass'))) : '', poolButton)}`;
 }

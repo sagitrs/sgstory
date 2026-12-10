@@ -1,3 +1,4 @@
+import { cupPrize, KILN_CUP_DUEL } from './kiln-cup-duel.js';
 import { FORGE_OVERHEAT } from './forge-overheat.js';
 import { allowsMinigameAction, isMinigameVerb, minigameRng, openMinigame, playMinigame } from './minigames.js';
 import { composePacks, CUSTOM_DEAL_RULES, dealFloorFromPacks, resolveFloorCard, storyRngForFloor } from './floor-pack-deal.js';
@@ -185,13 +186,17 @@ export const currentTowerNode = state => {
 export const currentTowerEvent = state => ['event', 'district'].includes(state.activeLeg?.scene.kind) ? currentNode(state)?.event ?? null : null;
 export function towerMinigameEntry(state) {
   const leg = state.activeLeg;
-  if (!state.equippedJobId || !leg || leg.world !== 'kiln' || leg.depthId !== 'tower:23' || leg.routeKind !== 'chronicle' ||
-      leg.peaceful || leg.transit || !['kiln:year20', 'kiln:rebel2'].includes(leg.routeId)) return null;
+  if (!state.equippedJobId || !leg || leg.world !== 'kiln' || leg.routeKind !== 'chronicle' ||
+      leg.peaceful || leg.transit) return null;
+  const cup = leg.depthId === 'tower:21' && leg.routeId === 'kiln:year0';
+  const forge = leg.depthId === 'tower:23' && ['kiln:year20', 'kiln:rebel2'].includes(leg.routeId);
+  if (!cup && !forge) return null;
+  const gameId = cup ? KILN_CUP_DUEL : FORGE_OVERHEAT;
   const { scene } = leg;
   const row = rowOf(state);
   if (scene.kind !== 'event' || scene.r !== 6 || !row || row.done || row.attack || row.gameId) return null;
-  const col = minigameRng(FORGE_OVERHEAT, { seed: state.seed, source: leg.routeId, r: 6, col: 0 }, 'door').nextInt(0, 1);
-  return scene.col === col ? FORGE_OVERHEAT : null;
+  const col = minigameRng(gameId, { seed: state.seed, source: leg.routeId, r: 6, col: 0 }, 'door').nextInt(0, 1);
+  return scene.col === col ? gameId : null;
 }
 
 export const towerDraft = state => state.activeLeg?.scene.draft ?? [];
@@ -506,12 +511,30 @@ export function towerMinigameUpgrades(state) {
   return state.activeLeg.deck.map(card => minigameUpgrade(state, card.id)).filter(Boolean);
 }
 
+function towerCupContext(state) {
+  const { jobId, routeId, scene: { r, col } } = state.activeLeg;
+  const classCards = getTravelerJob(jobId).jobCards.filter(def => canOffer(jobId, { kind: 'event', worldId: 'kiln' }, def));
+  return { seed: state.seed, source: routeId, r, col, classCards };
+}
+
+export function towerCupPrize(state) {
+  const context = towerCupContext(state);
+  return cupPrize(context.classCards, minigameRng(KILN_CUP_DUEL, context, 'reward/class'));
+}
+
 function planMinigame(state, verb, entity, selection) {
   if (selection !== undefined) return deny('invalidSelection');
   if (verb === 'mg-start') return typeof entity === 'string' && towerMinigameEntry(state) === entity ? allow() : deny('wrongScene');
-  if (verb === 'mg-claim' ? typeof entity !== 'string' : entity !== null) return deny('wrongTarget');
-  return allowsMinigameAction(state.activeLeg.scene, [verb, entity]) &&
-    (verb !== 'mg-claim' || entity === 'skip' || minigameUpgrade(state, entity)) ? allow() : deny('invalidMinigameAction');
+  const hasTarget = ['mg-claim', 'mg-drink', 'mg-trick'].includes(verb);
+  if (hasTarget ? typeof entity !== 'string' : entity !== null) return deny('wrongTarget');
+  const { scene } = state.activeLeg;
+  if (!allowsMinigameAction(scene, [verb, entity])) return deny('invalidMinigameAction');
+  if (verb === 'mg-claim') {
+    const allowed = scene.gameId === KILN_CUP_DUEL ? entity === 'gold' || acquire(state, 'event', 'kiln', entity) :
+      entity === 'skip' || minigameUpgrade(state, entity);
+    if (!allowed) return deny('invalidMinigameAction');
+  }
+  return allow();
 }
 
 function planUpstairs(state, verb, entity, selection, maxAct) {
@@ -1234,7 +1257,7 @@ function commitMinigame(tx, action) {
   if (plan.effects.length) {
     const view = economy(next);
     view.deck = view.deck.filter(card => !isTrainingCard(card));
-    const bargain = towerEventPlan(view, eventContext(next, node),
+    const bargain = towerEventPlan(view, { ...eventContext(next, node), offeredCardId: plan.offeredCardId },
       { id: plan.receipt.gameId, effects: plan.effects }, null, plan.selection);
     need(bargain.allowed, bargain.reasonKey);
     applyEvent(tx, bargain, node);
@@ -1254,8 +1277,9 @@ function commitVerb(state, { verbId, entityId, selection }, params, record) {
   }
   const { scene } = leg;
   if (verbId === 'mg-start') {
-    leg.scene = openMinigame(entityId, { seed: state.seed, source: leg.routeId, r: scene.r, col: scene.col,
-      upgrades: towerMinigameUpgrades(state) });
+    const context = entityId === KILN_CUP_DUEL ? towerCupContext(state) :
+      { seed: state.seed, source: leg.routeId, r: scene.r, col: scene.col, upgrades: towerMinigameUpgrades(state) };
+    leg.scene = openMinigame(entityId, context);
     patchRow(next, { gameId: entityId });
     return tx.publish();
   }

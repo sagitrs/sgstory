@@ -1,8 +1,9 @@
+import { CUP_TRICKS, cupPrize, KILN_CUP_DUEL } from './kiln-cup-duel.js';
 import { classifyCard } from './job-policy.js';
 import { composePacks, customRngForFloor, CUSTOM_DEAL_RULES, dealFloorFromPacks, resolveFloorCard } from './floor-pack-deal.js';
 import { endLabTurn, inspectLabPlay, playLabCard, previewLabEndTurn, previewLabPlay, startLabCombat } from './lab-combat.js';
 import { labExtraCards, labOpeningSamples, makeLabDraft, makeLabShop, normalizeLab } from './lab-run-policy.js';
-import { allowsMinigameAction, isMinigameVerb, MINIGAMES, minigameArity, openMinigame, playMinigame } from './minigames.js';
+import { allowsMinigameAction, isMinigameVerb, MINIGAMES, minigameArity, minigameRng, openMinigame, playMinigame } from './minigames.js';
 import { addCard, attackPlan, eraUpgrade, eventPlan, legalEraSelection } from './pack-event-plan.js';
 import { dealSandbox, instantPlaytestPrinting, normalizeSandboxPool, sandboxPoolFromPreset, sandboxRng, SANDBOX_DEAL_RULES, SANDBOX_SCHEMA } from './sandbox-deal.js';
 import { sandboxEventContext, sandboxQuotes } from './sandbox-events.js';
@@ -213,6 +214,8 @@ export function validateCustomOp(op) {
       }
       break;
     case 'mg-start': need(typeof first === 'string' && Object.hasOwn(MINIGAMES, first), 'unknown minigame'); break;
+    case 'mg-trick': need(CUP_TRICKS.includes(first), 'invalid trick'); break;
+    case 'mg-drink': need(first === 'self' || first === 'keeper', 'invalid drinker'); break;
     case 'mg-claim': case 'buy': case 'attack': boundIdentifier(first); break;
     case 'cache': case 'draft': case 'rest': nullableId(first); break;
   }
@@ -323,9 +326,17 @@ export function customMinigameUpgrades(state) {
     .map(({ instance, ...preview }) => preview);
 }
 
+const customCupCards = state => state.schema === SANDBOX_MIX_SCHEMA ? sandboxJobCards(state.loot) : getHeroClass(state.heroId).classCards;
+
+export function customCupPrize(state) {
+  const { r, col } = state.scene;
+  const context = { seed: state.seed, source: currentCustomNode(state).card.id, r, col };
+  return cupPrize(customCupCards(state), minigameRng(KILN_CUP_DUEL, context, 'reward/class'));
+}
+
 function openSandboxMinigame(state, printing, r, col) {
   return openMinigame(printing.gameId, { seed: state.seed, source: printing.id, r, col,
-    upgrades: customMinigameUpgrades(state) });
+    ...(printing.gameId === KILN_CUP_DUEL ? { classCards: customCupCards(state) } : { upgrades: customMinigameUpgrades(state) }) });
 }
 
 export function customMinigameEntry(state) {
@@ -514,7 +525,9 @@ function commitMinigame(state, next, action) {
   const { scene, plan } = playMinigame(state.scene, action, { upgrade: id => customSandboxUpgrade(state, id) });
   if (scene) { next.scene = scene; return; }
   if (plan.effects.length) {
-    const bargain = eventPlan(state, { policy: { upgrade: customSandboxUpgrade } },
+    const policy = { upgrade: customSandboxUpgrade };
+    if (plan.offeredCardId) policy.classCards = customCupCards(state);
+    const bargain = eventPlan(state, { policy, offeredCardId: plan.offeredCardId },
       { id: plan.receipt.gameId, effects: plan.effects }, null, plan.selection);
     need(bargain.allowed, bargain.reasonKey);
     Object.assign(next, bargain.economy);

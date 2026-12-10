@@ -13,7 +13,7 @@ const copy = {
   remaining: ['Remaining charcoal', '剩余炭值'], unknown: ['Coal back', '炭背'],
   armed: ['Stoker armed +2°', '鼓风待生效 +2°'], inactive: ['Stoker idle', '未鼓风'],
   known: ['Next coal', '下一块炭'], next: ['Next tier', '下一奖带'], used: ['Used', '已用'],
-  ready: ['One use', '单次技法'], temperature: ['Temperature', '炉温'],
+  temperature: ['Temperature', '炉温'],
   'mg-coal': ['Add coal', '添炭'], 'mg-take-out': ['Take out', '出炉'], 'mg-forfeit': ['Leave table', '离桌'],
   'mg-peek': ['Peek', '试温'], 'mg-stoker': ['Stoker', '鼓风'], 'mg-vent': ['Vent', '泄压'], 'mg-quench': ['Quench', '急冷'],
   unbaked: ['Unbaked', '生坯'], rough: ['Rough Forge', '粗锻'], tempered: ['Tempered', '成品'],
@@ -33,6 +33,12 @@ export const hasMinigameJournal = bytes => typeof bytes === 'string' && /"mg-|mi
 
 const line = value => `<p>${esc(value)}</p>`;
 const bands = [['<14°', 'unbaked', 0], ['14–16°', 'rough', 4], ['17–20°', 'tempered', 9], ['21°', 'perfect', 9], ['>21°', 'overheat', 2]];
+const techniqueMicro = {
+  'mg-peek': ['See next', '看下张'],
+  'mg-stoker': ['Next +2°', '下张+2°'],
+  'mg-vent': ['Temp −6°', '降温−6°'],
+  'mg-quench': ['−2° & out', '−2°出炉'],
+};
 const techniques = {
   'mg-peek': ['Reveal the next raw coal value without drawing. Available with at least two coals left.', '查看下一块炭的原始温升，不抽取。至少余两块炭才可使用。'],
   'mg-stoker': ['Add 2° to the next coal you draw.', '下一块抽到的炭额外升温 2°。'],
@@ -85,7 +91,11 @@ export function minigameMarkup(view, locale, { story = false, receipt } = {}) {
   const modifier = stoker ? 2 : 0;
   const nextTier = bands.find(([, band]) => band === forgeBand(temperature < 14 ? 14 : temperature < 17 ? 17 : temperature < 21 ? 21 : 22));
   const [threshold, tier, prize] = nextTier;
-  const tierGold = tier === 'perfect' && !upgrades.length ? 17 : prize;
+  const prizeText = (band, amount) => {
+    if (band !== 'perfect') return gold(amount, locale);
+    if (!upgrades.length) return gold(17, locale);
+    return `${gold(amount, locale)} + ${locale === 'zh' ? '升级' : 'Upgrade'}`;
+  };
   const nextPrize = temperature >= 21 ? `${threshold} · ${t(tier)}` : `${t('next')} · ${threshold} ${t(tier)}`;
   const forecast = known == null ? '—' : `+${known}° → ${temperature + known + modifier}°`;
   const quench = known == null || !view.legal.includes('mg-quench') ? '' :
@@ -94,8 +104,8 @@ export function minigameMarkup(view, locale, { story = false, receipt } = {}) {
     <div class="forge-intro">${line(t('intro'))}${line(t('risk'))}</div>
     <div class="forge-table">
       <div class="forge-heat"><span>${esc(t('temperature'))}</span><strong class="forge-temperature">${temperature}°</strong></div>
-      <p class="forge-band">${esc(`${t(outcome)} · ${gold(view.gold, locale)}`)}</p>
-      <p class="forge-next">${esc(`${nextPrize} · ${gold(tierGold, locale)}`)}</p>
+      <p class="forge-band">${esc(`${t(outcome)} · ${prizeText(outcome, view.gold)}`)}</p>
+      <p class="forge-next">${esc(`${nextPrize} · ${prizeText(tier, prize)}`)}</p>
       <div class="forge-coals">${primary('forge-back', '◆', `aria-label="${esc(`${t('unknown')} · ${t('mg-coal')}`)}" aria-disabled="${!view.legal.includes('mg-coal')}"`)}
         <div><p>${esc(t('remaining'))}</p><p class="forge-values">${remaining.length ? remaining.map(coal => `+${coal}`).join('  ') : '—'}</p></div></div>
       <p class="forge-stoker">${esc(t(stoker ? 'armed' : 'inactive'))}</p>
@@ -104,7 +114,7 @@ export function minigameMarkup(view, locale, { story = false, receipt } = {}) {
     <div class="forge-feedback">${line(forgeAnnouncement(view, locale))}</div>
     <div class="forge-techniques" aria-label="${locale === 'zh' ? '技法' : 'Techniques'}">${FORGE_TECHNIQUES.map((verb, i) =>
       button(verb, `<span aria-hidden="true">${['◇', '↟', '↓', '◈'][i]}</span><strong>${esc(t(verb))}</strong>
-        <small>${esc(t(used.includes(verb) ? 'used' : 'ready'))}</small>`, `aria-disabled="${!view.legal.includes(verb)}"`)).join('')}</div>
+        <small>${esc(used.includes(verb) ? t('used') : techniqueMicro[verb][locale === 'zh' ? 1 : 0])}</small>`, `aria-disabled="${!view.legal.includes(verb)}"`)).join('')}</div>
     <nav>${phase === 'claim' ? primary('forge-claim', t('choose'), 'aria-haspopup="dialog"') +
       primary('forge-skip', t('skip')) : action('mg-coal') + action('mg-take-out')}${action('mg-forfeit')}</nav>
   </main>`;

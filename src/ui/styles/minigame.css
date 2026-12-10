@@ -67,7 +67,7 @@
 .forge-techniques, .minigame-scene nav { display: grid; gap: 6px; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; }
 .forge-techniques button span, .forge-techniques small { display: block; }
 .forge-techniques button span { color: var(--forge-gold); font-size: 1.12rem; }
-.forge-techniques small { margin-top: 2px; color: #f0cfb4; }
+.forge-techniques small { margin-top: 2px; color: #f0cfb4; font-size: .72rem; white-space: nowrap; }
 .minigame-scene nav button:first-child { background: #643a27; border-color: #d2915e; }
 [data-testid="forge-receipt"] .forge-table { grid-template-rows: 1fr 1fr; }
 [data-testid="forge-receipt"] .forge-temperature { align-self: end; }

@@ -1,7 +1,8 @@
+import { KILN_CUP_DUEL } from '../engine/kiln-cup-duel.js';
 import { waitForSaveTurn } from './storage.js';
-import { forgeAnnouncement, forgeRules, handleForgeControl, hasMinigameJournal, minigameReceiptText, minigameText } from './minigame-view.js';
+import { handleMinigameControl, hasMinigameJournal, minigameAnnouncement, minigameControl, minigameRules, minigameReceiptText, minigameText } from './minigame-view.js';
 import { rewardDetailCopy, rewardDetailMarkup } from './reward-detail.js';
-import { createCustomRun, currentCustomEvent, customMinigameEntry, customMinigameUpgrades, customStock, dispatchCustom,
+import { createCustomRun, currentCustomEvent, customCupPrize, customMinigameEntry, customMinigameUpgrades, customStock, dispatchCustom,
   formatLabSummary, isInstantPlaytest, previewCustomPlay, resolveCustomDiscovery, resolveCustomOp,
   SANDBOX_MIX_SCHEMA, SANDBOX_MIX_RULES, summarizeLabRun } from '../engine/custom-run.js';
 import { encounterPrinting } from '../worlds/encounter-catalog.js';
@@ -290,7 +291,7 @@ async function persist(next, { replace = false, op, facts = [], text, old } = {}
     narrative = text;
     render();
     focusBoard(focus?.dataset.control);
-    live.textContent = next.scene.kind === 'minigame' ? forgeAnnouncement(next.scene.view, locale) :
+    live.textContent = next.scene.kind === 'minigame' ? minigameAnnouncement(next.scene, locale) :
       next.minigameReceipt ? minigameReceiptText(next.minigameReceipt, locale) : [text?.(t, locale), ...facts.filter(f => f.key === 'eraCurseCleared').map(f => t(f.key))].filter(Boolean).join(' ');
     if (impact) impacts.play(impact, old, t, action.targetId);
   } finally {
@@ -531,20 +532,24 @@ root.addEventListener('click', event => {
   if (!setup && state) {
     const gameId = customMinigameEntry(state);
     const submit = (verb, choice) => commit(choice === undefined ? [verb] : [verb, choice]);
-    if (id === 'forge-enter' && gameId && !modal.open) {
-      return sheet('forge-entry', minigameText('title', locale), forgeRules(locale, customMinigameUpgrades(state).length),
-        button('forge-start', esc(minigameText('start', locale))), clicked);
+    const entrySheet = minigameControl(gameId, 'entry');
+    const startId = minigameControl(gameId, 'start');
+    if (gameId && id === minigameControl(gameId, 'enter') && !modal.open) {
+      const details = gameId === KILN_CUP_DUEL ? { prize: customCupPrize(state) } :
+        { upgrades: customMinigameUpgrades(state).length };
+      return sheet(entrySheet, minigameText('title', locale, gameId), minigameRules(gameId, locale, details),
+        button(startId, esc(minigameText('start', locale, gameId))), clicked);
     }
-    if (id === 'forge-start' && gameId && modal.open && modal.dataset.sheet === 'forge-entry') return submit('mg-start', gameId);
+    if (gameId && id === startId && modal.open && modal.dataset.sheet === entrySheet) return submit('mg-start', gameId);
     if (id === 'forge-confirm-leave' && modal.open && modal.dataset.sheet === 'forge-leave') return submit('mg-forfeit');
-    if (handleForgeControl(clicked, { view: state.scene.view, receipt: state.minigameReceipt, locale, modal, sheet, submit })) return;
+    if (handleMinigameControl(clicked, state.scene.gameId ?? state.minigameReceipt?.gameId, { view: state.scene.view, receipt: state.minigameReceipt, locale, modal, sheet, submit })) return;
     if (isInstantPlaytest(state) && state.scene.kind === 'result' && !modal.open) {
-      if (id === 'forge-picker') {
+      if (id === minigameControl(state.minigameReceipt.gameId, 'picker')) {
         history.replaceState(null, '', SANDBOX_HREF);
         render();
         return focusBoard();
       }
-      if (id === 'forge-again') return ask('replace-custom', pt('replaceCustomTitle'), p(pt('replaceCustom')), () => {
+      if (id === minigameControl(state.minigameReceipt.gameId, 'again')) return ask('replace-custom', pt('replaceCustomTitle'), p(pt('replaceCustom')), () => {
         const { heroId, pool, lab, schema, rules, jobCatalog, loot } = state;
         const nextSeed = crypto.getRandomValues(new Uint32Array(1))[0];
         const runId = crypto.getRandomValues(new Uint32Array(4)).join('-');
@@ -573,14 +578,14 @@ root.addEventListener('click', event => {
   if (id === 'abandon' && !setup && modal.open && modal.dataset.sheet === 'preferences') {
     closingToSettings = 'abandon';
     confirm = () => commit(['abandon']);
-    const warning = state.scene.kind === 'minigame' ? p(minigameText('loss', locale)) : '';
+    const warning = state.scene.kind === 'minigame' ? p(minigameText('loss', locale, state.scene.gameId)) : '';
     return sheet('abandon', pt('abandonCustom'), p(pt('abandonPrompt')) + warning,
       button('confirm-custom', esc(pt('confirmAbandon'))), clicked, pt('keepPlaying'));
   }
   if (setup) {
     if (id === 'resume-custom' && route().panel === 'resume') return resume();
     if (id === 'start-custom') return start(clicked);
-    if (id === 'forge-play-now') return start(clicked, clicked.dataset.playPrinting);
+    if (clicked.dataset.playPrinting) return start(clicked, clicked.dataset.playPrinting);
     if (clicked.dataset.mixSetting) {
       const key = clicked.dataset.mixSetting;
       if (key === 'enabled' || key === 'includeLocal') mix[key] = !mix[key];

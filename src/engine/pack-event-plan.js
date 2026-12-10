@@ -131,7 +131,9 @@ export function eventPlan(state, context, choice, target, selection, victory = f
         const pool = effect.pool === 'local' ? policy?.localCards ?? ERA_PACKS[sourceWorld].cards :
           policy?.classCards ?? getHeroClass(state.heroId).classCards;
         const count = effect.choose ? 3 : 1;
-        const offers = rng('cards').shuffle(pool.filter(card => card.rarity === effect.tier && canOffer(card.id))).slice(0, count);
+        const eligible = pool.filter(card => card.rarity === effect.tier && canOffer(card.id));
+        const offers = context.offeredCardId === undefined ? rng('cards').shuffle(eligible).slice(0, count) :
+          eligible.filter(card => card.id === context.offeredCardId).slice(0, 1);
         if (offers.length !== count) return deny('notEnoughCards');
         const card = effect.choose ? offers.find(card => card.id === pick) : offers[0];
         if (effect.choose) use('pick');

@@ -1,5 +1,6 @@
+import { KILN_CUP_DUEL } from '../engine/kiln-cup-duel.js';
 import { waitForSaveTurn } from './storage.js';
-import { forgeAnnouncement, forgeRules, handleForgeControl, hasMinigameJournal, minigameText } from './minigame-view.js';
+import { handleMinigameControl, hasMinigameJournal, minigameAnnouncement, minigameControl, minigameRules, minigameText } from './minigame-view.js';
 import { rewardDetailCopy, rewardDetailMarkup } from './reward-detail.js';
 import { resolveWorldVerb, worldLore } from '../engine/world-v3.js';
 import { resolveClimbVerb } from '../engine/world-climb.js';
@@ -8,7 +9,7 @@ import { previewHamletPlay, resolveHamletVerb } from '../engine/hamlet-run.js';
 import { validateEmbarkLoadout } from '../engine/hamlet-base.js';
 import { createTraveler, dispatchTraveler, previewJobSwitch, resolveTravelerVerb, travelerTowerView, TRAVELER_MODE } from '../engine/traveler-run.js';
 import { projectTravelerCarry } from '../engine/traveler-serialize.js';
-import { resolveTowerVerb, towerMinigameEntry, towerMinigameUpgrades } from '../engine/tower-run.js';
+import { resolveTowerVerb, towerCupPrize, towerMinigameEntry, towerMinigameUpgrades } from '../engine/tower-run.js';
 import { dispatchWorldsV7Session, projectSafeBridge6 } from '../engine/tower-serialize.js';
 import { deriveCombatImpact } from './combat-impact.js';
 import { aimBattleStage, mountBattleTiles, paintBattleForecast } from './battle-stage-view.js';
@@ -373,7 +374,7 @@ function focusHeading(focus = null) {
 function announceEcho() {
   if (session?.activeLeg?.scene.kind === 'minigame') {
     storyLive.lang = storyLocale(locale);
-    storyLive.textContent = forgeAnnouncement(session.activeLeg.scene.view, locale);
+    storyLive.textContent = minigameAnnouncement(session.activeLeg.scene, locale);
     return;
   }
   if (!lastEcho?.key && !lastEcho?.eraText && !lastEcho?.announcements.length) {
@@ -828,7 +829,7 @@ function readPrincipal() {
 function openRecall(origin, picks = {}) {
   const preview = (tower() ? towerRecallSheet : recallSheet)(session, vm, picks);
   offer = { recall: picks, quote: preview.quote };
-  const warning = session.activeLeg.scene.kind === 'minigame' ? paragraph(minigameText('loss', locale)) : '';
+  const warning = session.activeLeg.scene.kind === 'minigame' ? paragraph(minigameText('loss', locale, session.activeLeg.scene.gameId)) : '';
   sheet('hamlet-recall', preview.title, warning + preview.body, closeButton('cancel') +
     (preview.normalDraft ? button('hamlet-pick-first', esc(t('pickFirst'))) : '') +
     button('hamlet-confirm-return', esc(preview.label)), origin);
@@ -885,13 +886,17 @@ root.addEventListener('click', event => {
       const result = resolveModern(verb, target);
       if (result.allowed) commit(result.command);
     };
-    if (id === 'forge-enter' && gameId && !modal.open) {
-      return sheet('forge-entry', minigameText('title', locale), forgeRules(locale, towerMinigameUpgrades(session).length),
-        closeButton('cancel') + button('forge-start', esc(minigameText('start', locale))), clicked);
+    const entrySheet = minigameControl(gameId, 'entry');
+    const startId = minigameControl(gameId, 'start');
+    if (gameId && id === minigameControl(gameId, 'enter') && !modal.open) {
+      const details = gameId === KILN_CUP_DUEL ? { prize: towerCupPrize(session) } :
+        { upgrades: towerMinigameUpgrades(session).length };
+      return sheet(entrySheet, minigameText('title', locale, gameId), minigameRules(gameId, locale, details),
+        closeButton('cancel') + button(startId, esc(minigameText('start', locale, gameId))), clicked);
     }
-    if (id === 'forge-start' && gameId && modal.open && modal.dataset.sheet === 'forge-entry') return submit('mg-start', gameId);
+    if (gameId && id === startId && modal.open && modal.dataset.sheet === entrySheet) return submit('mg-start', gameId);
     if (id === 'forge-confirm-leave' && modal.open && modal.dataset.sheet === 'forge-leave') return submit('mg-forfeit');
-    if (handleForgeControl(clicked, { view: scene?.view, modal, locale, submit,
+    if (handleMinigameControl(clicked, scene?.gameId, { view: scene?.view, modal, locale, submit,
       sheet: (key, title, content, foot, origin) => sheet(key, title, content, closeButton() + foot, origin) })) return;
   }
   const ready = entry.identity === 'ready' && hamlet();

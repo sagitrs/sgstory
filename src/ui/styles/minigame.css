@@ -102,3 +102,92 @@
   flex: none;
   accent-color: var(--target);
 }
+
+.cup-table {
+  display: grid;
+  grid-template-rows: 35px 74px minmax(104px, 1fr) minmax(68px, .65fr);
+  align-items: stretch;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid #805538;
+  border-radius: 14px;
+  background: linear-gradient(160deg, #281e1b, #271714);
+}
+.cup-round, .cup-face-row, .cup-gauge, .cup-empty {
+  display: grid;
+  align-content: center;
+}
+.cup-round, .cup-gauge { font-size: .82rem; }
+.cup-round > strong, .cup-gauge span { color: var(--forge-gold); font-variant-numeric: tabular-nums; }
+.cup-counts { display: flex; justify-content: space-evenly; gap: 4px; }
+.cup-counts b { color: var(--forge-gold); }
+.cup-counts span { white-space: nowrap; }
+.cup-gauges, .cup-face-row, .cup-tricks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.cup-gauge, .cup-face, .cup-empty {
+  border: 1px solid #805538;
+  border-radius: 8px;
+  background: #34231d;
+}
+.cup-gauge { padding: 4px 6px; grid-template-rows: 17px 10px 15px 15px; }
+.cup-gauge meter { display: block; width: 100%; height: 10px; accent-color: #f39e64; }
+.cup-gauge meter::-webkit-meter-optimum-value { background: #f39e64; }
+.cup-gauge small, .cup-face small { color: #f0cfb4; font-size: .70rem; }
+.cup-face-row { align-items: center; }
+.cup-face {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 2px;
+  height: 98px;
+  font-size: .86rem;
+}
+.cup-face::before {
+  content: "";
+  width: 30px;
+  height: 24px;
+  margin-block: 3px 4px;
+  border: 2px solid #bf946e;
+  border-radius: 3px 3px 12px 12px;
+  background: linear-gradient(100deg, #4a3127, #85614a, #4a3127);
+  box-shadow: 0 -5px 0 -2px #bf946e;
+}
+.cup-face[data-known="true"]::before {
+  background: linear-gradient(#4a3127 25%, #d38648 25%, #934324);
+  box-shadow: none;
+}
+.cup-face-row button { min-height: 60px; margin-inline: 6px; }
+.cup-face[data-known="true"] { background: #653724; color: var(--forge-gold); }
+.cup-feedback { grid-template-columns: minmax(0, 1fr) 106px; gap: 6px; text-align: start; font-size: .8rem; }
+.cup-feedback button { height: 44px; }
+.cup-recap {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 4px 4px 4px 22px;
+  border-top: 1px solid #805538;
+  text-align: start;
+  font-size: .78rem;
+  line-height: 1.25;
+}
+.cup-recap li + li { margin-top: 2px; }
+.cup-tricks button strong, .cup-tricks small { display: block; white-space: nowrap; }
+.cup-tricks small { margin-top: 4px; color: #f0cfb4; font-size: .78rem; }
+.cup-empty { color: #d6b89f; border-style: dashed; font-size: .8rem; }
+.cup-result { grid-template-rows: 76px auto minmax(0, 1fr); }
+.cup-result > div > strong { color: var(--forge-gold); font-size: 2.5rem; }
+.worlds .worlds-sheet[data-sheet^="cup-"][open] { display: flex; flex-direction: column; overflow: hidden; }
+.worlds-sheet[data-sheet^="cup-"] .drawer-content { overflow: auto; min-height: 0; overscroll-behavior: contain; padding: 12px; }
+.worlds-sheet[data-sheet^="cup-"] :is(header, footer) { flex: none; }
+.sandbox-minigames > div + div { border-top: 1px solid #a47b51; margin-top: 10px; padding-top: 10px; }
+
+.cup-face-row button :is(small, strong) { display: block; }
+.cup-face-row button small { color: #f0cfb4; font-size: .70rem; }
+
+.custom .era-nav:has([data-control="cup-enter"]) {
+  grid-template-columns: minmax(0, 1.15fr) minmax(44px, .65fr) minmax(0, 1.2fr);
+}

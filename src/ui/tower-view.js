@@ -1,4 +1,4 @@
-import { minigameMarkup, minigameReceiptText, minigameText } from './minigame-view.js';
+import { minigameControl, minigameMarkup, minigameReceiptText, minigameText } from './minigame-view.js';
 import { getEnemyIntent, resolveCardDefinition } from '../engine/effects.js';
 import { inspectTowerPlay, resolveTowerCardDef } from '../engine/tower-combat.js';
 import { currentTowerEvent, currentTowerNode, hasTowerKilnSenateSeat, previewTowerPlay, previewTowerRunEndTurn,
@@ -274,7 +274,7 @@ export function towerOutcome(state) {
   const last = routeOf(state)?.rows.at(-1);
   if (kind === 'map' && last?.receipt?.[0] === 'minigame') {
     const receipt = last.receipt[1];
-    return { minigame: receipt, event: { title: { en: minigameText('title', 'en'), 'zh-CN': minigameText('title', 'zh') } },
+    return { minigame: receipt, event: { title: { en: minigameText('title', 'en', receipt.gameId), 'zh-CN': minigameText('title', 'zh', receipt.gameId) } },
       text: { en: minigameReceiptText(receipt, 'en'), 'zh-CN': minigameReceiptText(receipt, 'zh') } };
   }
   const event = kind === 'district' && address ? currentTowerEvent(state) : kind === 'map' && last && [3, 6].includes(last.r) ?
@@ -431,7 +431,7 @@ export function towerMarkup(state, vm, { page, narrative }) {
   const { locale, view, phase, pack } = vm, t = towerTranslator(locale), leg = state.activeLeg;
   if (!leg) return hamletMarkup(state, vm, { page, narrative });
   const { scene } = leg, { kind } = scene;
-  if (kind === 'minigame') return minigameMarkup(scene.view, locale, { story: true });
+  if (kind === 'minigame') return minigameMarkup(scene.view, locale, { story: true, gameId: scene.gameId });
   const recall = button('hamlet-recall', esc(t(kind === 'clear' ? 'finishReturn' : 'recall')), 'aria-haspopup="dialog"');
   const onward = (leg.peaceful || leg.transit) && resolveTowerVerb(state, 'next-floor').allowed &&
     fixed('next-floor', t('onwardCamp'), 'next-floor');
@@ -465,6 +465,7 @@ export function towerMarkup(state, vm, { page, narrative }) {
     [button('continue-outcome', esc(t('continueRoute')))] : [
       ...(kind === 'junction' ? [onward] : []), ...(['shop', 'rest', 'event'].includes(kind) && !logistics ?
         [fixed('pass', t('leaveNode'), 'pass', null, !resolveTowerVerb(state, 'pass').allowed)] : [])];
+  const gameId = towerMinigameEntry(state);
   return `${hud}<div class="climb-arrival worlds-arrival" data-testid="worlds-arrival"><span>${logistics ? echo : esc(arrival)} ${badge}</span>${rating}</div>
     ${block(`<div class="climb-story-heading">${title}${button('read-story', icon('observe'),
       `aria-haspopup="dialog" aria-label="${esc(t(vm.outcome ? 'readOutcome' : 'readStory'))}"`)}</div>
@@ -477,7 +478,8 @@ export function towerMarkup(state, vm, { page, narrative }) {
     `climb-story-stage${vm.authored ? ' tower-authored-scene' : ''}${vm.authored && kind === 'endpoint' ? ' tower-authored-endpoint' : ''}${logistics ? ' hamlet-logistics' : ''}`)}
     <div class="worlds-forecast" data-testid="worlds-forecast"><div data-forecast-lane="narrative" data-testid="forecast-narrative">${esc(narrative)}</div>
       <div data-forecast-lane="mechanics" data-testid="forecast-mechanics">${esc(vm.stillness ? t('restHint') : vm.entities.length ? t('gesture') : '')}</div></div>
-    ${hand}${nav(...actions, towerMinigameEntry(state) && button('forge-enter', esc(minigameText('enter', locale)),
+    ${hand}${nav(...actions, gameId && button(minigameControl(gameId, 'enter'),
+      esc(minigameText('enter', locale, gameId)),
       'class="minigame-entry" aria-haspopup="dialog"'), recall)}`;
 }
 

@@ -1,5 +1,6 @@
+import { minigameMarkup, minigameReceiptText, minigameText } from './minigame-view.js';
 import { formatRelicRules } from './relic-format.js';
-import { currentCustomEvent, currentCustomNode, customCache, customDraft, customMap, customQuotes, customStock,
+import { currentCustomEvent, currentCustomNode, customCache, customDraft, customMap, customMinigameEntry, customQuotes, customStock, isInstantPlaytest,
   resolveCustomDiscovery, resolveCustomOp } from '../engine/custom-run.js';
 import { resolveFloorCard } from '../engine/floor-pack-deal.js';
 import { floorCardPack } from '../worlds/floor-card-packs.js';
@@ -76,6 +77,9 @@ export function customForecast(state, locale, op, result = resolveCustomOp(state
 
 export function customModel(state, locale, group) {
   if (!state) return { locale, phase: 'setup', band: 'custom-setup', palette: 'base', cards: [], entities: [] };
+  if (state.scene.kind === 'minigame' || isInstantPlaytest(state)) {
+    return { locale, phase: 'minigame', band: 'minigame', palette: 'kiln', sandbox: true, cards: [], entities: [] };
+  }
   const t = customTranslator(locale);
   const { scene } = state;
   const { kind, combat } = scene;
@@ -162,6 +166,8 @@ function routeMarkup(state, t, locale) {
 
 export function customMarkup(state, vm, { page, narrative }) {
   const { locale, phase } = vm, t = customTranslator(locale);
+  if (phase === 'minigame') return minigameMarkup(state.scene.view, locale, { receipt: state.minigameReceipt });
+  narrative = state.minigameReceipt ? minigameReceiptText(state.minigameReceipt, locale) : narrative;
   const hud = worldsHud(state, vm, vm.sandbox ? (key, ...args) => key === 'floorChip' ? vm.stop : t(key, ...args) : t);
   const poolButton = vm.sandbox ? runPoolButton(locale) : floorPackButton(locale);
   const badge = vm.sandbox ? (vm.card ? `<span class="floor-pack-badge">${esc(printingBadge(vm.card))}</span>` : '') : sourceBadge(vm.card?.sourcePackId);
@@ -205,5 +211,6 @@ export function customMarkup(state, vm, { page, narrative }) {
       <div class="climb-story" tabindex="0" role="region" aria-label="${esc(t('storyRegion'))}">${phase === 'shop' ? quote : `${vm.sandbox && phase === 'endpoint' ? quote : ''}${vm.paragraphs.map(p).join('')}`}${stock}</div>
       <div class="worlds-targets" style="--targets:${vm.entities.length}">${vm.entities.map(entity => `<button type="button" class="actor worlds-target" data-target-id="${esc(entity.id)}" data-testid="target-${esc(entity.id)}">
         ${art(entity)}<span><strong>${esc(entity.name)}</strong><small>${esc(t(entity.entityKind))}</small></span></button>`).join('')}</div>`, 'climb-story-stage')}
-    ${forecast(t('gesture'))}${hand(vm.cards)}${nav(phase !== 'endpoint' ? button('pass', esc(t('pass'))) : '', poolButton)}`;
+    ${forecast(t('gesture'))}${hand(vm.cards)}${nav(customMinigameEntry(state) && button('forge-enter', esc(minigameText('enter', locale)), 'aria-haspopup="dialog"'),
+      phase !== 'endpoint' ? button('pass', esc(t('pass'))) : '', poolButton)}`;
 }

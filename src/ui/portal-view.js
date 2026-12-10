@@ -1,3 +1,4 @@
+import { minigameReceiptText } from './minigame-view.js';
 import { quoteInfirmaryAid } from '../engine/hamlet-base.js';
 import { towerDestinations } from '../engine/tower-run.js';
 import { HAMLET_BUILDINGS, HAMLET_TRACKS } from '../worlds/hamlet-rules.js';
@@ -57,7 +58,8 @@ export function projectReturnsView({ storyState, customReceipt, requestedReturn,
   const t = portalTranslator(locale), last = storyState?.lastReturn;
   const story = last ? {
     title: t(last.reason === 'defeat' ? 'defeatReceipt' : ['deliver', 'duel-win'].includes(last.reason) ? 'clearReceipt' : 'returnReceipt'),
-    detail: t('receiptLine', last.principalReturned, last.earnedReturned, last.keptIds.length, last.hpAfterAid),
+    detail: [t('receiptLine', last.principalReturned, last.earnedReturned, last.keptIds.length, last.hpAfterAid),
+      last.minigameReceipt && minigameReceiptText(last.minigameReceipt, locale)].filter(Boolean).join(' · '),
   } : null;
   const focused = requestedReturn != null;
   const matches = !focused || (campReturnHref(requestedReturn.runId, requestedReturn.revision) !== null &&

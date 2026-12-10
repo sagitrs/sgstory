@@ -3,7 +3,7 @@ import { createCustomRun, customCommands, CUSTOM_SCHEMA, dispatchCustom, isCusto
 import { CUSTOM_DEAL_RULES, isCanonicalPackIds, isValidCustomSelection } from './floor-pack-deal.js';
 import { array, check, integer, sameData, shape } from './types.js';
 import { normalizeLab } from './lab-run-policy.js';
-import { normalizeSandboxPool, SANDBOX_DEAL_RULES, SANDBOX_SCHEMA } from './sandbox-deal.js';
+import { instantPlaytestPrinting, normalizeSandboxPool, SANDBOX_DEAL_RULES, SANDBOX_SCHEMA } from './sandbox-deal.js';
 import { ENCOUNTER_CATALOG_VERSION, ENCOUNTER_KINDS } from '../worlds/encounter-catalog.js';
 import { CUSTOM_LAB_RULES, CUSTOM_LAB_SCHEMA, LAB_CATALOG_VERSION } from '../worlds/lab-catalog.js';
 import { TRAVELER_JOB_CATALOG } from '../worlds/traveler-jobs.js';
@@ -55,6 +55,7 @@ export function deserializeCustom(snapshot, { cache = true } = {}) {
   const wire = JSON.parse(checkSize(snapshot));
   const isLab = wire?.schema === CUSTOM_LAB_SCHEMA;
   shape(wire, [...identity(wire), 'revision', 'commands'], [], path);
+  const instantPlaytest = isSandboxRun(wire) && Boolean(instantPlaytestPrinting(wire.pool));
   if (isSandboxRun(wire)) {
     const mix = wire.schema === SANDBOX_MIX_SCHEMA;
     need(wire.rules === (mix ? SANDBOX_MIX_RULES : SANDBOX_DEAL_RULES) &&
@@ -65,7 +66,7 @@ export function deserializeCustom(snapshot, { cache = true } = {}) {
     }
     need(wire.labCatalog === (wire.lab === null ? null : LAB_CATALOG_VERSION), 'invalid sandbox Lab catalog');
     if (wire.lab !== null) normalizeLab(wire.lab, { canonical: true });
-    normalizeSandboxPool(wire.pool, { canonical: true });
+    normalizeSandboxPool(wire.pool, { canonical: true, instantPlaytest });
   } else {
     need(wire.catalog === FLOOR_PACK_VERSION && (isLab ? wire.rules === CUSTOM_LAB_RULES && wire.labCatalog === LAB_CATALOG_VERSION :
       wire.schema === CUSTOM_SCHEMA && wire.rules === CUSTOM_DEAL_RULES), 'unknown schema, rules or catalog');
@@ -82,7 +83,7 @@ export function deserializeCustom(snapshot, { cache = true } = {}) {
     prefix.commands.every((op, i) => sameData(op, wire.commands[i]));
   // With no exact in-memory prefix, replay from the same starter as live play.
   const { revision, commands, ...initial } = wire;
-  let state = matches ? prefix.state : createCustomRun(initial);
+  let state = matches ? prefix.state : createCustomRun(initial, { instantPlaytest });
   for (let i = state.revision; i < revision; i++) state = dispatchCustom(state, commands[i]);
   if (cache) remember(key, state, customCommands(state));
   return state;

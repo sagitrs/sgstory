@@ -2,8 +2,9 @@ import { classifyCard } from './job-policy.js';
 import { composePacks, customRngForFloor, CUSTOM_DEAL_RULES, dealFloorFromPacks, resolveFloorCard } from './floor-pack-deal.js';
 import { endLabTurn, inspectLabPlay, playLabCard, previewLabEndTurn, previewLabPlay, startLabCombat } from './lab-combat.js';
 import { labExtraCards, labOpeningSamples, makeLabDraft, makeLabShop, normalizeLab } from './lab-run-policy.js';
+import { allowsMinigameAction, isMinigameVerb, MINIGAMES, minigameArity, openMinigame, playMinigame } from './minigames.js';
 import { addCard, attackPlan, eraUpgrade, eventPlan, legalEraSelection } from './pack-event-plan.js';
-import { dealSandbox, sandboxPoolFromPreset, sandboxRng, SANDBOX_DEAL_RULES, SANDBOX_SCHEMA } from './sandbox-deal.js';
+import { dealSandbox, instantPlaytestPrinting, normalizeSandboxPool, sandboxPoolFromPreset, sandboxRng, SANDBOX_DEAL_RULES, SANDBOX_SCHEMA } from './sandbox-deal.js';
 import { sandboxEventContext, sandboxQuotes } from './sandbox-events.js';
 import { sandboxCardPools, sandboxCombatOptions, sandboxDraft, sandboxLabEncounter, sandboxShopCards, sandboxSkill, sandboxUpgrade } from './sandbox-policy.js';
 import { endTowerTurn, inspectTowerPlay, playTowerCard, previewTowerEndTurn, previewTowerPlay, startTowerCombat } from './tower-combat.js';
@@ -48,10 +49,10 @@ export function customCommands(state) {
 }
 
 const cardDefs = new Map(Object.values(ERA_PACKS).flatMap(pack => pack.cards.map(card => [card.id, card])));
-export function createCustomRun(config = {}) {
-  if (mixRequested(config)) return createSandboxRun(config);
+export function createCustomRun(config = {}, options) {
+  if (mixRequested(config)) return createSandboxRun(config, options);
   const { schema, runId = 'custom', heroId = 'warrior', seed = 0, packIds = ['f21-3'], pool, lab: labConfig } = config;
-  if (schema === SANDBOX_SCHEMA || pool !== undefined) return createSandboxRun({ runId, heroId, seed, pool, lab: labConfig });
+  if (schema === SANDBOX_SCHEMA || pool !== undefined) return createSandboxRun({ runId, heroId, seed, pool, lab: labConfig }, options);
   const hero = getHeroClass(heroId);
   need(hero && validCampaignId(runId) && validWorldSeed(seed), 'invalid hero, run identity or seed');
   if (Object.is(seed, -0)) seed = 0;
@@ -100,7 +101,7 @@ const mixLootPool = (loot, locals, labCards = []) => [...new Map([
   }) : []), ...labCards,
 ].map(def => [def.id, def])).values()];
 
-export function createSandboxRun(config = {}) {
+export function createSandboxRun(config = {}, { instantPlaytest = false } = {}) {
   const mix = mixRequested(config);
   let loot;
   if (mix) {
@@ -117,7 +118,8 @@ export function createSandboxRun(config = {}) {
   need(hero && validCampaignId(runId) && validWorldSeed(seed), 'invalid hero, run identity or seed');
   if (Object.is(seed, -0)) seed = 0;
   const lab = labConfig === null ? null : normalizeLab(labConfig);
-  const deal = dealSandbox(pool, seed);
+  const instant = instantPlaytest ? instantPlaytestPrinting(pool) : null;
+  const deal = instantPlaytest ? { pool: normalizeSandboxPool(pool, { instantPlaytest: true }) } : dealSandbox(pool, seed);
   const cardPools = sandboxCardPools(deal.pool, heroId);
   const floor = { deal, boss: deal.boss, rng: sandboxRng(seed), cardPools, relics: cardPools.relics };
   const deck = mix ? hero.starterDeck.map((cardId, i) => ({ id: `card-${i + 1}`, cardId, upgraded: false })) : structuredClone(hero.starterDeck);
@@ -142,6 +144,7 @@ export function createSandboxRun(config = {}) {
     // remain usable (e.g. after an explicit event grant with includeLocal off).
     cardPools.cards = [...cardPools.cards, ...sandboxJobCards(loot)];
   }
+  if (instant) state.scene = openSandboxMinigame(state, instant, 1, 0);
   return publish(state, floor);
 }
 
@@ -152,11 +155,12 @@ const eraKernel = { inspect: inspectEraPlay, preview: previewEraPlay, start: sta
 const towerKernel = { inspect: inspectTowerPlay, preview: previewTowerPlay, start: startTowerCombat, play: playTowerCard, end: endTowerTurn };
 const labKernel = { inspect: inspectLabPlay, preview: previewLabPlay, start: startLabCombat, play: playLabCard, end: endLabTurn };
 const combatKernel = state => state.lab ? labKernel : isSandbox(state) ? towerKernel : eraKernel;
-export const customMap = state => floorOf(state).deal.playerVisible;
+export const isInstantPlaytest = state => isSandbox(state) && Boolean(instantPlaytestPrinting(state.pool));
+export const customMap = state => floorOf(state).deal.playerVisible ?? null;
 export const customReachable = state => state.scene.kind === 'map' ? customMap(state).rows[state.scene.r - 1] : [];
 export const currentCustomNode = state => {
   const { r, col } = state.scene;
-  return col == null ? null : floorOf(state).deal.internal.rows[r - 1][col];
+  return col == null || isInstantPlaytest(state) ? null : floorOf(state).deal.internal.rows[r - 1][col];
 };
 export const currentCustomEvent = state => state.scene.kind === 'event' ? resolveCard(state, currentCustomNode(state).card) : null;
 export const customStock = state => state.scene.kind === 'shop' ? state.scene.stock : [];
@@ -165,6 +169,7 @@ export const customCache = state => state.scene.kind === 'reward' ? state.scene.
 
 export const customQuotes = state => quotesFor(state, floorOf(state));
 function quotesFor(state, { boss, deal }) {
+  if (isInstantPlaytest(state)) return null;
   if (isSandbox(state)) return sandboxQuotes(state, deal);
   const { delivery } = deal;
   const aid = state.deck.reduce((sum, instance) => {
@@ -178,7 +183,7 @@ function quotesFor(state, { boss, deal }) {
   return { aid, duel, deliver, sourceWorld: boss.sourceWorld };
 }
 
-const arity = { node: 3, play: 3, end: 1, attack: 2, choice: 4, cache: 2, draft: 2, buy: 2, rest: 2, pass: 1, deliver: 1, abandon: 1 };
+const arity = { ...minigameArity, node: 3, play: 3, end: 1, attack: 2, choice: 4, cache: 2, draft: 2, buy: 2, rest: 2, pass: 1, deliver: 1, abandon: 1 };
 function exactArray(value, min, max) {
   array(value, path, min, max);
   need(Reflect.ownKeys(value).length === value.length + 1, 'unexpected array field');
@@ -207,7 +212,8 @@ export function validateCustomOp(op) {
         }
       }
       break;
-    case 'buy': case 'attack': boundIdentifier(first); break;
+    case 'mg-start': need(typeof first === 'string' && Object.hasOwn(MINIGAMES, first), 'unknown minigame'); break;
+    case 'mg-claim': case 'buy': case 'attack': boundIdentifier(first); break;
     case 'cache': case 'draft': case 'rest': nullableId(first); break;
   }
 }
@@ -312,6 +318,20 @@ export function customSandboxUpgrade(state, id) {
   return sandboxUpgrade(state, id);
 }
 
+export function customMinigameUpgrades(state) {
+  return state.deck.map(card => customSandboxUpgrade(state, card.id)).filter(Boolean)
+    .map(({ instance, ...preview }) => preview);
+}
+
+function openSandboxMinigame(state, printing, r, col) {
+  return openMinigame(printing.gameId, { seed: state.seed, source: printing.id, r, col,
+    upgrades: customMinigameUpgrades(state) });
+}
+
+export function customMinigameEntry(state) {
+  return isSandbox(state) && state.scene.kind === 'event' ? currentCustomNode(state).card.gameId ?? null : null;
+}
+
 function eventContext(state, node) {
   if (isSandbox(state)) {
     const context = sandboxEventContext(state, node, floorOf(state));
@@ -370,6 +390,10 @@ function plan(state, [verb, first, targetId, selection]) {
   if (kind === 'result') return deny('runEnded');
   if (state.revision >= MAX_CUSTOM_COMMANDS) return deny('journalLimit');
   if (verb === 'abandon') return allow();
+  if (verb === 'mg-start') return first === customMinigameEntry(state) ? allow() : deny('wrongScene');
+  if (kind === 'minigame' || isMinigameVerb(verb)) {
+    return allowsMinigameAction(state.scene, [verb, first]) ? allow() : deny('invalidMinigameAction');
+  }
   if (kind === 'fight') {
     if (verb === 'end') return allow();
     if (verb !== 'play') return deny('fightPending');
@@ -486,8 +510,28 @@ function beginFight(state, next, node, encounter, record, targetId = null, assis
   settle(state, next, node, { ...fight, col: node.col, targetId, inputCount: 0 }, record);
 }
 
+function commitMinigame(state, next, action) {
+  const { scene, plan } = playMinigame(state.scene, action, { upgrade: id => customSandboxUpgrade(state, id) });
+  if (scene) { next.scene = scene; return; }
+  if (plan.effects.length) {
+    const bargain = eventPlan(state, { policy: { upgrade: customSandboxUpgrade } },
+      { id: plan.receipt.gameId, effects: plan.effects }, null, plan.selection);
+    need(bargain.allowed, bargain.reasonKey);
+    Object.assign(next, bargain.economy);
+  }
+  if (isInstantPlaytest(state)) terminal(next, 'minigame');
+  else advance(next);
+  next.minigameReceipt = plan.receipt;
+}
+
 function commit(state, next, [verb, first, targetId], params, record) {
   const { scene } = state;
+  if (verb === 'mg-start') {
+    next.scene = openSandboxMinigame(state, currentCustomNode(state).card, scene.r, scene.col);
+    return;
+  }
+  if (isMinigameVerb(verb)) return commitMinigame(state, next, [verb, first]);
+  if (verb === 'abandon' && isInstantPlaytest(state)) return commitMinigame(state, next, ['mg-forfeit']);
   switch (verb) {
     case 'node': {
       const { node } = params;
@@ -543,13 +587,14 @@ function commit(state, next, [verb, first, targetId], params, record) {
 export function dispatchCustom(state, op, record) {
   const origin = origins.get(state);
   need(origin, 'expected a Custom reducer state');
+  validateCustomOp(op);
   const command = structuredClone(op);
-  validateCustomOp(command);
   if (command[0] === 'node' && command[2] === 0) command[2] = 0; // Normalize signed zero on the wire.
   deepFreeze(command);
   const result = plan(state, command);
   need(result.allowed, result.reasonKey);
   const next = { ...state, revision: state.revision + 1 };
+  delete next.minigameReceipt;
   commit(state, next, command, result.params, record);
   return publish(next, origin.floor, { op: command, prev: origin.tail });
 }

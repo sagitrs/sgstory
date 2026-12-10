@@ -79,7 +79,9 @@ export async function observeTurns(page, pauseAfterWrite, slotKey = SAVE_KEY) {
         race.writes.push(raw);
         if (pauseAfterWrite) {
           const slots = race.tx.objectStore('slots');
-          const keep = () => { get.call(slots, 'test-after-write').onsuccess = keep; };
+          const keep = () => { get.call(slots, 'test-after-write').onsuccess = () => {
+            if (!window.releasePublication) keep();
+          }; };
           keep(); // setItem already ran; prevent IDB completion until explicit abort.
         }
       }

@@ -1,0 +1,104 @@
+#game.worlds .bands[data-band="minigame"] {
+  display: block;
+  min-height: 0;
+}
+
+.minigame-scene {
+  --forge-gold: #ffce83;
+  display: grid;
+  grid-template-rows: 48px 52px minmax(0, 1fr) 46px 76px 48px;
+  gap: 6px;
+  /* The outer game shell already reserves the system safe area. */
+  height: min(100%, 100dvh);
+  box-sizing: border-box;
+  padding: 8px 12px;
+  background: radial-gradient(ellipse at 50% 46%, #4c2b20, #211816 76%);
+  color: #fff3e3;
+  text-align: center;
+}
+
+.minigame-scene > * { min-width: 0; min-height: 0; }
+.minigame-scene :is(p, h1) { margin: 0; }
+.minigame-scene header { display: flex; align-items: center; gap: 6px; }
+.minigame-scene header button { flex: 0 0 68px; }
+.minigame-scene h1 { flex: 1; text-align: start; font-size: 1.24rem; line-height: 1.15; }
+.minigame-scene button, .sandbox-minigames button, .minigame-entry {
+  min-width: 44px;
+  min-height: 44px;
+}
+.minigame-scene button {
+  box-sizing: border-box;
+  border: 1px solid #9e7152;
+  border-radius: 8px;
+  background: #372620;
+  color: inherit;
+  padding: 4px 6px;
+  font-size: .88rem;
+  line-height: 1.15;
+}
+.minigame-scene button:focus-visible { outline: 2px solid var(--forge-gold); outline-offset: -3px; }
+.minigame-scene button[aria-disabled="true"] { opacity: .57; }
+.minigame-scene .forge-intro { display: grid; align-content: center; gap: 3px; font-size: .8rem; color: #f0cfb4; }
+.forge-table {
+  display: grid;
+  grid-template-rows: 1.15fr 26px 24px 62px 25px 28px;
+  align-items: center;
+  padding: 8px 6px;
+  overflow: auto;
+  border: 1px solid #805538;
+  border-radius: 14px;
+  background: linear-gradient(160deg, #281e1bc9, #271714);
+}
+.forge-heat { display: grid; align-content: center; color: #f0cfb4; font-size: .78rem; }
+.forge-temperature {
+  display: block;
+  color: var(--forge-gold);
+  font-size: clamp(3rem, 11dvh, 5.25rem);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  text-shadow: 0 2px 18px #ed6c364f;
+}
+.forge-band { color: var(--forge-gold); font-weight: 700; }
+.forge-next, .forge-stoker, .forge-preview { font-size: .78rem; }
+.forge-coals { display: grid; grid-template-columns: 44px 1fr; gap: 12px; align-items: center; max-width: 270px; width: 100%; margin: auto; text-align: start; font-size: .77rem; }
+.forge-coals button { color: #ffba7e; }
+.forge-values { font-variant-numeric: tabular-nums; font-size: .95rem; color: #ffce83; }
+.forge-feedback { display: grid; align-items: center; color: #ffddad; font-size: .92rem; line-height: 1.2; }
+.forge-techniques, .minigame-scene nav { display: grid; gap: 6px; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; }
+.forge-techniques button span, .forge-techniques small { display: block; }
+.forge-techniques button span { color: var(--forge-gold); font-size: 1.12rem; }
+.forge-techniques small { margin-top: 2px; color: #f0cfb4; font-size: .72rem; white-space: nowrap; }
+.minigame-scene nav button:first-child { background: #643a27; border-color: #d2915e; }
+[data-testid="forge-receipt"] .forge-table { grid-template-rows: 1fr 1fr; }
+[data-testid="forge-receipt"] .forge-temperature { align-self: end; }
+[data-testid="forge-receipt"] .forge-band { align-self: start; margin-top: 12px; font-size: 1.45rem; }
+
+.worlds .worlds-sheet[data-sheet^="forge-"][open] { display: flex; flex-direction: column; overflow: hidden; }
+.worlds-sheet[data-sheet^="forge-"] .drawer-content { overflow: auto; min-height: 0; overscroll-behavior: contain; padding: 12px; }
+.worlds-sheet[data-sheet^="forge-"] :is(header, footer) { flex: none; }
+.forge-rules, .forge-prizes { margin: 0; padding: 0; }
+.forge-rules dt { font-weight: 700; }
+.forge-rules dd { margin: 0 0 8px; }
+.forge-prizes li { display: flex; gap: 8px; justify-content: space-between; padding-block: 4px; }
+.forge-prizes strong { text-align: end; }
+.forge-upgrades { display: grid; gap: 6px; }
+.forge-upgrade-detail { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.forge-upgrade-detail section { border: 1px solid var(--accent); padding: 8px; border-radius: 8px; }
+.sandbox-minigames {
+  padding: 10px;
+  margin-block: 8px 12px;
+  border: 1px solid #a47b51;
+  border-radius: 10px;
+}
+.sandbox-minigames :is(h3, p) { margin: 0 0 6px; }
+.sandbox-minigames .sandbox-actions { flex-wrap: wrap; }
+.sandbox-minigames label { display: inline-flex; align-items: center; min-height: 44px; gap: 7px; }
+
+.portal-shell .sandbox-minigames input[type="checkbox"] {
+  min-width: 0;
+  min-height: 0;
+  width: 17px;
+  height: 17px;
+  flex: none;
+  accent-color: var(--target);
+}

@@ -1,3 +1,4 @@
+import { FORGE_OVERHEAT } from '../engine/forge-overheat.js';
 import { KILN_CUP_DUEL } from '../engine/kiln-cup-duel.js';
 import { waitForSaveTurn } from './storage.js';
 import { handleMinigameControl, hasMinigameJournal, minigameAnnouncement, minigameControl, minigameRules, minigameReceiptText, minigameText } from './minigame-view.js';
@@ -531,12 +532,12 @@ root.addEventListener('click', event => {
   }
   if (!setup && state) {
     const gameId = customMinigameEntry(state);
-    const submit = (verb, choice) => commit(choice === undefined ? [verb] : [verb, choice]);
+    const submit = (...action) => commit(action);
     const entrySheet = minigameControl(gameId, 'entry');
     const startId = minigameControl(gameId, 'start');
     if (gameId && id === minigameControl(gameId, 'enter') && !modal.open) {
       const details = gameId === KILN_CUP_DUEL ? { prize: customCupPrize(state) } :
-        { upgrades: customMinigameUpgrades(state).length };
+        gameId === FORGE_OVERHEAT ? { upgrades: customMinigameUpgrades(state).length } : {};
       return sheet(entrySheet, minigameText('title', locale, gameId), minigameRules(gameId, locale, details),
         button(startId, esc(minigameText('start', locale, gameId))), clicked);
     }
@@ -551,8 +552,9 @@ root.addEventListener('click', event => {
       }
       if (id === minigameControl(state.minigameReceipt.gameId, 'again')) return ask('replace-custom', pt('replaceCustomTitle'), p(pt('replaceCustom')), () => {
         const { heroId, pool, lab, schema, rules, jobCatalog, loot } = state;
-        const nextSeed = crypto.getRandomValues(new Uint32Array(1))[0];
-        const runId = crypto.getRandomValues(new Uint32Array(4)).join('-');
+        let nextSeed, runId;
+        do { [nextSeed] = crypto.getRandomValues(new Uint32Array(1)); } while (nextSeed === state.seed);
+        do { runId = crypto.getRandomValues(new Uint32Array(4)).join('-'); } while (runId === state.runId);
         const mixed = loot ? { schema, rules, jobCatalog, loot } : {};
         void persist(createCustomRun({ runId, heroId, seed: nextSeed, pool, lab, ...mixed }, { instantPlaytest: true }), { replace: true });
       }, clicked);

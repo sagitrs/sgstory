@@ -1,3 +1,4 @@
+import { DWARVEN_VEIN_DIG } from '../engine/dwarven-vein-dig.js';
 import { FORGE_OVERHEAT } from '../engine/forge-overheat.js';
 import { KILN_CUP_DUEL } from '../engine/kiln-cup-duel.js';
 import { MINIGAMES } from '../engine/minigames.js';
@@ -59,5 +60,15 @@ export const TAVERN_TABLES = buildTavernCatalog([
     metricRules: { bestGold: bestGoldRule, bestMargin: ['Winning margin is the Keeper’s Tipsy minus yours in a victory.',
       '胜局分差为获胜时司炉人的醉意减去你的醉意。'] },
     metricFormats: { bestMargin: '+' }, maxCommands: 32,
+  },
+  {
+    gameId: DWARVEN_VEIN_DIG, printingId: 'minigame/dwarven-vein-dig/v1', order: 3,
+    hook: ['Lay tunnels to reach a hidden vein.', '铺设巷道，探寻暗脉。'],
+    practiceContext: () => ({}),
+    recordFromReceipt: ({ outcome, gold }) => ({
+      win: outcome === 'gold-vein' || outcome === 'minor-ore', perfect: outcome === 'gold-vein',
+      bests: { bestGold: gold },
+    }),
+    metricLabels: { bestGold }, metricRules: { bestGold: bestGoldRule }, maxCommands: 32,
   },
 ]);

@@ -1,3 +1,5 @@
+import { DWARVEN_VEIN_DIG } from '../engine/dwarven-vein-dig.js';
+import { digAnnouncement, digMarkup, digReceiptText, digRules, digText, handleDigControl } from './dwarven-dig-view.js';
 import { KILN_CUP_DUEL } from '../engine/kiln-cup-duel.js';
 import { cupAnnouncement, cupCardDetail, cupMarkup, cupReceiptText, cupRules, cupText, handleCupControl } from './kiln-cup-view.js';
 import { FORGE_OVERHEAT, FORGE_TECHNIQUES, forgeBand } from '../engine/forge-overheat.js';
@@ -8,6 +10,8 @@ import { formatCardRules } from './viewmodel.js';
 const views = Object.freeze({
   [FORGE_OVERHEAT]: { prefix: 'forge', markup: forgeMarkup, control: handleForgeControl,
     announcement: forgeAnnouncement, receipt: forgeReceiptText, rules: (locale, { upgrades }) => forgeRules(locale, upgrades) },
+  [DWARVEN_VEIN_DIG]: { prefix: 'dig', markup: digMarkup, control: handleDigControl,
+    announcement: digAnnouncement, receipt: digReceiptText, rules: digRules },
   [KILN_CUP_DUEL]: { prefix: 'cup', markup: cupMarkup, control: handleCupControl,
     announcement: cupAnnouncement, receipt: cupReceiptText, rules: cupRulesMarkup },
 });
@@ -37,7 +41,8 @@ const copy = {
   include: ['Include in pool', '加入遭遇池'],
 };
 export const minigameText = (key, locale, gameId) =>
-  gameId === KILN_CUP_DUEL && ['title', 'enter', 'start', 'intro', 'loss'].includes(key) ? cupText(key, locale) : copy[key][locale === 'zh' ? 1 : 0];
+  (gameId === DWARVEN_VEIN_DIG ? digText(key, locale) : undefined) ??
+  (gameId === KILN_CUP_DUEL && ['title', 'enter', 'start', 'intro', 'loss'].includes(key) ? cupText(key, locale) : copy[key][locale === 'zh' ? 1 : 0]);
 export const minigameControl = (gameId, suffix) => `${viewFor(gameId).prefix}-${suffix}`;
 
 export function minigameRules(gameId, locale, options = {}) {

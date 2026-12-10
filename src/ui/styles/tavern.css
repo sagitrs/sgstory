@@ -82,6 +82,6 @@
 .tavern .minigame-scene button { font-size: .86rem; }
 .tavern .minigame-scene .cup-table { overflow-y: auto; grid-template-rows: 35px 74px minmax(104px, 1fr) minmax(42px, .65fr); }
 .tavern .minigame-scene .cup-result { grid-template-rows: 76px auto minmax(0, 1fr); }
-.tavern-live { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+.tavern-live { position: absolute; inset-block-start: 0; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
 .tavern .forge-upgrade-detail > section { display: grid; align-content: start; gap: 6px; }
 .tavern .forge-intro p:first-child { font-weight: 700; color: #ffce83; }

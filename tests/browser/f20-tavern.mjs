@@ -139,6 +139,8 @@ async function geometry(p) {
 }
 
 async function campGeometry(p, w, h) {
+  assert.equal(await p.evaluate(() => document.querySelector('.camp-tavern-badge').textContent.trim()),
+    await p.evaluate(() => document.documentElement.lang === 'zh-CN' ? '3 桌开放' : '3 tables'));
   await geometry(p);
   const cards = '.camp-entrances > *, .camp-utility > *, .hamlet-buildings > *';
   const boxes = await rectangles(p, cards);
@@ -167,12 +169,12 @@ async function campGeometry(p, w, h) {
   await p.evaluate(() => {
     document.querySelector('.camp-tavern').focus();
     const badge = document.querySelector('.camp-tavern-badge');
-    badge.textContent = badge.textContent.replace('2', '3');
+    badge.textContent = badge.textContent.replace('3', '4');
   });
   assert.deepEqual(await rectangles(p, cards), boxes);
   await p.evaluate(() => {
     const badge = document.querySelector('.camp-tavern-badge');
-    badge.textContent = badge.textContent.replace('3', '2');
+    badge.textContent = badge.textContent.replace('4', '3');
   });
   const [x, top, hitW, hitH] = boxes[3];
   await p.command('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x + hitW / 2, y: top + hitH / 2 }] });
@@ -231,6 +233,7 @@ async function cell(p, w, h, locale, mount) {
   await ready(p, lobby);
   assert.equal(await p.evaluate(() => location.pathname), mount + 'tavern.html');
   assert.equal(await raw(p, TAVERN_KEY), null);
+  assert.equal(await p.evaluate(() => document.querySelectorAll('[data-control^="play-"]').length), 3);
   await click(p, 'rules-1');
   await geometry(p);
   await click(p, 'tavern-close');

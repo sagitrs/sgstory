@@ -1,3 +1,5 @@
+import { validDigCommand } from './dwarven-vein-dig.js';
+import { FORGE_OVERHEAT } from './forge-overheat.js';
 import { CUP_TRICKS, cupPrize, KILN_CUP_DUEL } from './kiln-cup-duel.js';
 import { classifyCard } from './job-policy.js';
 import { composePacks, customRngForFloor, CUSTOM_DEAL_RULES, dealFloorFromPacks, resolveFloorCard } from './floor-pack-deal.js';
@@ -214,6 +216,8 @@ export function validateCustomOp(op) {
       }
       break;
     case 'mg-start': need(typeof first === 'string' && Object.hasOwn(MINIGAMES, first), 'unknown minigame'); break;
+    case 'mg-place': case 'mg-survey': case 'mg-blast': case 'mg-discard':
+      need(validDigCommand(op), 'invalid mining command'); break;
     case 'mg-trick': need(CUP_TRICKS.includes(first), 'invalid trick'); break;
     case 'mg-drink': need(first === 'self' || first === 'keeper', 'invalid drinker'); break;
     case 'mg-claim': case 'buy': case 'attack': boundIdentifier(first); break;
@@ -336,7 +340,8 @@ export function customCupPrize(state) {
 
 function openSandboxMinigame(state, printing, r, col) {
   return openMinigame(printing.gameId, { seed: state.seed, source: printing.id, r, col,
-    ...(printing.gameId === KILN_CUP_DUEL ? { classCards: customCupCards(state) } : { upgrades: customMinigameUpgrades(state) }) });
+    ...(printing.gameId === KILN_CUP_DUEL ? { classCards: customCupCards(state) } :
+      printing.gameId === FORGE_OVERHEAT ? { upgrades: customMinigameUpgrades(state) } : {}) });
 }
 
 export function customMinigameEntry(state) {
@@ -396,14 +401,15 @@ export function previewCustomEndTurn(state) {
 }
 
 const allow = (params = {}) => ({ allowed: true, params });
-function plan(state, [verb, first, targetId, selection]) {
+function plan(state, action) {
+  const [verb, first, targetId, selection] = action;
   const { kind, cache, draft, r } = state.scene;
   if (kind === 'result') return deny('runEnded');
   if (state.revision >= MAX_CUSTOM_COMMANDS) return deny('journalLimit');
   if (verb === 'abandon') return allow();
   if (verb === 'mg-start') return first === customMinigameEntry(state) ? allow() : deny('wrongScene');
   if (kind === 'minigame' || isMinigameVerb(verb)) {
-    return allowsMinigameAction(state.scene, [verb, first]) ? allow() : deny('invalidMinigameAction');
+    return allowsMinigameAction(state.scene, action) ? allow() : deny('invalidMinigameAction');
   }
   if (kind === 'fight') {
     if (verb === 'end') return allow();
@@ -537,13 +543,14 @@ function commitMinigame(state, next, action) {
   next.minigameReceipt = plan.receipt;
 }
 
-function commit(state, next, [verb, first, targetId], params, record) {
+function commit(state, next, action, params, record) {
+  const [verb, first, targetId] = action;
   const { scene } = state;
   if (verb === 'mg-start') {
     next.scene = openSandboxMinigame(state, currentCustomNode(state).card, scene.r, scene.col);
     return;
   }
-  if (isMinigameVerb(verb)) return commitMinigame(state, next, [verb, first]);
+  if (isMinigameVerb(verb)) return commitMinigame(state, next, action);
   if (verb === 'abandon' && isInstantPlaytest(state)) return commitMinigame(state, next, ['mg-forfeit']);
   switch (verb) {
     case 'node': {

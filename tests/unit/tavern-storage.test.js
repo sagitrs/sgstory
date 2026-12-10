@@ -3,6 +3,7 @@ import test from 'node:test';
 import { waitForSaveTurn } from '../../src/ui/storage.js';
 import { TAVERN_KEY, openCoordinatedTavernSlot, randomTable, readTavern, tavernCodec } from '../../src/ui/tavern-storage.js';
 import { tavernRules } from '../../src/engine/tavern.js';
+import { DWARVEN_VEIN_DIG } from '../../src/engine/dwarven-vein-dig.js';
 import { forge, table } from '../fixtures/tavern.js';
 
 function harness(initial = null) {
@@ -126,4 +127,22 @@ test('Random opening uses four identity words and re-draws the previous seed', (
   assert.deepEqual(randomTable(forge, 'rogue', { seed: 7 }, words => { words.set(draws.shift()); return words; }),
     { ...table(forge, 0xffffffff, 'rogue'), tableId: '00abcdef1234567800000000ffffffff' });
   assert.deepEqual(draws, []);
+});
+
+test('Mine commits numeric tuples through the same keyed slot and cold-replays a survey', async () => {
+  const h = harness();
+  const opened = await (await h.attach(await h.read())).commit(action(null, { kind: 'open', table: table(DWARVEN_VEIN_DIG) }));
+  assert.equal(opened.status, 'saved');
+  const pinned = await h.read();
+  const slot = await h.attach(pinned);
+  const move = command => slot.commit(action(pinned.state, { kind: 'command', command }));
+  assert.equal((await move(['mg-survey', '2', 4])).status, 'failed');
+  assert.equal(h.raw, pinned.raw);
+  const turned = await move(['mg-survey', 2, 4]);
+  assert.equal(turned.status, 'saved');
+  const loaded = (await h.read()).state;
+  assert.deepEqual(loaded.active.commands, [['mg-survey', 2, 4]]);
+  assert.equal(tavernRules.replay(loaded.active).scene.view.cells[4].vein !== null, true);
+  assert.equal(h.set.length, 2);
+  assert.deepEqual([...new Set(h.log)], [TAVERN_KEY]);
 });

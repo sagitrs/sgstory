@@ -159,6 +159,24 @@ async function openCoordinator() {
   });
 }
 
+// A storage event can arrive before the writer's IDB completion callback.
+// Reveal-sensitive readers wait behind that transaction without updating metadata.
+export async function waitForSaveTurn(slotKey) {
+  if (!globalThis.indexedDB) return;
+  try {
+    if (indexedDB.databases && !(await indexedDB.databases()).some(db => db.name === coordinatorName)) return;
+    const db = await openCoordinator();
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(coordinatorStore, 'readonly');
+        tx.oncomplete = resolve;
+        tx.onabort = reject;
+        tx.objectStore(coordinatorStore).get(slotKey);
+      });
+    } finally { db.close(); }
+  } catch { /* The stored envelope remains the read-only recovery boundary. */ }
+}
+
 function exclusiveTurn(db, slotKey, operate) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(coordinatorStore, 'readwrite', { durability: 'strict' });

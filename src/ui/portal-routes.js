@@ -47,6 +47,8 @@ export function resolveWorldsEntry({ hash, ...storyFacts } = {}) {
 export function resolveCustomEntry({ hash, customStatus = 'empty', runId, revision } = {}) {
   const explicit = parsePortalHash(hash).kind === 'sandbox';
   let panel = customStatus === 'empty' ? 'setup' : 'recovery';
+  if (customStatus === 'playtest-receipt' && !explicit) return { kind: 'resume-custom' };
+  if (customStatus === 'playtest-receipt') panel = 'setup';
   if (customStatus === 'active') {
     if (!explicit) return { kind: 'resume-custom' };
     panel = 'resume';

@@ -1,3 +1,5 @@
+import { MINIGAME_PRINTINGS } from '../worlds/minigame-printings.js';
+import { forgeRules, minigameText } from './minigame-view.js';
 import { sandboxPoolFromPreset } from '../engine/sandbox-deal.js';
 import { sandboxLabWarning } from '../engine/sandbox-policy.js';
 import { ENCOUNTER_CATALOG, ENCOUNTER_KINDS, encounterEndpoint, encounterPrinting, resolveEncounterPrinting } from '../worlds/encounter-catalog.js';
@@ -19,7 +21,7 @@ const presetTitle = (preset, locale) => {
   const badge = printingBadge(preset.printingIds.map(encounterPrinting).find(printing => sourceId(printing) === preset.id));
   return ['original', 'marsh'].includes(preset.group) ? sandboxText(preset.title, locale) : `${badge} · ${sandboxText(preset.title, locale)}`;
 };
-const sourceTitle = (printing, locale) => presetTitle(encounterPreset(sourceId(printing)), locale);
+const sourceTitle = (printing, locale) => printing.sourceTitle ? sandboxText(printing.sourceTitle, locale) : presetTitle(encounterPreset(sourceId(printing)), locale);
 const paragraph = (text, attrs = '') => `<p ${attrs}>${esc(text)}</p>`;
 const counts = pool => Object.fromEntries(ENCOUNTER_KINDS.map(kind => [kind, new Set(pool[kind].map(id => encounterPrinting(id).faceId)).size]));
 function summary(pool, locale) {
@@ -36,6 +38,7 @@ export function applyPreset(pool, id, union = false) {
 
 function printingMeta(printing, locale) {
   const t = sandboxTranslator(locale);
+  if (printing.gameId) return `<small>${esc(sourceTitle(printing, locale))} · ${esc(t('peaceful'))}</small>`;
   return `<small>${esc(`${printingBadge(printing)} · ${t(printing.variant)}${printing.site === 'peaceful' ? ` · ${t('peaceful')}` : ''}`)}</small>
     ${faces.get(printing.faceId) > 1 ? `<small class="sandbox-shared">${esc(t('shared'))}</small>` : ''}`;
 }
@@ -50,6 +53,16 @@ function printingRow(printing, locale, checked) {
 export function encounterPicker(pool, locale) {
   const t = sandboxTranslator(locale), n = counts(pool);
   return `<section class="sandbox-picker" aria-labelledby="sandbox-pool-heading"><h2 id="sandbox-pool-heading">${esc(t('pool'))}</h2>
+    <section class="sandbox-minigames" aria-labelledby="sandbox-minigames-title">
+      <h3 id="sandbox-minigames-title">${esc(minigameText('group', locale))}</h3>
+      ${MINIGAME_PRINTINGS.map(printing => `<div><strong>${esc(sandboxText(printing.title, locale))}</strong>
+        ${printingMeta(printing, locale)}${paragraph(minigameText('intro', locale))}
+        ${paragraph(locale === 'zh' ? '0–17 金 · 完美出炉可升级' : '0–17G · Perfect can upgrade a card')}
+        <label><input type="checkbox" data-printing="${printing.id}">${esc(minigameText('include', locale))}</label>
+        <div class="sandbox-actions">${button('encounter-details', esc(minigameText('rules', locale)),
+          `data-encounter-details="${printing.id}" aria-haspopup="dialog"`)}
+          ${button('forge-play-now', esc(minigameText('now', locale)), `data-play-printing="${printing.id}"`)}</div></div>`).join('')}
+    </section>
     <h3>${esc(t('presets'))}</h3><p class="sandbox-preset-current" data-current-preset></p>
     <div class="sandbox-folds">${Object.entries(FLOOR_PRESET_GROUPS).map(([group, title]) =>
       `<details data-preset-group="${group}"><summary>${esc(sandboxText(title, locale))}</summary><ul>${FLOOR_PRESETS.filter(p => p.group === group).map(preset =>
@@ -116,6 +129,7 @@ export function syncPool(scope, pool, lab, locale, failed, mix) {
   write('[data-pool-warning]', sandboxText(sandboxLabWarning(pool, lab), locale) ?? '');
   for (const input of scope.querySelectorAll('[data-printing]')) input.checked = ids.has(input.dataset.printing);
   const start = scope.querySelector('[data-control="start-custom"]');
+  for (const play of scope.querySelectorAll('[data-play-printing]')) play.disabled = failed || Boolean(mixRefusal);
   start.disabled = failed || Boolean(refusal || mixRefusal);
   start.textContent = lab.mechanicIds.length ? labTranslator(locale)('start') : portalTranslator(locale)('startExpedition');
 }
@@ -127,6 +141,7 @@ export function filterPool(select) {
 }
 
 export function encounterDetails(printing, locale) {
+  if (printing.gameId) return paragraph(sourceTitle(printing, locale)) + forgeRules(locale);
   const t = sandboxTranslator(locale), tt = towerTranslator(locale);
   const def = resolveEncounterPrinting(printing), endpoint = encounterEndpoint(printing);
   const names = list => list.map(person => sandboxName(person, locale)).join(locale === 'zh' ? '、' : ', ');

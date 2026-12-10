@@ -1,3 +1,5 @@
+import { FORGE_OVERHEAT } from './forge-overheat.js';
+import { allowsMinigameAction, isMinigameVerb, minigameRng, openMinigame, playMinigame } from './minigames.js';
 import { composePacks, CUSTOM_DEAL_RULES, dealFloorFromPacks, resolveFloorCard, storyRngForFloor } from './floor-pack-deal.js';
 import { allOwnedRelicIds, buyInfirmaryAid, commitLoanConsumption, createHamletBase, reconcileReturnedLoans,
   upgradeTrack, vaultSpoils } from './hamlet-base.js';
@@ -181,6 +183,17 @@ export const currentTowerNode = state => {
   return node ? visibleNode(node, !isEcho(state.activeLeg)) : null;
 };
 export const currentTowerEvent = state => ['event', 'district'].includes(state.activeLeg?.scene.kind) ? currentNode(state)?.event ?? null : null;
+export function towerMinigameEntry(state) {
+  const leg = state.activeLeg;
+  if (!state.equippedJobId || !leg || leg.world !== 'kiln' || leg.depthId !== 'tower:23' || leg.routeKind !== 'chronicle' ||
+      leg.peaceful || leg.transit || !['kiln:year20', 'kiln:rebel2'].includes(leg.routeId)) return null;
+  const { scene } = leg;
+  const row = rowOf(state);
+  if (scene.kind !== 'event' || scene.r !== 6 || !row || row.done || row.attack || row.gameId) return null;
+  const col = minigameRng(FORGE_OVERHEAT, { seed: state.seed, source: leg.routeId, r: 6, col: 0 }, 'door').nextInt(0, 1);
+  return scene.col === col ? FORGE_OVERHEAT : null;
+}
+
 export const towerDraft = state => state.activeLeg?.scene.draft ?? [];
 export function towerStock(state) {
   const leg = state.activeLeg;
@@ -480,12 +493,35 @@ function towerAttackPlan(state, node, event, entity) {
     totalHP: enemies.reduce((sum, enemy) => sum + enemy.maxHp, 0), ally: ally ?? null, assistDef: makeEraAssist(event.id, ally) };
 }
 
+function minigameUpgrade(state, id) {
+  const card = state.activeLeg.deck.find(card => card.id === id);
+  if (!card || isTrainingCard(card) || !isTowerCardUpgradable(card, state.heroId)) return null;
+  const def = towerCardDefinition(card.cardId, state.heroId);
+  const after = smithFace(card);
+  return { instanceId: card.id, before: resolveCardDefinition(def, card.upgraded), after: resolveCardDefinition(def, after.upgraded),
+    ...(def.masterwork && { forgeRankBefore: masterworkRank(card), forgeRankAfter: after.forgeRank }) };
+}
+
+export function towerMinigameUpgrades(state) {
+  return state.activeLeg.deck.map(card => minigameUpgrade(state, card.id)).filter(Boolean);
+}
+
+function planMinigame(state, verb, entity, selection) {
+  if (selection !== undefined) return deny('invalidSelection');
+  if (verb === 'mg-start') return typeof entity === 'string' && towerMinigameEntry(state) === entity ? allow() : deny('wrongScene');
+  if (verb === 'mg-claim' ? typeof entity !== 'string' : entity !== null) return deny('wrongTarget');
+  return allowsMinigameAction(state.activeLeg.scene, [verb, entity]) &&
+    (verb !== 'mg-claim' || entity === 'skip' || minigameUpgrade(state, entity)) ? allow() : deny('invalidMinigameAction');
+}
+
 function planUpstairs(state, verb, entity, selection, maxAct) {
   const leg = state.activeLeg;
   const { scene, peaceful, transit } = leg;
   const { kind } = scene;
   const plain = selection == null;
   if ((verb === 'recall' || verb === 'return') && entity === null && plain) return allow({ quote: quoteReturn(state) }, true);
+  if (isMinigameVerb(verb)) return planMinigame(state, verb, entity, selection);
+  if (kind === 'minigame') return deny('invalidMinigameAction');
   // Movement between floors checks in at F20 first. The next loadout is a
   // separate embark, so transit cannot bypass or renew outbound principal.
   if (verb === 'next-floor' && plain && !authored(leg.world) && leg.routeKind === 'chronicle' && ['junction', 'district'].includes(kind)) {
@@ -942,8 +978,15 @@ export function quoteReturn(state, reason = returnReason(state), { finalDraftCar
 function settleReturn(state, claim) {
   shape(claim, ['legId', 'revision', 'reason'], ['keptIds', 'finalDraftCardId', 'commissionRelicId'], path);
   const { legId, revision, reason, keptIds = [], finalDraftCardId = null, commissionRelicId = null } = claim;
+  need(state.activeLeg?.legId === legId && state.revision === revision && revision < MAX_WORLD_REVISION, 'stale leg or revision');
+  let minigameReceipt;
+  if (state.activeLeg?.scene.kind === 'minigame') {
+    const tx = transaction(state);
+    commitMinigame(tx, ['mg-forfeit', null]);
+    state = tx.flush();
+    minigameReceipt = rowOf(state).receipt[1];
+  }
   const { activeLeg: leg, base } = state;
-  need(leg?.legId === legId && state.revision === revision && revision < MAX_WORLD_REVISION, 'stale leg or revision');
   const quote = quoteReturn(state, reason, { finalDraftCardId });
   const { eligibleSpoils, keepCap, hpAfterAid, principalReturned, earnedReturned, firstKilnPay, autoVaultedStoryRares } = quote;
   const eligibleIds = new Set(eligibleSpoils.map(spoil => spoil.id));
@@ -996,7 +1039,7 @@ function settleReturn(state, claim) {
   sortCargo(nextBase.vaultRelics, base.vaultRelics, id => id);
   const lastReturn = { legId, reason, d: quote.d, rate: quote.rate, principalReturned, earnedReturned,
     keptIds: kept.map(spoil => spoil.id), lostIds, consumedIds: leg.consumedLoans.map(item => item.id),
-    hpBeforeAid: quote.hpBeforeAid, hpAfterAid, firstKilnPay };
+    hpBeforeAid: quote.hpBeforeAid, hpAfterAid, firstKilnPay, ...(minigameReceipt && { minigameReceipt }) };
   entries.push({ kind: 'return', ...lastReturn, principalSpent: leg.lockedLoadout.principal - principalReturned,
     earnedLost: leg.earnedLeft - (earnedReturned - firstKilnPay), treasuryAfter: nextBase.treasury });
   const next = { ...state, activeLeg: { ...leg } };
@@ -1183,6 +1226,23 @@ export function previewTowerRunEndTurn(state) {
   return previewTowerEndTurn(state.activeLeg.scene);
 }
 
+function commitMinigame(tx, action) {
+  const { next, audit } = tx;
+  const { scene, plan } = playMinigame(next.activeLeg.scene, action, { upgrade: id => minigameUpgrade(next, id) });
+  if (scene) { next.activeLeg.scene = scene; return; }
+  const node = currentNode(next);
+  if (plan.effects.length) {
+    const view = economy(next);
+    view.deck = view.deck.filter(card => !isTrainingCard(card));
+    const bargain = towerEventPlan(view, eventContext(next, node),
+      { id: plan.receipt.gameId, effects: plan.effects }, null, plan.selection);
+    need(bargain.allowed, bargain.reasonKey);
+    applyEvent(tx, bargain, node);
+  }
+  advance(next, ['minigame', plan.receipt]);
+  audit({ kind: 'minigame', sourceNodeId: node.id, ...plan.receipt });
+}
+
 function commitVerb(state, { verbId, entityId, selection }, params, record) {
   const tx = transaction(state);
   const { next, audit } = tx;
@@ -1193,6 +1253,16 @@ function commitVerb(state, { verbId, entityId, selection }, params, record) {
     return tx.publish();
   }
   const { scene } = leg;
+  if (verbId === 'mg-start') {
+    leg.scene = openMinigame(entityId, { seed: state.seed, source: leg.routeId, r: scene.r, col: scene.col,
+      upgrades: towerMinigameUpgrades(state) });
+    patchRow(next, { gameId: entityId });
+    return tx.publish();
+  }
+  if (isMinigameVerb(verbId)) {
+    commitMinigame(tx, [verbId, entityId]);
+    return tx.publish();
+  }
   if (params.node) {
     const node = params.node;
     const { r, col, type } = node;
@@ -1290,6 +1360,9 @@ function reduceTower(state, command, record, maxAct) {
   }
   if (command.type === 'VERB') {
     shape(command, [...stampFields, 'verbId', 'entityId'], ['selection', 'confirmed'], path);
+    if (isMinigameVerb(command.verbId)) {
+      need(!Object.hasOwn(command, 'confirmed') && !Object.hasOwn(command, 'selection'), 'unexpected minigame command field');
+    }
     const result = plan(state, command.verbId, command.entityId, command.selection, maxAct);
     need(result.allowed && !result.readOnly, result.reasonKey ?? 'discovery is read-only');
     need(!result.requiresConfirm || command.confirmed === true, 'confirmation required');

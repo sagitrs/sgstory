@@ -1,3 +1,4 @@
+import { minigamePrinting } from '../worlds/minigame-printings.js';
 import { createRng } from './rng.js';
 import { array, check, deepFreeze, shape, unique } from './types.js';
 import { validWorldSeed } from './world-expedition.js';
@@ -10,11 +11,20 @@ export const SANDBOX_DEAL_RULES = 'sandbox-deal/1';
 const path = 'sandbox deal';
 const need = (ok, reason) => check(ok, path, reason);
 
-export function normalizeSandboxPool(pool, { canonical = false } = {}) {
+export function instantPlaytestPrinting(pool) {
+  if (!pool || typeof pool !== 'object' || Reflect.ownKeys(pool).length !== ENCOUNTER_KINDS.length ||
+      !ENCOUNTER_KINDS.every(kind => Object.hasOwn(pool, kind) && Array.isArray(pool[kind]) &&
+        pool[kind].length === Number(kind === 'event'))) return null;
+  return minigamePrinting(pool.event[0]) ?? null;
+}
+
+export function normalizeSandboxPool(pool, { canonical = false, instantPlaytest = false } = {}) {
   shape(pool, ENCOUNTER_KINDS, [], path);
+  const instant = instantPlaytest && instantPlaytestPrinting(pool);
+  need(!instantPlaytest || instant, 'invalid instant playtest pool');
   return deepFreeze(Object.fromEntries(ENCOUNTER_KINDS.map(kind => {
     const ids = pool[kind];
-    array(ids, path, kind === 'normal' || kind === 'boss' ? 1 : 0);
+    array(ids, path, !instant && (kind === 'normal' || kind === 'boss') ? 1 : 0);
     need(Reflect.ownKeys(ids).length === ids.length + 1, 'unexpected pool array field');
     unique(ids, path);
     need(ids.every(id => encounterPrinting(id)?.kind === kind), 'unknown or wrong-kind printing');

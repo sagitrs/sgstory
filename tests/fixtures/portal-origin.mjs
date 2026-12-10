@@ -47,7 +47,8 @@ const travelerModules = [...js('engine', 'traveler-run traveler-serialize'),
   ...js('ui', 'traveler-storage traveler-view traveler-copy')];
 const storyModules = [
     ...common, ...hamletModules, ...towerModules, '/src/ui/styles/worlds.css', '/src/ui/styles/battle-stage.css',
-    ...js('ui', 'battle-stage-view battle-standees battle-stage-copy'),
+    ...js('ui', 'battle-stage-view battle-standees battle-stage-copy minigame-view'), '/src/ui/styles/minigame.css',
+    ...js('engine', 'forge-overheat minigames'), ...js('worlds', 'minigame-printings'),
     ...js('engine', 'custom-run custom-serialize lab-combat lab-run-policy sandbox-deal sandbox-events sandbox-policy'),
     ...js('worlds', 'lab-catalog lab-batch1 encounter-catalog encounter-presets'),
     ...js('engine', `world-expedition world-expedition-serialize world-pool world-pool-serialize world-v3 world-v3-serialize

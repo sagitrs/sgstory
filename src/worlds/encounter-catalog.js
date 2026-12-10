@@ -1,3 +1,4 @@
+import { minigamePrinting } from './minigame-printings.js';
 import { array, check, deepFreeze, integer, member, sameData, shape, STATUS_IDS, string, unique, validateEffects } from '../engine/types.js';
 import { assertEraData } from '../engine/world-era-events.js';
 import { CURSE_CARDS, STATUS_CARDS } from './affliction-cards.js';
@@ -326,12 +327,13 @@ export const ENCOUNTER_CATALOG = deepFreeze(validateEncounterCatalog({
 const byId = new Map(printings.map(printing => [printing.id, printing]));
 const relicsById = new Map(Object.values(rewardProfiles).flatMap(profile => profile.relics.map(relic => [relic.id, relic])));
 export const encounterOrdinaryRelic = id => relicsById.get(id);
-export const encounterPrinting = id => byId.get(id);
+export const encounterPrinting = id => byId.get(id) ?? minigamePrinting(id);
 export const encounterRewardProfile = printing => rewardProfiles[printing.rewardProfileId];
 export const encounterEndpoint = printing => endpointProfiles[printing.endpointProfileId];
 
 export function resolveEncounterPrinting(printing, { aid = 0 } = {}) {
   need(printing && encounterPrinting(printing.id) === printing, 'unknown printing');
+  if (printing.gameId) return deepFreeze({ id: printing.id, title: printing.title, choices: [], cast: [], fixtures: [], outcomes: {} });
   const definition = definitions[printing.definitionRef];
   if (printing.resolverKey !== 'duel' || aid === 0) return definition;
   integer(aid, path, -2, 2);

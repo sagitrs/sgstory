@@ -1,8 +1,9 @@
+import { minigameMarkup, minigameReceiptText, minigameText } from './minigame-view.js';
 import { getEnemyIntent, resolveCardDefinition } from '../engine/effects.js';
 import { inspectTowerPlay, resolveTowerCardDef } from '../engine/tower-combat.js';
 import { currentTowerEvent, currentTowerNode, hasTowerKilnSenateSeat, previewTowerPlay, previewTowerRunEndTurn,
   quoteReturn, resolveTowerVerb, towerCommissionPacks, towerDestinations, towerDistrictSlots, towerDraft,
-  towerEmbarkRoute, towerMap, towerQuotes, towerReachable, towerStock } from '../engine/tower-run.js';
+  towerEmbarkRoute, towerMap, towerMinigameEntry, towerQuotes, towerReachable, towerStock } from '../engine/tower-run.js';
 import { eraNodesAt } from '../engine/world-era-map.js';
 import { ERA_EVENTS, ERA_ROWS, ERA_ROW_FIXTURES, eraPeacefulSite } from '../worlds/era-rules.js';
 import { EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
@@ -271,6 +272,11 @@ export function towerOutcome(state) {
   if (!leg || leg.routeKind !== 'chronicle') return null;
   const { kind, address } = leg.scene;
   const last = routeOf(state)?.rows.at(-1);
+  if (kind === 'map' && last?.receipt?.[0] === 'minigame') {
+    const receipt = last.receipt[1];
+    return { minigame: receipt, event: { title: { en: minigameText('title', 'en'), 'zh-CN': minigameText('title', 'zh') } },
+      text: { en: minigameReceiptText(receipt, 'en'), 'zh-CN': minigameReceiptText(receipt, 'zh') } };
+  }
   const event = kind === 'district' && address ? currentTowerEvent(state) : kind === 'map' && last && [3, 6].includes(last.r) ?
     visitedTowerEvent(state, last) : null;
   if (!event) return null;
@@ -380,6 +386,7 @@ export function towerModel(state, locale, { subhand, dismissed } = {}) {
     floor: authored ? depth.floor : leg?.routeKind === 'chronicle' && world === 'kiln' ? TOWER_DEPTHS[leg.depthId].floor : floors[world] ?? 20,
     maxHp: view.maxHP, print, item, cards: [], entities: [],
     inspectorZones: [zone('run', view.deck), inspectorZone('items', view.items.map(item), t('items')), ...pileZones] };
+  if (kind === 'minigame') return { ...vm, band: 'minigame' };
   if (!leg) return vm;
   if (combat) return towerBattleModel(state, vm, battleEvent, defs, pileZones);
   const site = service || (node?.type === 'endpoint' ? (authored ? pack : EXPEDITION_WORLDS[world]).endpoint : null);
@@ -424,6 +431,7 @@ export function towerMarkup(state, vm, { page, narrative }) {
   const { locale, view, phase, pack } = vm, t = towerTranslator(locale), leg = state.activeLeg;
   if (!leg) return hamletMarkup(state, vm, { page, narrative });
   const { scene } = leg, { kind } = scene;
+  if (kind === 'minigame') return minigameMarkup(scene.view, locale, { story: true });
   const recall = button('hamlet-recall', esc(t(kind === 'clear' ? 'finishReturn' : 'recall')), 'aria-haspopup="dialog"');
   const onward = (leg.peaceful || leg.transit) && resolveTowerVerb(state, 'next-floor').allowed &&
     fixed('next-floor', t('onwardCamp'), 'next-floor');
@@ -469,7 +477,8 @@ export function towerMarkup(state, vm, { page, narrative }) {
     `climb-story-stage${vm.authored ? ' tower-authored-scene' : ''}${vm.authored && kind === 'endpoint' ? ' tower-authored-endpoint' : ''}${logistics ? ' hamlet-logistics' : ''}`)}
     <div class="worlds-forecast" data-testid="worlds-forecast"><div data-forecast-lane="narrative" data-testid="forecast-narrative">${esc(narrative)}</div>
       <div data-forecast-lane="mechanics" data-testid="forecast-mechanics">${esc(vm.stillness ? t('restHint') : vm.entities.length ? t('gesture') : '')}</div></div>
-    ${hand}${nav(...actions, recall)}`;
+    ${hand}${nav(...actions, towerMinigameEntry(state) && button('forge-enter', esc(minigameText('enter', locale)),
+      'class="minigame-entry" aria-haspopup="dialog"'), recall)}`;
 }
 
 const floorLabel = (id, locale) => {

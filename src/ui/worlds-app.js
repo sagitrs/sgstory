@@ -1,3 +1,5 @@
+import { waitForSaveTurn } from './storage.js';
+import { forgeAnnouncement, forgeRules, handleForgeControl, hasMinigameJournal, minigameText } from './minigame-view.js';
 import { rewardDetailCopy, rewardDetailMarkup } from './reward-detail.js';
 import { resolveWorldVerb, worldLore } from '../engine/world-v3.js';
 import { resolveClimbVerb } from '../engine/world-climb.js';
@@ -6,7 +8,7 @@ import { previewHamletPlay, resolveHamletVerb } from '../engine/hamlet-run.js';
 import { validateEmbarkLoadout } from '../engine/hamlet-base.js';
 import { createTraveler, dispatchTraveler, previewJobSwitch, resolveTravelerVerb, travelerTowerView, TRAVELER_MODE } from '../engine/traveler-run.js';
 import { projectTravelerCarry } from '../engine/traveler-serialize.js';
-import { resolveTowerVerb } from '../engine/tower-run.js';
+import { resolveTowerVerb, towerMinigameEntry, towerMinigameUpgrades } from '../engine/tower-run.js';
 import { dispatchWorldsV7Session, projectSafeBridge6 } from '../engine/tower-serialize.js';
 import { deriveCombatImpact } from './combat-impact.js';
 import { aimBattleStage, mountBattleTiles, paintBattleForecast } from './battle-stage-view.js';
@@ -159,7 +161,8 @@ const campOptions = () => ({ ...storyFacts(), storyState: session, locale, jobBa
   jobId: currentJobId(), persona: appearance.persona });
 const switchContext = () => ({ registered: Boolean(snapshot), recovery: recovery || storyRaw === undefined,
   atCamp: entry?.kind === 'camp' && entry.identity === 'ready' && session?.activeLeg === null });
-const blocked = () => saving || conflict.open;
+let awaitingPublication = false;
+const blocked = () => awaitingPublication || saving || conflict.open;
 function readReturns() {
   customRaw = readBytes(CUSTOM_SAVE_KEY);
   customReceipt = customCodec.decode(customRaw).run.state;
@@ -240,7 +243,7 @@ function reverify({ force = false, localeChanged = false } = {}) {
 
 function visit(href) {
   history.pushState(null, '', href);
-  reverify({ force: true });
+  void refreshExternal({ force: true });
 }
 
 function openReturns(origin) {
@@ -357,7 +360,7 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [], ol
   } finally {
     saving = false;
     root.removeAttribute('data-save-pending');
-    reverify({ localeChanged: locale !== loadLocale(storage, navigator) });
+    void refreshExternal({ localeChanged: locale !== loadLocale(storage, navigator) });
   }
 }
 
@@ -368,6 +371,11 @@ function focusHeading(focus = null) {
 }
 
 function announceEcho() {
+  if (session?.activeLeg?.scene.kind === 'minigame') {
+    storyLive.lang = storyLocale(locale);
+    storyLive.textContent = forgeAnnouncement(session.activeLeg.scene.view, locale);
+    return;
+  }
   if (!lastEcho?.key && !lastEcho?.eraText && !lastEcho?.announcements.length) {
     storyLive.textContent = '';
     return;
@@ -763,7 +771,7 @@ const input = bindInteraction(root, {
 
 // Hover and keyboard focus preview room actions without selecting or committing them.
 for (const type of ['pointerover', 'pointerout', 'focusin', 'focusout']) bands.addEventListener(type, event => {
-  if (!vm.entities.length || saving || modal.open || (event.pointerType && event.pointerType !== 'mouse') || event.buttons) return;
+  if (!vm?.entities.length || blocked() || modal.open || (event.pointerType && event.pointerType !== 'mouse') || event.buttons) return;
   const node = event.target.closest(era() ? '[data-card-id], [data-target-id], .worlds-hand [data-control]' : '[data-card-id], [data-target-id]');
   if (!node || node.contains(event.relatedTarget)) return;
   const entering = type === 'pointerover' || type === 'focusin';
@@ -820,7 +828,8 @@ function readPrincipal() {
 function openRecall(origin, picks = {}) {
   const preview = (tower() ? towerRecallSheet : recallSheet)(session, vm, picks);
   offer = { recall: picks, quote: preview.quote };
-  sheet('hamlet-recall', preview.title, preview.body, closeButton('cancel') +
+  const warning = session.activeLeg.scene.kind === 'minigame' ? paragraph(minigameText('loss', locale)) : '';
+  sheet('hamlet-recall', preview.title, warning + preview.body, closeButton('cancel') +
     (preview.normalDraft ? button('hamlet-pick-first', esc(t('pickFirst'))) : '') +
     button('hamlet-confirm-return', esc(preview.label)), origin);
 }
@@ -867,8 +876,24 @@ root.addEventListener('click', event => {
   if (clicked.dataset.personaChoice && modal.open && modal.contains(clicked)) {
     return appearance.select(clicked.dataset.personaChoice);
   }
-  if (renderedHash !== location.hash) return reverify();
+  if (renderedHash !== location.hash) return void refreshExternal();
   if (storyChanged()) return showConflict();
+  if (entry.kind === 'resume-story' && isTraveler(snapshot)) {
+    const scene = session.activeLeg?.scene;
+    const gameId = towerMinigameEntry(session);
+    const submit = (verb, target = null) => {
+      const result = resolveModern(verb, target);
+      if (result.allowed) commit(result.command);
+    };
+    if (id === 'forge-enter' && gameId && !modal.open) {
+      return sheet('forge-entry', minigameText('title', locale), forgeRules(locale, towerMinigameUpgrades(session).length),
+        closeButton('cancel') + button('forge-start', esc(minigameText('start', locale))), clicked);
+    }
+    if (id === 'forge-start' && gameId && modal.open && modal.dataset.sheet === 'forge-entry') return submit('mg-start', gameId);
+    if (id === 'forge-confirm-leave' && modal.open && modal.dataset.sheet === 'forge-leave') return submit('mg-forfeit');
+    if (handleForgeControl(clicked, { view: scene?.view, modal, locale, submit,
+      sheet: (key, title, content, foot, origin) => sheet(key, title, content, closeButton() + foot, origin) })) return;
+  }
   const ready = entry.identity === 'ready' && hamlet();
   if (clicked.dataset.worldFixed) return connect(clicked.dataset.worldFixed, clicked.dataset.eraEntity ?? null, clicked);
   if (id.startsWith('start-') || id.startsWith('replace-')) {
@@ -1036,11 +1061,32 @@ root.addEventListener('click', event => {
     case 'prev': case 'next': page += id === 'next' ? 1 : -1; render(); break;
   }
 });
-window.addEventListener('storage', ({ key }) => {
+const revealSensitive = () => session?.activeLeg?.scene.kind === 'minigame' || Boolean(session?.lastReturn?.minigameReceipt) ||
+  (tower() && Boolean(towerOutcome(session)?.minigame));
+async function refreshExternal(options, incoming) {
+  if (blocked()) return;
+  const next = readBytes();
+  if (storyChanged() && (revealSensitive() || hasMinigameJournal(incoming) || hasMinigameJournal(next))) {
+    await waitForSaveTurn(WORLDS_SAVE_KEY);
+    if (next !== readBytes()) return refreshExternal(options);
+  }
+  reverify(options);
+}
+
+window.addEventListener('storage', ({ key, newValue }) => {
   if (key === null || key === WORLDS_SAVE_KEY || key === CUSTOM_SAVE_KEY || key === LOCALE_KEY || storyParts.has(key)) {
-    reverify({ localeChanged: key === LOCALE_KEY || key === null });
+    void refreshExternal({ localeChanged: key === LOCALE_KEY || key === null }, newValue);
   }
 });
-window.addEventListener('hashchange', () => reverify());
-window.addEventListener('pageshow', ({ persisted }) => reverify({ localeChanged: persisted && locale !== loadLocale(storage, navigator) }));
-render();
+window.addEventListener('hashchange', () => void refreshExternal());
+window.addEventListener('pageshow', ({ persisted }) => void refreshExternal({
+  localeChanged: persisted && locale !== loadLocale(storage, navigator),
+}));
+if (revealSensitive()) {
+  awaitingPublication = true;
+  void waitForSaveTurn(WORLDS_SAVE_KEY).then(() => {
+    awaitingPublication = false;
+    if (storyChanged()) void refreshExternal();
+    else render();
+  });
+} else render();

@@ -1,5 +1,9 @@
+import { waitForSaveTurn } from './storage.js';
+import { forgeAnnouncement, forgeRules, handleForgeControl, hasMinigameJournal, minigameReceiptText, minigameText } from './minigame-view.js';
 import { rewardDetailCopy, rewardDetailMarkup } from './reward-detail.js';
-import { createCustomRun, currentCustomEvent, customStock, dispatchCustom, formatLabSummary, previewCustomPlay, resolveCustomDiscovery, resolveCustomOp, SANDBOX_MIX_SCHEMA, SANDBOX_MIX_RULES, summarizeLabRun } from '../engine/custom-run.js';
+import { createCustomRun, currentCustomEvent, customMinigameEntry, customMinigameUpgrades, customStock, dispatchCustom,
+  formatLabSummary, isInstantPlaytest, previewCustomPlay, resolveCustomDiscovery, resolveCustomOp,
+  SANDBOX_MIX_SCHEMA, SANDBOX_MIX_RULES, summarizeLabRun } from '../engine/custom-run.js';
 import { encounterPrinting } from '../worlds/encounter-catalog.js';
 import { LAB_CATALOG } from '../worlds/lab-catalog.js';
 import { TRAVELER_JOBS, TRAVELER_JOB_CATALOG } from '../worlds/traveler-jobs.js';
@@ -65,14 +69,15 @@ const impacts = mountCombatImpact(root, { getPace: () => pace.pace });
 const arrow = mountTargetingArrow(root);
 const inspector = mountInspector(root.querySelector('.inspector'), () => vm, id => control(id)?.focus({ preventScroll: true }));
 const p = value => `<p>${esc(value)}</p>`;
-const blocked = () => saving || departing || conflict.open;
+let awaitingPublication = false;
+const blocked = () => awaitingPublication || saving || departing || conflict.open;
 const readBytes = () => {
   try { return storage?.getItem(CUSTOM_SAVE_KEY); } catch { return undefined; }
 };
 const route = () => resolveCustomEntry({
   hash: location.hash, runId: state?.runId, revision: state?.revision,
   customStatus: recovery || initialBytes === undefined ? 'corrupt' :
-    state?.scene.kind === 'result' ? 'terminal' : state ? 'active' : 'empty',
+    state?.scene.kind === 'result' ? (isInstantPlaytest(state) ? 'playtest-receipt' : 'terminal') : state ? 'active' : 'empty',
 });
 
 function reverify({ localeChanged = false } = {}) {
@@ -265,7 +270,7 @@ async function persist(next, { replace = false, op, facts = [], text, old } = {}
       return;
     }
     initialBytes = publishedBytes;
-    if (next.scene.kind === 'result') {
+    if (next.scene.kind === 'result' && !isInstantPlaytest(next)) {
       state = next;
       departing = true;
       return location.replace(campReturnHref(next.runId, next.revision));
@@ -285,12 +290,13 @@ async function persist(next, { replace = false, op, facts = [], text, old } = {}
     narrative = text;
     render();
     focusBoard(focus?.dataset.control);
-    live.textContent = [text?.(t, locale), ...facts.filter(f => f.key === 'eraCurseCleared').map(f => t(f.key))].filter(Boolean).join(' ');
+    live.textContent = next.scene.kind === 'minigame' ? forgeAnnouncement(next.scene.view, locale) :
+      next.minigameReceipt ? minigameReceiptText(next.minigameReceipt, locale) : [text?.(t, locale), ...facts.filter(f => f.key === 'eraCurseCleared').map(f => t(f.key))].filter(Boolean).join(' ');
     if (impact) impacts.play(impact, old, t, action.targetId);
   } finally {
     saving = false;
     root.removeAttribute('data-save-pending');
-    reverify({ localeChanged: locale !== loadLocale(storage, navigator) });
+    void refreshExternal({ localeChanged: locale !== loadLocale(storage, navigator) });
   }
 }
 function commit(op) {
@@ -306,8 +312,8 @@ function commit(op) {
   const old = combatAction ? impacts.capture(op[0] === 'play' ? op[1] : null) : null;
   void persist(dispatchCustom(state, result.command, fact => facts.push(fact)), { op, facts, text, old });
 }
-function start(origin) {
-  if (!setup || failed || !canStartSandbox(pool) || !canStartMix(mix)) return;
+function start(origin, printingId) {
+  if (!setup || failed || (!printingId && !canStartSandbox(pool)) || !canStartMix(mix)) return;
   const begin = () => {
     // Resolve exactly once, after any replacement confirmation.
     const runId = crypto.getRandomValues(new Uint32Array(4)).join('-');
@@ -317,7 +323,9 @@ function start(origin) {
     const { jobIds, includeLocal } = mix;
     const mixed = mix.enabled ? { schema: SANDBOX_MIX_SCHEMA, rules: SANDBOX_MIX_RULES,
       jobCatalog: TRAVELER_JOB_CATALOG, loot: { jobIds, includeLocal } } : {};
-    void persist(createCustomRun({ runId, heroId: hero, seed: resolved, pool, lab, ...mixed }), { replace: !!state || recovery });
+    const selection = printingId ? { normal: [], elite: [], event: [printingId], boss: [] } : pool;
+    void persist(createCustomRun({ runId, heroId: hero, seed: resolved, pool: selection, lab, ...mixed },
+      { instantPlaytest: Boolean(printingId) }), { replace: !!state || recovery });
   };
   if (state || recovery) ask('replace-custom', pt('replaceCustomTitle'), p(pt('replaceCustom')), begin, origin);
   else begin();
@@ -512,13 +520,38 @@ root.addEventListener('click', event => {
   if (clicked.dataset.personaChoice && modal.open && modal.contains(clicked)) {
     return appearance.select(clicked.dataset.personaChoice);
   }
-  if (renderedHash !== location.hash) return reverify();
+  if (renderedHash !== location.hash) return void refreshExternal();
   if (readBytes() !== initialBytes) return showConflict();
   if (id.startsWith('lang-')) {
     locale = id.slice(5);
     saveLocale(storage, locale);
     render();
     return settings();
+  }
+  if (!setup && state) {
+    const gameId = customMinigameEntry(state);
+    const submit = (verb, choice) => commit(choice === undefined ? [verb] : [verb, choice]);
+    if (id === 'forge-enter' && gameId && !modal.open) {
+      return sheet('forge-entry', minigameText('title', locale), forgeRules(locale, customMinigameUpgrades(state).length),
+        button('forge-start', esc(minigameText('start', locale))), clicked);
+    }
+    if (id === 'forge-start' && gameId && modal.open && modal.dataset.sheet === 'forge-entry') return submit('mg-start', gameId);
+    if (id === 'forge-confirm-leave' && modal.open && modal.dataset.sheet === 'forge-leave') return submit('mg-forfeit');
+    if (handleForgeControl(clicked, { view: state.scene.view, receipt: state.minigameReceipt, locale, modal, sheet, submit })) return;
+    if (isInstantPlaytest(state) && state.scene.kind === 'result' && !modal.open) {
+      if (id === 'forge-picker') {
+        history.replaceState(null, '', SANDBOX_HREF);
+        render();
+        return focusBoard();
+      }
+      if (id === 'forge-again') return ask('replace-custom', pt('replaceCustomTitle'), p(pt('replaceCustom')), () => {
+        const { heroId, pool, lab, schema, rules, jobCatalog, loot } = state;
+        const nextSeed = crypto.getRandomValues(new Uint32Array(1))[0];
+        const runId = crypto.getRandomValues(new Uint32Array(4)).join('-');
+        const mixed = loot ? { schema, rules, jobCatalog, loot } : {};
+        void persist(createCustomRun({ runId, heroId, seed: nextSeed, pool, lab, ...mixed }, { instantPlaytest: true }), { replace: true });
+      }, clicked);
+    }
   }
   if (id === 'settings') return settings(clicked);
   if (id === 'lab-summary' && state?.lab) return labSummary(clicked);
@@ -540,12 +573,14 @@ root.addEventListener('click', event => {
   if (id === 'abandon' && !setup && modal.open && modal.dataset.sheet === 'preferences') {
     closingToSettings = 'abandon';
     confirm = () => commit(['abandon']);
-    return sheet('abandon', pt('abandonCustom'), p(pt('abandonPrompt')),
+    const warning = state.scene.kind === 'minigame' ? p(minigameText('loss', locale)) : '';
+    return sheet('abandon', pt('abandonCustom'), p(pt('abandonPrompt')) + warning,
       button('confirm-custom', esc(pt('confirmAbandon'))), clicked, pt('keepPlaying'));
   }
   if (setup) {
     if (id === 'resume-custom' && route().panel === 'resume') return resume();
     if (id === 'start-custom') return start(clicked);
+    if (id === 'forge-play-now') return start(clicked, clicked.dataset.playPrinting);
     if (clicked.dataset.mixSetting) {
       const key = clicked.dataset.mixSetting;
       if (key === 'enabled' || key === 'includeLocal') mix[key] = !mix[key];
@@ -602,12 +637,30 @@ root.addEventListener('click', event => {
   if (card.picker) return choose({ ...card.picker, title: card.name }, null, clicked);
   if (card.op) return propose(card.op, card.name, clicked);
 });
+const revealSensitive = () => state?.scene.kind === 'minigame' || Boolean(state?.minigameReceipt);
+async function refreshExternal(options) {
+  if (blocked()) return;
+  const next = readBytes();
+  if (next !== initialBytes && (revealSensitive() || hasMinigameJournal(next))) {
+    await waitForSaveTurn(CUSTOM_SAVE_KEY);
+    if (next !== readBytes()) return refreshExternal(options);
+  }
+  reverify(options);
+}
+
 window.addEventListener('storage', ({ key }) => {
-  if (key === null || key === CUSTOM_SAVE_KEY || key === LOCALE_KEY) reverify({ localeChanged: key !== CUSTOM_SAVE_KEY });
+  if (key === null || key === CUSTOM_SAVE_KEY || key === LOCALE_KEY) void refreshExternal({ localeChanged: key !== CUSTOM_SAVE_KEY });
 });
-window.addEventListener('hashchange', () => reverify());
+window.addEventListener('hashchange', () => void refreshExternal());
 window.addEventListener('pageshow', ({ persisted }) => {
   if (persisted) departing = false;
-  reverify({ localeChanged: persisted && locale !== loadLocale(storage, navigator) });
+  void refreshExternal({ localeChanged: persisted && locale !== loadLocale(storage, navigator) });
 });
-render();
+if (revealSensitive()) {
+  awaitingPublication = true;
+  void waitForSaveTurn(CUSTOM_SAVE_KEY).then(() => {
+    awaitingPublication = false;
+    if (readBytes() !== initialBytes) void refreshExternal();
+    else render();
+  });
+} else render();

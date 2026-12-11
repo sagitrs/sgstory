@@ -1,10 +1,11 @@
 import { KILN_CUP_DUEL, kilnCupDuel } from './kiln-cup-duel.js';
 import { FORGE_OVERHEAT, forgeOverheat } from './forge-overheat.js';
-import { DWARVEN_VEIN_DIG, dwarvenVeinDig } from './dwarven-vein-dig.js';
+import { DWARVEN_VEIN_DIG, DWARVEN_VEIN_DIG_V2, dwarvenVeinDig } from './dwarven-vein-dig.js';
+import { dwarvenSaboteurDuel } from './dwarven-saboteur-duel.js';
 import { createRng } from './rng.js';
 
 export const MINIGAMES = Object.freeze({ [FORGE_OVERHEAT]: forgeOverheat, [KILN_CUP_DUEL]: kilnCupDuel,
-  [DWARVEN_VEIN_DIG]: dwarvenVeinDig });
+  [DWARVEN_VEIN_DIG]: dwarvenVeinDig, [DWARVEN_VEIN_DIG_V2]: dwarvenSaboteurDuel });
 export const minigameArity = Object.freeze(Object.assign({ 'mg-start': 2, 'mg-claim': 2, 'mg-forfeit': 1 },
   ...Object.values(MINIGAMES).map(game => game.actions)));
 export const isMinigameVerb = verb => Object.hasOwn(minigameArity, verb);

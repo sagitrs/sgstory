@@ -135,7 +135,7 @@ export function deserializeTraveler(snapshot, options = {}) {
     fields(entry, 'revision', 'jobId', 'command', 'receipts');
     need(entry.revision === state.revision + 1 && entry.revision <= revision && entry.jobId === state.equippedJobId,
       'wrong action order or job');
-    state = dispatchTraveler(state, entry.command, undefined, { maxAct });
+    state = dispatchTraveler(state, entry.command, undefined, { maxAct, replayingJournal: true });
     need(sameData(state.ledgerHead.pendingEntries[0], entry), 'action or receipts differ from replay');
     state = { ...state, ledgerHead: baselineHead };
   };

@@ -1,4 +1,4 @@
-import { DWARVEN_VEIN_DIG, isDigCellAction } from './dwarven-vein-dig.js';
+import { DWARVEN_VEIN_DIG, DWARVEN_VEIN_DIG_V2, isDigCellAction } from './dwarven-vein-dig.js';
 import { cupPrize, KILN_CUP_DUEL } from './kiln-cup-duel.js';
 import { FORGE_OVERHEAT } from './forge-overheat.js';
 import { allowsMinigameAction, isMinigameVerb, minigameRng, openMinigame, playMinigame } from './minigames.js';
@@ -198,7 +198,7 @@ export function towerMinigameEntry(state) {
   const row = rowOf(state);
   if (scene.kind !== 'event' || scene.r !== 6 || !row || row.done || row.attack || row.gameId) return null;
   const col = minigameRng(gameId, { seed: state.seed, source: leg.routeId, r: 6, col: 0 }, 'door').nextInt(0, 1);
-  return scene.col === col ? gameId : null;
+  return scene.col === col ? (dig ? DWARVEN_VEIN_DIG_V2 : gameId) : null;
 }
 
 export const towerDraft = state => state.activeLeg?.scene.draft ?? [];
@@ -1389,7 +1389,7 @@ function commitVerb(state, { verbId, entityId, selection }, params, record) {
 }
 
 const stampFields = ['type', 'campaignId', 'revision'];
-function reduceTower(state, command, record, maxAct) {
+function reduceTower(state, command, record, maxAct, replayingJournal) {
   need(schemaOk(state), 'wrong schema or rules');
   need(enabledLeg(state, maxAct), 'unimplementedDepth');
   need(command?.campaignId === state.campaignId && command.revision === state.revision, 'stale revision');
@@ -1406,7 +1406,9 @@ function reduceTower(state, command, record, maxAct) {
       need(!Object.hasOwn(command, 'confirmed') &&
         (isDigCellAction(command.verbId) || !Object.hasOwn(command, 'selection')), 'unexpected minigame command field');
     }
-    const result = plan(state, command.verbId, command.entityId, command.selection, maxAct);
+    const archivedStart = replayingJournal && command.verbId === 'mg-start' && command.entityId === DWARVEN_VEIN_DIG &&
+      towerMinigameEntry(state) === DWARVEN_VEIN_DIG_V2;
+    const result = archivedStart ? allow() : plan(state, command.verbId, command.entityId, command.selection, maxAct);
     need(result.allowed && !result.readOnly, result.reasonKey ?? 'discovery is read-only');
     need(!result.requiresConfirm || command.confirmed === true, 'confirmation required');
     return commitVerb(state, command, result.params, record);
@@ -1430,8 +1432,8 @@ function reduceTower(state, command, record, maxAct) {
 // The native writer stores a replay journal. Economic receipts stay alongside
 // the action that created them, so the codec can verify every custody change.
 // The caller's act policy is deliberately not part of the command or journal.
-export function dispatchTower(state, command, record, { maxAct = 3 } = {}) {
-  const next = reduceTower(state, command, record, maxAct);
+export function dispatchTower(state, command, record, { maxAct = 3, replayingJournal = false } = {}) {
+  const next = reduceTower(state, command, record, maxAct, replayingJournal);
   // An explicitly undefined optional property is equivalent to omission.
   const canonicalCommand = Object.fromEntries(Object.entries(command).filter(([, value]) => value !== undefined));
   const action = { kind: 'action', revision: next.revision, command: structuredClone(canonicalCommand) };

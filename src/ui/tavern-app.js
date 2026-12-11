@@ -1,17 +1,17 @@
 import { tavernRules } from '../engine/tavern.js';
-import { PRACTICE_JOBS, TAVERN_TABLES } from '../worlds/tavern-tables.js';
+import { ARCHIVED_TAVERN_TABLES, PRACTICE_JOBS, TAVERN_TABLES } from '../worlds/tavern-tables.js';
 import { button, esc } from './components/primitives.js';
 import { combatPaceMarkup, mountCombatPace, paintCombatPacePreferences } from './combat-pace.js';
 import { LOCALE_KEY, loadLocale, saveLocale } from './i18n.js';
 import { MINIGAME_VIEWS, handleMinigameControl, minigameAnnouncement, minigameControl,
-  minigameMarkup, minigameReceiptText, minigameRules } from './minigame-view.js';
+  minigameMarkup, miningFocus, minigameReceiptText, minigameRules } from './minigame-view.js';
 import { CAMP_HREF } from './portal-routes.js';
 import { tavernText } from './tavern-copy.js';
 import { TAVERN_KEY, openTavernSlot, randomTable, readTavern } from './tavern-storage.js';
 import { appearanceMarkup, jobName, paintTravelerPreferences, travelerTranslator } from './traveler-copy.js';
 import { mountTravelerPersona } from './traveler-persona.js';
 
-const byId = new Map(TAVERN_TABLES.map(table => {
+const byId = new Map([...TAVERN_TABLES, ...ARCHIVED_TAVERN_TABLES].map(table => {
   if (!MINIGAME_VIEWS.includes(table.gameId)) throw new TypeError('Missing Tavern table view');
   return [table.gameId, table];
 }));
@@ -35,7 +35,7 @@ const localized = pair => pair[locale === 'zh' ? 1 : 0];
 const lang = () => locale === 'zh' ? 'zh-CN' : 'en';
 const label = (id, key, attrs) => button(id, esc(t(key)), attrs);
 const paragraph = text => `<p>${esc(text)}</p>`;
-const title = table => table.printing.title[lang()];
+const title = table => table.lobbyTitle ? localized(table.lobbyTitle) : table.printing.title[lang()];
 const route = () => ['#table', '#receipt'].includes(location.hash) ? location.hash.slice(1) : '';
 const settingsButton = () => button('settings', '<span aria-hidden="true">⚙</span>',
   `${dialog} aria-label="${esc(t('settings'))}"`);
@@ -57,7 +57,9 @@ function ledgerText(table) {
 }
 
 function lobby() {
-  const active = published?.state?.active, locked = Boolean(active || notice);
+  const { active, last } = published?.state ?? {};
+  const locked = Boolean(active || notice);
+  const archivedReceipt = ARCHIVED_TAVERN_TABLES.some(table => table.gameId === last?.gameId);
   return `<header class="tavern-header"><h1>${t('title')}</h1>
     <a href="${CAMP_HREF}">${t('camp')}</a>${settingsButton()}</header>
     <main class="tavern-lobby">
@@ -68,6 +70,7 @@ function lobby() {
         ${notice === 'checking' ? '' : label('tavern-reload', 'reload')}</section>` : ''}
       ${active ? `<section class="tavern-resume"><h2>${esc(title(byId.get(active.gameId)))} · ${esc(jobName(active.practiceJobId, locale))}</h2>
         <p>${t('locked')}</p><div class="tavern-pair">${label('tavern-resume', 'resume')}${label('tavern-abandon', 'abandon', dialog)}</div></section>` : ''}
+      ${archivedReceipt ? label('tavern-last', 'lastResult') : ''}
       ${TAVERN_TABLES.map(table => {
         const { source, sourceTitle } = table.printing;
         const origin = `${sourceTitle[lang()].split(' · ')[0]} · F${source.depthId.split(':').at(-1)}`;
@@ -207,7 +210,7 @@ async function commit(action) {
   }
   if (action.kind === 'open') navigate('table', 'settings');
   else if (!result.state.active) navigate('receipt', minigameControl(table.gameId, 'again'), true);
-  else render(closedSheet ? focusReturn : focus);
+  else render(miningFocus(...action.command) ?? (closedSheet ? focusReturn : focus));
   if (projection) live.textContent = projection.receipt ? minigameReceiptText(projection.receipt, locale, host()) :
     minigameAnnouncement(projection.scene, locale);
 }
@@ -221,8 +224,10 @@ function start(gameId, job) {
 function rules(table, trigger) {
   const { upgrades } = table.practiceContext(projection?.table.practiceJobId ?? practiceJob);
   const metrics = Object.values(table.metricRules ?? {}).map(copy => paragraph(localized(copy))).join('');
+  const legacy = ARCHIVED_TAVERN_TABLES.find(entry => entry.order === table.order);
+  const legacyRecord = legacy ? `<h3>${t('legacyRecord')}</h3>${paragraph(ledgerText(legacy))}` : '';
   sheet('tavern-rules', title(table), minigameRules(table.gameId, locale,
-    { upgrades: upgrades?.length, prize: projection?.scene?.view.prize, host: host() }) + metrics, '', trigger);
+    { upgrades: upgrades?.length, prize: projection?.scene?.view.prize, host: host() }) + metrics + legacyRecord, '', trigger);
 }
 
 root.addEventListener('click', event => {
@@ -251,6 +256,7 @@ root.addEventListener('click', event => {
   }
   const table = TAVERN_TABLES.find(table => id === `rules-${table.order}` || id === `play-${table.order}`);
   if (table) return id.startsWith('rules-') ? rules(table, clicked) : start(table.gameId, practiceJob);
+  if (id === 'tavern-last') return navigate('receipt', minigameControl(published.state.last.gameId, 'rules'));
   if (id === 'tavern-resume') return navigate('table', 'settings');
   if (id === 'tavern-abandon') return sheet('tavern-leave', t('abandon'), paragraph(t('abandonText')),
     label('tavern-confirm-leave', 'abandon'), clicked);
@@ -259,7 +265,10 @@ root.addEventListener('click', event => {
   const { table: current, receipt, scene } = projection;
   const gameId = current.gameId;
   if (id === minigameControl(gameId, 'rules')) return rules(byId.get(gameId), clicked);
-  if (receipt && id === minigameControl(gameId, 'again')) return start(gameId, current.practiceJobId);
+  if (receipt && id === minigameControl(gameId, 'again')) {
+    const currentVersion = TAVERN_TABLES.find(table => table.order === byId.get(gameId).order);
+    return start(currentVersion.gameId, current.practiceJobId);
+  }
   if (receipt && id === minigameControl(gameId, 'picker')) return navigate('', `play-${byId.get(gameId).order}`);
   handleMinigameControl(clicked, gameId, { view: scene?.view, receipt, locale, modal, sheet, submit, host: host() });
 });

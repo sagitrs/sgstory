@@ -1,7 +1,8 @@
+import { LEGACY_DIG_PRINTING, SABOTEUR_DIG_PRINTING } from '../worlds/minigame-printings.js';
 import { FORGE_OVERHEAT } from '../engine/forge-overheat.js';
 import { KILN_CUP_DUEL } from '../engine/kiln-cup-duel.js';
 import { waitForSaveTurn } from './storage.js';
-import { handleMinigameControl, hasMinigameJournal, minigameAnnouncement, minigameControl, minigameRules, minigameReceiptText, minigameText } from './minigame-view.js';
+import { handleMinigameControl, hasMinigameJournal, minigameAnnouncement, minigameControl, miningFocus, minigameRules, minigameReceiptText, minigameText } from './minigame-view.js';
 import { rewardDetailCopy, rewardDetailMarkup } from './reward-detail.js';
 import { createCustomRun, currentCustomEvent, customCupPrize, customMinigameEntry, customMinigameUpgrades, customStock, dispatchCustom,
   formatLabSummary, isInstantPlaytest, previewCustomPlay, resolveCustomDiscovery, resolveCustomOp,
@@ -291,7 +292,7 @@ async function persist(next, { replace = false, op, facts = [], text, old } = {}
     page = 0;
     narrative = text;
     render();
-    focusBoard(focus?.dataset.control);
+    focusBoard(miningFocus(...(op ?? [])) ?? focus?.dataset.control);
     live.textContent = next.scene.kind === 'minigame' ? minigameAnnouncement(next.scene, locale) :
       next.minigameReceipt ? minigameReceiptText(next.minigameReceipt, locale) : [text?.(t, locale), ...facts.filter(f => f.key === 'eraCurseCleared').map(f => t(f.key))].filter(Boolean).join(' ');
     if (impact) impacts.play(impact, old, t, action.targetId);
@@ -551,7 +552,8 @@ root.addEventListener('click', event => {
         return focusBoard();
       }
       if (id === minigameControl(state.minigameReceipt.gameId, 'again')) return ask('replace-custom', pt('replaceCustomTitle'), p(pt('replaceCustom')), () => {
-        const { heroId, pool, lab, schema, rules, jobCatalog, loot } = state;
+        const { heroId, lab, schema, rules, jobCatalog, loot } = state;
+        const pool = { ...state.pool, event: state.pool.event.map(id => id === LEGACY_DIG_PRINTING ? SABOTEUR_DIG_PRINTING : id) };
         let nextSeed, runId;
         do { [nextSeed] = crypto.getRandomValues(new Uint32Array(1)); } while (nextSeed === state.seed);
         do { runId = crypto.getRandomValues(new Uint32Array(4)).join('-'); } while (runId === state.runId);

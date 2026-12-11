@@ -1,4 +1,4 @@
-import { minigamePrinting } from '../worlds/minigame-printings.js';
+import { LEGACY_DIG_PRINTING, minigamePrinting, SABOTEUR_DIG_PRINTING } from '../worlds/minigame-printings.js';
 import { createRng } from './rng.js';
 import { array, check, deepFreeze, shape, unique } from './types.js';
 import { validWorldSeed } from './world-expedition.js';
@@ -20,6 +20,8 @@ export function instantPlaytestPrinting(pool) {
 
 export function normalizeSandboxPool(pool, { canonical = false, instantPlaytest = false } = {}) {
   shape(pool, ENCOUNTER_KINDS, [], path);
+  need(!(Array.isArray(pool.event) && pool.event.includes(LEGACY_DIG_PRINTING) &&
+    pool.event.includes(SABOTEUR_DIG_PRINTING)), 'multiple mining versions');
   const instant = instantPlaytest && instantPlaytestPrinting(pool);
   need(!instantPlaytest || instant, 'invalid instant playtest pool');
   return deepFreeze(Object.fromEntries(ENCOUNTER_KINDS.map(kind => {

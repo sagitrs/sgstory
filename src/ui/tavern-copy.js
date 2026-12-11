@@ -10,6 +10,8 @@ const copy = {
   awardUpgrade: ['Simulate upgrade + 9G', '模拟升级并领 9 金'],
   hungover: ['Hungover (Practice only)', '醉酒（仅模拟）'],
   back: ['Back to Tavern', '返回酒馆'],
+  legacyRecord: ['Legacy Record', '旧版记录'],
+  lastResult: ['Last result', '上局结算'],
   resume: ['Resume', '继续牌桌'],
   abandon: ['Abandon table', '放弃本桌'],
   abandonText: ['Abandon this table and its practice prize?', '放弃本桌及其模拟奖品？'],

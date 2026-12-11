@@ -1,5 +1,5 @@
 import { isDigVerb, validDigCommand } from './dwarven-vein-dig.js';
-import { PRACTICE_JOBS, TAVERN_TABLES, TAVERN_V1_GAME_IDS } from '../worlds/tavern-tables.js';
+import { ARCHIVED_TAVERN_TABLES, PRACTICE_JOBS, TAVERN_TABLES, TAVERN_V1_GAME_IDS } from '../worlds/tavern-tables.js';
 import { allowsMinigameAction, minigameArity, openMinigame, playMinigame } from './minigames.js';
 
 const natural = n => Number.isSafeInteger(n) && n >= 0;
@@ -11,10 +11,12 @@ const record = (value, keys) => value !== null && typeof value === 'object' && !
 export function createTavernRules(catalog = TAVERN_TABLES, engine = {
   openMinigame, allowsMinigameAction, playMinigame, minigameArity,
 }) {
-  const byId = new Map(catalog.map(table => [table.gameId, table]));
+  const descriptors = catalog === TAVERN_TABLES ? [...catalog, ...ARCHIVED_TAVERN_TABLES] : catalog;
+  const currentIds = new Set(catalog.map(table => table.gameId));
+  const byId = new Map(descriptors.map(table => [table.gameId, table]));
   const empty = () => ({
     schema: 'tavern/1', revision: 0,
-    ledger: Object.fromEntries(catalog.map(({ gameId, metricLabels }) => [gameId, {
+    ledger: Object.fromEntries(descriptors.map(({ gameId, metricLabels }) => [gameId, {
       played: 0, finished: 0, abandoned: 0, wins: 0, perfects: 0,
       bests: Object.fromEntries(Object.keys(metricLabels).map(key => [key, null])),
     }])),
@@ -23,7 +25,7 @@ export function createTavernRules(catalog = TAVERN_TABLES, engine = {
 
   function step(table, scene, context, command) {
     const [verb, choice] = command;
-    const typed = isDigVerb(verb) ? validDigCommand(command) :
+    const typed = isDigVerb(verb) ? validDigCommand(command, scene?.gameId) :
       command.length === 1 || (command.length === 2 && typeof choice === 'string');
     if (typeof verb !== 'string' || !Object.hasOwn(engine.minigameArity, verb) ||
         command.length !== engine.minigameArity[verb] || !typed ||
@@ -50,7 +52,7 @@ export function createTavernRules(catalog = TAVERN_TABLES, engine = {
 
   function open(prior, table) {
     const state = prior ?? empty();
-    if (state.active || table.commands.length || table.tableId === state.last?.tableId ||
+    if (!currentIds.has(table.gameId) || state.active || table.commands.length || table.tableId === state.last?.tableId ||
         table.seed === state.last?.seed) throw new TypeError('Invalid Tavern opening');
     replay(table);
     const gameId = table.gameId, entry = state.ledger[gameId];
@@ -92,7 +94,7 @@ export function createTavernRules(catalog = TAVERN_TABLES, engine = {
         (active && last && (active.table.tableId === last.table.tableId || active.table.seed === last.table.seed))) throw new TypeError('Invalid Tavern phase');
 
     let played = 0, settled = 0, maxRevision = -1;
-    for (const { gameId, metricLabels, recordFromReceipt, maxCommands } of catalog) {
+    for (const { gameId, metricLabels, recordFromReceipt, maxCommands } of descriptors) {
       const entry = ledger[gameId];
       const counters = ['played', 'finished', 'abandoned', 'wins', 'perfects'];
       if (!record(entry, [...counters, 'bests']) || !counters.every(key => natural(entry[key])) ||

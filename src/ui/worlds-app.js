@@ -2,7 +2,7 @@ import { isDigCellAction } from '../engine/dwarven-vein-dig.js';
 import { FORGE_OVERHEAT } from '../engine/forge-overheat.js';
 import { KILN_CUP_DUEL } from '../engine/kiln-cup-duel.js';
 import { waitForSaveTurn } from './storage.js';
-import { handleMinigameControl, hasMinigameJournal, minigameAnnouncement, minigameControl, minigameRules, minigameText } from './minigame-view.js';
+import { handleMinigameControl, hasMinigameJournal, minigameAnnouncement, minigameControl, miningFocus, minigameRules, minigameText } from './minigame-view.js';
 import { rewardDetailCopy, rewardDetailMarkup } from './reward-detail.js';
 import { resolveWorldVerb, worldLore } from '../engine/world-v3.js';
 import { resolveClimbVerb } from '../engine/world-climb.js';
@@ -357,7 +357,9 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [], ol
     render();
     const same = [...bands.querySelectorAll('[data-control], [data-target-id], [data-card-id]')].find(node =>
       ['control', 'targetId', 'cardId'].some(key => focused?.[key] && focused[key] === node.dataset[key]));
-    focusHeading(same?.getAttribute('aria-disabled') === 'true' ? null : same);
+    const miningControl = miningFocus(action?.verbId, action?.entityId, action?.selection?.cell);
+    const miningTarget = miningControl && bands.querySelector(`[data-control="${miningControl}"]`);
+    focusHeading(miningTarget || (same?.getAttribute('aria-disabled') === 'true' ? null : same));
     announceEcho();
     if (impact) impacts.play(impact, old, t, action.targetId);
   } finally {

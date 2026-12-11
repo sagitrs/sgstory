@@ -1,5 +1,5 @@
-import { DWARVEN_VEIN_DIG } from '../engine/dwarven-vein-dig.js';
-import { digAnnouncement, digMarkup, digReceiptText, digRules, digText, handleDigControl } from './dwarven-dig-view.js';
+import { DWARVEN_VEIN_DIG, DWARVEN_VEIN_DIG_V2, isDigCellAction } from '../engine/dwarven-vein-dig.js';
+import { digAnnouncement, digMarkup, digReceiptText, digRules, digText, handleDigControl, saboteurRules } from './dwarven-dig-view.js';
 import { KILN_CUP_DUEL } from '../engine/kiln-cup-duel.js';
 import { cupAnnouncement, cupCardDetail, cupMarkup, cupReceiptText, cupRules, cupText, handleCupControl } from './kiln-cup-view.js';
 import { FORGE_OVERHEAT, FORGE_TECHNIQUES, forgeBand } from '../engine/forge-overheat.js';
@@ -12,6 +12,8 @@ const views = Object.freeze({
     announcement: forgeAnnouncement, receipt: forgeReceiptText, rules: (locale, { upgrades }) => forgeRules(locale, upgrades) },
   [DWARVEN_VEIN_DIG]: { prefix: 'dig', markup: digMarkup, control: handleDigControl,
     announcement: digAnnouncement, receipt: digReceiptText, rules: digRules },
+  [DWARVEN_VEIN_DIG_V2]: { prefix: 'dig', markup: digMarkup, control: handleDigControl,
+    announcement: digAnnouncement, receipt: digReceiptText, rules: saboteurRules },
   [KILN_CUP_DUEL]: { prefix: 'cup', markup: cupMarkup, control: handleCupControl,
     announcement: cupAnnouncement, receipt: cupReceiptText, rules: cupRulesMarkup },
 });
@@ -41,9 +43,14 @@ const copy = {
   include: ['Include in pool', '加入遭遇池'],
 };
 export const minigameText = (key, locale, gameId) =>
-  (gameId === DWARVEN_VEIN_DIG ? digText(key, locale) : undefined) ??
+  ((gameId === DWARVEN_VEIN_DIG || gameId === DWARVEN_VEIN_DIG_V2) ? digText(key, locale, gameId) : undefined) ??
   (gameId === KILN_CUP_DUEL && ['title', 'enter', 'start', 'intro', 'loss'].includes(key) ? cupText(key, locale) : copy[key][locale === 'zh' ? 1 : 0]);
 export const minigameControl = (gameId, suffix) => `${viewFor(gameId).prefix}-${suffix}`;
+
+export function miningFocus(verb, slot, cell) {
+  if (isDigCellAction(verb)) return `dig-cell-${cell}`;
+  if (verb === 'mg-discard') return `dig-slot-${slot}`;
+}
 
 export function minigameRules(gameId, locale, options = {}) {
   return viewFor(gameId).rules(locale, options);
@@ -59,7 +66,7 @@ export function minigameAnnouncement(scene, locale) {
 }
 
 export function handleMinigameControl(clicked, gameId, options) {
-  return viewFor(gameId).control(clicked, options);
+  return viewFor(gameId).control(clicked, { ...options, gameId });
 }
 // The journal stores explicit actions, while revision-zero playtests carry the
 // printing ID in the pool. Either may arrive through a storage event.
@@ -114,7 +121,7 @@ export function forgeAnnouncement(view, locale) {
 }
 
 export function minigameMarkup(view, locale, { story = false, receipt, gameId = receipt?.gameId, host } = {}) {
-  return viewFor(gameId).markup(view, locale, { story, receipt, host });
+  return viewFor(gameId).markup(view, locale, { story, receipt, host, gameId });
 }
 
 function forgeMarkup(view, locale, { story, receipt, host }) {

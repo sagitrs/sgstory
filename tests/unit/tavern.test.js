@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createTavernRules, tavernRules } from '../../src/engine/tavern.js';
-import { DWARVEN_VEIN_DIG as dig } from '../../src/engine/dwarven-vein-dig.js';
+import { DWARVEN_VEIN_DIG_V2 as dig } from '../../src/engine/dwarven-vein-dig.js';
 import { tavernCodec } from '../../src/ui/tavern-storage.js';
 import { TAVERN_TABLES, TAVERN_V1_GAME_IDS, buildTavernCatalog } from '../../src/worlds/tavern-tables.js';
 import { campMarkup } from '../../src/ui/portal-view.js';
@@ -145,7 +145,7 @@ test('A fourth descriptor participates in catalog order, replay and record aggre
     allowsMinigameAction: (_, [verb]) => verb === 'mg-test',
     playMinigame: () => ({ plan: { receipt: { gold: 3, outcome: 'win' } } }),
   });
-  const old = rules.validate(opening());
+  const old = rules.validate(rules.open(null, table()));
   assert.equal(old.ledger[gameId].played, 0);
   const state = rules.validate(JSON.parse(JSON.stringify(rules.open(null, table(gameId)))));
   assert.equal(rules.replay(state.active).scene.phase, 'play');

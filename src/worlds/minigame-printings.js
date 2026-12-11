@@ -1,4 +1,4 @@
-import { DWARVEN_VEIN_DIG } from '../engine/dwarven-vein-dig.js';
+import { DWARVEN_VEIN_DIG, DWARVEN_VEIN_DIG_V2 } from '../engine/dwarven-vein-dig.js';
 import { KILN_CUP_DUEL } from '../engine/kiln-cup-duel.js';
 import { FORGE_OVERHEAT } from '../engine/forge-overheat.js';
 import { deepFreeze } from '../engine/types.js';
@@ -6,8 +6,10 @@ import { deepFreeze } from '../engine/types.js';
 const id = 'minigame/forge-overheat/v1';
 const title = { en: 'Forge Overheat', 'zh-CN': '炉温淬火' };
 const cupId = 'minigame/kiln-cup-duel/v1';
-const digId = 'minigame/dwarven-vein-dig/v1';
-export const MINIGAME_PRINTINGS = deepFreeze([{
+export const LEGACY_DIG_PRINTING = 'minigame/dwarven-vein-dig/v1';
+export const SABOTEUR_DIG_PRINTING = 'minigame/dwarven-vein-dig/v2';
+const digId = LEGACY_DIG_PRINTING;
+const originalPrintings = deepFreeze([{
   id, faceId: id, title, gameId: FORGE_OVERHEAT, kind: 'event', site: 'peaceful',
   source: { sourcePackId: 'f21-1', routeId: 'kiln:year20', depthId: 'tower:23', worldId: 'kiln', star: 1 },
   sourceTitle: { en: 'Kiln Crown · F21-1 / F21-5', 'zh-CN': '炉冠 · F21-1 / F21-5' },
@@ -28,5 +30,11 @@ export const MINIGAME_PRINTINGS = deepFreeze([{
   iconRef: './assets/icon.svg', resolverKey: 'minigame', variant: 'minigame', definitionRef: digId,
   rewardProfileId: 'kiln', endpointProfileId: null,
 }]);
-const byId = new Map(MINIGAME_PRINTINGS.map(printing => [printing.id, printing]));
+const saboteur = {
+  ...originalPrintings[2], id: SABOTEUR_DIG_PRINTING, faceId: SABOTEUR_DIG_PRINTING,
+  definitionRef: SABOTEUR_DIG_PRINTING, gameId: DWARVEN_VEIN_DIG_V2,
+  title: { en: 'Dwarven Vein Dig · Saboteur Duel', 'zh-CN': '矮人掘金道 · 破坏者对抗版' },
+};
+export const MINIGAME_PRINTINGS = deepFreeze([...originalPrintings.slice(0, 2), saboteur]);
+const byId = new Map([...originalPrintings, saboteur].map(printing => [printing.id, printing]));
 export const minigamePrinting = id => byId.get(id);

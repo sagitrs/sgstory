@@ -35,7 +35,7 @@
 .tavern :is(button, a):focus-visible { outline: 2px solid #ffce83; outline-offset: -3px; }
 .tavern [aria-pressed="true"], .tavern .tavern-card [data-control^="play-"] { background: #673b29; border-color: #cb935f; }
 .tavern [aria-disabled="true"] { opacity: .57; }
-.tavern [data-control="settings"] { flex: 0 0 44px; font-size: 1.15rem; }
+.tavern [data-control="settings"] { flex: 0 0 44px; min-width: 44px; font-size: 1.15rem; }
 .tavern-lobby { overflow: auto; overscroll-behavior: contain; padding: 8px 12px 12px; }
 .tavern-lobby > * + * { margin-top: 8px; }
 .tavern-note { color: #f0cfb4; font-size: .84rem; }

@@ -2,17 +2,16 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createCustomRun, createSandboxRun, dispatchCustom, resolveCustomOp, SANDBOX_MIX_RULES, SANDBOX_MIX_SCHEMA } from '../../src/engine/custom-run.js';
 import { deserializeCustom, serializeCustom } from '../../src/engine/custom-serialize.js';
-import { DWARVEN_VEIN_DIG as dig, dwarvenVeinDig as kernel, MINE_GOALS, tunnelOrientations } from '../../src/engine/dwarven-vein-dig.js';
+import { DWARVEN_VEIN_DIG as dig, DWARVEN_VEIN_DIG_V2 as duel, dwarvenVeinDig as kernel, MINE_GOALS, tunnelOrientations } from '../../src/engine/dwarven-vein-dig.js';
 import { createHamlet } from '../../src/engine/hamlet-run.js';
 import { decodeWorldsV6Snapshot, dispatchWorldsV6Session, serializeWorldsV6Session } from '../../src/engine/hamlet-serialize.js';
-import { minigameRng } from '../../src/engine/minigames.js';
-import { tavernRules } from '../../src/engine/tavern.js';
+import { createTavernRules, tavernRules } from '../../src/engine/tavern.js';
 import { createTower, resolveTowerVerb, towerMinigameEntry, towerReachable } from '../../src/engine/tower-run.js';
 import { decodeWorldsV7Snapshot, dispatchWorldsV7Session, serializeTower } from '../../src/engine/tower-serialize.js';
 import { resolveTravelerVerb, travelerTowerView } from '../../src/engine/traveler-run.js';
 import { deserializeTraveler, serializeTraveler } from '../../src/engine/traveler-serialize.js';
 import { FLOOR_PRESETS } from '../../src/worlds/encounter-presets.js';
-import { TAVERN_TABLES } from '../../src/worlds/tavern-tables.js';
+import { ARCHIVED_TAVERN_TABLES, TAVERN_TABLES } from '../../src/worlds/tavern-tables.js';
 import { TRAVELER_JOB_CATALOG } from '../../src/worlds/traveler-jobs.js';
 import { tavernCodec } from '../../src/ui/tavern-storage.js';
 import { bellyDoor, instant, instantPool, middle, mineDeal, pathToTool, printing } from '../fixtures/dwarven-vein-dig.js';
@@ -139,26 +138,22 @@ test('Story opens only the selected Row 6 door on both Belly branches and seals 
     assert.equal(map.activeLeg.routeId, deliver ? 'kiln:rebel1' : 'kiln:year10');
     assert.equal(towerMinigameEntry(travelerTowerView(map)), null);
     assert.equal(towerMinigameEntry(travelerTowerView(otherDoor)), null);
-    assert.equal(towerMinigameEntry(travelerTowerView(door)), dig);
-    const active = storyAction(door, 'mg-start', dig);
-    for (const [slot, selection] of [[0, { cell: 6, rot: 0 }], ['00', { cell: 6, rot: 0 }], ['0', { cell: 6 }],
-      ['0', { cell: 6, rot: 2 }], ['0', { cell: 0, rot: 0 }], ['0', { cell: 6, rot: 0, extra: 1 }]]) {
+    assert.equal(towerMinigameEntry(travelerTowerView(door)), duel);
+    assert.equal(resolveTravelerVerb(door, 'mg-start', dig).allowed, false);
+    const active = storyAction(door, 'mg-start', duel);
+    for (const [slot, selection] of [[0, { cell: 8, rot: 0 }], ['00', { cell: 8, rot: 0 }], ['0', { cell: 8 }],
+      ['0', { cell: 8, rot: 4 }], ['0', { cell: 7, rot: 0 }], ['0', { cell: 8, rot: 0, extra: 1 }]]) {
       assert.equal(resolveTravelerVerb(active, 'mg-place', slot, selection).allowed, false);
       assert.throws(() => step(active, { type: 'VERB', verbId: 'mg-place', entityId: slot, selection }));
     }
-    assert.equal(resolveTravelerVerb(active, 'mg-start', dig).allowed, false);
+    assert.equal(resolveTravelerVerb(active, 'mg-start', duel).allowed, false);
     assert.equal(resolveTravelerVerb(active, 'pass').allowed, false);
-    const dug = storyAction(active, 'mg-place', '0', { cell: 6, rot: 0 });
-    assert.equal(dug.revision, active.revision + 1);
-    assert.deepEqual(deserializeTraveler(serializeTraveler(dug)).activeLeg.scene, dug.activeLeg.scene);
-    const deep = storyAction(dug, 'mg-place', '0', { cell: 7, rot: 0 });
+    const deep = storyAction(active, 'mg-place', '0', { cell: 8, rot: 0 });
+    assert.equal(deep.revision, active.revision + 1);
+    assert.deepEqual(deserializeTraveler(serializeTraveler(deep)).activeLeg.scene, deep.activeLeg.scene);
     const done = storyAction(deep, 'mg-cashout');
     assert.equal(done.activeLeg.earnedLeft, deep.activeLeg.earnedLeft + 4);
     assert.equal(done.activeLeg.scheduledWinsThisLeg, deep.activeLeg.scheduledWinsThisLeg);
-    const { seed, activeLeg: { routeId: source } } = active;
-    const { col } = active.activeLeg.scene;
-    const veins = minigameRng(dig, { seed, source, r: 6, col }, 'veins').shuffle(Object.keys(golds));
-    assert.equal(storyAction(deep, 'mg-place', '0', { cell: 8, rot: 0 }).activeLeg.earnedLeft, deep.activeLeg.earnedLeft + golds[veins[1]]);
     for (const returned of [step(deep, recallCommand(deep)), step(deep, { ...resolveTravelerVerb(deep, 'recall').command, confirmed: true })]) {
       assert.equal(returned.revision, deep.revision + 1);
       assert.equal(returned.lastReturn.minigameReceipt.outcome, 'forfeit');
@@ -221,12 +216,21 @@ test('Sandbox normal pools and both revision-zero schemas replay exact mining tu
 });
 
 test('Tavern Table 3 cold replay validates typed arguments and records gold, ore, cave-in and forfeit', () => {
-  assert.equal(TAVERN_TABLES[2].gameId, dig);
+  assert.equal(TAVERN_TABLES[2].gameId, duel);
+  const archived = createTavernRules(ARCHIVED_TAVERN_TABLES);
+  assert.throws(() => tavernRules.open(null, table(dig)));
+  const enterLegacy = seed => {
+    const prior = archived.open(null, table(dig, seed));
+    const ledger = { ...prior.ledger, ...Object.fromEntries(TAVERN_TABLES.slice(0, 2).map(entry => [entry.gameId,
+      { played: 0, finished: 0, abandoned: 0, wins: 0, perfects: 0,
+        bests: Object.fromEntries(Object.keys(entry.metricLabels).map(key => [key, null])) }])) };
+    return tavernRules.validate({ ...prior, ledger });
+  };
   assert.equal(TAVERN_TABLES[2].order, 3);
   const seedFor = outcome => Array.from({ length: 64 }, (_, seed) => seed)
     .find(seed => mineDeal(seed, `tavern/${printing}`).veins[1] === outcome);
   for (const outcome of Object.keys(golds)) {
-    const started = tavernRules.open(null, table(dig, seedFor(outcome)));
+    const started = enterLegacy(seedFor(outcome));
     for (const invalid of [['mg-place', '0', 6, 0], ['mg-place', 0, '6', 0], ['mg-place', 0, 6, 2],
       ['mg-place', 0, 6], ['mg-place', 0, 6, '0'], ['mg-discard', '0'], ['mg-survey', 2, 9, 0], ['mg-drink', 'self']]) {
       assert.throws(() => advance(started, invalid));

@@ -1,4 +1,10 @@
 export const DWARVEN_VEIN_DIG = 'dwarven-vein-dig/1';
+export const DWARVEN_VEIN_DIG_V2 = 'dwarven-vein-dig/2';
+export const SABOTEUR_MINE_WIDTH = 6;
+export const SABOTEUR_MINE_GOALS = Object.freeze([5, 11, 17]);
+export const SABOTEUR_MINE_HUB = 7;
+export const isSaboteurDigCell = cell => Number.isInteger(cell) && cell >= 0 && cell < 24 &&
+  cell !== SABOTEUR_MINE_HUB && cell % SABOTEUR_MINE_WIDTH >= 1 && cell % SABOTEUR_MINE_WIDTH <= 4;
 export const MINE_WIDTH = 5;
 export const MINE_HEIGHT = 4;
 export const MINE_ENTRANCE = 5;
@@ -23,14 +29,17 @@ const edges = cells.map(cell => [
 const actions = Object.freeze({ 'mg-place': 4, 'mg-survey': 3, 'mg-blast': 3, 'mg-discard': 2, 'mg-cashout': 1 });
 export const isDigVerb = verb => Object.hasOwn(actions, verb);
 export const isDigCellAction = verb => actions[verb] === 3 || actions[verb] === 4;
-export function validDigCommand(command) {
+export function validDigCommand(command, gameId) {
   const [verb, slot, cell, rot] = command;
   if (!isDigVerb(verb) || command.length !== actions[verb]) return false;
+  const v1 = gameId === undefined || gameId === DWARVEN_VEIN_DIG;
+  const v2 = gameId === undefined || gameId === DWARVEN_VEIN_DIG_V2;
+  if (!v1 && !v2) return false;
   if (verb === 'mg-cashout') return true;
   if (!Number.isInteger(slot) || slot < 0 || slot > 2) return false;
   if (verb === 'mg-discard') return true;
-  if (verb === 'mg-survey') return MINE_GOALS.includes(cell);
-  return isDigCell(cell) && (verb === 'mg-blast' || (Number.isInteger(rot) && rot >= 0 && rot < 4));
+  if (verb === 'mg-survey') return (v1 && MINE_GOALS.includes(cell)) || (v2 && SABOTEUR_MINE_GOALS.includes(cell));
+  return ((v1 && isDigCell(cell)) || (v2 && isSaboteurDigCell(cell))) && (verb === 'mg-blast' || (Number.isInteger(rot) && rot >= 0 && rot < 4));
 }
 
 export function rotateTunnel(mask) {
@@ -93,7 +102,7 @@ const cardVerb = card => card === 'survey' ? 'mg-survey' : card === 'blast' ? 'm
 function allows(view, command) {
   const [verb, slot, cell, rot = 0] = command;
   if (verb === 'mg-forfeit') return view.phase === 'play' && command.length === 1;
-  if (!validDigCommand(command) || !view.legal.includes(verb)) return false;
+  if (!validDigCommand(command, DWARVEN_VEIN_DIG) || !view.legal.includes(verb)) return false;
   if (verb === 'mg-cashout') return true;
   const card = view.hand[slot];
   return Boolean(card) && (verb === 'mg-discard' ||

@@ -5,16 +5,20 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { createSandboxRun, dispatchCustom } from '../../src/engine/custom-run.js';
-import { dwarvenVeinDig } from '../../src/engine/dwarven-vein-dig.js';
+import { DWARVEN_VEIN_DIG_V2 as duel } from '../../src/engine/dwarven-vein-dig.js';
+import { SABOTEUR_DIG_PRINTING as duelPrinting } from '../../src/worlds/minigame-printings.js';
+import { resolveTravelerVerb } from '../../src/engine/traveler-run.js';
 import { sealTravelerLedgerPages, serializeTraveler } from '../../src/engine/traveler-serialize.js';
 import { tavernRules } from '../../src/engine/tavern.js';
 import { customCodec, CUSTOM_SAVE_KEY as CUSTOM } from '../../src/ui/custom-storage.js';
 import { LOCALE_KEY } from '../../src/ui/i18n.js';
 import { tavernCodec, TAVERN_KEY } from '../../src/ui/tavern-storage.js';
 import { towerEnvelopeFor, towerPageKey, WORLDS_SAVE_KEY as STORY } from '../../src/ui/tower-storage.js';
-import { bellyDoor, instant, instantPool, middle, mineDeal, pathToTool, printing } from '../fixtures/dwarven-vein-dig.js';
+import { bellyDoor, instant, mineDeal } from '../fixtures/dwarven-vein-dig.js';
 import { portalOrigin, watch } from '../fixtures/portal-origin.mjs';
+import { simulateMining } from '../fixtures/saboteur-policy.js';
 import { at, poolFor, until } from '../fixtures/sandbox-policy.js';
+import { step } from '../fixtures/traveler-policy.js';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
 import { closeModal, control, monitor, navigate, press, raw, ready, reload, saved, text, viewport, waitModal, writes } from './worlds.mjs';
@@ -32,13 +36,26 @@ if (process.argv[2] && !racesOnly) {
 }
 const origin = await portalOrigin();
 const browser = await openChromium(bin, { url: origin.url });
-const { map, col } = bellyDoor(false);
-const regular = until(createSandboxRun({ seed: 0, pool: poolFor(undefined, { event: [printing] }) }), s => at(s, 'map', 3));
+const regular = until(createSandboxRun({ seed: 0, pool: poolFor(undefined, { event: [duelPrinting] }) }), s => at(s, 'map', 3));
 const seedFor = outcome => Array.from({ length: 64 }, (_, seed) => seed).find(seed => mineDeal(seed).veins[1] === outcome);
 const seed = seedFor('gold-vein');
-const { state: sealed, pages } = sealTravelerLedgerPages(map);
-const storyPages = Object.fromEntries(pages.map(page => [towerPageKey(page.campaignId, page.pageIndex), JSON.stringify(page)]));
-const storyBytes = { ...storyPages, [STORY]: towerEnvelopeFor(serializeTraveler(sealed, { readPage: (id, i) => storyPages[towerPageKey(id, i)] })) };
+const legacy = JSON.parse(await readFile(new URL('../fixtures/goldens/dwarven-dig-v1.json', import.meta.url), 'utf8'));
+const mixed = JSON.parse(await readFile(new URL('../fixtures/goldens/dwarven-dig-v2-tavern.json', import.meta.url), 'utf8'));
+const goldTable = JSON.parse(JSON.parse(mixed.raw).snapshot).last;
+const islandPath = [['mg-place', 0, 8, 0], ['mg-blast', 0, 9], ['mg-survey', 2, 11],
+  ['mg-place', 0, 9, 0], ['mg-place', 0, 15, 0], ['mg-place', 2, 3, 1], ['mg-place', 0, 8, 0]];
+const pivotPath = [['mg-place', 0, 8, 0], ['mg-blast', 0, 9], ['mg-survey', 0, 11],
+  ['mg-place', 1, 9, 0], ['mg-place', 0, 2, 1], ['mg-place', 0, 8, 0], ['mg-place', 1, 3, 0],
+  ['mg-survey', 2, 17], ['mg-place', 1, 2, 0]];
+const duelInstant = seed => createSandboxRun({ seed, pool: { normal: [], elite: [], event: [duelPrinting], boss: [] } },
+  { instantPlaytest: true });
+const storyRoot = state => {
+  const { state: sealed, pages } = sealTravelerLedgerPages(state);
+  const storyPages = Object.fromEntries(pages.map(page => [towerPageKey(page.campaignId, page.pageIndex), JSON.stringify(page)]));
+  return { ...storyPages, [STORY]: towerEnvelopeFor(serializeTraveler(sealed, {
+    readPage: (id, i) => storyPages[towerPageKey(id, i)],
+  })) };
+};
 const protectedKeys = [STORY, CUSTOM, 'sgstory.run.v1', 'sgstory.kiln.v1'];
 const click = (p, id) => press(p, control(id));
 const tap = async (p, id) => {
@@ -65,14 +82,22 @@ async function open(p, mount, path, locale, values, phase) {
   await reload(p, phase);
 }
 
-async function shot(p, name, width, height, locale) {
+async function shot(p, name, width, height, locale, metadata) {
   if (!dir) return;
   const path = join(dir, `${name}-${width}x${height}-${locale}.png`);
   await p.shot(path);
   const bytes = await readFile(path);
   assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
   assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [width, height]);
-  paths.push([path, createHash('sha256').update(bytes).digest('hex')]);
+  const decoded = await p.evaluate(async data => {
+    const png = Uint8Array.from(atob(data), byte => byte.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([png], { type: 'image/png' }));
+    const size = [image.width, image.height];
+    image.close();
+    return size;
+  }, bytes.toString('base64'));
+  assert.deepEqual(decoded, [width, height]);
+  paths.push([path, createHash('sha256').update(bytes).digest('hex'), metadata]);
 }
 
 async function rectangles(p, selector) {
@@ -139,212 +164,189 @@ async function enter(p, key) {
   await ui(p, '[data-testid="dig-table"]');
 }
 
+async function duelGeometry(p, width) {
+  const boxes = await rectangles(p, '.dig-scene button, .dig-cell, .dig-board, .dig-intent, .dig-feedback');
+  const cells = Object.entries(boxes).filter(([key]) => /^dig-cell-|^\d+$/.test(key));
+  assert.equal(cells.length, 24);
+  const expected = (width - 35) / 6;
+  for (const [id, [x, y, w, h]] of cells) {
+    assert.ok(Math.abs(w - expected) < 0.02 && Math.abs(h - expected) < 0.02, `${id} ${w}×${h}`);
+    assert.ok(x >= 10 && x + w <= width - 10 && y >= 0);
+  }
+  assert.deepEqual(boxes['dig-recap'].slice(2), [64, 44]);
+  const header = await p.evaluate(() => [...document.querySelectorAll('.dig-duel header :is(h1, button)')].map(el => {
+    const range = document.createRange();
+    range.selectNodeContents(document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode());
+    const label = range.getBoundingClientRect(), box = el.getBoundingClientRect();
+    return { text: el.textContent.trim(), lines: range.getClientRects().length,
+      left: label.left - box.left, right: box.right - label.right };
+  }));
+  for (const { text, lines, left, right } of header) {
+    assert.equal(lines, 1, text);
+    assert.ok(left >= 0 && right >= 0, text);
+    if (text === 'Settings') {
+      assert.ok(left >= 8 && right >= 8, text);
+      assert.ok(Math.abs(left - right) < 0.02, text);
+    }
+  }
+  await hitboxes(p, '.dig-scene button');
+  assert.deepEqual(await p.evaluate(() =>
+    [...document.querySelectorAll('html, body, #game, #tavern-page, .dig-scene, .dig-board, .dig-scene button')]
+      .filter(el => el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight)
+      .map(el => el.dataset.control ?? el.className)), []);
+  return boxes;
+}
+
 async function story(p, mount, locale, capture, width) {
-  await open(p, mount, 'worlds.html', locale, storyBytes, 'map');
-  assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('[data-row="6"] button')].map(el => el.textContent.trim()[0])), ['?', '?']);
+  const { map, col } = bellyDoor(locale === 'en');
+  const values = storyRoot(map);
+  await open(p, mount, 'worlds.html', locale, values, 'map');
+  assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('[data-row="6"] button')]
+    .map(el => el.textContent.trim()[0])), ['?', '?']);
   await press(p, `[data-row="6"] button:nth-of-type(${col + 1})`);
   await p.settled();
   await enter(p, STORY);
-  const layout = await geometry(p, width);
-  await capture('01-dig-open');
+  const layout = await duelGeometry(p, width);
+  assert.equal((await saved(p)).activeLeg.scene.gameId, duel);
+  await ui(p, '[data-cell="7"][data-kind="hub"]');
+  const metadata = { host: 'Story', seed: map.seed, route: map.activeLeg.routeId, row: 6, col, commands: [['mg-start', duel]] };
+  await capture('01-v2-open-hub-intent', metadata);
   const before = await raw(p, STORY);
-  await tap(p, 'dig-slot-1');
+  await tap(p, 'dig-slot-0');
   await tap(p, 'dig-rotate');
-  await tap(p, 'dig-rotate'); // W/S bend connects to the entrance.
-  assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('[data-target]')].map(el => el.dataset.cell)), ['6']);
-  await capture('02-bend-rotate-highlights');
-  await clickCell(p, 7);
+  assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('[data-target]')].map(el => el.dataset.cell)), ['1', '13']);
+  await capture('02-tee-rotate-fork-highlights', { ...metadata, preview: { slot: 0, rot: 1 } });
+  assert.deepEqual(await duelGeometry(p, width), layout);
   assert.equal(await raw(p, STORY), before);
-  assert.deepEqual(await geometry(p, width), layout);
-  await click(p, 'dig-slot-1');
   await click(p, 'hamlet-recall');
   await waitModal(p);
   await closeModal(p);
   assert.equal(await raw(p, STORY), before);
-  await play(p, [['mg-survey', 2, 4]], STORY);
-  assert.deepEqual(await geometry(p, width), layout);
-  await capture('03-after-survey');
+  await move(p, 'dig-cell-1', STORY);
+  await p.until(() => document.activeElement.dataset.control === 'dig-cell-1');
   await click(p, 'hamlet-recall');
   await move(p, 'hamlet-confirm-return', STORY);
   assert.equal((await saved(p)).lastReturn.minigameReceipt.outcome, 'forfeit');
-
-  await open(p, mount, 'worlds.html', locale, storyBytes, 'map');
-  await press(p, `[data-row="6"] button:nth-of-type(${col + 1})`);
-  await p.settled();
-  await enter(p, STORY);
-  const revision = (await wire(p, STORY)).revision;
-  assert.equal(await p.evaluate(async () => {
-    const { openWorldsTravelerSlot } = await import('./src/ui/traveler-storage.js');
-    const { quoteReturn } = await import('./src/engine/tower-run.js');
-    const { travelerTowerView } = await import('./src/engine/traveler-run.js');
-    const slot = await openWorldsTravelerSlot(localStorage);
-    const state = slot.run.state;
-    const { legId, reason } = quoteReturn(travelerTowerView(state));
-    return slot.commit(slot.dispatch({ type: 'RETURN', confirmed: true, legId, reason,
-      campaignId: state.campaignId, revision: state.revision }));
-  }), 'saved');
-  const after = await saved(p);
-  assert.equal(after.revision, revision + 1);
-  assert.equal(after.activeLeg, null);
-  assert.equal(after.lastReturn.minigameReceipt.outcome, 'forfeit');
 }
 
 async function sandbox(p, mount, locale, capture, width) {
   const priorStory = await raw(p, STORY);
   await open(p, mount, 'custom.html#sandbox', locale, { [CUSTOM]: customCodec.encode(regular) }, 'setup');
-  assert.deepEqual(await p.evaluate(id => {
+  const checkbox = await p.evaluate(id => {
     const box = document.querySelector(`input[data-printing="${id}"]`);
-    const { width, height } = box.getBoundingClientRect();
     box.closest('label').click();
-    return [width, height, box.checked];
-  }, printing), [17, 17, true]);
-  await press(p, `[data-encounter-details="${printing}"]`);
-  await waitModal(p);
-  await closeModal(p);
-  await p.evaluate(seed => {
+    return [box.checked, !!document.querySelector('input[data-printing$="dwarven-vein-dig/v1"]')];
+  }, duelPrinting);
+  assert.deepEqual(checkbox, [true, false]);
+  await p.evaluate(() => {
     const input = document.querySelector('#custom-seed');
-    input.value = seed;
+    input.value = '4171';
     input.dispatchEvent(new Event('input', { bubbles: true }));
-  }, seed);
+  });
+  const priorCustom = await raw(p, CUSTOM);
   await click(p, 'dig-play-now');
   await waitModal(p);
   await closeModal(p);
-  assert.deepEqual(await writes(p), []);
-  const holdOpening = width === 350 && locale === 'zh-CN';
-  const priorCustom = await raw(p, CUSTOM);
-  if (holdOpening) await holdAdmission(p);
+  assert.equal(await raw(p, CUSTOM), priorCustom);
   await click(p, 'dig-play-now');
   await click(p, 'confirm-custom');
-  if (holdOpening) {
-    await ui(p, '#game[data-save-pending]');
-    assert.equal((await publicDOM(p)).table, undefined);
-    assert.equal(await raw(p, CUSTOM), priorCustom);
-    await p.evaluate(() => { window.releaseAdmission = true; });
-  }
   await ready(p, 'minigame');
   const opening = await wire(p);
-  assert.deepEqual([opening.revision, opening.commands, opening.pool, opening.seed], [0, [], instantPool, seed]);
-  assert.deepEqual((await customState(p)).route, []);
-  const layout = await geometry(p, width);
+  assert.deepEqual([opening.revision, opening.commands, opening.pool.event, opening.seed], [0, [], [duelPrinting], 4171]);
+  const layout = await duelGeometry(p, width);
+  assert.equal(await text(p, control('dig-cashout')), locale === 'zh-CN' ? '收工 0 金' : 'Cash out 0G');
+  const block = ['mg-place', 0, 8, 0];
+  await play(p, [block]);
+  await ui(p, '[data-cell="9"][data-kind="dead-end"][data-sabotage-mark]');
+  await capture('03-deadend-block-recap', { host: 'Sandbox Play Now', seed: 4171, commands: [block] });
+  assert.deepEqual(await duelGeometry(p, width), layout);
+  await play(p, [['mg-blast', 0, 9]]);
+  await ui(p, '[data-cell="9"][data-kind="empty"]');
 
-  const partial = middle.slice(0, 2);
-  const branch = [...partial, ['mg-place', 1, 8, 3]];
-  const game = branch.reduce(dwarvenVeinDig.step, mineDeal(seed));
-  const blast = pathToTool(game, 'blast');
-  await play(p, [...branch, ...blast.path, ['mg-blast', blast.slot, 7]]);
-  assert.deepEqual(await p.evaluate(() => [6, 8].map(cell => document.querySelector(`[data-cell="${cell}"]`).dataset.connected)),
-    ['true', 'false']);
-  await click(p, 'dig-slot-0');
-  assert.equal(await p.evaluate(() => document.querySelector('[data-cell="7"]').hasAttribute('data-target')), true);
-  assert.deepEqual(await geometry(p, width), layout);
-  await capture('04-blast-reconnect');
-  await move(p, 'dig-cell-7');
-  assert.equal(await p.evaluate(() => document.querySelector('[data-cell="8"]').dataset.connected), 'true');
+  await open(p, mount, 'custom.html', locale, { [CUSTOM]: customCodec.encode(duelInstant(4115)) }, 'minigame');
+  await play(p, islandPath);
+  await ui(p, '[data-connected="false"]');
+  await ui(p, '[data-kind="empty"][data-sabotage-mark]');
+  assert.equal(await text(p, control('dig-cashout')), locale === 'zh-CN' ? '收工 4 金' : 'Cash out 4G');
+  assert.deepEqual(await duelGeometry(p, width), layout);
+  await capture('04-rockfall-island-cashout4g', { host: 'Sandbox Play Now', seed: 4115, commands: islandPath });
   await move(p, 'dig-cashout');
   assert.equal((await customState(p)).minigameReceipt.gold, 4);
 
-  await open(p, mount, 'custom.html', locale, { [CUSTOM]: customCodec.encode(instant(seed)) }, 'minigame');
-  const first = ['mg-survey', 2, 4];
-  const survey = pathToTool(dwarvenVeinDig.step(mineDeal(seed), first), 'survey');
-  await play(p, [first, ...survey.path, ['mg-survey', survey.slot, 14]]);
-  assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('[data-vein]')].map(el => el.dataset.cell)), ['4', '14']);
-  assert.deepEqual(await geometry(p, width), layout);
-  await capture('05-double-survey-goals');
-  const surveyed = await raw(p, CUSTOM);
-  await clickCell(p, 14);
+  await open(p, mount, 'custom.html', locale, { [CUSTOM]: customCodec.encode(duelInstant(4135)) }, 'minigame');
+  await play(p, pivotPath);
+  await ui(p, '[data-cell="17"][data-vein="gold-vein"]');
+  await ui(p, '[data-cell="13"][data-kind="dead-end"][data-sabotage-mark]');
+  await ui(p, '[data-cell="5"][data-deduced]');
+  const beforeRecap = await raw(p, CUSTOM);
+  await click(p, 'dig-recap');
   await waitModal(p);
+  assert.deepEqual(await rectangles(p, '.dig-scene button, .dig-cell, .dig-board, .dig-intent, .dig-feedback'), layout);
+  assert.match(await text(p, '.dig-recap li:last-child'), /B3/);
+  await capture('05-survey-gold-ai-pivot-recap', { host: 'Sandbox Play Now', seed: 4135, commands: pivotPath, recap: true });
   await closeModal(p);
-  assert.equal(await raw(p, CUSTOM), surveyed);
-
-  for (const outcome of ['gold-vein', 'minor-ore', 'cave-in']) {
-    await open(p, mount, 'custom.html', locale, { [CUSTOM]: customCodec.encode(instant(seedFor(outcome))) }, 'minigame');
-    await play(p, outcome === 'gold-vein' ? [...partial, ...Array(8).fill(['mg-discard', 1]), ['mg-discard', 2], middle[2]] : middle);
-    const end = await customState(p);
-    assert.equal(end.minigameReceipt.outcome, outcome);
-    await ui(p, `[data-testid="dig-receipt"] [data-outcome="${outcome}"]`);
-    await hitboxes(p, '[data-testid="dig-receipt"] button');
-    if (outcome === 'gold-vein') {
-      await capture('06-vein-receipt');
-      await reload(p, 'minigame');
-      assert.deepEqual(await customState(p), end);
-    }
-  }
-  const receipt = await wire(p);
-  await p.evaluate(prior => {
-    const random = crypto.getRandomValues.bind(crypto);
-    let firstSeed = true;
-    crypto.getRandomValues = words => {
-      if (words.length !== 1) return random(words);
-      words[0] = firstSeed ? prior : prior + 1;
-      firstSeed = false;
-      return words;
-    };
-  }, receipt.seed);
-  await click(p, 'dig-again');
-  await click(p, 'confirm-custom');
-  await ui(p, '[data-testid="dig-table"]');
-  const again = await wire(p);
-  assert.deepEqual([again.revision, again.commands], [0, []]);
-  assert.notEqual(again.runId, receipt.runId);
-  assert.equal(again.seed, receipt.seed + 1);
-  assert.equal(await raw(p, STORY), priorStory);
-  assert.ok((await writes(p)).every(([, , key]) => key !== STORY && !key?.startsWith(STORY + '.')));
+  assert.deepEqual(await duelGeometry(p, width), layout);
+  assert.equal(await raw(p, CUSTOM), beforeRecap);
 
   await open(p, mount, 'custom.html', locale, { [CUSTOM]: customCodec.encode(regular) }, 'map');
-  assert.equal(await p.evaluate(() => document.querySelectorAll('.climb-route [data-row]').length), 11);
   await move(p, 'node-3-0');
   await enter(p, CUSTOM);
-  await click(p, 'settings');
-  await click(p, 'suspend-custom');
-  await ui(p, '[data-portal-camp]');
-  await navigate(p, mount + 'custom.html');
-  await ready(p, 'minigame');
+  assert.equal((await customState(p)).scene.gameId, duel);
   await click(p, 'dig-leave');
   await move(p, 'dig-confirm-leave');
-  await reload(p, 'map');
   assert.equal((await customState(p)).minigameReceipt.outcome, 'forfeit');
+
+  const old = legacy.sandbox['custom/3'].instant.receipt.raw;
+  await open(p, mount, 'custom.html', locale, { [CUSTOM]: JSON.stringify({ revision: '0-0-0-0', snapshot: old }) }, 'minigame');
+  await ui(p, '[data-testid="dig-receipt"]:not(.dig-duel)');
+  await click(p, 'dig-again');
+  await click(p, 'confirm-custom');
+  await ready(p, 'minigame');
+  assert.deepEqual((await wire(p)).pool.event, [duelPrinting]);
+  assert.equal((await wire(p)).revision, 0);
+  assert.equal(await raw(p, STORY), priorStory);
 }
 
-async function tavern(p, mount, locale, width) {
-  await open(p, mount, 'worlds.html#camp', locale, { [TAVERN_KEY]: null }, 'base');
+async function tavern(p, mount, locale, capture, width) {
+  const old = legacy.tavern.mineActive.raw;
+  await open(p, mount, 'worlds.html#camp', locale, { [TAVERN_KEY]: old }, 'base');
   assert.equal(await text(p, '.camp-tavern-badge'), locale === 'zh-CN' ? '3 桌开放' : '3 tables');
-  assert.deepEqual(await p.evaluate(() => [document.querySelector('.camp-stage'), document.documentElement]
-    .map(el => el.scrollHeight - el.clientHeight)), [0, 0]);
-  const camp = '.camp-entrances > *, .camp-utility > *, .hamlet-buildings > *';
-  const before = await rectangles(p, camp);
-  await p.evaluate(() => { document.querySelector('.camp-tavern-badge').textContent = document.querySelector('.camp-tavern-badge').textContent.replace('3', '2'); });
-  assert.deepEqual(await rectangles(p, camp), before);
   await tap(p, 'camp-tavern');
-  await ui(p, '.tavern-lobby');
+  await ui(p, '.tavern-resume');
   assert.equal(await p.evaluate(() => document.querySelectorAll('[data-control^="play-"]').length), 3);
   await click(p, 'rules-3');
   await ui(p, '#tavern-sheet[open]');
+  assert.match(await text(p, '#tavern-sheet'), /Legacy Record|旧版记录/);
   await click(p, 'tavern-close');
-  assert.equal(await raw(p, TAVERN_KEY), null);
-  await click(p, 'practice-rogue');
-  await tap(p, 'play-3');
+  await click(p, 'tavern-resume');
   await ui(p, '[data-testid="dig-table"]');
   await geometry(p, width);
-  assert.match(await text(p, '.dig-scene .forge-intro'), /Practice|练习/);
-  const opened = await wire(p, TAVERN_KEY);
-  assert.equal(opened.active.practiceJobId, 'rogue');
-  await play(p, [['mg-survey', 2, 4]], TAVERN_KEY);
-  await click(p, 'settings');
-  await click(p, 'tavern-back');
-  await ui(p, '.tavern-lobby');
-  await click(p, 'tavern-resume');
-  await ui(p, '[data-testid="dig-table"] [data-vein]');
-  await move(p, 'dig-cashout', TAVERN_KEY);
-  await ui(p, '[data-testid="dig-receipt"]');
-  const result = tavernCodec.decode(await raw(p, TAVERN_KEY)).run.state;
-  assert.equal(tavernRules.replay(result.last).receipt.outcome, 'cashout');
+  await click(p, 'dig-rules');
+  await ui(p, '#tavern-sheet[open]');
+  await click(p, 'tavern-close');
+  assert.equal(await raw(p, TAVERN_KEY), old);
+  assert.deepEqual((await writes(p)).filter(([, method]) => method !== 'open'), []);
+  await play(p, [['mg-place', 0, 7, 0], ['mg-place', 0, 8, 0]], TAVERN_KEY);
+  await ui(p, '[data-testid="dig-receipt"]:not(.dig-duel)');
+  await click(p, 'dig-picker');
+  await click(p, 'tavern-last');
+  await ui(p, '[data-testid="dig-receipt"]:not(.dig-duel)');
+
+  await p.evaluate(seed => {
+    const random = crypto.getRandomValues.bind(crypto);
+    crypto.getRandomValues = words => words.length === 1 ? (words[0] = seed, words) : random(words);
+  }, goldTable.seed);
   await click(p, 'dig-again');
-  await ui(p, '[data-testid="dig-table"]');
-  const next = await wire(p, TAVERN_KEY);
-  assert.notEqual(next.active.seed, opened.active.seed);
-  assert.notEqual(next.active.tableId, opened.active.tableId);
-  await click(p, 'dig-leave');
-  await move(p, 'dig-confirm-leave', TAVERN_KEY);
+  await ui(p, '[data-testid="dig-table"].dig-duel');
+  assert.equal((await wire(p, TAVERN_KEY)).active.gameId, duel);
+  await duelGeometry(p, width);
+  await play(p, goldTable.commands, TAVERN_KEY);
+  await ui(p, '[data-testid="dig-receipt"] [data-outcome="gold-vein"]');
+  const result = tavernCodec.decode(await raw(p, TAVERN_KEY)).run.state;
+  assert.equal(tavernRules.replay(result.last).receipt.gold, 22);
+  assert.equal(result.ledger[duel].bests.bestGold, 22);
+  await hitboxes(p, '[data-testid="dig-receipt"] button');
+  await capture('06-gold-vein-receipt', { host: 'Tavern', seed: result.last.seed, commands: result.last.commands });
   await click(p, 'dig-picker');
   await ui(p, '.tavern-lobby');
   const [reads, changes] = await p.evaluate(keys => {
@@ -452,6 +454,140 @@ async function concurrency(p) {
   await ui(p, '[data-cell="6"][data-connected="true"]');
 }
 
+async function heldDuelCommits(p) {
+  const gold = simulateMining(4105, 'early').commands;
+  const cases = [
+    { name: 'first open', start: regular, selector: '[data-testid="dig-table"].dig-duel' },
+    { name: 'place with Rockfall', seed: 4171, prefix: islandPath.slice(0, 2), action: ['mg-place', 1, 9, 0],
+      selector: '[data-cell="8"][data-kind="empty"][data-sabotage-mark]' },
+    { name: 'discard with Dead End', seed: 4171, prefix: [], action: ['mg-discard', 1],
+      selector: '[data-kind="dead-end"][data-sabotage-mark]', race: true },
+    { name: 'survey', seed: 4171, prefix: [], action: ['mg-survey', 2, 11],
+      selector: '[data-cell="11"][data-vein="gold-vein"]' },
+    { name: 'settlement', seed: 4105, prefix: gold.slice(0, -1), action: gold.at(-1),
+      selector: '[data-testid="dig-receipt"] [data-outcome="gold-vein"]' },
+  ];
+  const stage = async (page, [, slot, , rot]) => {
+    await click(page, `dig-slot-${slot}`);
+    for (let i = 0; i < rot; i++) await click(page, 'dig-rotate');
+  };
+  const commandControl = ([verb, , cell]) => cell === undefined ? verb.replace('mg-', 'dig-') : `dig-cell-${cell}`;
+
+  for (const { name, start, seed, prefix, action, selector, race } of cases) {
+    const baseline = customCodec.encode(start ?? prefix.reduce(dispatchCustom, duelInstant(seed)));
+    const mount = name === 'survey' ? '/sgstory/' : '/';
+    const path = mount + 'custom.html';
+    await open(p, mount, start ? 'custom.html#sandbox' : 'custom.html', 'en', { [CUSTOM]: baseline }, start ? 'setup' : 'minigame');
+    const [passive, cold, rival] = await Promise.all(Array.from({ length: race ? 3 : 2 }, () => p.newPage()));
+    const tabs = [passive, cold, rival].filter(Boolean);
+    try {
+      for (const page of tabs) {
+        watch(page);
+        await monitor(page);
+      }
+      for (const page of [passive, rival].filter(Boolean)) {
+        await navigate(page, path);
+        await ready(page, start ? 'map' : 'minigame');
+      }
+      if (start) {
+        await click(p, 'dig-play-now');
+        await waitModal(p);
+      } else {
+        await stage(p, action);
+        if (rival) await stage(rival, action);
+      }
+      await holdAdmission(p);
+      await observeTurns(p, true, CUSTOM);
+      if (rival) await observeTurns(rival, false, CUSTOM);
+      await click(p, start ? 'confirm-custom' : commandControl(action));
+      await ui(p, '#game[data-save-pending]');
+      if (rival) {
+        await click(rival, commandControl(action));
+        await ui(rival, '#game[data-save-pending]');
+      }
+      const before = await publicDOM(p), beforeAX = await ax(p);
+      const passiveBefore = await publicDOM(passive);
+      assert.equal(await raw(p, CUSTOM), baseline, name);
+      await p.evaluate(() => { window.releaseAdmission = true; });
+      await p.until(() => window.race.writes.length === 1);
+      await passive.evaluate(key => dispatchEvent(new StorageEvent('storage', { key })), CUSTOM);
+      assert.deepEqual(await publicDOM(p), before, name);
+      assert.deepEqual(await ax(p), beforeAX, name);
+      assert.deepEqual(await publicDOM(passive), passiveBefore, name);
+      await cold.command('Page.navigate', { url: new URL(path, p.url).href });
+      await cold.until(() => !!document.querySelector('.bands'));
+      assert.equal((await publicDOM(cold)).table, undefined, name);
+      assert.ok(!(await ax(cold)).some(([, title]) => title === 'Saboteur Duel'), name);
+      await p.evaluate(() => { window.releasePublication = true; });
+      await ui(p, selector);
+      await ui(cold, selector);
+      await ui(passive, selector);
+      if (rival) {
+        await ui(rival, '.save-conflict[open]');
+        assert.deepEqual(await rival.evaluate(() => window.race.writes), []);
+      }
+      const { revision, commands } = await wire(p);
+      assert.equal(revision, start ? 0 : prefix.length + 1, name);
+      assert.deepEqual(commands, start ? [] : [...prefix, action], name);
+      assert.equal(await p.evaluate(() => window.race.writes.length), 1, name);
+      if (name === 'discard with Dead End') {
+        await p.until(() => document.activeElement.dataset.control === 'dig-slot-1');
+        assert.match((await publicDOM(p)).live, /Dead End at/);
+        await navigate(p, '/worlds.html#camp');
+        await ui(p, '[data-portal-camp]');
+        const { entries, currentIndex } = await p.command('Page.getNavigationHistory');
+        await p.command('Page.navigateToHistoryEntry', { entryId: entries[currentIndex - 1].id });
+        await ui(p, selector);
+      }
+      for (const page of tabs) assert.deepEqual(page.errors, [], name);
+    } finally {
+      await p.evaluate(() => { window.releaseAdmission = window.releasePublication = true; }).catch(() => {});
+      await Promise.all(tabs.map(page => page.closePage()));
+    }
+    console.log(`Saboteur Duel held commit: ${name}`);
+  }
+}
+
+async function visualAudit(p, mount, locale, capture, width) {
+  const { door, col } = bellyDoor(locale === 'en');
+  const opened = step(door, resolveTravelerVerb(door, 'mg-start', duel).command);
+  await open(p, mount, 'worlds.html', locale, storyRoot(opened), 'minigame');
+  const layout = await duelGeometry(p, width);
+  const metadata = { host: 'Story', seed: door.seed, route: door.activeLeg.routeId, row: 6, col, commands: [['mg-start', duel]] };
+  await capture('01-v2-open-hub-intent', metadata);
+  await tap(p, 'dig-slot-0');
+  await tap(p, 'dig-rotate');
+  await p.until(() => document.querySelectorAll('[data-target]').length === 2);
+  assert.deepEqual(await duelGeometry(p, width), layout);
+  await capture('02-tee-rotate-fork-highlights', { ...metadata, preview: { slot: 0, rot: 1 } });
+
+  const sandboxStates = [
+    ['03-deadend-block-recap', 4171, [['mg-place', 0, 8, 0]]],
+    ['04-rockfall-island-cashout4g', 4115, islandPath],
+    ['05-survey-gold-ai-pivot-recap', 4135, pivotPath],
+  ];
+  for (const [name, seed, commands] of sandboxStates) {
+    const state = commands.reduce(dispatchCustom, duelInstant(seed));
+    await open(p, mount, 'custom.html', locale, { [CUSTOM]: customCodec.encode(state) }, 'minigame');
+    const geometry = await duelGeometry(p, width);
+    const recap = commands === pivotPath;
+    if (recap) {
+      await click(p, 'dig-recap');
+      await waitModal(p);
+      assert.deepEqual(await rectangles(p, '.dig-scene button, .dig-cell, .dig-board, .dig-intent, .dig-feedback'), geometry);
+      assert.ok(await p.evaluate(() => document.querySelector('dialog[data-sheet="dig-recap"]').getBoundingClientRect().top >=
+        document.querySelector('.dig-board').getBoundingClientRect().bottom));
+    }
+    await capture(name, { host: 'Sandbox Play Now', seed, commands, recap });
+  }
+
+  await open(p, mount, 'worlds.html#camp', locale, { [TAVERN_KEY]: mixed.raw }, 'base');
+  await navigate(p, mount + 'tavern.html#receipt');
+  await ui(p, '[data-testid="dig-receipt"] [data-outcome="gold-vein"]');
+  await hitboxes(p, '[data-testid="dig-receipt"] button');
+  await capture('06-gold-vein-receipt', { host: 'Tavern', seed: goldTable.seed, commands: goldTable.commands });
+}
+
 const started = performance.now();
 try {
   watch(browser);
@@ -469,17 +605,26 @@ try {
     for (const [width, height] of [[350, 740], [360, 640], [390, 844]]) {
       for (const locale of ['zh-CN', 'en']) {
         const mount = locale === 'en' ? '/' : '/sgstory/';
-        const capture = name => shot(browser, name, width, height, locale);
+        const capture = (name, metadata) => shot(browser, name, width, height, locale, metadata);
         await viewport(browser, width, height);
         await browser.command('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-        await story(browser, mount, locale, capture, width);
-        await sandbox(browser, mount, locale, capture, width);
-        await tavern(browser, mount, locale, width);
-        console.log(`Dwarven Vein Dig ${width}×${height} ${locale} passed`);
+        if (dir) {
+          await visualAudit(browser, mount, locale, capture, width);
+        } else if (width === 350) {
+          await story(browser, mount, locale, capture, width);
+          await sandbox(browser, mount, locale, capture, width);
+          await tavern(browser, mount, locale, capture, width);
+        } else {
+          await visualAudit(browser, mount, locale, capture, width);
+        }
+        console.log(`Saboteur Duel ${width}×${height} ${locale} passed`);
       }
     }
   }
-  await concurrency(browser);
+  if (!dir) {
+    await concurrency(browser);
+    await heldDuelCommits(browser);
+  }
   assert.deepEqual(browser.errors, []);
   if (dir) {
     assert.equal(paths.length, 36);
@@ -488,7 +633,7 @@ try {
     await writeFile(join(dir, 'paths.txt'), [
       `HEAD ${git('rev-parse', 'HEAD')}`, `Tree ${git('rev-parse', 'HEAD^{tree}')}`,
       `Browser ${version.product} (${bin})`, `FONTCONFIG_FILE ${process.env.FONTCONFIG_FILE}`,
-      ...paths.sort(([a], [b]) => a.localeCompare(b)).map(([file, sha]) => `${file}  sha256=${sha}`), '',
+      ...paths.sort(([a], [b]) => a.localeCompare(b)).map(([file, sha, data]) => `${file}  sha256=${sha}  ${JSON.stringify(data)}`), '',
     ].join('\n'));
   }
   console.log(`Dwarven Vein Dig passed in ${((performance.now() - started) / 1000).toFixed(1)}s`);

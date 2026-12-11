@@ -53,7 +53,7 @@ const travelerModules = [...js('engine', 'traveler-run traveler-serialize'),
 const storyModules = [
     ...common, ...hamletModules, ...towerModules, '/src/ui/styles/worlds.css', '/src/ui/styles/battle-stage.css',
     ...js('ui', 'battle-stage-view battle-standees battle-stage-copy minigame-view kiln-cup-view dwarven-dig-view'), '/src/ui/styles/minigame.css',
-    ...js('engine', 'forge-overheat kiln-cup-duel dwarven-vein-dig minigames'), ...js('worlds', 'minigame-printings tavern-tables'),
+    ...js('engine', 'forge-overheat kiln-cup-duel dwarven-vein-dig dwarven-saboteur-duel minigames'), ...js('worlds', 'minigame-printings tavern-tables'),
     ...js('engine', 'custom-run custom-serialize lab-combat lab-run-policy sandbox-deal sandbox-events sandbox-policy'),
     ...js('worlds', 'lab-catalog lab-batch1 encounter-catalog encounter-presets'),
     ...js('engine', `world-expedition world-expedition-serialize world-pool world-pool-serialize world-v3 world-v3-serialize
@@ -80,7 +80,7 @@ const paths = {
   '/tavern.html': new Set(['/tavern.html', '/assets/icon.svg', '/src/ui/styles/main.css', '/src/ui/styles/worlds.css', '/src/ui/styles/minigame.css',
     '/src/ui/styles/tavern.css', ...js('ui/components', 'primitives'),
     ...images('cards', 'grit twin-cut cleave opening marked-cut riposte brace hold-fast shield-bash venom-blade deadly-flask viper-strike quick-shiv fan-of-knives blade-dance blur-step caltrops evasive-roll'),
-    ...js('engine', `combat effects floor-pack-deal forge-overheat job-policy kiln-cup-duel dwarven-vein-dig lab-run-policy minigames rng run
+    ...js('engine', `combat effects floor-pack-deal forge-overheat job-policy kiln-cup-duel dwarven-vein-dig dwarven-saboteur-duel lab-run-policy minigames rng run
       sandbox-deal sandbox-policy serialize tavern topology types world-climb-combat world-climb-events world-climb-map
       world-era-combat world-era-events world-era-map world-expedition`),
     ...js('worlds', `affliction-cards builders climb-afflictions climb-event-copy climb-events-kiln climb-events-marsh climb-relics

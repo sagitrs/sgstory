@@ -1,4 +1,4 @@
-import { DWARVEN_VEIN_DIG } from '../engine/dwarven-vein-dig.js';
+import { DWARVEN_VEIN_DIG_V2 } from '../engine/dwarven-vein-dig.js';
 import { KILN_CUP_DUEL } from '../engine/kiln-cup-duel.js';
 import { cupText } from './kiln-cup-view.js';
 import { MINIGAME_PRINTINGS } from '../worlds/minigame-printings.js';
@@ -63,7 +63,7 @@ export function encounterPicker(pool, locale) {
       ${MINIGAME_PRINTINGS.map(printing => `<div><strong>${esc(sandboxText(printing.title, locale))}</strong>
         ${printingMeta(printing, locale)}${paragraph(minigameText('intro', locale, printing.gameId))}
         ${paragraph(printing.gameId === KILN_CUP_DUEL ? cupText('prize', locale) :
-          printing.gameId === DWARVEN_VEIN_DIG ? minigameText('prize', locale, printing.gameId) : locale === 'zh' ? '0–17 金 · 完美出炉可升级' : '0–17G · Perfect can upgrade a card')}
+          printing.gameId === DWARVEN_VEIN_DIG_V2 ? minigameText('prize', locale, printing.gameId) : locale === 'zh' ? '0–17 金 · 完美出炉可升级' : '0–17G · Perfect can upgrade a card')}
         ${paragraph(trialNotice(locale))}
         <label><input type="checkbox" data-printing="${printing.id}">${esc(minigameText('include', locale))}</label>
         <div class="sandbox-actions">${button('encounter-details', esc(minigameText('rules', locale)),

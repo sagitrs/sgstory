@@ -1,4 +1,4 @@
-import { MINE_WIDTH, tunnelOrientations } from '../engine/dwarven-vein-dig.js';
+import { DWARVEN_VEIN_DIG_V2, MINE_WIDTH, SABOTEUR_MINE_WIDTH, tunnelOrientations } from '../engine/dwarven-vein-dig.js';
 import { button, esc } from './components/primitives.js';
 
 const copy = {
@@ -26,10 +26,22 @@ const copy = {
   placed: ['Tunnel placed', '已铺设巷道'], blasted: ['Tunnel removed', '已拆除巷道'],
   discarded: ['Discarded', '已弃牌'], surveyed: ['Survey revealed', '勘查发现'],
 };
-export const digText = (key, locale) => copy[key]?.[locale === 'zh' ? 1 : 0];
+const saboteurCopy = {
+  title: ['Dwarven Vein Dig · Saboteur Duel', '矮人掘金道 · 破坏者对抗版'],
+  intro: ['Read the Saboteur’s next move and protect your route.', '看清破坏者的下一步，守住你的巷道。'],
+  short: ['Saboteur Duel', '破坏者对抗'], intent: ['Enemy Intent', '敌方预告'],
+  hidden: ['Hidden', '暗堆'], spent: ['Out of cards', '敌牌已用完'],
+  hub: ['Reinforced Hub', '加固岔口'], 'dead-end': ['Dead End', '死胡同'],
+  rockfall: ['Rockfall', '落石'], stumble: ['Stumble', '失手'],
+  recap: ['Recap', '回顾'], noRecap: ['No reactions yet.', '破坏者尚未出手。'],
+  noTarget: ['no legal target', '无合法目标'], deduced: ['Deduced', '推断'],
+  handCount: ['Cards', '手牌'], lastMark: ['Last sabotage site', '最近破坏位置'],
+};
+export const digText = (key, locale, gameId) =>
+  ((gameId === DWARVEN_VEIN_DIG_V2 ? saboteurCopy[key] : undefined) ?? copy[key])?.[locale === 'zh' ? 1 : 0];
 const line = value => `<p>${esc(value)}</p>`;
 const labelGold = (gold, locale) => locale === 'zh' ? `${gold} 金` : `${gold}G`;
-const coordinate = cell => `${String.fromCharCode(65 + cell % MINE_WIDTH)}${1 + Math.floor(cell / MINE_WIDTH)}`;
+const coordinate = (cell, width) => `${String.fromCharCode(65 + cell % width)}${1 + Math.floor(cell / width)}`;
 const svg = (content, className = '') => `<svg class="${className}" viewBox="0 0 64 64" aria-hidden="true" focusable="false">${content}</svg>`;
 
 const paths = ['M32 32V0', 'M32 32H64', 'M32 32V64', 'M32 32H0'];
@@ -48,6 +60,17 @@ const glyphs = {
   cashout: '<circle cx="32" cy="32" r="20"/><path d="M26 22h9a5 5 0 0 1 0 10h-6a5 5 0 0 0 0 10h9M32 18v28"/>',
   forfeit: '<path d="M33 53H14V11h19M26 32h29m-10-9 10 9-10 9"/>',
 };
+const plug = mask => svg(`<path class="dig-plug-stub" d="${paths.find((_, i) => mask === 1 << i)}"/>
+  <path class="dig-plug-rock" d="m18 22 12-6 15 6 6 12-9 13-15 2-13-13Z"/>
+  <path class="dig-plug-crack" d="m30 16 4 13-9 6 6 13m3-19 9 3"/>`, 'dig-plug');
+const hub = () => svg(`<path d="${paths.join(' ')}"/><rect x="21" y="21" width="22" height="22" rx="4"/>
+  <circle cx="25" cy="25" r="2"/><circle cx="39" cy="25" r="2"/><circle cx="25" cy="39" r="2"/>
+  <circle cx="39" cy="39" r="2"/>`, 'dig-passage dig-hub');
+Object.assign(glyphs, {
+  'dead-end': '<path d="M3 32h15m0-10 12-6 15 6 6 12-9 13-15 2-13-13Zm12-6 4 13-9 6 6 13"/>',
+  rockfall: '<path d="M15 6l10 10m7-11 6 12m12-7-3 12M16 39l14-14 19 7 4 16-13 9-17-4Z"/>',
+  stumble: '<path d="M25 12h14l-4 27h-6Zm7 38h.1"/>',
+});
 const icon = key => svg(glyphs[key] ?? glyphs.cashout, 'dig-glyph');
 const veinBadge = { 'gold-vein': 'gold', 'minor-ore': 'ore', 'cave-in': 'cave' };
 const portLabel = (mask, t) => ['north', 'east', 'south', 'west'].filter((_, i) => mask & (1 << i)).map(t).join(' / ');
@@ -72,50 +95,100 @@ export function digRules(locale) {
   ]).map(line).join('');
 }
 
-export function digAnnouncement(view, locale) {
+export function saboteurRules(locale) {
+  const paragraphs = locale === 'zh' ? [
+    '从 A2 入口和 B2 加固岔口铺路，接通东侧暗脉即结算。金脉 22 金、小矿 9 金、塌方 0 金。',
+    '选择隧道、旋转、再选亮格。每条共边的开口都要匹配，新格须连通入口。手牌用完补原槽。起手三岔、直道、勘脉图，首次补牌必为爆破。',
+    '铺路或弃牌后，破坏者打出一张明牌。死胡同封堵一个出口，落石拆除一块连通的普通旧巷道，失手或无合法目标也消耗牌。刚铺的隧道和加固岔口免受落石。',
+    '矿工共 12 张牌，包括 2 直道、2 弯道、3 三岔、1 四通、2 勘脉图、2 爆破。破坏者共 6 张牌，包括 3 死胡同、2 落石、1 失手。',
+    '勘脉图揭开一格暗脉，揭开两格可推断第三格。爆破可拆除普通巷道和岩塞。使用工具不会触发反击。',
+    '收工或耗尽手牌时，若仍连通 C 列或更深处可得 4 金，否则得 0 金。离桌不计收益。',
+    '优先截断接近已知金脉的路线，也会压缩出口。同分处理编号较小的格。',
+  ] : [
+    'Dig from A2 through the reinforced hub at B2. Reaching a vein settles the table. Gold pays 22G, minor ore 9G, and a cave-in 0G.',
+    'Select a tunnel, rotate it and choose a highlighted square. Shared edges must match and the new tunnel must connect to the entrance. Your opening hand is Tee, Straight and Survey. The first refill is Blast.',
+    'After you place or discard, the Saboteur plays its face-up card. Dead End plugs one outlet. Rockfall removes an older connected tunnel. Stumble and cards with no legal target are spent. The hub and your newest tile are safe from Rockfall this turn.',
+    'The miner has 12 cards: 2 Straights, 2 Bends, 3 Tees, 1 Cross, 2 Surveys and 2 Blasts. The Saboteur has 3 Dead Ends, 2 Rockfalls and 1 Stumble.',
+    'Survey reveals a vein. Reveal two to deduce the third. Blast removes normal tunnels and plugs. Tools give the Saboteur no turn.',
+    'Cash out or run out of cards with a connected tunnel in column C or farther for 4G. A shallower mine or leaving the table pays 0G.',
+    'It blocks the shortest routes to known gold first. Ties go to the earlier square.',
+  ];
+  return paragraphs.map(line).join('') + `<details><summary>${locale === 'zh' ? '评分细则' : 'Target scoring'}</summary>${
+    line(locale === 'zh' ? '金脉权重 6，小矿或未知 2，塌方 0。同格同分取较小的旋转编号。' :
+      'Gold has weight 6, ore and unknown have weight 2, and cave-ins have weight 0. On the same square, ties go to the earlier rotation.')
+  }</details>`;
+}
+
+function recapText(entry, locale) {
+  const name = digText(entry.card, locale, DWARVEN_VEIN_DIG_V2);
+  if (entry.reason === 'stumble') return name;
+  if (entry.reason === 'no-target') return `${name} · ${digText('noTarget', locale, DWARVEN_VEIN_DIG_V2)}`;
+  const at = coordinate(entry.cell, SABOTEUR_MINE_WIDTH);
+  return locale === 'zh' ? `${at} ${entry.card === 'dead-end' ? '被封' : name}` : `${name} at ${at}`;
+}
+
+function playerAnnouncement(view, locale, width) {
   const t = key => digText(key, locale);
   const { last } = view;
   if (!last) return t('opened');
   if (last.verb === 'mg-discard') return `${t('discarded')} · ${t(last.card)}`;
-  const at = coordinate(last.cell);
+  const at = coordinate(last.cell, width);
   if (last.verb === 'mg-survey') return `${t('surveyed')} · ${at} · ${t(view.cells[last.cell].vein)}`;
   return `${t(last.verb === 'mg-place' ? 'placed' : 'blasted')} · ${at}`;
 }
 
+export function digAnnouncement(view, locale) {
+  const player = playerAnnouncement(view, locale, view.saboteur ? SABOTEUR_MINE_WIDTH : MINE_WIDTH);
+  const entry = view.saboteur?.recap.at(-1);
+  return entry && view.last?.reacted ? `${player} · ${recapText(entry, locale)}` : player;
+}
+
 export const digReceiptText = ({ outcome, gold }, locale) => `${digText(outcome, locale)} · ${labelGold(gold, locale)}`;
 
-function cellLabel(cell, index, t, target) {
-  return [coordinate(index), t(goalKey(cell)), cell.kind === 'tunnel' && t(cell.connected ? 'open' : 'island'),
+function cellLabel(cell, index, t, target, width, marked) {
+  return [coordinate(index, width), t(goalKey(cell)), cell.deduced && t('deduced'), marked && t('lastMark'), cell.kind === 'tunnel' && t(cell.connected ? 'open' : 'island'),
     cell.mask && portLabel(cell.mask, t), target && t('target')].filter(Boolean).join(' · ');
 }
 
-export function digMarkup(view, locale, { story, receipt, host }) {
-  const t = key => digText(key, locale);
+export function digMarkup(view, locale, { story, receipt, host, gameId }) {
+  const duel = gameId === DWARVEN_VEIN_DIG_V2;
+  const width = duel ? SABOTEUR_MINE_WIDTH : MINE_WIDTH;
+  const t = key => digText(key, locale, gameId);
   const b = (id, key, attrs = '') => button(id, esc(t(key)), attrs);
-  const header = `<header><h1>${t('title')}</h1>${b('dig-rules', 'rules', dialog)}
+  const header = `<header><h1>${t(duel ? 'short' : 'title')}</h1>${b('dig-rules', 'rules', dialog)}
     ${host ? host.settings : receipt ? '' : story ? b('hamlet-recall', 'recall', dialog) : b('settings', 'settings', dialog)}</header>`;
-  if (receipt) return `<main class="minigame-scene dig-scene" data-testid="dig-receipt">${header}
+  if (receipt) return `<main class="minigame-scene dig-scene${duel ? ' dig-duel' : ''}" data-testid="dig-receipt">${header}
     <div class="forge-intro">${host ? line(`${host.practice} · ${host.prize}`) : ''}</div>
     <div class="dig-result" data-outcome="${receipt.outcome}">${icon(receipt.outcome)}
       <strong>${esc(digReceiptText(receipt, locale))}</strong></div><div></div><div></div>
     <nav>${b('dig-again', 'again', disabled(Boolean(host?.againDisabled)))}
       ${button('dig-picker', esc(host?.back ?? t('picker')))}</nav></main>`;
 
-  return `<main class="minigame-scene dig-scene" data-testid="dig-table">${header}
-    <div class="forge-intro">${line(host ? `${host.practice} · ${t('intro')}` : t('intro'))}${line(t('risk'))}</div>
+  const enemy = view.saboteur;
+  const marked = enemy?.recap.findLast(entry => entry.cell !== undefined)?.cell;
+  const intent = enemy ? `<div class="dig-intent"><p><strong>${esc(t('intent'))}</strong>
+      ${enemy.faceUp ? icon(enemy.faceUp) : ''}<span>${esc(t(enemy.faceUp ?? 'spent'))}</span></p>
+    <p>${esc(t('hidden'))} · ${Object.entries(enemy.remaining).map(([card, count]) => `${esc(t(card))} ${count}`).join(' · ')}</p></div>` :
+    `<div class="forge-intro">${line(host ? `${host.practice} · ${t('intro')}` : t('intro'))}${line(t('risk'))}</div>`;
+  return `<main class="minigame-scene dig-scene${duel ? ' dig-duel' : ''}" data-testid="dig-table">${header}
+    ${intent}
     <div class="dig-board-space"><div class="dig-board" role="group" aria-label="${t('board')}">
       ${view.cells.map((cell, i) => {
-        const face = cell.kind === 'tunnel' ? tunnel(cell.mask) : cell.kind === 'empty' ? '' : icon(goalKey(cell));
-        const attrs = `class="dig-cell" data-cell="${i}" data-kind="${cell.kind}" aria-label="${esc(cellLabel(cell, i, t, false))}"
-          ${cell.vein ? `data-vein="${cell.vein}"` : ''} ${cell.kind === 'tunnel' ? `data-connected="${cell.connected}"` : ''}`;
-        const content = `${face}<small aria-hidden="true">${coordinate(i)}</small>
-          ${cell.vein ? `<span class="dig-vein-label" aria-hidden="true">${t(veinBadge[cell.vein])}</span>` : ''}`;
-        return cell.kind === 'bedrock' || cell.kind === 'entrance'
+        const face = cell.kind === 'hub' ? hub() : cell.kind === 'dead-end' ? plug(cell.mask) :
+          cell.kind === 'tunnel' ? tunnel(cell.mask) : cell.kind === 'empty' ? '' : icon(goalKey(cell));
+        const attrs = `class="dig-cell" data-cell="${i}" data-kind="${cell.kind}" aria-label="${esc(cellLabel(cell, i, t, false, width, i === marked))}"
+          ${i === marked ? 'data-sabotage-mark' : ''} ${cell.deduced ? 'data-deduced' : ''} ${cell.vein ? `data-vein="${cell.vein}"` : ''} ${cell.kind === 'tunnel' ? `data-connected="${cell.connected}"` : ''}`;
+        const content = `${face}<small aria-hidden="true">${coordinate(i, width)}</small>
+          ${cell.vein ? `<span class="dig-vein-label" aria-hidden="true">${t(veinBadge[cell.vein])}${cell.deduced ? `<br>${t('deduced')}` : ''}</span>` : ''}`;
+        return ['bedrock', 'entrance', 'hub'].includes(cell.kind)
           ? `<div ${attrs} role="img">${content}</div>`
           : button(`dig-cell-${i}`, content, attrs);
       }).join('')}
     </div></div>
-    <div class="dig-feedback"><p>${esc(digAnnouncement(view, locale))}</p><span>${t('deck')} · ${view.remaining}</span></div>
+    ${enemy ? `<div class="dig-feedback"><div>
+      ${line(digAnnouncement(view, locale))}${line(`${t('handCount')} ${view.hand.filter(Boolean).length} · ${t('deck')} ${view.remaining}`)}</div>
+      ${b('dig-recap', 'recap', dialog)}</div>` :
+      `<div class="dig-feedback"><p>${esc(digAnnouncement(view, locale))}</p><span>${t('deck')} · ${view.remaining}</span></div>`}
     <div class="dig-hand" role="group" aria-label="${t('hand')}">${view.hand.map((card, slot) => {
       const [mask] = tunnelOrientations(card);
       return button(`dig-slot-${slot}`, `<span class="dig-card-glyph">${mask ? tunnel(mask) : card ? icon(card) : ''}</span>
@@ -123,14 +196,15 @@ export function digMarkup(view, locale, { story, receipt, host }) {
       `data-slot="${slot}" aria-label="${esc(handLabel(card, mask, t))}" aria-pressed="false" ${disabled(!card)}`);
     }).join('')}</div>
     <nav>${b('dig-rotate', 'rotate', disabled(true))}${b('dig-discard', 'discard', disabled(true))}
-      ${b('dig-cashout', 'cash')}${button('dig-leave', esc(host?.abandon ?? t('leave')), dialog)}</nav>
+      ${duel ? button('dig-cashout', esc(`${t('cash')} ${labelGold(view.cashoutGold, locale)}`)) : b('dig-cashout', 'cash')}${button('dig-leave', esc(host?.abandon ?? t('leave')), dialog)}</nav>
   </main>`;
 }
 
 // The current DOM owns the preview. Replacing a published view clears it.
 const previews = new WeakMap();
-function paint(table, view, locale, slot, rot) {
-  const t = key => digText(key, locale);
+function paint(table, view, locale, slot, rot, gameId) {
+  const width = view.saboteur ? SABOTEUR_MINE_WIDTH : MINE_WIDTH;
+  const t = key => digText(key, locale, gameId);
   previews.set(table, { slot, rot });
   const targets = view.targets[slot]?.[rot] ?? [];
   const masks = tunnelOrientations(view.hand[slot]);
@@ -144,16 +218,16 @@ function paint(table, view, locale, slot, rot) {
   for (const button of table.querySelectorAll('button[data-cell]')) {
     const i = Number(button.dataset.cell), target = targets.includes(i);
     button.toggleAttribute('data-target', target);
-    button.setAttribute('aria-label', cellLabel(view.cells[i], i, t, target));
+    button.setAttribute('aria-label', cellLabel(view.cells[i], i, t, target, width, button.hasAttribute('data-sabotage-mark')));
   }
   table.querySelector('[data-control="dig-rotate"]').setAttribute('aria-disabled', String(masks.length < 2));
   table.querySelector('[data-control="dig-discard"]').setAttribute('aria-disabled', String(slot === null));
 }
 
-export function handleDigControl(clicked, { view, receipt, locale, modal, sheet, submit, host }) {
-  const id = clicked.dataset.control, t = key => digText(key, locale);
+export function handleDigControl(clicked, { view, receipt, locale, modal, sheet, submit, host, gameId }) {
+  const id = clicked.dataset.control, t = key => digText(key, locale, gameId);
   if (id === 'dig-rules' && (view || receipt)) {
-    sheet(id, t('title'), digRules(locale), '', clicked);
+    sheet(id, t('title'), (gameId === DWARVEN_VEIN_DIG_V2 ? saboteurRules : digRules)(locale), '', clicked);
     return true;
   }
   if (!view || !id.startsWith('dig-')) return false;
@@ -167,12 +241,16 @@ export function handleDigControl(clicked, { view, receipt, locale, modal, sheet,
   const { slot, rot } = previews.get(table) ?? { slot: null, rot: 0 };
   if (clicked.dataset.slot !== undefined) {
     const next = Number(clicked.dataset.slot);
-    paint(table, view, locale, next === slot ? null : next, 0);
+    paint(table, view, locale, next === slot ? null : next, 0, gameId);
   } else if (id === 'dig-rotate') {
-    paint(table, view, locale, slot, (rot + 1) % tunnelOrientations(view.hand[slot]).length);
+    paint(table, view, locale, slot, (rot + 1) % tunnelOrientations(view.hand[slot]).length, gameId);
   } else if (id === 'dig-discard') submit('mg-discard', slot);
   else if (id === 'dig-cashout') submit('mg-cashout');
-  else if (id === 'dig-leave') {
+  else if (id === 'dig-recap' && view.saboteur) {
+    const { recap } = view.saboteur;
+    const body = recap.length ? `<ol class="dig-recap">${recap.map(entry => `<li>${esc(recapText(entry, locale))}</li>`).join('')}</ol>` : line(t('noRecap'));
+    sheet(id, t('recap'), body, '', clicked);
+  } else if (id === 'dig-leave') {
     const title = host?.abandon ?? t('leave');
     sheet(id, title, line(host?.abandonText ?? t('loss')), button('dig-confirm-leave', esc(title)), clicked);
   } else if (clicked.dataset.cell !== undefined) {
@@ -183,7 +261,7 @@ export function handleDigControl(clicked, { view, receipt, locale, modal, sheet,
       else submit('mg-place', slot, cell, rot);
     } else if (view.cells[cell].vein) {
       const vein = view.cells[cell].vein;
-      sheet('dig-vein', `${coordinate(cell)} · ${t(vein)}`, line(t('prize')), '', clicked);
+      sheet('dig-vein', `${coordinate(cell, view.saboteur ? SABOTEUR_MINE_WIDTH : MINE_WIDTH)} · ${t(vein)}`, line(t('prize')), '', clicked);
     }
   } else return false;
   return true;

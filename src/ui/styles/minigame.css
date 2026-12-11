@@ -20,7 +20,12 @@
 .minigame-scene > * { min-width: 0; min-height: 0; }
 .minigame-scene :is(p, h1) { margin: 0; }
 .minigame-scene header { display: flex; align-items: center; gap: 6px; }
-.minigame-scene header button { flex: 0 0 68px; }
+.minigame-scene header button {
+  flex: 0 0 auto;
+  min-width: 68px;
+  padding-inline: 8px;
+  white-space: nowrap;
+}
 .minigame-scene h1 { flex: 1; text-align: start; font-size: 1.24rem; line-height: 1.15; }
 .minigame-scene button, .sandbox-minigames button, .minigame-entry {
   min-width: 44px;
@@ -202,7 +207,6 @@
   background: radial-gradient(ellipse at 50% 42%, #463733, #20191b 79%);
 }
 .dig-scene h1 { font-size: 1.14rem; }
-.dig-scene header button { flex-basis: 62px; }
 .dig-board-space { container-type: size; display: grid; place-items: center; }
 .dig-board {
   --cell: min(64px, calc((100cqw - 16px) / 5), calc((100cqh - 12px) / 4));
@@ -283,3 +287,52 @@
   font-size: 10px;
   line-height: 12px;
 }
+
+.dig-duel { padding-inline: 10px; }
+.dig-duel .dig-board {
+  --cell: min(64px, calc((100cqw - 15px) / 6), calc((100cqh - 9px) / 4));
+  grid-template-columns: repeat(6, var(--cell));
+  gap: 3px;
+}
+.dig-intent {
+  display: grid;
+  align-content: center;
+  gap: 3px;
+  border: 1px solid #805c4d;
+  border-radius: 8px;
+  background: #352729;
+  color: #f0cfb4;
+  font-size: .75rem;
+}
+.dig-intent p:first-child { display: flex; justify-content: center; align-items: center; gap: 6px; }
+.dig-intent svg { width: 19px; height: 19px; color: #ffa58d; }
+.dig-intent span { color: #ffb89f; }
+.dig-duel .dig-feedback { grid-template-columns: minmax(0, 1fr) 64px; font-size: .72rem; }
+.dig-duel .dig-feedback div > p + p { margin-top: 3px; color: #e6c4ae; }
+.dig-duel .dig-feedback button { width: 64px; height: 44px; }
+.dig-duel .dig-card-glyph svg { display: block; width: 100%; height: 100%; }
+.dig-duel .dig-cell[data-kind="hub"] { background: #543d2e; color: var(--mine-light); border-color: #b78f63; }
+.dig-hub rect { fill: #4d3422; stroke: currentColor; stroke-width: 2px; }
+.dig-plug { width: 100%; height: 100%; display: block; }
+.dig-plug-stub { stroke: #be9e72; stroke-width: 9; }
+.dig-plug-rock { fill: #806662; stroke: #c4a097; stroke-width: 2; }
+.dig-plug-crack { fill: none; stroke: #3e2529; stroke-width: 2.5; }
+.dig-cell[data-sabotage-mark]::after {
+  position: absolute;
+  inset: 15px 3px 3px;
+  border: 3px double #ffab91;
+  border-radius: 3px;
+  pointer-events: none;
+  content: '';
+}
+.dig-duel .dig-cell[data-vein] .dig-glyph { align-self: start; margin-top: 7px; width: 52%; }
+.dig-duel .dig-cell[data-deduced] .dig-glyph { margin-top: 4px; width: 40%; }
+:is(.worlds .worlds-sheet, .tavern dialog)[data-sheet="dig-recap"][open] {
+  inset: auto 0 8px;
+  margin: 0 auto;
+  max-height: min(260px, 45dvh);
+}
+:is(.worlds .worlds-sheet, .tavern dialog)[data-sheet="dig-recap"]::backdrop { background: #130e1070; }
+:is(.worlds .worlds-sheet, .tavern dialog)[data-sheet="dig-recap"] .drawer-content { padding-block: 5px; }
+.dig-recap { margin-block: 0; padding-inline-start: 24px; font-size: .85rem; line-height: 1.35; }
+.dig-recap li { margin-block: 4px; }

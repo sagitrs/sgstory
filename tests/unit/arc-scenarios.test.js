@@ -3,10 +3,35 @@ import test from 'node:test';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { contract, options, rootOf, selected, verifyPNG } from '../fixtures/arc-journeys.mjs';
+import { runInNewContext } from 'node:vm';
+import { contract, navigate, options, rootOf, selected, verifyPNG } from '../fixtures/arc-journeys.mjs';
 import { oneWinner } from '../fixtures/arc-races.mjs';
 import { validateSpeed } from '../fixtures/arc-speed.mjs';
 import { towerEnvelopeFor } from '../../src/ui/tower-storage.js';
+
+test('launcher polling accepts only the completed start URL on the original mount', async () => {
+  for (const mount of ['/', '/sgstory/']) {
+    const base = 'https://example.test' + mount;
+    const other = mount === '/' ? '/sgstory/' : '/';
+    await navigate({
+      base,
+      evaluate() {},
+      command(name, { url }) {
+        assert.equal(name, 'Page.navigate');
+        assert.equal(url, base);
+      },
+      until(predicate, expected) {
+        const poll = location => runInNewContext(`(${predicate})(expected)`, {
+          expected, location, window: {}, document: { readyState: 'complete' },
+        });
+        assert.ok(poll(new URL('worlds.html#start', base)));
+        assert.ok(!poll(new URL(base)));
+        assert.ok(!poll(new URL('worlds.html', base)));
+        assert.ok(!poll(new URL(other + 'worlds.html#start', base)));
+      },
+    }, './');
+  }
+});
 
 test('two identical root publications still count as two winners', () => {
   oneWinner([[], ['root']], 'root');

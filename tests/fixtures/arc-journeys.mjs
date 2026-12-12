@@ -330,8 +330,14 @@ export async function navigate(p, path = 'worlds.html#start') {
   const url = new URL(path, p.base).href;
   await p.evaluate(() => { window.leaving = true; });
   await p.command('Page.navigate', { url });
-  await p.until(path => !window.leaving && location.pathname === path && document.readyState === 'complete',
-    new URL(url).pathname);
+  if (path === './') {
+    // The launcher may already have replaced itself before the first poll.
+    await p.until(href => !window.leaving && location.href === href && document.readyState === 'complete',
+      new URL('worlds.html#start', p.base).href);
+  } else {
+    await p.until(path => !window.leaving && location.pathname === path && document.readyState === 'complete',
+      new URL(url).pathname);
+  }
 }
 
 export const visible = (p, selector) => p.evaluate(sel => [...document.querySelectorAll(sel)].some(e => e.checkVisibility()), selector);
@@ -388,8 +394,14 @@ async function checkpoint(h, ctx, p, expected) {
       assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.hand [data-card-id]')].map(e => e.dataset.cardId)), hand);
     } else if (selector === '[data-arc="stage"]') {
       const keys = view.choices.filter(c => c.enabled).map(c => c.key);
-      assert.ok(await p.evaluate(keys => [...document.querySelectorAll('[data-arc-choice-key]')]
-        .some(e => e.checkVisibility() && keys.includes(e.dataset.arcChoiceKey)), keys), 'no legal stage input');
+      const choices = selector + ' [data-arc-choice-key]:enabled:not([aria-disabled=true])';
+      const more = selector + ' ' + action('more');
+      if (!await visible(p, choices) && await visible(p, more)) {
+        await click(p, more);
+        assert.deepEqual(await h.read(p), bytes, 'opening More changed the save');
+      }
+      assert.ok(await p.evaluate((sel, keys) => [...document.querySelectorAll(sel)]
+        .some(e => e.checkVisibility() && keys.includes(e.dataset.arcChoiceKey)), choices, keys), 'no legal stage input');
     }
   } else {
     assert.ok(await p.evaluate(n => document.querySelector('header').innerText.endsWith('· ' + n), view.revision));
@@ -600,7 +612,7 @@ export async function journeys(harness) {
     await scenario('pause-reload-recall', async (p, start, act) => {
       const s = await start('recall');
       await click(p, real ? action('pause') : control('pause'));
-      await ready(p, action('resume'));
+      await ready(p, real ? '[data-arc="pause"] ' + action('pause') : action('resume'));
       assert.equal((await h.read(p)).root, s.bytes.root);
       await p.command('Page.reload');
       await ready(p, end);

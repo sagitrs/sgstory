@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { setImmediate as settled } from 'node:timers/promises';
-import { arc as dark } from '../../src/ui/arc-link.js';
 import { START_HREF, resolveArcEntry, resolveWorldsEntry } from '../../src/ui/portal-routes.js';
 import { createTraveler, travelerTowerView } from '../../src/engine/traveler-run.js';
 import { worldsTowerCodec, WORLDS_SAVE_KEY } from '../../src/ui/tower-storage.js';
@@ -25,6 +24,7 @@ test('only start and empty fragments opt into quick start or pending resume', ()
 // Import the actual entrypoint with a minimal event surface and two module
 // doubles. No test hooks are installed in the controller or connector.
 export let arc, waitForSaveTurn;
+const arcRoot = JSON.stringify({ snapshot: JSON.stringify({ schema: 'worlds/9' }) });
 let serial = 0;
 async function mount(t, { raw = null, pending = null, enabled = true, coordinator = true, legacy = false } = {}) {
   const writes = [], commits = [], quotes = [];
@@ -51,7 +51,7 @@ async function mount(t, { raw = null, pending = null, enabled = true, coordinato
     getItem: key => key === WORLDS_SAVE_KEY ? raw : null,
     setItem(key, data) { writes.push(key); raw = data; },
   };
-  const window = Object.assign(new EventTarget(), { localStorage: storage, matchMedia: () => new EventTarget() });
+  const window = Object.assign(new EventTarget(), { localStorage: storage, indexedDB: {}, matchMedia: () => new EventTarget() });
   Object.assign(doc, { defaultView: window, documentElement: {}, createElement: element,
     createElementNS: element, querySelector: root.querySelector });
   const history = { replaceState(a, b, url) { location.hash = new URL(url, 'https://example.org').hash; } };
@@ -60,7 +60,7 @@ async function mount(t, { raw = null, pending = null, enabled = true, coordinato
   const makeState = (campaignId = 'arc-fixture', revision = 12) => ({
     schema: 'worlds/9', mode: 'arc', campaignId, revision, meta: { pending }, actor: createTraveler({ campaignId }),
   });
-  const stats = { opens: 0, reads: 0, fail: false, generation: null };
+  const stats = { turns: 0, opens: 0, reads: 0, fail: false, generation: null };
   const api = {
     arcTower(s) {
       const tower = travelerTowerView(s.actor);
@@ -106,8 +106,9 @@ async function mount(t, { raw = null, pending = null, enabled = true, coordinato
         },
       };
     },
-  } : dark;
+  } : null;
   waitForSaveTurn = async (key, options) => {
+    stats.turns++;
     assert.equal(key, WORLDS_SAVE_KEY);
     assert.deepEqual(options, { requireCoordinator: true });
     return { status: coordinator ? 'ready' : 'failed', generation: stats.generation };
@@ -132,13 +133,62 @@ async function mount(t, { raw = null, pending = null, enabled = true, coordinato
 }
 
 test('dark start remains F20 and a missing coordinator offers retry without a start', async t => {
-  assert.equal(dark, null);
   const darkPage = await mount(t, { enabled: false });
   assert.match(darkPage.bands.innerHTML, /data-portal-camp="no-traveler"/);
-  const offline = await mount(t, { coordinator: false });
+  const offline = await mount(t, { raw: arcRoot, coordinator: false });
   assert.match(offline.bands.innerHTML, /reload-save/);
   assert.equal(offline.stats.reads, 0);
   assert.deepEqual(offline.writes, []);
+});
+
+test('empty and legacy discovery defer coordination until admission or restore', async t => {
+  for (const raw of [null, worldsTowerCodec().encode(start())]) {
+    const p = await mount(t, { raw, legacy: raw !== null });
+    window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: false }));
+    await settled();
+    assert.equal(p.stats.turns, 0);
+    assert.deepEqual(p.writes, []);
+    if (raw === null) {
+      p.stats.generation = 7;
+      p.click('start');
+      await settled();
+      assert.equal(p.stats.turns, 1);
+      assert.equal(p.stats.opens, 1);
+      assert.equal(p.commits.length, 1);
+    } else {
+      window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+      await settled();
+      assert.equal(p.stats.turns, 1);
+      assert.deepEqual(p.writes, []);
+    }
+  }
+});
+
+test('v9 coordinates discovery once, then revalidates on restore, visibility, storage and commit', async t => {
+  const p = await mount(t, { raw: arcRoot });
+  window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: false }));
+  await settled();
+  assert.equal(p.stats.turns, 1);
+  window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+  await settled();
+  document.dispatchEvent(new Event('visibilitychange'));
+  await settled();
+  window.dispatchEvent(Object.assign(new Event('storage'), { key: WORLDS_SAVE_KEY }));
+  await settled();
+  assert.equal(p.stats.turns, 4);
+  p.click('end');
+  await settled();
+  assert.equal(p.stats.turns, 5);
+  assert.equal(p.commits.length, 1);
+});
+
+test('empty discovery cannot register without a coordinator', async t => {
+  const p = await mount(t, { coordinator: false });
+  p.click('start');
+  await settled();
+  assert.match(p.bands.innerHTML, /reload-save/);
+  assert.equal(p.stats.opens, 0);
+  assert.deepEqual(p.writes, []);
 });
 
 test('one durable quick start, pause and resume are local, failed commits retain the hot screen', async t => {
@@ -170,7 +220,7 @@ test('one durable quick start, pause and resume are local, failed commits retain
 });
 
 test('pending choice blocks normal commands and confirm re-quotes', async t => {
-  const p = await mount(t, { raw: '12', pending: { kind: 'legacy' } });
+  const p = await mount(t, { raw: arcRoot, pending: { kind: 'legacy' } });
   assert.equal(p.location.hash, '');
   p.click('end');
   p.click('submit');
@@ -184,7 +234,7 @@ test('pending choice blocks normal commands and confirm re-quotes', async t => {
 });
 
 test('recall previews without publishing, then returns only eligible spoils', async t => {
-  const p = await mount(t, { raw: '12' });
+  const p = await mount(t, { raw: arcRoot });
   p.click('recall');
   p.click('fake');
   p.click('keep');
@@ -205,7 +255,7 @@ test('legacy safe boundary projects at camp with no promotion write', async t =>
 });
 
 test('changed generation refuses admission even with identical root bytes', async t => {
-  const p = await mount(t, { raw: '12' });
+  const p = await mount(t, { raw: arcRoot });
   p.stats.generation = 5;
   p.click('end');
   await settled();

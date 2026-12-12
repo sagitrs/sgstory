@@ -93,9 +93,9 @@ const writerStorage = storage && {
 let entry, renderedHash, customRaw, customReceipt;
 const arcStore = arc && storage && arc.createArcStore(writerStorage, arc.api);
 const isArc = value => arc && value?.schema === 'worlds/9';
-function readStory(turn) {
+function readStory(turn, raw = readBytes()) {
   slot = arcSession = undefined;
-  storyRaw = readBytes();
+  storyRaw = raw;
   storyParts.clear();
   if (arc) {
     generation = turn.generation;
@@ -363,7 +363,13 @@ function writeFailed(replacing) {
 async function publish(nextSnapshot, action, init, replacing) {
   if (arc) {
     const turn = await waitForSaveTurn(WORLDS_SAVE_KEY, { requireCoordinator: true });
-    if (turn.status !== 'ready') return { status: 'failed' };
+    if (turn.status !== 'ready') {
+      if (generation === undefined) unavailable = true;
+      return { status: 'failed' };
+    }
+    // Passive discovery has no generation yet. Pin the first coordinated
+    // admission, including null (no metadata), before opening the slot.
+    if (generation === undefined) generation = turn.generation;
     if (turn.generation !== generation || storyChanged() || renderedHash !== location.hash || invalidated) {
       return { status: 'stale' };
     }
@@ -1412,14 +1418,36 @@ window.addEventListener('storage', ({ key, newValue }) => {
   }
 });
 window.addEventListener('hashchange', () => void refreshExternal());
-window.addEventListener('pageshow', ({ persisted }) => void refreshExternal({
-  invalidate: persisted, localeChanged: persisted && locale !== loadLocale(storage, navigator),
-}));
+window.addEventListener('pageshow', ({ persisted }) => {
+  if (arc && !persisted) return;
+  void refreshExternal({ invalidate: persisted, localeChanged: persisted && locale !== loadLocale(storage, navigator) });
+});
+
+function discoverStory() {
+  const raw = readBytes();
+  // Only peek at the envelope for routing. The store validates the actual
+  // snapshot and referenced pages after the v9 publication barrier.
+  if (raw) {
+    let root;
+    try { root = JSON.parse(JSON.parse(raw).snapshot); }
+    catch { /* Let inspect classify malformed saves. */ }
+    if (isArc(root)) return refreshExternal({ invalidate: true });
+  }
+
+  let available = false;
+  try { available = Boolean(window.indexedDB); } catch { /* Storage denied. */ }
+  readStory({ status: available ? 'ready' : 'failed' }, raw);
+  session = baseSession(snapshot);
+  state = presented(session);
+  failed = false;
+  if (revealSensitive()) return refreshExternal({ invalidate: true });
+  render();
+}
 if (arc) {
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) void refreshExternal({ invalidate: true });
   });
-  void refreshExternal({ invalidate: true });
+  void discoverStory();
 } else if (revealSensitive()) {
   awaitingPublication = true;
   void waitForSaveTurn(WORLDS_SAVE_KEY).then(() => {

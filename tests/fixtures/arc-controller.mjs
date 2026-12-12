@@ -119,6 +119,12 @@ async function scenario(page, base, locale, dir, job) {
   const cta = records.cold.boxes.filter(b => b.id?.startsWith('job-'));
   assert.equal(cta.length, 2);
   assert.ok(cta.every(b => b.rect.width >= 44 && b.rect.height >= 44 && b.rect.bottom <= records.cold.height));
+  // holdAdmission needs the slots store. Passive discovery no longer creates it.
+  const status = await page.evaluate(async key => {
+    const { waitForSaveTurn } = await import('./src/ui/storage.js');
+    return (await waitForSaveTurn(key, { requireCoordinator: true })).status;
+  }, key);
+  assert.equal(status, 'ready');
   await holdAdmission(page);
   try {
     await page.tap(action('job-' + job));
@@ -190,6 +196,16 @@ async function scenario(page, base, locale, dir, job) {
   return records;
 }
 
+async function serveConnector(page, source) {
+  await page.command('Network.setCacheDisabled', { cacheDisabled: true });
+  await page.command('Fetch.enable', { patterns: [{ urlPattern: '*/src/ui/arc-link.js' }, { urlPattern: '*/favicon.ico' }] });
+  page.on('Fetch.requestPaused', ({ requestId, request }) => page.command('Fetch.fulfillRequest',
+    request.url.endsWith('favicon.ico') ? { requestId, responseCode: 204 } : {
+      requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'text/javascript' }],
+      body: Buffer.from(source).toString('base64'),
+    }));
+}
+
 export async function smoke({ browser, baseURL, outDir }) {
   const started = performance.now();
   const report = { cases: [], failures: [] };
@@ -197,23 +213,19 @@ export async function smoke({ browser, baseURL, outDir }) {
   try {
     const audit = [];
     dark.on('Network.requestWillBeSent', ({ request }) => audit.push(new URL(request.url).pathname));
-    await dark.command('Fetch.enable', { patterns: [{ urlPattern: '*/favicon.ico' }] });
-    dark.on('Fetch.requestPaused', ({ requestId }) => dark.command('Fetch.fulfillRequest', { requestId, responseCode: 204 }));
+    await serveConnector(dark, 'export const arc = null;');
     await dark.command('Page.navigate', { url: new URL('worlds.html#start', baseURL).href });
     await dark.until(exists, '[data-portal-camp="no-traveler"]');
     assert.equal(await dark.evaluate(read, WORLDS_SAVE_KEY), null);
-    assert.deepEqual(audit.filter(r => r.includes('/arc-')), [new URL('src/ui/arc-link.js', baseURL).pathname]);
+    assert.deepEqual(audit.filter(r => r.includes('/arc-') && r.endsWith('.js')), [new URL('src/ui/arc-link.js', baseURL).pathname]);
+    const styles = audit.filter(r => r.includes('/arc-') && r.endsWith('.css'));
+    if (styles.length) assert.deepEqual(styles.sort(), ['art', 'panels', 'stage'].map(name =>
+      new URL(`src/ui/styles/arc-${name}.css`, baseURL).pathname));
     assert.deepEqual(dark.errors, []);
   } finally { await dark.closePage(); }
   const page = await browser.newPage();
   try {
-    await page.command('Network.setCacheDisabled', { cacheDisabled: true });
-    await page.command('Fetch.enable', { patterns: [{ urlPattern: '*/src/ui/arc-link.js' }, { urlPattern: '*/favicon.ico' }] });
-    page.on('Fetch.requestPaused', ({ requestId, request }) => page.command('Fetch.fulfillRequest',
-      request.url.endsWith('favicon.ico') ? { requestId, responseCode: 204 } : {
-        requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'text/javascript' }],
-        body: Buffer.from(connector).toString('base64'),
-      }));
+    await serveConnector(page, connector);
     for (const prefix of ['/', '/sgstory/']) for (const locale of ['zh-CN', 'en']) {
       for (const [width, height] of [[350, 740], [360, 640], [390, 844]]) {
         await page.command('Emulation.setDeviceMetricsOverride', metrics(width, height));

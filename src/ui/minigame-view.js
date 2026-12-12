@@ -2,6 +2,8 @@ import { DWARVEN_VEIN_DIG, DWARVEN_VEIN_DIG_V2, isDigCellAction } from '../engin
 import { digAnnouncement, digMarkup, digReceiptText, digRules, digText, handleDigControl, saboteurRules } from './dwarven-dig-view.js';
 import { KILN_CUP_DUEL } from '../engine/kiln-cup-duel.js';
 import { cupAnnouncement, cupCardDetail, cupMarkup, cupReceiptText, cupRules, cupText, handleCupControl } from './kiln-cup-view.js';
+import { KILN_CUP_DUEL_V2 } from '../engine/pantheon-cup-duel.js';
+import { handlePantheonControl, pantheonAnnouncement, pantheonMarkup, pantheonReceiptText, pantheonRules, pantheonText } from './pantheon-cup-view.js';
 import { FORGE_OVERHEAT, FORGE_TECHNIQUES, forgeBand } from '../engine/forge-overheat.js';
 import { button, esc } from './components/primitives.js';
 import { worldCopy } from './i18n.js';
@@ -14,6 +16,8 @@ const views = Object.freeze({
     announcement: digAnnouncement, receipt: digReceiptText, rules: digRules },
   [DWARVEN_VEIN_DIG_V2]: { prefix: 'dig', markup: digMarkup, control: handleDigControl,
     announcement: digAnnouncement, receipt: digReceiptText, rules: saboteurRules },
+  [KILN_CUP_DUEL_V2]: { prefix: 'pantheon', markup: pantheonMarkup, control: handlePantheonControl,
+    announcement: pantheonAnnouncement, receipt: pantheonReceiptText, rules: pantheonRules },
   [KILN_CUP_DUEL]: { prefix: 'cup', markup: cupMarkup, control: handleCupControl,
     announcement: cupAnnouncement, receipt: cupReceiptText, rules: cupRulesMarkup },
 });
@@ -43,6 +47,7 @@ const copy = {
   include: ['Include in pool', '加入遭遇池'],
 };
 export const minigameText = (key, locale, gameId) =>
+  (gameId === KILN_CUP_DUEL_V2 ? pantheonText(key, locale) : undefined) ??
   ((gameId === DWARVEN_VEIN_DIG || gameId === DWARVEN_VEIN_DIG_V2) ? digText(key, locale, gameId) : undefined) ??
   (gameId === KILN_CUP_DUEL && ['title', 'enter', 'start', 'intro', 'loss'].includes(key) ? cupText(key, locale) : copy[key][locale === 'zh' ? 1 : 0]);
 export const minigameControl = (gameId, suffix) => `${viewFor(gameId).prefix}-${suffix}`;

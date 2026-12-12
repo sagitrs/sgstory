@@ -336,3 +336,81 @@
 :is(.worlds .worlds-sheet, .tavern dialog)[data-sheet="dig-recap"] .drawer-content { padding-block: 5px; }
 .dig-recap { margin-block: 0; padding-inline-start: 24px; font-size: .85rem; line-height: 1.35; }
 .dig-recap li { margin-block: 4px; }
+
+/* Pantheon. The host reserves the safe area outside this grid. */
+[data-pantheon] { max-width: 420px; margin-inline: auto; }
+[data-pantheon].minigame-scene {
+  width: 100%;
+  grid-template-rows: 44px 40px 24px 44px 62px minmax(112px, 136px) 48px 92px 46px;
+  align-content: center;
+  gap: clamp(4px, 1dvh, 8px);
+  padding: 6px 10px;
+  font: 14px/1.2 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  background: radial-gradient(ellipse at center, #39393b, #17191e 78%);
+  color: #fff3db;
+}
+[data-pantheon].minigame-scene button {
+  padding: 2px;
+  border-color: #96816a;
+  background: #303035;
+  font: inherit;
+  transform: none;
+  transition: none;
+  animation: none;
+}
+[data-pantheon] header { gap: 5px; }
+[data-pantheon] header h1 { font-size: 15px; color: #ffcf87; }
+[data-pantheon] header small { white-space: nowrap; font-size: 12px; }
+[data-pantheon].minigame-scene header button { min-width: 44px; font-size: 12px; padding-inline: 5px; height: 44px; }
+[data-pantheon] :is(.scores, .cups, .tarot) { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 5px; }
+[data-pantheon] .scores { color: #ffc572; align-items: center; }
+[data-pantheon] .scores div + div { color: #e6ad92; }
+[data-pantheon] meter { display: block; width: 100%; height: 16px; }
+[data-pantheon] meter::-webkit-meter-optimum-value { background: currentColor; }
+[data-pantheon] meter { color: inherit; }
+[data-pantheon] [data-tolerance] { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+[data-pantheon] progress { flex: 1; min-width: 0; height: 12px; accent-color: #ffc572; }
+[data-pantheon] [data-trial] { display: grid; align-content: center; background: #492531; border-block: 1px solid #914859; line-height: 20px; font-size: 13px; }
+[data-pantheon] .menu { display: grid; grid-template-columns: 43% 57%; grid-template-rows: repeat(3, 1fr); font-size: 12px; align-items: center; }
+[data-pantheon] .menu div { grid-row: 1 / 4; padding-right: 6px; }
+[data-pantheon] .menu small { display: block; font-size: 11px; color: #e5c29a; }
+[data-pantheon] .menu span { text-align: left; white-space: nowrap; }
+[data-pantheon] .menu svg { width: 17px; height: 17px; vertical-align: middle; margin-right: 4px; }
+[data-pantheon] svg { color: #ffce83; }
+[data-pantheon] .cups > *, [data-pantheon] .tarot > * {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 3px;
+  border-radius: 9px;
+}
+[data-pantheon] .cups > div { background: #2a2524; border: 1px solid #73573d; }
+[data-pantheon] .cups strong {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 66px;
+  border: 3px double #e8b67d;
+  border-radius: 45% 45% 14% 14%;
+  background: linear-gradient(90deg, #472a21, #895839, #472a21);
+  font-size: 28px;
+}
+[data-pantheon] .feedback { display: flex; align-items: center; gap: 4px; }
+[data-pantheon] .feedback p { flex: 1; line-height: 16px; font-size: 13px; }
+[data-pantheon].minigame-scene .feedback button { min-width: 58px; font-size: 12px; }
+[data-pantheon].minigame-scene .tarot button { font-size: 11px; white-space: nowrap; background: #352a38; }
+[data-pantheon] .tarot > span { border: 1px dashed #6a605a; }
+[data-pantheon] .tarot span { font-size: 13px; }
+[data-pantheon] .tarot [data-locked="true"] { filter: grayscale(1); color: #ccc; }
+[data-pantheon].minigame-scene nav button:last-child { background: #794428; border-color: #ffc572; }
+[data-pantheon].minigame-scene button:is([aria-pressed="true"], :active, :focus-visible) {
+  box-shadow: inset 0 0 0 3px #ffd492;
+  background-color: #574031;
+}
+[data-pantheon].minigame-scene:has(.result) { grid-template-rows: 44px 44px 28px minmax(0, 1fr) 48px; }
+[data-pantheon] .result { display: grid; align-content: center; justify-items: center; gap: 14px; line-height: 1.6; }
+[data-pantheon] .result h2 { color: #ffce83; margin: 0; }
+@media (max-height: 660px) {
+  [data-pantheon].minigame-scene { gap: 4px; align-content: start; }
+}

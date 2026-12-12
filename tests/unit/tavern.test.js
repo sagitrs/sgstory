@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createTavernRules, tavernRules } from '../../src/engine/tavern.js';
 import { DWARVEN_VEIN_DIG_V2 as dig } from '../../src/engine/dwarven-vein-dig.js';
+import { KILN_CUP_DUEL as legacyCup } from '../../src/engine/kiln-cup-duel.js';
 import { tavernCodec } from '../../src/ui/tavern-storage.js';
-import { TAVERN_TABLES, TAVERN_V1_GAME_IDS, buildTavernCatalog } from '../../src/worlds/tavern-tables.js';
+import { ARCHIVED_TAVERN_TABLES, TAVERN_TABLES, TAVERN_V1_GAME_IDS, buildTavernCatalog } from '../../src/worlds/tavern-tables.js';
 import { campMarkup } from '../../src/ui/portal-view.js';
-import { advance, cup, cupSeed, duel, forge, forgeSeed, perfectForge, table } from '../fixtures/tavern.js';
+import { advance, cup, forge, forgeSeed, perfectForge, table } from '../fixtures/tavern.js';
+import { cupReplay } from '../fixtures/pantheon-cup.js';
 
 const opening = (...args) => tavernRules.open(null, table(...args));
 const cold = state => tavernRules.validate(JSON.parse(JSON.stringify(state)));
@@ -77,23 +79,24 @@ test('Forge cold-replays each step and settles upgrades, skip, overheat and forf
 });
 
 test('Cup win claims and all non-winning outcomes aggregate the public receipt only', () => {
-  for (const outcome of ['win', 'draw', 'points-loss', 'passout']) {
-    const state = advance(opening(cup, cupSeed), ...duel(cupSeed, outcome));
+  for (const [seed, outcome] of [[6, 'win'], [3, 'draw'], [221, 'points-loss'], [0, 'passout']]) {
+    const { commands } = cupReplay({ seed }, true);
+    const state = advance(opening(cup, seed), ...commands.filter(([verb]) => verb !== 'mg-claim'));
     for (const choice of outcome === 'win' ? ['gold', view(state).prize.id] : [null]) {
       const done = cold(choice ? advance(state, ['mg-claim', choice]) : state);
       const result = receipt(done), ledger = done.ledger[cup];
       assert.equal(result.outcome, outcome);
       assert.equal(result.gold, choice === 'gold' ? 12 : outcome === 'draw' ? 4 : 0);
       assert.equal(result.cardId, choice && choice !== 'gold' ? choice : undefined);
-      assert.equal(result.curse, outcome === 'passout' ? 'hungover' : undefined);
+      assert.equal(result.curse, undefined);
       assert.deepEqual(ledger, {
         played: 1, finished: 1, abandoned: 0, wins: Number(outcome === 'win'),
-        perfects: Number(outcome === 'win' && result.playerTipsy === 0),
-        bests: { bestGold: result.gold, bestMargin: outcome === 'win' ? result.keeperTipsy - result.playerTipsy : null },
+        perfects: 0, toleranceXP: result.playerTipsy,
+        bests: { bestGold: result.gold, bestOver: outcome === 'win' ? Math.max(0, result.keeperTipsy - 15) : null },
       });
     }
   }
-  const claim = advance(opening(cup, cupSeed), ...duel(cupSeed, 'win'));
+  const claim = advance(opening(cup, 6), ...cupReplay({ seed: 6 }, true).commands.slice(0, -1));
   assert.equal(cold(advance(claim, ['mg-forfeit'])).ledger[cup].abandoned, 1);
 });
 
@@ -115,15 +118,22 @@ test('Cold load rejects unknown, malformed and impossible snapshots', () => {
 });
 
 test('An original two-table tavern/1 cold-decodes and seeds an unopened third record', () => {
-  assert.deepEqual(TAVERN_V1_GAME_IDS, [forge, cup]);
-  const oldRules = createTavernRules(TAVERN_TABLES.slice(0, 2));
+  assert.deepEqual(TAVERN_V1_GAME_IDS, [forge, legacyCup]);
+  const oldRules = createTavernRules([...TAVERN_TABLES, ...ARCHIVED_TAVERN_TABLES]
+    .filter(entry => TAVERN_V1_GAME_IDS.includes(entry.gameId)));
   const original = oldRules.advance(oldRules.open(null, table()), ['mg-coal']);
   const raw = JSON.stringify({ revision: 'a'.repeat(32), snapshot: JSON.stringify(original) });
-  assert.deepEqual(Object.keys(JSON.parse(JSON.parse(raw).snapshot).ledger), [forge, cup]);
+  assert.deepEqual(Object.keys(JSON.parse(JSON.parse(raw).snapshot).ledger), [forge, legacyCup]);
   const decoded = tavernCodec.decode(raw).run.state;
   assert.deepEqual(decoded.active, original.active);
   assert.deepEqual(decoded.ledger[forge], original.ledger[forge]);
-  assert.deepEqual(decoded.ledger[cup], original.ledger[cup]);
+  assert.deepEqual(decoded.ledger[legacyCup], original.ledger[legacyCup]);
+  assert.equal(decoded.ledger[cup].toleranceXP, 0);
+  assert.equal(Object.hasOwn(JSON.parse(JSON.stringify(decoded.ledger)), cup), false);
+  const opened = tavernRules.open(oldRules.advance(original, ['mg-forfeit']), table(cup, 1));
+  assert.equal(opened.active.xpStart, 0);
+  assert.equal(JSON.parse(JSON.stringify(opened.ledger))[cup].toleranceXP, 0);
+  assert.throws(() => opening(legacyCup));
   assert.deepEqual(decoded.ledger[dig], { played: 0, finished: 0, abandoned: 0, wins: 0, perfects: 0, bests: { bestGold: null } });
   assert.deepEqual(tavernRules.replay(decoded.active).scene.view, oldRules.replay(original.active).scene.view);
 });

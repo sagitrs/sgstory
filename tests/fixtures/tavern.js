@@ -1,10 +1,9 @@
 import { FORGE_OVERHEAT } from '../../src/engine/forge-overheat.js';
-import { KILN_CUP_DUEL } from '../../src/engine/kiln-cup-duel.js';
+import { KILN_CUP_DUEL_V2 } from '../../src/engine/pantheon-cup-duel.js';
 import { tavernRules } from '../../src/engine/tavern.js';
-import { TAVERN_TABLES } from '../../src/worlds/tavern-tables.js';
-import { cupPath } from './kiln-cup-duel.js';
+import { cupCommands, cupReplay, trialSeeds } from './pantheon-cup.js';
 
-export const forge = FORGE_OVERHEAT, cup = KILN_CUP_DUEL;
+export const forge = FORGE_OVERHEAT, cup = KILN_CUP_DUEL_V2;
 export const table = (gameId = forge, seed = 0, practiceJobId = 'warrior', id = seed + 1) =>
   ({ gameId, seed, practiceJobId, tableId: id.toString(16).padStart(32, '0'), practiceRules: 'starter/1', commands: [] });
 
@@ -16,17 +15,13 @@ export const forgeSeed = Array.from({ length: 100 }, (_, n) => n).find(seed => {
 });
 export const perfectForge = [['mg-peek'], ...coals, ['mg-take-out']];
 
-export function cupContext(seed, job) {
-  const descriptor = TAVERN_TABLES.find(entry => entry.gameId === cup);
-  return { ...descriptor.practiceContext(job), seed, source: `tavern/${descriptor.printingId}`, r: 1, col: 0 };
+export const readCup = { seed: 14, commands: cupCommands('A A L C20') };
+export const openCup = ({ seed, commands = [] }, prior = null, job = 'warrior') =>
+  advance(tavernRules.open(prior, table(cup, seed, job)), ...commands);
+
+export function finishCup(prior, seed, job = 'warrior') {
+  const xpStart = prior?.ledger[cup].toleranceXP ?? 0;
+  return openCup({ seed, commands: cupReplay({ seed, xpStart, job }, true).commands }, prior, job);
 }
 
-export function duel(seed, outcome, job = 'warrior') {
-  return cupPath(cupContext(seed, job), game => game.outcome === outcome);
-}
-
-export const cupSeed = Array.from({ length: 30 }, (_, n) => n).find(seed =>
-  seed !== forgeSeed && tavernRules.replay(table(cup, seed, 'rogue')).scene.view.choices['mg-trick'].includes('nose'));
-export const cupWin = duel(cupSeed, 'win', 'rogue');
-export const cupFailSeed = Array.from({ length: 5 }, (_, n) => n).find(n => n !== cupSeed);
-export const cupFail = duel(cupFailSeed, 'passout', 'rogue');
+export const trainedCup = () => trialSeeds.reduce((prior, seed) => finishCup(prior, seed), null);

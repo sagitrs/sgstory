@@ -4,7 +4,8 @@ import { waitForSaveTurn } from '../../src/ui/storage.js';
 import { TAVERN_KEY, openCoordinatedTavernSlot, randomTable, readTavern, tavernCodec } from '../../src/ui/tavern-storage.js';
 import { tavernRules } from '../../src/engine/tavern.js';
 import { DWARVEN_VEIN_DIG_V2 } from '../../src/engine/dwarven-vein-dig.js';
-import { forge, table } from '../fixtures/tavern.js';
+import { claim } from '../fixtures/pantheon-cup.js';
+import { cup, forge, openCup, table } from '../fixtures/tavern.js';
 
 function harness(initial = null) {
   let raw = initial, meta, queue = Promise.resolve();
@@ -145,4 +146,21 @@ test('Mine commits numeric tuples through the same keyed slot and cold-replays a
   assert.equal(tavernRules.replay(loaded.active).scene.view.cells[5].vein !== null, true);
   assert.equal(h.set.length, 2);
   assert.deepEqual([...new Set(h.log)], [TAVERN_KEY]);
+});
+
+test('A quota failure at claim preserves XP until a single successful retry', async () => {
+  const h = harness(tavernCodec.encode(openCup(claim)));
+  const pinned = await h.read();
+  const slot = await h.attach(pinned);
+  const command = action(pinned.state, { kind: 'command', command: ['mg-claim', 'gold'] });
+  const write = h.storage.setItem;
+  h.storage.setItem = () => { throw new Error('quota'); };
+  assert.equal((await slot.commit(command)).status, 'failed');
+  assert.equal(h.raw, pinned.raw);
+  assert.equal((await h.read()).state.ledger[cup].toleranceXP, 0);
+  h.storage.setItem = write;
+  assert.equal((await (await h.attach(await h.read())).commit(command)).status, 'saved');
+  assert.equal((await slot.commit(command)).status, 'stale');
+  assert.equal((await h.read()).state.ledger[cup].toleranceXP, 8);
+  assert.equal(h.set.length, 1);
 });

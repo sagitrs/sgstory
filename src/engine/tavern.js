@@ -1,3 +1,4 @@
+import { KILN_CUP_DUEL_V2 as cup, validCupCommand } from './pantheon-cup-duel.js';
 import { isDigVerb, validDigCommand } from './dwarven-vein-dig.js';
 import { ARCHIVED_TAVERN_TABLES, PRACTICE_JOBS, TAVERN_TABLES, TAVERN_V1_GAME_IDS } from '../worlds/tavern-tables.js';
 import { allowsMinigameAction, minigameArity, openMinigame, playMinigame } from './minigames.js';
@@ -6,7 +7,34 @@ const natural = n => Number.isSafeInteger(n) && n >= 0;
 const seedIsValid = n => natural(n) && n <= 0xffffffff;
 const tableIdIsValid = id => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id);
 const record = (value, keys) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
-  Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+  Reflect.ownKeys(value).length === keys.length && keys.every(key => {
+    const field = Object.getOwnPropertyDescriptor(value, key);
+    return field?.enumerable && Object.hasOwn(field, 'value');
+  });
+const openingKeys = ['tableId', 'gameId', 'seed', 'practiceJobId', 'practiceRules', 'commands'];
+
+function validateCupRecord(entry, active, last) {
+  const { toleranceXP, finished, wins, perfects, bests: { bestGold, bestOver } } = entry;
+  const result = last?.table.gameId === cup ? last.receipt : null;
+  const completed = result && result.outcome !== 'forfeit';
+  if (!natural(toleranceXP) || toleranceXP > Math.min(100, 42 * finished) ||
+      (active?.table.gameId === cup && active.table.xpStart !== toleranceXP) ||
+      (result && (result.xpEnd !== toleranceXP || result.xpStart > 42 * (finished - Number(completed))))) {
+    throw new TypeError('Invalid Tavern tolerance');
+  }
+  // At most 14 before the final toast, plus two distinct doubled brews (12 + 10) via Lovers.
+  if ((wins ? !natural(bestOver) || bestOver > 21 : bestOver !== null) ||
+      Boolean(perfects) !== (bestOver >= 4) ||
+      (finished && ![0, 4, 6, 12, 18].includes(bestGold)) || (wins === finished && bestGold === 4) ||
+      (!wins && bestGold > 4) || (!perfects && [6, 18].includes(bestGold)) ||
+      (perfects && bestGold < 6) || (wins === perfects && bestGold === 12) ||
+      (completed && (wins - Number(result.outcome === 'win') > finished - 1 ||
+        perfects - Number(result.overkill) > wins - Number(result.outcome === 'win') ||
+        (finished === 1 && bestGold !== result.gold) ||
+        (wins === 1 && result.outcome === 'win' && bestOver !== Math.max(0, result.keeperTipsy - 15))))) {
+    throw new TypeError('Invalid Tavern cup statistics');
+  }
+}
 
 export function createTavernRules(catalog = TAVERN_TABLES, engine = {
   openMinigame, allowsMinigameAction, playMinigame, minigameArity,
@@ -18,12 +46,30 @@ export function createTavernRules(catalog = TAVERN_TABLES, engine = {
     schema: 'tavern/1', revision: 0,
     ledger: Object.fromEntries(descriptors.map(({ gameId, metricLabels }) => [gameId, {
       played: 0, finished: 0, abandoned: 0, wins: 0, perfects: 0,
+      ...(gameId === cup && { toleranceXP: 0 }),
       bests: Object.fromEntries(Object.keys(metricLabels).map(key => [key, null])),
     }])),
     active: null, last: null,
   });
 
+  // Old roots must retain their serialized ledger order and bytes. Supply the
+  // unopened cup as a read-only default until opening it materializes the entry.
+  function ledgerWithDefaults(saved) {
+    const ledger = { ...saved };
+    if (descriptors.every(({ gameId }) => Object.hasOwn(ledger, gameId))) return ledger;
+    const defaults = empty().ledger;
+    for (const [id, entry] of Object.entries(defaults)) {
+      if (Object.hasOwn(ledger, id)) continue;
+      if (id === cup) {
+        Object.freeze(entry.bests);
+        Object.defineProperty(ledger, id, { value: Object.freeze(entry) });
+      } else ledger[id] = entry;
+    }
+    return ledger;
+  }
+
   function step(table, scene, context, command) {
+    if (table.gameId === cup && !validCupCommand(command)) throw new TypeError('Invalid cup command');
     const [verb, choice] = command;
     const typed = isDigVerb(verb) ? validDigCommand(command, scene?.gameId) :
       command.length === 1 || (command.length === 2 && typeof choice === 'string');
@@ -36,11 +82,15 @@ export function createTavernRules(catalog = TAVERN_TABLES, engine = {
 
   function replay(table) {
     const descriptor = byId.get(table?.gameId);
-    if (!descriptor || !record(table, ['tableId', 'gameId', 'seed', 'practiceJobId', 'practiceRules', 'commands']) ||
+    const isCup = table?.gameId === cup;
+    if (!descriptor || !record(table, isCup ? [...openingKeys, 'xpStart'] : openingKeys) ||
+        (isCup && (!natural(table.xpStart) || table.xpStart > 100)) ||
         !tableIdIsValid(table.tableId) || !seedIsValid(table.seed) || !PRACTICE_JOBS.includes(table.practiceJobId) ||
         table.practiceRules !== 'starter/1' || !Array.isArray(table.commands) ||
-        table.commands.length > descriptor.maxCommands) throw new TypeError('Invalid Tavern table');
+        table.commands.length > descriptor.maxCommands ||
+        Reflect.ownKeys(table.commands).length !== table.commands.length + 1) throw new TypeError('Invalid Tavern table');
     const context = { ...descriptor.practiceContext(table.practiceJobId), seed: table.seed,
+      ...(isCup && { xpStart: table.xpStart }),
       source: `tavern/${descriptor.printingId}`, r: 1, col: 0 };
     let result = { table, scene: engine.openMinigame(table.gameId, context) };
     for (const command of table.commands) {
@@ -51,22 +101,25 @@ export function createTavernRules(catalog = TAVERN_TABLES, engine = {
   }
 
   function open(prior, table) {
-    const state = prior ?? empty();
-    if (!currentIds.has(table.gameId) || state.active || table.commands.length || table.tableId === state.last?.tableId ||
-        table.seed === state.last?.seed) throw new TypeError('Invalid Tavern opening');
-    replay(table);
+    const state = prior == null ? empty() : validate(prior);
+    if (!record(table, openingKeys) || !currentIds.has(table.gameId) || state.active || table.commands.length ||
+        table.tableId === state.last?.tableId || table.seed === state.last?.seed) throw new TypeError('Invalid Tavern opening');
     const gameId = table.gameId, entry = state.ledger[gameId];
+    if (gameId === cup) table = { ...table, xpStart: entry.toleranceXP };
+    replay(table);
     return { ...state, revision: prior ? prior.revision + 1 : 0, active: table,
-      ledger: { ...state.ledger, [gameId]: { ...entry, played: entry.played + 1 } } };
+      ledger: ledgerWithDefaults({ ...state.ledger, [gameId]: { ...entry, played: entry.played + 1 } }) };
   }
 
   function advance(prior, command) {
     if (!prior?.active) throw new TypeError('Missing active Tavern table');
+    if (prior.active.gameId === cup) validate(prior);
     const table = { ...prior.active, commands: [...prior.active.commands, command] };
     const { receipt } = replay(table), revision = prior.revision + 1;
     if (!receipt) return { ...prior, revision, active: table };
 
     const { gameId } = table, entry = { ...prior.ledger[gameId] };
+    if (gameId === cup) entry.toleranceXP = receipt.xpEnd;
     if (receipt.outcome === 'forfeit') entry.abandoned++;
     else {
       const { win, perfect, bests } = byId.get(gameId).recordFromReceipt(receipt);
@@ -76,7 +129,7 @@ export function createTavernRules(catalog = TAVERN_TABLES, engine = {
       entry.bests = Object.fromEntries(Object.entries(entry.bests).map(([key, best]) =>
         [key, bests[key] == null ? best : Math.max(best ?? -Infinity, bests[key])]));
     }
-    return { ...prior, revision, active: null, last: table, ledger: { ...prior.ledger, [gameId]: entry } };
+    return { ...prior, revision, active: null, last: table, ledger: ledgerWithDefaults({ ...prior.ledger, [gameId]: entry }) };
   }
 
   function validate(state) {
@@ -87,7 +140,7 @@ export function createTavernRules(catalog = TAVERN_TABLES, engine = {
       throw new TypeError('Invalid Tavern snapshot');
     }
     // A later release can add an unopened table without rewriting old saves.
-    const ledger = { ...empty().ledger, ...state.ledger };
+    const ledger = ledgerWithDefaults(state.ledger);
     const active = state.active === null ? null : replay(state.active);
     const last = state.last === null ? null : replay(state.last);
     if ((active && !active.scene) || (last && !last.receipt) ||
@@ -97,12 +150,15 @@ export function createTavernRules(catalog = TAVERN_TABLES, engine = {
     for (const { gameId, metricLabels, recordFromReceipt, maxCommands } of descriptors) {
       const entry = ledger[gameId];
       const counters = ['played', 'finished', 'abandoned', 'wins', 'perfects'];
-      if (!record(entry, [...counters, 'bests']) || !counters.every(key => natural(entry[key])) ||
+      const fields = [...counters, 'bests'];
+      if (gameId === cup) fields.push('toleranceXP');
+      if (!record(entry, fields) || !counters.every(key => natural(entry[key])) ||
           entry.perfects > entry.wins || entry.wins > entry.finished ||
           entry.played - entry.finished - entry.abandoned !== Number(active?.table.gameId === gameId) ||
           !record(entry.bests, Object.keys(metricLabels)) ||
           !Object.values(entry.bests).every(value => value === null || (entry.finished > 0 && Number.isSafeInteger(value))) ||
           (entry.finished ? !natural(entry.bests.bestGold) : entry.bests.bestGold !== null)) throw new TypeError('Invalid Tavern record');
+      if (gameId === cup) validateCupRecord(entry, active, last);
       played += entry.played;
       settled += entry.finished + entry.abandoned;
       maxRevision += entry.played + (entry.finished + entry.abandoned) * maxCommands;

@@ -11,7 +11,7 @@ import { decodeWorldsV7Snapshot, dispatchWorldsV7Session, serializeTower } from 
 import { resolveTravelerVerb, travelerTowerView } from '../../src/engine/traveler-run.js';
 import { deserializeTraveler, serializeTraveler } from '../../src/engine/traveler-serialize.js';
 import { FLOOR_PRESETS } from '../../src/worlds/encounter-presets.js';
-import { ARCHIVED_TAVERN_TABLES, TAVERN_TABLES } from '../../src/worlds/tavern-tables.js';
+import { ARCHIVED_TAVERN_TABLES, TAVERN_TABLES, TAVERN_V1_GAME_IDS } from '../../src/worlds/tavern-tables.js';
 import { TRAVELER_JOB_CATALOG } from '../../src/worlds/traveler-jobs.js';
 import { tavernCodec } from '../../src/ui/tavern-storage.js';
 import { bellyDoor, instant, instantPool, middle, mineDeal, pathToTool, printing } from '../fixtures/dwarven-vein-dig.js';
@@ -217,15 +217,10 @@ test('Sandbox normal pools and both revision-zero schemas replay exact mining tu
 
 test('Tavern Table 3 cold replay validates typed arguments and records gold, ore, cave-in and forfeit', () => {
   assert.equal(TAVERN_TABLES[2].gameId, duel);
-  const archived = createTavernRules(ARCHIVED_TAVERN_TABLES);
+  const archived = createTavernRules([...ARCHIVED_TAVERN_TABLES,
+    ...TAVERN_TABLES.filter(entry => TAVERN_V1_GAME_IDS.includes(entry.gameId))]);
   assert.throws(() => tavernRules.open(null, table(dig)));
-  const enterLegacy = seed => {
-    const prior = archived.open(null, table(dig, seed));
-    const ledger = { ...prior.ledger, ...Object.fromEntries(TAVERN_TABLES.slice(0, 2).map(entry => [entry.gameId,
-      { played: 0, finished: 0, abandoned: 0, wins: 0, perfects: 0,
-        bests: Object.fromEntries(Object.keys(entry.metricLabels).map(key => [key, null])) }])) };
-    return tavernRules.validate({ ...prior, ledger });
-  };
+  const enterLegacy = seed => tavernRules.validate(archived.open(null, table(dig, seed)));
   assert.equal(TAVERN_TABLES[2].order, 3);
   const seedFor = outcome => Array.from({ length: 64 }, (_, seed) => seed)
     .find(seed => mineDeal(seed, `tavern/${printing}`).veins[1] === outcome);

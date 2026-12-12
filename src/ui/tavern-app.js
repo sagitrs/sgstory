@@ -1,3 +1,5 @@
+import { KILN_CUP_DUEL } from '../engine/kiln-cup-duel.js';
+import { cupTier, KILN_CUP_DUEL_V2 } from '../engine/pantheon-cup-duel.js';
 import { tavernRules } from '../engine/tavern.js';
 import { ARCHIVED_TAVERN_TABLES, PRACTICE_JOBS, TAVERN_TABLES } from '../worlds/tavern-tables.js';
 import { button, esc } from './components/primitives.js';
@@ -11,7 +13,8 @@ import { TAVERN_KEY, openTavernSlot, randomTable, readTavern } from './tavern-st
 import { appearanceMarkup, jobName, paintTravelerPreferences, travelerTranslator } from './traveler-copy.js';
 import { mountTravelerPersona } from './traveler-persona.js';
 
-const byId = new Map([...TAVERN_TABLES, ...ARCHIVED_TAVERN_TABLES].map(table => {
+const visibleArchives = ARCHIVED_TAVERN_TABLES.filter(table => table.gameId !== KILN_CUP_DUEL);
+const byId = new Map([...TAVERN_TABLES, ...visibleArchives].map(table => {
   if (!MINIGAME_VIEWS.includes(table.gameId)) throw new TypeError('Missing Tavern table view');
   return [table.gameId, table];
 }));
@@ -39,27 +42,31 @@ const title = table => table.lobbyTitle ? localized(table.lobbyTitle) : table.pr
 const route = () => ['#table', '#receipt'].includes(location.hash) ? location.hash.slice(1) : '';
 const settingsButton = () => button('settings', '<span aria-hidden="true">⚙</span>',
   `${dialog} aria-label="${esc(t('settings'))}"`);
+const abandonText = () => t(published?.state?.active?.gameId === KILN_CUP_DUEL_V2 ? 'abandonCup' : 'abandonText');
 const host = () => ({
+  kind: 'tavern',
   settings: settingsButton(), practice: t('practice'), back: t('back'), prize: t('prize'), upgrade: t('upgrade'),
-  againDisabled: Boolean(published?.state?.active), awardUpgrade: t('awardUpgrade'), hungover: t('hungover'), abandon: t('abandon'), abandonText: t('abandonText'),
+  againDisabled: Boolean(published?.state?.active), awardUpgrade: t('awardUpgrade'), hungover: t('hungover'), abandon: t('abandon'), abandonText: abandonText(),
 });
 
 function ledgerText(table) {
   const entry = published?.state?.ledger[table.gameId];
-  if (!entry?.played) return '—';
+  const xp = entry?.toleranceXP ?? 0;
+  const summary = table.gameId === KILN_CUP_DUEL_V2 ? `${t('tolerance')} Lv${cupTier(xp).level} · ${xp}/100 XP` : '';
+  if (!entry?.played) return summary || '—';
   const counts = ['played', 'finished', 'abandoned', 'wins', 'perfects'].map(key => `${t(key)} ${entry[key]}`);
   const bests = Object.entries(table.metricLabels).map(([key, words]) => {
     const value = entry.bests[key], unit = table.metricFormats?.[key];
     const display = value === null ? '—' : unit === '+' ? `+${value}` : `${value}${unit ?? ''}`;
     return `${localized(words)} ${display}`;
   });
-  return [...counts, ...bests].join(' · ');
+  return [summary, ...counts, ...bests].filter(Boolean).join(' · ');
 }
 
 function lobby() {
   const { active, last } = published?.state ?? {};
   const locked = Boolean(active || notice);
-  const archivedReceipt = ARCHIVED_TAVERN_TABLES.some(table => table.gameId === last?.gameId);
+  const archivedReceipt = visibleArchives.some(table => table.gameId === last?.gameId);
   return `<header class="tavern-header"><h1>${t('title')}</h1>
     <a href="${CAMP_HREF}">${t('camp')}</a>${settingsButton()}</header>
     <main class="tavern-lobby">
@@ -68,7 +75,7 @@ function lobby() {
         button(`practice-${id}`, esc(jobName(id, locale)), `aria-pressed="${id === practiceJob}"`)).join('')}</div></fieldset>
       ${notice ? `<section class="tavern-notice" role="status">${paragraph(t(notice))}
         ${notice === 'checking' ? '' : label('tavern-reload', 'reload')}</section>` : ''}
-      ${active ? `<section class="tavern-resume"><h2>${esc(title(byId.get(active.gameId)))} · ${esc(jobName(active.practiceJobId, locale))}</h2>
+      ${active?.gameId === KILN_CUP_DUEL ? label('tavern-abandon', 'abandon', dialog) : active ? `<section class="tavern-resume"><h2>${esc(title(byId.get(active.gameId)))} · ${esc(jobName(active.practiceJobId, locale))}</h2>
         <p>${t('locked')}</p><div class="tavern-pair">${label('tavern-resume', 'resume')}${label('tavern-abandon', 'abandon', dialog)}</div></section>` : ''}
       ${archivedReceipt ? label('tavern-last', 'lastResult') : ''}
       ${TAVERN_TABLES.map(table => {
@@ -88,7 +95,7 @@ function render(focus = document.activeElement?.dataset.control) {
   document.title = `SGStory · ${t('title')}`;
   const state = published?.state, target = route();
   const table = target === 'table' ? state?.active : target === 'receipt' ? state?.last : null;
-  projection = table && !notice ? tavernRules.replay(table) : null;
+  projection = byId.has(table?.gameId) && !notice ? tavernRules.replay(table) : null;
   page.innerHTML = projection ? minigameMarkup(projection.scene?.view, locale,
     { gameId: table.gameId, receipt: projection.receipt, host: host() }) : lobby();
   page.querySelector('main').scrollTop = previousScroll;
@@ -224,7 +231,7 @@ function start(gameId, job) {
 function rules(table, trigger) {
   const { upgrades } = table.practiceContext(projection?.table.practiceJobId ?? practiceJob);
   const metrics = Object.values(table.metricRules ?? {}).map(copy => paragraph(localized(copy))).join('');
-  const legacy = ARCHIVED_TAVERN_TABLES.find(entry => entry.order === table.order);
+  const legacy = visibleArchives.find(entry => entry.order === table.order);
   const legacyRecord = legacy ? `<h3>${t('legacyRecord')}</h3>${paragraph(ledgerText(legacy))}` : '';
   sheet('tavern-rules', title(table), minigameRules(table.gameId, locale,
     { upgrades: upgrades?.length, prize: projection?.scene?.view.prize, host: host() }) + metrics + legacyRecord, '', trigger);
@@ -258,7 +265,7 @@ root.addEventListener('click', event => {
   if (table) return id.startsWith('rules-') ? rules(table, clicked) : start(table.gameId, practiceJob);
   if (id === 'tavern-last') return navigate('receipt', minigameControl(published.state.last.gameId, 'rules'));
   if (id === 'tavern-resume') return navigate('table', 'settings');
-  if (id === 'tavern-abandon') return sheet('tavern-leave', t('abandon'), paragraph(t('abandonText')),
+  if (id === 'tavern-abandon') return sheet('tavern-leave', t('abandon'), paragraph(abandonText()),
     label('tavern-confirm-leave', 'abandon'), clicked);
   if (!projection && modal.dataset.sheet === 'tavern-leave' && id === 'tavern-confirm-leave') return void submit('mg-forfeit');
   if (!projection) return;

@@ -14,6 +14,8 @@ const copy = {
   lastResult: ['Last result', '上局结算'],
   resume: ['Resume', '继续牌桌'],
   abandon: ['Abandon table', '放弃本桌'],
+  tolerance: ['Tolerance', '酒量'],
+  abandonCup: ['Abandon this table and forfeit its prize and XP?', '放弃本桌及其模拟奖品和酒量经验？'],
   abandonText: ['Abandon this table and its practice prize?', '放弃本桌及其模拟奖品？'],
   locked: ['Resume or abandon the active table to start another.', '请先继续或放弃当前牌桌，再开新桌。'],
   rules: ['Rules', '规则'],

@@ -10,7 +10,9 @@ import { sealTravelerLedgerPages, serializeTraveler } from '../../src/engine/tra
 import { customCodec, CUSTOM_SAVE_KEY } from '../../src/ui/custom-storage.js';
 import { tavernCodec, TAVERN_KEY } from '../../src/ui/tavern-storage.js';
 import { towerEnvelopeFor, towerPageKey, WORLDS_SAVE_KEY } from '../../src/ui/tower-storage.js';
-import { advance, cup, cupFail, cupFailSeed, cupSeed, cupWin, forge, forgeSeed, perfectForge, table } from '../fixtures/tavern.js';
+import { minigameControl } from '../../src/ui/minigame-view.js';
+import { claim as cupClaim, cupReplay, double } from '../fixtures/pantheon-cup.js';
+import { cup, forgeSeed, openCup, perfectForge, table } from '../fixtures/tavern.js';
 import { act, embark, start } from '../fixtures/traveler-policy.js';
 import { towerReachable } from '../../src/engine/tower-run.js';
 import { travelerTowerView } from '../../src/engine/traveler-run.js';
@@ -19,6 +21,7 @@ import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
 import { control, monitor, navigate, press, raw, viewport } from './worlds.mjs';
 
+const cupId = suffix => minigameControl(cup, suffix);
 const started = performance.now();
 const auditOnly = process.argv[2] === '--audit-only';
 const racesOnly = process.argv[2] === '--races-only';
@@ -75,6 +78,24 @@ async function instrument(p) {
       window.reads.push(key);
       return get.call(this, key);
     };
+    if (isTavern) {
+      // The probe reads its witnesses through the original getter, outside application access logs.
+      window.protectedBytes = () => Object.fromEntries(Object.keys(localStorage).filter(protectedKey)
+        .map(key => [key, get.call(localStorage, key)]));
+      const keyAt = Storage.prototype.key;
+      Storage.prototype.key = function (index) {
+        log(['enumerate', 'key']);
+        return keyAt.call(this, index);
+      };
+    }
+    if (isTavern) for (const method of ['get', 'getKey', 'getAll', 'getAllKeys', 'openCursor', 'openKeyCursor', 'count']) {
+      const native = IDBObjectStore.prototype[method];
+      IDBObjectStore.prototype[method] = function (...args) {
+        if (method !== 'get' && method !== 'getKey') log(['enumerate', method]);
+        window.reads.push(args[0]);
+        return native.apply(this, args);
+      };
+    }
     if (isTavern) addEventListener('pagehide', () => {
       for (const key of window.reads) if (protectedKey(key)) log(['read', key]);
       for (const [kind, method, key] of window.writes) if (protectedKey(key) || method === 'clear') log([kind, method, key]);
@@ -131,7 +152,7 @@ async function geometry(p) {
     const rect = node => node.getBoundingClientRect();
     const small = [...document.querySelectorAll('button, a[href]')].filter(visible)
       .filter(node => rect(node).width < 44 || rect(node).height < 44).map(node => node.dataset.control);
-    const overflow = [...document.querySelectorAll('html, body, #game, .camp-stage, #tavern-page, main, dialog, .drawer-content, .forge-table, .cup-table')]
+    const overflow = [...document.querySelectorAll('html, body, #game, .camp-stage, #tavern-page, main, dialog, .drawer-content, .forge-table, [data-pantheon]')]
       .filter(visible).filter(node => node.scrollWidth > node.clientWidth).map(node => node.className || node.tagName);
     return { small, overflow };
   });
@@ -197,9 +218,17 @@ async function shot(p, name, w, h, locale) {
 
 async function cupActions(p, commands) {
   for (const [verb, choice] of commands) {
-    const id = verb === 'mg-drink' ? (choice === 'self' ? 'cup-drink' : 'cup-serve') :
-      await p.evaluate(choice => document.querySelector(`[data-trick="${choice}"]`).dataset.control, choice);
-    await step(p, id);
+    if (verb === 'mg-cup-card') {
+      await touch(p, `[data-tarot-slot="${choice[0]}"]`);
+      if (choice[2] !== 'x') await touch(p, `[data-cup-slot="${choice[2]}"]`);
+    } else if (verb === 'mg-cup-take') {
+      const view = tavernRules.replay((await read(p)).active).scene.view;
+      const mine = view.finisher === 'dionysus' ? ['0', '1', '2'].filter(i => i !== choice) : [choice];
+      for (const slot of mine) await touch(p, `[data-cup-slot="${slot}"]`);
+    }
+    await step(p, cupId(verb === 'mg-cup-lock' ? 'lock' : verb === 'mg-cup-reroll' ? 'reroll' : 'confirm'));
+    const state = await read(p);
+    assert.deepEqual((state.active ?? state.last).commands.at(-1), choice == null ? [verb] : [verb, choice]);
   }
 }
 
@@ -242,7 +271,14 @@ async function cell(p, w, h, locale, mount) {
   await geometry(p);
   await click(p, 'tavern-close');
   assert.equal(await raw(p, TAVERN_KEY), null);
-  await chooseSeed(p, forgeSeed, cupSeed, cupFailSeed);
+  assert.deepEqual(await p.evaluate(() => {
+    const card = document.querySelector('[data-control="play-2"]').closest('article');
+    return [card.querySelector('h2').textContent, card.querySelector('.tavern-record').textContent];
+  }), locale === 'en' ? ['Pantheon Cup Duel', 'Tolerance Lv0 · 0/100 XP'] : ['诸神酒桌 · 塔罗酒诡', '酒量 Lv0 · 0/100 XP']);
+  await click(p, 'rules-2');
+  assert.doesNotMatch(await p.evaluate(() => document.querySelector('#tavern-sheet').textContent), /Legacy Record|旧版记录/);
+  await click(p, 'tavern-close');
+  await chooseSeed(p, forgeSeed);
   await step(p, 'play-1');
   await ready(p, tableView);
   await step(p, 'mg-peek');
@@ -279,35 +315,36 @@ async function cell(p, w, h, locale, mount) {
   assert.equal(tavernRules.replay((await read(p)).last).receipt.upgrade, 'practice-0');
   await click(p, 'forge-picker');
   await click(p, 'practice-rogue');
-  await chooseSeed(p, cupSeed, cupFailSeed);
+  await chooseSeed(p, double.seed);
   await step(p, 'play-2');
-  await cupActions(p, cupWin.slice(0, 3));
-  assert.equal(await p.evaluate(() => document.querySelector('.cup-face').dataset.known), 'true');
+  await ready(p, '[data-testid="pantheon-table"]');
+  await cupActions(p, double.commands);
+  assert.match(await p.evaluate(() => document.querySelector('[data-cup-slot="2"]').textContent), /\+12/);
   await shot(p, '05-tavern-cup-revealed', w, h, locale);
-  await cupActions(p, cupWin.slice(3));
+  await cupActions(p, [['mg-cup-take', '2']]);
   await reload(p, tableView);
-  await click(p, 'cup-claim');
+  const prize = tavernRules.replay((await read(p)).active).scene.view.prize;
+  assert.equal(prize.heroId, 'rogue');
+  await click(p, cupId('claim'));
   await geometry(p);
-  await step(p, 'cup-award');
-  await ready(p, receiptView);
-  assert.deepEqual(await p.evaluate(() => {
-    const card = document.querySelector('.cup-result-card');
-    return [card.textContent, card.nextElementSibling.textContent];
-  }), locale === 'zh-CN' ? ['毒刃', '模拟奖品'] : ['Venom Blade', 'Practice prize']);
+  await step(p, cupId('award'));
+  await ready(p, '[data-testid="pantheon-receipt"]');
+  const win = tavernRules.replay((await read(p)).last).receipt;
+  assert.deepEqual([win.outcome, win.cardId, win.gold, win.xpEnd], ['win', prize.id, 6, 8]);
   await shot(p, '06-tavern-cup-win-receipt', w, h, locale);
-  assert.equal(tavernRules.replay((await read(p)).last).receipt.outcome, 'win');
-  await chooseSeed(p, cupSeed, cupFailSeed);
-  await step(p, 'cup-again');
-  assert.equal((await read(p)).active.seed, cupFailSeed);
-  assert.equal((await read(p)).active.practiceJobId, 'rogue');
-  await cupActions(p, cupFail);
+  await chooseSeed(p, double.seed, 0);
+  await step(p, cupId('again'));
+  const retry = (await read(p)).active;
+  assert.deepEqual([retry.seed, retry.practiceJobId, retry.xpStart], [0, 'rogue', 8]);
+  await cupActions(p, cupReplay({ seed: 0, xpStart: 8, job: 'rogue' }, true).commands);
   await ready(p, receiptView);
-  assert.match(await p.evaluate(() => document.querySelector('.cup-result').textContent), /Hungover \(Practice only\)|醉酒（仅模拟）/);
+  const loss = tavernRules.replay((await read(p)).last).receipt;
+  assert.deepEqual([loss.outcome, loss.gold, loss.xpEnd], ['passout', 0, 26]);
   const probe = await p.evaluate(keys => {
     const protectedKey = key => keys.some(prefix => key === prefix || key?.startsWith(prefix + '.'));
     const reads = window.reads.filter(protectedKey);
     const writes = window.writes.filter(([, method, key]) => protectedKey(key) || method === 'clear');
-    const bytes = Object.fromEntries(Object.keys(localStorage).filter(protectedKey).map(key => [key, localStorage.getItem(key)]));
+    const bytes = window.protectedBytes();
     return { reads, writes, bytes, history: JSON.parse(sessionStorage.getItem('test.tavern-isolation') ?? '[]') };
   }, protectedKeys);
   assert.deepEqual(probe, { reads: [], writes: [], bytes: protectedBytes, history: [] });
@@ -389,7 +426,7 @@ async function races(p, mount) {
       await ready(rival, lobby);
       await ready(cold, expected);
       const after = await rectangles(p, 'button');
-      if (prior === expected && boxes.length === after.length && !id.includes('drink')) assert.deepEqual(after, boxes);
+      if (prior === expected && boxes.length === after.length && id !== cupId('lock')) assert.deepEqual(after, boxes);
       return read(p);
     };
 
@@ -397,18 +434,18 @@ async function races(p, mount) {
     await hold('play-1', tableView, lobby);
     await hold('mg-peek', tableView, tableView);
     await hold('mg-coal', tableView, tableView);
-    let state = tavernRules.open(null, table(cup, cupSeed, 'rogue'));
-    await openFixture(state);
-    state = await hold('cup-trick-0', tableView, tableView);
-    assert.equal(tavernRules.replay(state.active).scene.view.peek !== null, true);
-    await hold('cup-drink', tableView, tableView);
+    await openFixture(openCup({ seed: double.seed }));
+    const rerolled = await hold(cupId('reroll'), tableView, tableView);
+    assert.equal(tavernRules.replay(rerolled.active).scene.view.rerolled, true);
+    const locked = await hold(cupId('lock'), tableView, tableView);
+    assert.deepEqual(tavernRules.replay(locked.active).scene.view.cups.map(c => c.id), [null, null, null]);
 
-    const claim = advance(tavernRules.open(null, table(cup, cupSeed, 'rogue')), ...cupWin);
+    const claim = openCup(cupClaim);
     await openFixture(claim);
-    await hold('cup-gold', receiptView, tableView);
+    await hold(cupId('gold'), receiptView, tableView);
 
     for (const [fixture, id, output] of [[tavernRules.open(null, table()), 'mg-peek', tableView],
-      [claim, 'cup-gold', receiptView]]) {
+      [claim, cupId('gold'), receiptView]]) {
       await openFixture(fixture);
       await navigateTo(rival, path + '#table', tableView);
       await observeTurns(p, false, TAVERN_KEY);
@@ -453,7 +490,14 @@ async function races(p, mount) {
     await click(p, 'tavern-close');
     await p.until(() => document.activeElement?.dataset.control === 'settings');
     assert.equal(await raw(p, TAVERN_KEY), bytes);
-    for (const tab of [p, rival, cold]) assert.deepEqual(tab.errors, []);
+    for (const tab of [p, rival, cold]) {
+      assert.deepEqual(tab.errors, []);
+      assert.deepEqual(await tab.evaluate(keys => {
+        const protectedKey = key => keys.some(prefix => String(key).startsWith(prefix));
+        return [...window.reads.filter(protectedKey), ...window.writes.filter(([, op, key]) => op === 'clear' || protectedKey(key)),
+          ...JSON.parse(sessionStorage.getItem('test.tavern-isolation') ?? '[]')];
+      }, protectedKeys), []);
+    }
     console.log(`${mount} held admission, publication, races, abort and preference sync passed`);
   } finally { await Promise.all([rival.closePage(), cold.closePage()]); }
 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { cpus, platform, arch, totalmem } from 'node:os';
 import { pathToFileURL } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 import { capture, click, context, contract, end, key, locales, navigate, options, project, ready,
   report, rootOf, run, selected, sha, sizes, unpack } from './arc-journeys.mjs';
 
@@ -44,7 +45,7 @@ export function validateSpeed(rows, enforce = true) {
 // Measure in one renderer clock. Only C's entry validation encodes complete
 // canonical {command,receiptDigest,revision} records on restore. One encoding
 // on append is the new entry itself, not a replay of history.
-function instrument(key, selector) {
+function instrument(key, selector, real) {
   if (!location.pathname.endsWith('/worlds.html')) return;
   const trace = window.arcTiming = { entries: 0, commits: 0 };
   const encode = TextEncoder.prototype.encode;
@@ -58,8 +59,9 @@ function instrument(key, selector) {
     if (enabled()) { trace.cold = performance.now(); trace.coldReplay = trace.entries; observer.disconnect(); }
   });
   observer.observe(document, { childList: true, subtree: true, attributes: true });
-  addEventListener('click', e => {
-    if (e.isTrusted && e.target.closest(selector)) trace.input = performance.now();
+  // Production activates on pointerup, before the browser's trusted click.
+  addEventListener(real ? 'pointerup' : 'click', e => {
+    if (trace.armed && e.isTrusted && e.target.closest(selector)) trace.input = performance.now();
   }, true);
   const put = IDBObjectStore.prototype.put;
   IDBObjectStore.prototype.put = function (value, id) {
@@ -90,6 +92,8 @@ async function sample(h, ctx, p, fixture, depth, index) {
     await click(p, end);
     await ready(p, end);
     assert.equal(rootOf(await h.read(p)).revision, base.revision + i + 1);
+    // Clear the 300 ms End Turn double-tap guard before each subsequent press.
+    if (ctx.real) await delay(330);
   }
   const prime = performance.now() - start;
   await p.evaluate(() => Object.assign(window.arcTiming, { armed: true, entries: 0 }));
@@ -118,7 +122,7 @@ export async function speed(harness) {
   try {
     const p = await ctx.page();
     log.chromium = (await p.command('Browser.getVersion')).product;
-    await p.command('Page.addScriptToEvaluateOnNewDocument', { source: `(${instrument})(${JSON.stringify(key)},${JSON.stringify(end)})` });
+    await p.command('Page.addScriptToEvaluateOnNewDocument', { source: `(${instrument})(${JSON.stringify(key)},${JSON.stringify(end)},${ctx.real})` });
     for (const depth of depths) {
       const fixture = await h.build(depth === 21 ? 'quick' : 'f' + depth, options);
       assert.equal(rootOf(fixture).init.seed, options.seed);

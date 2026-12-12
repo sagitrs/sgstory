@@ -624,17 +624,35 @@ const towerDefinitions = [...TOWER_CARDS, ...TOWER_CURSES, ...ACT2_LOCAL_CARDS, 
   .map(def => towerCardDefinition(def.id));
 const towerIds = new Set(towerDefinitions.map(def => def.id));
 const localCard = id => towerIds.has(id);
+const stackKeyOrder = (a, b) => a.stackKey < b.stackKey ? -1 : a.stackKey > b.stackKey ? 1 : 0;
+// Ordinary deck cards and Tower-local cards share no definition namespace, so
+// each group is merged exactly once by its own printer and only then joined.
+// Namespacing the already-merged keys keeps the two lists from ever collapsing
+// into one another; Draw pile order is normalized by printed public data.
+export function towerInspectorZone(id, instances, { name, print, zone }) {
+  const ordinary = [], local = [];
+  for (const instance of instances) (localCard(instance.cardId) ? local : ordinary).push(instance);
+  const printed = zone(id, ordinary);
+  const tower = inspectorZone(id, local.map(instance => {
+    const { id: ignored, ...face } = print(instance);
+    return { ...face, category: 'card', definitionId: instance.cardId,
+      stackKey: JSON.stringify(['tower-card', instance.cardId, Boolean(instance.upgraded), instance.forgeRank ?? 0]) };
+  }), name);
+  const stacks = [
+    ...printed.stacks.map(stack => ({ ...stack, stackKey: JSON.stringify(['normal-card', stack.stackKey]) })),
+    ...tower.stacks,
+  ];
+  if (id === 'drawPile') stacks.sort(stackKeyOrder);
+  return { id, name, count: instances.length, stacks };
+}
+
 function towerPrinter(view, locale, defs, ally) {
   const old = cardPrinter(view, locale, defs, ally);
   const print = instance => localCard(instance.cardId) ?
     copyCard(resolveCardDefinition(byId(defs, instance.cardId), instance.upgraded), instance, defs, locale, view.heroId) : old.print(instance);
-  const zone = (id, instances) => inspectorZone(id, [
-    ...old.zone(id, instances.filter(instance => !localCard(instance.cardId))).stacks,
-    ...instances.filter(instance => localCard(instance.cardId)).map(instance => ({
-      ...print(instance), category: 'card', definitionId: instance.cardId,
-      stackKey: JSON.stringify(['tower-card', instance.cardId, Boolean(instance.upgraded), instance.forgeRank ?? 0]),
-    })),
-  ], label(locale, 'inspectorZone', id));
+  const zone = (id, instances) => towerInspectorZone(id, instances, {
+    name: label(locale, 'inspectorZone', id), print, zone: old.zone,
+  });
   return { print, zone };
 }
 

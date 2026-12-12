@@ -451,7 +451,7 @@ export function towerMarkup(state, vm, { page, narrative, arcStage, arcArt } = {
   const rating = `<span class="worlds-rating"${vm.authored ? '' : ` data-chaos="${vm.stars}"`}>${esc(vm.authored ? t(vm.world) : eraRating(locale, vm.world, vm.stars, true))}</span>`;
   const echo = leg.routeKind === 'commission' ? `<span class="hamlet-echo-badge">${esc(t('commission'))}</span>` : '';
   if (phase === 'combat') return battleStage(vm, { hud, job: leg.jobId ?? state.heroId, page, narrative, persona: vm.persona, arcArt,
-    meta: `${rating} ${badge} ${echo}`, action: arcStage ?? recall, cues: towerBattleCues(vm) });
+    meta: arcStage != null ? `${rating} ${echo}` : `${rating} ${badge} ${echo}`, action: arcStage ?? recall, cues: towerBattleCues(vm) });
   const svg = arcArt?.backdrop?.(arcArt.depth, 'tower');
   const background = svg ? `<span class="art backdrop" aria-hidden="true">${svg}</span>` : art(towerBackdrop(vm), 'backdrop');
   const block = (body, cls = '') => `<main class="stage ${cls}" data-testid="stage">${background}${body}</main>`;

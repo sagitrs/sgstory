@@ -254,7 +254,7 @@ test('relic details show when, what and which card, never icon-only', () => {
   assert.match(screen.html, /每场战斗首次打出 \+3 格挡/);
   assert.match(screen.html, /data-arc-relic-when><dt>何时<\/dt><dd>每场战斗首次打出组合牌时。/);
   assert.match(screen.html, /data-arc-relic-effect><dt>作用<\/dt><dd>获得 \+3 格挡。/);
-  assert.match(screen.html, /data-arc-relic-synergy><dt>组合卡牌<\/dt><dd>与 grit 或 twin-cut 组合。/);
+  assert.match(screen.html, /data-arc-relic-synergy><dt>组合卡牌<\/dt><dd>与斗志或双斩组合。/);
   const text = screen.html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
   assert.ok(text.length > 40, 'relic detail is textual');
   // Blank story keys render an explicit empty cell instead of throwing.
@@ -382,7 +382,7 @@ test('the shared fixture identity and case set stay frozen', () => {
   assert.equal(stageCase('doors', 'en').locale, 'en');
   assert.equal(stageCase('doors', 'fr').locale, 'zh');
   assert.deepEqual(STATES.map(entry => entry.state), ['fork-risk', 'event-two', 'shop-two', 'more-actions',
-    'escort-turn', 'endpoint-both', 'relic-detail', 'dig-choice']);
+    'escort-turn', 'endpoint-both', 'relic-detail', 'dig-choice', 'clear-draft']);
 });
 
 test('rendered zh and en text differ and never leak internal keys', () => {
@@ -391,7 +391,19 @@ test('rendered zh and en text differ and never leak internal keys', () => {
     const en = render(caseName, 'en').html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
     assert.notEqual(zh, en, `${caseName}: locales differ`);
     for (const text of [zh, en]) {
-      assert.doesNotMatch(text, /riskNormal|titleDoors|moreOptions|reasonNotEnoughGold|undefined|null/);
+      assert.doesNotMatch(text, /riskNormal|titleDoors|moreOptions|reasonNotEnoughGold|undefined|null|tower:\d+|leg\s*\d+:spoil:|\bcard\s+\d+\b|\b(strike|defend|grit)\b/);
     }
+  }
+});
+
+test('localized floors, clear draft and inline labels read naturally', () => {
+  for (const locale of ['zh', 'en']) {
+    const en = locale === 'en';
+    assert.match(render('doors', locale).html, en ? /F22 · Row 2/ : /22层 · 第 2 行/);
+    const draft = render('clear', locale).html;
+    assert.match(draft, en ? />Clear Draft<.*Choose one card/s : />通层选牌<.*选择一张牌/s);
+    assert.doesNotMatch(draft, />(Event|事件)</);
+    assert.match(render('relic', locale).html, en ? /Rules: <\/span>/ : /规则：<\/span>/);
+    assert.match(render('deploy', locale).html, en ? /Last step: <\/span>/ : /上一步结果：<\/span>/);
   }
 });

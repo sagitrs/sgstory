@@ -74,7 +74,7 @@ const copy = {
   autoStored: ['Stored automatically', '自动入库'],
   hpAfterAid: ['HP after first aid', '急救后生命'],
   nextStops: ['Next stops', '下次前进'],
-  nextStop: [(depth, row, col) => `${depth} · row ${row}${col === null ? '' : ` · door ${col + 1}`}`,
+  nextStop: [(depth, row, col) => `${depth} · Row ${row}${col === null ? '' : ` · door ${col + 1}`}`,
     (depth, row, col) => `${depth} · 第 ${row} 行${col === null ? '' : ` · 第 ${col + 1} 门`}`],
   keep: ['Keep', '保留'],
   discard: ['Discard', '放弃'],
@@ -164,15 +164,17 @@ const safeLocal = local => ({
   selectedId: typeof local?.selectedId === 'string' ? local.selectedId : null,
 });
 
-const faceLabel = face => {
-  const marks = [face.upgraded ? '＋' : '', face.forgeRank ? `R${face.forgeRank}` : ''].filter(Boolean).join(' ');
-  return `${humanize(face.cardId)}${marks ? ` · ${esc(marks)}` : ''}`;
-};
-const faceAria = (face, lang) => [
-  String(face.cardId ?? ''),
-  face.upgraded ? arcText('upgraded', lang) : '',
-  face.forgeRank ? arcText('forgeRank', lang, face.forgeRank) : '',
-].filter(Boolean).join(lang === 'zh' ? '，' : ', ');
+// Number only identical display names, in the order offered by the projection.
+function displayNames(ids, labels, fallback) {
+  const names = ids.map(id => labels?.[id] ?? fallback);
+  const seen = new Map();
+  return new Map(ids.map((id, i) => {
+    const name = names[i];
+    const count = (seen.get(name) ?? 0) + 1;
+    seen.set(name, count);
+    return [id, esc(names.indexOf(name) === names.lastIndexOf(name) ? name : `${name} #${count}`)];
+  }));
+}
 
 function registry() {
   const actions = {}, used = new Set();
@@ -301,9 +303,9 @@ function pausePanel({ lang }) {
   </div>` };
 }
 
-const nextStopText = (stop, lang) => arcText('nextStop', lang, esc(stop.depth), esc(stop.row), stop.col ?? null);
+const nextStopText = (stop, lang) => arcText('nextStop', lang, esc(stop.depth.replace(/^tower:(\d+)$/, lang === 'zh' ? '$1层' : 'F$1')), esc(stop.row), stop.col ?? null);
 
-function recallPanel({ view, local, lang }) {
+function recallPanel({ view, local, lang, labels }) {
   const { actions, add } = registry();
   const recall = view?.recall;
   if (!recall) throw new Error('arc-panels: recall panel requires an active recall projection');
@@ -314,14 +316,17 @@ function recallPanel({ view, local, lang }) {
   const minigame = /minigame|forfeit|abandon/i.test(String(recall.reason));
 
   const eligible = [...new Set(recall.eligibleIds)];
+  const loot = lang === 'zh' ? '战利品' : 'Loot';
+  const names = displayNames(eligible, labels.spoils, loot);
+  const stored = displayNames(recall.autoIds, labels.stored, loot);
   const spoils = eligible.map((id, index) => {
     const kept = local.keptIds.includes(id);
     const tag = `${index}`;
     const keepKey = add(`keep-${tag}`, { kind: 'local', id: 'keep', value: id });
     const discardKey = add(`discard-${tag}`, { kind: 'local', id: 'keep', value: id });
     return `<li class="arc-spoil" data-arc-spoil="${esc(id)}">
-      <span class="arc-spoil-name">${humanize(id)}</span>
-      <span class="arc-spoil-toggles" role="group" aria-label="${esc(humanize(id))}">
+      <span class="arc-spoil-name">${names.get(id)}</span>
+      <span class="arc-spoil-toggles" role="group" aria-label="${names.get(id)}">
         <button type="button" class="arc-control arc-toggle" data-arc-action="${esc(keepKey)}"
           aria-pressed="${kept}" data-arc-value="${esc(id)}">${esc(arcText('keep', lang))}</button>
         <button type="button" class="arc-control arc-toggle" data-arc-action="${esc(discardKey)}"
@@ -347,7 +352,7 @@ function recallPanel({ view, local, lang }) {
     <h2 class="arc-subtitle">${esc(arcText('eligible', lang))}</h2>
     ${eligible.length ? `<ul class="arc-spoils">${spoils}</ul>` : `<p class="arc-note">${esc(arcText('noSpoils', lang))}</p>`}
     <h2 class="arc-subtitle">${esc(arcText('autoStored', lang))}</h2>
-    <p class="arc-note" data-arc-auto>${recall.autoIds.length ? recall.autoIds.map(humanize).join(' · ') : esc(arcText('noneYet', lang))}</p>
+    <p class="arc-note" data-arc-auto>${recall.autoIds.length ? [...stored.values()].join(' · ') : esc(arcText('noneYet', lang))}</p>
     <h2 class="arc-subtitle">${esc(arcText('nextStops', lang))}</h2>
     ${stops}
     <div class="arc-actions">
@@ -359,7 +364,7 @@ function recallPanel({ view, local, lang }) {
 
 const MAX_PAIRS = 2;
 
-function legacyPanel({ view, local, lang }) {
+function legacyPanel({ view, local, lang, labels }) {
   const { actions, add } = registry();
   const legacy = view?.legacy ?? { cards: [], slots: [], pairs: [] };
   const pairs = local.pairs.slice(0, MAX_PAIRS);
@@ -368,6 +373,9 @@ function legacyPanel({ view, local, lang }) {
   const selected = local.selectedId;
   const atCap = pairs.length >= MAX_PAIRS;
 
+  const fallback = lang === 'zh' ? '卡牌' : 'Card';
+  const originals = displayNames(legacy.cards.map(face => face.id), labels.cards, fallback);
+  const starters = displayNames(legacy.slots.map(face => face.id), labels.slots, fallback);
   const cards = legacy.cards.length ? legacy.cards.map(face => {
     const paired = pairedIds.has(face.id);
     // Paired cards only offer unpair; at the pair cap unpaired cards go inert.
@@ -378,8 +386,8 @@ function legacyPanel({ view, local, lang }) {
     return `<li class="arc-face${paired ? ' arc-face-paired' : ''}" data-arc-card="${esc(face.id)}">
       <button type="button" class="arc-control arc-face-btn"${key ? ` data-arc-action="${esc(key)}"` : ''}
         data-arc-value="${esc(face.id)}" aria-pressed="${pressed}"
-        aria-label="${esc(faceAria(face, lang))}"${disabled ? ' aria-disabled="true"' : ''}>
-        <span class="arc-face-name">${faceLabel(face)}</span>
+        aria-label="${originals.get(face.id)}"${disabled ? ' aria-disabled="true"' : ''}>
+        <span class="arc-face-name">${originals.get(face.id)}</span>
         ${paired ? `<span class="arc-face-tag">${esc(arcText('unpair', lang))}</span>` : ''}
       </button></li>`;
   }).join('') : '';
@@ -394,8 +402,8 @@ function legacyPanel({ view, local, lang }) {
     return `<li class="arc-slot${paired ? ' arc-slot-paired' : ''}" data-arc-slot="${esc(face.id)}">
       <button type="button" class="arc-control arc-slot-btn"${key ? ` data-arc-action="${esc(key)}"` : ''}
         data-arc-value="${esc(face.id)}" aria-disabled="${disabled}"
-        aria-label="${esc(faceAria(face, lang))}"><span class="arc-face-name">${faceLabel(face)}</span>
-        ${target ? `<span class="arc-face-tag">${humanize(target.id)}</span>` : ''}</button></li>`;
+        aria-label="${starters.get(face.id)}"><span class="arc-face-name">${starters.get(face.id)}</span>
+        ${target ? `<span class="arc-face-tag">${originals.get(target.id) ?? ''}</span>` : ''}</button></li>`;
   }).join('') : '';
 
   const submitKey = add('legacy-submit', { kind: 'submit', intent: { type: 'ARC', op: 'legacy',
@@ -427,16 +435,17 @@ function legacyPanel({ view, local, lang }) {
   </div>` };
 }
 
-function refitPanel({ view, local, lang }) {
+function refitPanel({ view, local, lang, labels }) {
   const { actions, add } = registry();
   const pending = view?.pending;
   const ids = pending && pending.kind === 'refit' ? pending.ids : [];
   const selected = local.selectedId;
+  const names = displayNames(ids, labels.cards, lang === 'zh' ? '卡牌' : 'Card');
   const choices = ids.map(id => {
     const key = add(`refit-${id}`, { kind: 'local', id: 'select-card', value: id });
     return `<li class="arc-face" data-arc-refit="${esc(id)}">
       <button type="button" class="arc-control arc-face-btn" data-arc-action="${esc(key)}"
-        data-arc-value="${esc(id)}" aria-pressed="${selected === id}"><span class="arc-face-name">${humanize(id)}</span></button></li>`;
+        data-arc-value="${esc(id)}" aria-pressed="${selected === id}"><span class="arc-face-name">${names.get(id)}</span></button></li>`;
   }).join('');
   const acceptKey = selected ? add('refit-accept', { kind: 'submit', intent: { type: 'ARC', op: 'refit', id: selected } }) : null;
   const declineKey = add('refit-decline', { kind: 'submit', intent: { type: 'ARC', op: 'refit', id: null } });
@@ -481,13 +490,13 @@ const BUILDERS = {
 // Empty-save rule: only start and advanced may render without a Public9 view.
 const VIEW_OPTIONAL = new Set(['start', 'advanced']);
 
-export function arcPanel({ name, view = null, local = null, locale = 'zh', persona = 'male' } = {}) {
+export function arcPanel({ name, view = null, local = null, locale = 'zh', persona = 'male', labels = {} } = {}) {
   if (typeof name !== 'string' || !NAMES.has(name)) throw new Error(`Unknown arc panel: ${String(name)}`);
   if (view == null && !VIEW_OPTIONAL.has(name)) throw new Error(`arc-panels: the ${name} panel requires a view`);
   if (view !== null && (typeof view !== 'object' || Array.isArray(view))) throw new Error('arc-panels: view must be a Public9 object');
   const lang = localeOf(locale);
   const state = safeLocal(local);
-  const built = BUILDERS[name]({ view, local: state, lang, persona: personaOf(persona) });
+  const built = BUILDERS[name]({ view, local: state, lang, labels, persona: personaOf(persona) });
   for (const action of Object.values(built.actions)) {
     if (!action || !['start', 'choice', 'submit', 'local'].includes(action.kind)) {
       throw new Error(`arc-panels: invalid action kind for ${name}`);

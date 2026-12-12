@@ -43,6 +43,7 @@
   letter-spacing: .06em;
   text-transform: uppercase;
 }
+[data-arc] :is(.arc-stage-relic-rules, .arc-stage-notice) .arc-stage-label { text-transform: none; }
 [data-arc] .arc-stage-door-cue {
   align-self: flex-start;
   padding: 2px 8px;

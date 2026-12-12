@@ -9,6 +9,8 @@ import { formatRelicRules } from '../../src/ui/relic-format.js';
 import { towerMarkup, towerModel, towerPicker } from '../../src/ui/tower-view.js';
 import { panelCase } from '../fixtures/arc-panels.mjs';
 import { fixtureCopy, stageCase, STAGE_CASES } from '../fixtures/arc-stage.mjs';
+import * as api from '../../src/engine/arc-run.js';
+import { campaignCase } from '../fixtures/arc-campaigns.js';
 import { checkpoints } from '../fixtures/arc-presenter.mjs';
 import { crownDoor, gameAction } from '../fixtures/forge-overheat.js';
 import * as tower from '../fixtures/tower-policy.js';
@@ -193,5 +195,24 @@ test('no injection preserves the complete legacy HTML byte for byte', () => {
     const s = travelerTowerView(traveler.until(start, state => state.activeLeg.scene.kind === scene));
     const html = towerMarkup(s, towerModel(s, 'en'), { page: 0, narrative: '' });
     assert.equal(createHash('sha256').update(html).digest('hex'), hash, scene);
+  }
+});
+
+test('real Story campaigns resolve instance, spoil and legacy labels in both locales', () => {
+  for (const name of ['refit', 'legacy', 'recall', 'clear-draft', 'dig-choice']) {
+    const { init, commands } = campaignCase(name);
+    const state = commands.reduce((s, command) => api.stepArc(s, command).state, api.createArc(init));
+    const local = name === 'recall' ? { dialog: 'recall' } : {};
+    for (const locale of ['zh-CN', 'en']) {
+      const en = locale === 'en';
+      const { html } = presentArc({ state, api, locale, local });
+      const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+      assert.doesNotMatch(text, /tower:\d+|leg\s*\d+:spoil:|\bcard\s+\d+\b|\b(strike|defend|grit)\b|twin cut/);
+      if (name === 'refit') assert.match(text, en ? /Grit\+ Twin Cut\+/ : /斗志\+ 双斩\+/);
+      if (name === 'legacy') assert.match(text, en ? /Grit #1 Grit #2 Twin Cut\+.*Strike #1.*Defend #1/ : /斗志 #1 斗志 #2 双斩\+.*打击 #1.*防御 #1/);
+      if (name === 'recall') assert.match(text, en ? /Slag Apron.*Grit #1.*Grit #2.*Twin Cut\+/ : /炉裙.*斗志 #1.*斗志 #2.*双斩\+/);
+      if (name === 'clear-draft') assert.match(text, en ? /Clear Draft.*Rules: / : /通层选牌.*规则：/);
+      if (name === 'dig-choice') assert.match(text, en ? /F22 · Row 7.*Last step: / : /22层 · 第 7 行.*上一步结果：/);
+    }
   }
 });

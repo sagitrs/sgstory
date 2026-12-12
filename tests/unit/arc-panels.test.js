@@ -134,7 +134,7 @@ test('recall distinguishes lostGold 0 from non-zero and shows each warning', () 
   assert.match(mine.html, /data-arc-warning="minigame"/);
   // Recall surfaces principal, returned gold, keep cap, HP and next stops.
   for (const token of [/data-arc-principal>40</, /data-arc-returned>60</, /Keep up to 2\./, /HP after first aid/,
-    /tower:22/, /Stored automatically/]) assert.match(safe.html, token);
+    /F22 · Row 1/, /Stored automatically/]) assert.match(safe.html, token);
 });
 
 test('recall per-item keep toggles map to the keep local action', () => {
@@ -215,6 +215,10 @@ test('HTML escaping protects every interpolation', () => {
   const hostile = panelCase('legacy');
   hostile.view.legacy.cards = [{ id: '"><script>alert(1)</script>', cardId: '<img src=x onerror=alert(1)>', upgraded: false, forgeRank: 0 }];
   hostile.view.legacy.slots = [{ id: 'x', cardId: '"><b>', upgraded: false, forgeRank: 0 }];
+  for (const group of ['cards', 'slots']) {
+    const face = hostile.view.legacy[group][0];
+    hostile.labels[group][face.id] = face.cardId;
+  }
   const screen = arcPanel({ name: 'legacy', ...hostile, locale: 'en' });
   assert.doesNotMatch(screen.html, /<script>/);
   assert.doesNotMatch(screen.html, /<img src=x/);
@@ -357,5 +361,20 @@ test('markup never emits a stamp, a settlement intent or a storage call', async 
     // Pause and letter never submit; recall only offers a local confirm.
     if (name === 'pause') assert.ok(actionsOf(screen).every(action => action.kind === 'local'));
     if (name === 'recall') assert.ok(actionsOf(screen).every(action => action.kind === 'local'));
+  }
+});
+
+test('localized panel labels include paired cards, stored loot and numbered duplicates', () => {
+  for (const locale of ['zh', 'en']) {
+    const en = locale === 'en';
+    for (const [name, fixture] of [['legacy', 'legacy-two'], ['refit', 'refit'], ['recall', 'recall-safe']]) {
+      const data = panelCase(fixture, locale);
+      if (name === 'refit') data.labels.cards['card-12'] = data.labels.cards['card-11'];
+      const text = arcPanel({ name, ...data }).html.replace(/<[^>]+>/g, ' ');
+      assert.doesNotMatch(text, /tower:\d+|leg\s*\d+:spoil:|\bcard\s+\d+\b|\b(strike|defend|grit)\b|twin cut/);
+      if (name === 'legacy') assert.match(text, en ? /Strike.*Grit\+.*Defend.*Twin Cut/s : /打击.*斗志\+.*防御.*双斩/s);
+      if (name === 'refit') assert.match(text, en ? /Grit\+ #1.*Grit\+ #2/s : /斗志\+ #1.*斗志\+ #2/s);
+      if (name === 'recall') assert.match(text, en ? /Twin Cut\+.*First Hammer/s : /双斩\+.*第一把锤/s);
+    }
   }
 });

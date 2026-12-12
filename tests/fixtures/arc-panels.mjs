@@ -42,7 +42,7 @@ function viewFor(name) {
   } else if (name === 'recall' || name === 'recall-safe') {
     view.scene = 'safe-recall';
     view.recall = { legId: 'leg-1', reason: 'safe-recall', principal: 40, earned: 60, lostGold: 0, keepCap: 2,
-      eligibleIds: ['spoil:a', 'spoil:b'], autoIds: ['spoil:c'], hp: 23,
+      eligibleIds: ['spoil:a', 'spoil:b'], autoIds: ['first-hammer'], hp: 23,
       next: [{ depth: 'tower:22', row: 1, col: null }, { depth: 'tower:23', row: 2, col: 1 }] };
   } else if (name === 'recall-fight') {
     view.scene = 'fight';
@@ -52,7 +52,7 @@ function viewFor(name) {
   } else if (name === 'recall-minigame') {
     view.scene = 'minigame';
     view.recall = { legId: 'leg-1', reason: 'minigame-forfeit', principal: 40, earned: 60, lostGold: 12, keepCap: 1,
-      eligibleIds: [], autoIds: ['spoil:c'], hp: 23, next: [{ depth: 'tower:22', row: 1, col: null }] };
+      eligibleIds: [], autoIds: ['first-hammer'], hp: 23, next: [{ depth: 'tower:22', row: 1, col: null }] };
   } else if (name === 'letter' || name === 'letter-1') {
     view.act = 1;
     view.pending = { kind: 'letter', act: 1 };
@@ -74,7 +74,13 @@ function localFor(name) {
 
 export function panelCase(name, locale = 'zh') {
   const lang = locale === 'en' ? 'en' : 'zh';
-  return { view: viewFor(name), local: localFor(name), locale: lang };
+  const labels = {
+    cards: { 'card-11': lang === 'en' ? 'Grit+' : '斗志+', 'card-12': lang === 'en' ? 'Twin Cut' : '双斩' },
+    slots: { 'card-1': lang === 'en' ? 'Strike' : '打击', 'card-2': lang === 'en' ? 'Defend' : '防御' },
+    spoils: { 'spoil:a': lang === 'en' ? 'Twin Cut+' : '双斩+', 'spoil:b': lang === 'en' ? 'Grit' : '斗志' },
+    stored: { 'first-hammer': lang === 'en' ? 'First Hammer' : '第一把锤' },
+  };
+  return { view: viewFor(name), local: localFor(name), locale: lang, labels };
 }
 
 // Browser smoke: which panel owns each captured state.
@@ -91,7 +97,7 @@ export const STATES = [
 
 // Mounts one panel into an isolated document. The module reads only the
 // fixture, then the page performs the geometry/contrast assertions itself.
-export async function mountPanel({ panel, view, local, locale, persona }) {
+export async function mountPanel({ panel, view, local, locale, persona, labels }) {
   // Absolute module/art paths need the site root, not the fixture folder.
   if (!document.querySelector('base')) {
     const base = document.createElement('base');
@@ -118,7 +124,7 @@ export async function mountPanel({ panel, view, local, locale, persona }) {
     document.head.append(link);
   }
   document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
-  const screen = module.arcPanel({ name: panel, view, local, locale, persona: persona ?? 'male' });
+  const screen = module.arcPanel({ name: panel, view, local, locale, labels, persona: persona ?? 'male' });
   document.body.innerHTML = `<div id="game" class="worlds"><div data-arc-host></div></div>`;
   document.querySelector('[data-arc-host]').innerHTML = screen.html;
   // Bind clicks exactly like the controller would: key -> Screen.actions.
@@ -188,7 +194,7 @@ export async function smoke({ browser, baseURL, outDir } = {}) {
       await viewport(w, h);
       for (const { state, panel, case: caseName } of STATES) {
         const config = panelCase(caseName, lang);
-        await p.evaluate(mountPanel, { panel, view: config.view, local: config.local, locale: lang === 'en' ? 'en' : 'zh' });
+        await p.evaluate(mountPanel, { panel, ...config });
         await p.until(() => !!document.querySelector('[data-arc]'));
         const initial = await p.evaluate(state => ({ state, ...({
           documentElement: document.documentElement.scrollWidth, client: document.documentElement.clientWidth,

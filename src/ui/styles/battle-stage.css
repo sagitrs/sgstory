@@ -229,3 +229,27 @@
   background: linear-gradient(var(--trail), transparent);
   clip-path: polygon(0 0, 100% 0, 52% 100%);
 }
+
+/* Story adds Pause and sometimes Guard. Keep their row independent of the title. */
+#game.worlds .bands:has(> .battle-header > [data-arc-action]) {
+  grid-template-rows: 52px auto minmax(0, 1fr) 48px 44px 150px 44px;
+}
+.battle-header:has(> [data-arc-action]) {
+  flex-wrap: wrap;
+  padding-inline-start: 0;
+}
+.battle-header:has(> [data-arc-action]) .battle-heading-group {
+  flex: 0 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: 6px;
+}
+.battle-header:has(> [data-arc-action]) .battle-heading,
+.battle-header:has(> [data-arc-action]) .battle-heading-group > div {
+  white-space: normal;
+  overflow: visible;
+  flex-wrap: wrap;
+}
+.battle-header > [data-arc-action] { flex: 1 0 auto; }

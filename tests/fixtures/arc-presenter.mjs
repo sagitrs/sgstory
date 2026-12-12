@@ -160,7 +160,10 @@ function inspect() {
   const ids = all('[id]').map(node => node.id);
   const refs = [...document.body.innerHTML.matchAll(/url\(#([^)]+)\)/g)].map(match => match[1]);
   const controls = all('button, a').map(node => [node.dataset.arcAction ?? node.dataset.testid ?? node.textContent, ...rect(node)]);
-  return { controls, text: document.querySelector('.bands').innerText,
+  const clipped = all('.battle-heading, .battle-heading-group > div, .battle-header span, .battle-header button')
+    .filter(node => node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight)
+    .map(node => node.textContent);
+  return { controls, clipped, text: document.querySelector('.bands').innerText,
     hit: all('.actor,.actor-face,.standee,[data-stage-aim],[data-card-id]').map(rect),
     overflow: Math.max(...all('html,body,#game,.bands,[data-arc]').map(n => n.scrollWidth - n.clientWidth)),
     invalid: [...ids.filter((id, i) => ids.indexOf(id) !== i), ...refs.filter(id => !ids.includes(id))],
@@ -212,6 +215,7 @@ export async function smoke({ browser, baseURL, outDir } = {}) {
           const pair = await evaluate((n, l) => window.renderCase(n, l), name, lang);
           const before = await evaluate(inspect);
           const key = cell + '/' + name;
+          assert.deepEqual(before.clipped, [], key);
           if (active) {
             assert.equal(before.backdrop, cases[name].view.depth);
             if (dir) await shot(join(dir, name + '-first.png'));
@@ -237,6 +241,7 @@ export async function smoke({ browser, baseURL, outDir } = {}) {
           if (name === 'f27-impact') assert.ok(await evaluate(() => window.playImpact()));
           await until(() => [...document.images].every(i => i.complete));
           const info = await evaluate(inspect);
+          assert.deepEqual(info.clipped, [], key);
           assert.deepEqual(info.invalid, [], key);
           assert.deepEqual(info.broken, [], key);
           assert.equal(info.overflow, 0, key);

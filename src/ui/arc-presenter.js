@@ -41,8 +41,28 @@ function controls(actions, view, locale, choice, label) {
 const scroll = body => `<div style="grid-row:1/-1;min-height:0;overflow:auto">${body}</div>`;
 const nav = body => `<nav class="arc-actions" style="padding:8px 14px 0">${body}</nav>`;
 
-function panelScreen(name, view, local, locale, persona, vm) {
-  const panel = arcPanel({ name, view, local, locale, persona });
+function panelLabels(name, view, vm, leg) {
+  const cardName = card => card && vm.print(card).name;
+  const instance = id => leg.deck.find(card => card.id === id);
+  const names = (ids, resolve) => Object.fromEntries(ids.map(id => [id, resolve(id)]));
+  if (name === 'legacy') {
+    const faces = list => Object.fromEntries(list.map(face => [face.id, cardName(face)]));
+    return { cards: faces(view.legacy.cards), slots: faces(view.legacy.slots) };
+  }
+  if (name === 'refit') return { cards: names(view.pending.ids, id => cardName(instance(id))) };
+  if (name === 'recall') {
+    const cargo = [...leg.newCargo, ...leg.upgradeDeltas];
+    const spoils = names(view.recall.eligibleIds, id => {
+      const spoil = cargo.find(entry => entry.id === id);
+      if (spoil?.relicId) return vm.item(spoil.relicId).name;
+      return cardName(spoil?.card ?? instance(spoil?.instanceId));
+    });
+    return { spoils, stored: names(view.recall.autoIds, id => vm.item(id).name) };
+  }
+}
+
+function panelScreen(name, view, local, locale, persona, vm, leg) {
+  const panel = arcPanel({ name, view, local, locale, persona, labels: panelLabels(name, view, vm, leg) });
   const { actions } = panel;
   // The controller restores focus by matching the key on the next paint.
   // Keep D's local actions: the controller validates recall and files letters.
@@ -132,7 +152,8 @@ function stageScreen(view, local, vm, copy) {
     view.row === 11 && view.choices.some(c => c.intent?.verbId === 'deliver'));
   const doors = view.pending ? [] : view.doors;
   const list = !deploy && !endpoint && !doors.length && view.choices.length;
-  const scene = deploy ? 'reward' : list && !['shop', 'rest', 'district', 'revisit'].includes(view.scene) ? 'event' : view.scene;
+  const draft = choices.some(choice => choice.key.startsWith('draft/'));
+  const scene = deploy ? 'reward' : list && !draft && !['shop', 'rest', 'district', 'revisit'].includes(view.scene) ? 'event' : view.scene;
   const duel = choices.find(c => c.intent?.verbId === 'duel');
   const primary = endpoint && duel ? choices.filter(c => c.intent?.verbId !== 'attack') : choices;
   const stage = render({ ...view, doors, scene, choices: primary, row: endpoint ? 11 : view.row === 11 ? null : view.row,
@@ -165,7 +186,7 @@ export function presentArc({ api, state, local = {}, locale = 'zh', persona, pag
   const vm = towerModel(tower, locale, { subhand, dismissed: local.dismissed, arcView: view });
   const name = local.dialog === 'pause' ? 'pause' : local.dialog === 'recall' && view.recall ? 'recall' : view.pending?.kind;
   if (['pause', 'recall', 'letter', 'refit', 'legacy'].includes(name)) {
-    return panelScreen(name, view, local, locale, persona, vm);
+    return panelScreen(name, view, local, locale, persona, vm, tower.activeLeg);
   }
   const combat = vm.phase === 'combat';
   const native = !view.pending && (combat || vm.phase === 'minigame');

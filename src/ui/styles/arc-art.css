@@ -1,0 +1,76 @@
+/* Story 0.3.0 art. Every selector is isolated under [data-arc]; no rule here
+   reaches Classic, Kiln, Sandbox, Tavern or the legacy Tower views. */
+
+[data-arc] .arc-art-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  shape-rendering: geometricPrecision;
+}
+
+[data-arc] .standee > .arc-art-svg,
+[data-arc] .impact-afterimage > .arc-art-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+[data-arc] .arc-art-backdrop {
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: .88;
+  shape-rendering: geometricPrecision;
+  pointer-events: none;
+}
+
+[data-arc] .battle-art > .arc-art-backdrop,
+[data-arc] .backdrop > .arc-art-backdrop {
+  position: absolute;
+  inset: 0;
+}
+
+[data-arc] .arc-art-sheet {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  gap: 4px;
+  align-items: end;
+  min-width: 0;
+}
+
+[data-arc] .arc-art-cell {
+  display: block;
+  width: 76px;
+  max-width: 100%;
+  aspect-ratio: 120 / 144;
+}
+
+[data-arc] .arc-art-cell > .arc-art-svg { width: 100%; height: 100%; }
+
+[data-arc] .arc-art-sheet figure {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+}
+
+[data-arc] .arc-art-sheet figcaption {
+  max-width: 100%;
+  overflow: hidden;
+  font: 600 9px/11px system-ui, sans-serif;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-arc] .arc-art-svg,
+  [data-arc] .arc-art-svg *,
+  [data-arc] .arc-art-backdrop,
+  [data-arc] .arc-art-backdrop * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -186,7 +186,7 @@ const portraits = {
 
 const artPoint = ([x, y], mirror) => [100 * (mirror ? 1 - x : x), 100 * y];
 
-export function standee(actor, travelerJob, persona = 'male') {
+export function standee(actor, travelerJob, persona = 'male', override = null) {
   persona = persona === 'female' ? 'female' : 'male';
   const key = travelerJob ?? actor.definition?.id ?? 'unknown';
   const artKey = travelerJob ? `traveler-${persona}-${travelerJob}` : key;
@@ -206,6 +206,9 @@ export function standee(actor, travelerJob, persona = 'male') {
       const [x, y] = artPoint(art.feet, mirror);
       artStyle = `--webp-feet-x:${x}%;--webp-feet-y:${y}%;`;
     }
+  } else if (override) {
+    drawing = override.svg;
+    aim = override.aim;
   } else if (art) {
     const mirror = art.facing !== facing;
     aim = artPoint(art.aim, mirror);

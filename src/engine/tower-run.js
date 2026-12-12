@@ -38,6 +38,15 @@ const path = 'tower run';
 const need = (ok, reason) => check(ok, path, reason);
 const deny = reasonKey => ({ allowed: false, reasonKey });
 const allow = (params = {}, requiresConfirm = false) => ({ allowed: true, params, requiresConfirm });
+// Only runtime projections carry this binding. Traveler and transactions
+// spread enumerable symbols, while wire data cannot supply one.
+const arcPorts = Symbol('arcPorts');
+export const withArcPorts = (state, ports) => ({ ...state, [arcPorts]: ports });
+export function withoutArcPorts(state) {
+  const { [arcPorts]: _, ...plain } = state;
+  return plain;
+}
+
 const schemaOk = state => state.schema === TOWER_SCHEMA && state.rules === TOWER_RULES && state.mode === TOWER_MODE;
 // Only the worlds/8 adapter supplies this field. Pinned writers keep their old pools and receipts.
 const jobOf = state => state.activeLeg?.jobId ?? state.equippedJobId;
@@ -157,7 +166,11 @@ function floorFor(seed, route) {
   dealtRoutes.set(route, { seed, floor });
   return floor;
 }
-const floorOf = state => floorFor(state.seed, routeOf(state));
+function floorOf(state) {
+  const floor = floorFor(state.seed, routeOf(state));
+  const transform = state[arcPorts]?.floor;
+  return transform ? transform(state, structuredClone(floor)) : floor;
+}
 const visibleNode = ({ event, card, ...node }, chronicle) => ({ ...node,
   ...(event && chronicle && node.world === 'kiln' && node.star === 1 && event.id === 'two-wanderers' && { hint: 'travel-pack' }),
   ...(event && chronicle && node.world === 'kiln' && node.star === 1 && event.id === 'monument-of-patches' && { hint: 'copper-ring' }) });
@@ -249,6 +262,10 @@ function pickRelic(state, node, faction, tier, excluded, domain, sameTier = fals
   return null;
 }
 function makeDraft(state, node) {
+  const ids = generateDraft(state, node);
+  return state[arcPorts]?.draft?.(state, node, ids) ?? ids;
+}
+function generateDraft(state, node) {
   if (!jobOf(state) && !isEcho(state.activeLeg) && !themedDepth(state)) return eraDraft(state, node);
   const pools = cardPools(state, node.world, 'draft');
   const ids = [];
@@ -266,6 +283,10 @@ function makeDraft(state, node) {
   return ids;
 }
 function makeShop(state, node) {
+  const offers = generateShop(state, node);
+  return state[arcPorts]?.stock?.(state, node, offers) ?? offers;
+}
+function generateShop(state, node) {
   const excluded = [...owned(state)];
   if (!jobOf(state) && !isEcho(state.activeLeg) && !themedDepth(state)) return generateEraShop({ ...state, items: excluded }, node);
   const rng = (...domain) => nodeRng(state, node, ...domain);
@@ -305,7 +326,8 @@ function quotesFor(state, deck) {
   if (world === 'kiln') duel.hp += 28 * Math.abs(3 - star);
   const deliver = quoteEndpoint(def, 'chaos', aid);
   const freight = leg.routeFreight === deliver.itemId ? 0 : freightFor(pack).price;
-  return { aid, duel, deliver: { ...deliver, freight, total: deliver.gold + freight }, transit: leg.transit };
+  const quotes = { aid, duel, deliver: { ...deliver, freight, total: deliver.gold + freight }, transit: leg.transit };
+  return state[arcPorts]?.quotes?.(state, quotes) ?? quotes;
 }
 export const towerQuotes = state => quotesFor(state, state.activeLeg?.deck);
 
@@ -633,6 +655,8 @@ function planUpstairs(state, verb, entity, selection, maxAct) {
       return wallet(leg) >= quote.freight ? allow({ freight: quote.itemId, quote }, true) : { ...deny('notEnoughGold'), params: { quote } };
     }
     if (verb === 'deliver' && target?.entityKind === 'object') {
+      const reason = state[arcPorts]?.deliver?.(state);
+      if (reason) return deny(reason);
       return wallet(leg) >= quote.total ? allow({ quote }, true) : { ...deny('notEnoughGold'), params: { quote } };
     }
   }
@@ -669,7 +693,9 @@ const viableCard = (card, heroId) => {
 
 // Same physical slot and viability rules as F20 Hamlet, with the Masterwork
 // face chosen before Instruction checks. Originals never leave the vault.
-function checkoutLoadoutLoans(base, heroId, loadout, jobId) {
+function checkoutLoadoutLoans(state, loadout, destination) {
+  const { base, heroId } = state;
+  const jobId = jobOf(state);
   const { upgradedStarterIds = [], vaultCardIds = [], relicIds = [], activeKeepsake = null, principal = 0 } = loadout;
   const orderedIds = ids => Array.isArray(ids) && [...ids].every(id => typeof id === 'string' && id.length) && new Set(ids).size === ids.length;
   need([upgradedStarterIds, vaultCardIds, relicIds].every(orderedIds), 'invalidSelection');
@@ -713,10 +739,12 @@ function checkoutLoadoutLoans(base, heroId, loadout, jobId) {
     'invalidSpecialCard');
   const ownedLoans = { cardIds: originals.map(card => card.id), relicIds, keepsakeIds: keepsakes, linkedJamId };
   const treasuryAfter = base.treasury - principal;
-  return { base: { ...base, treasury: treasuryAfter }, deck: [...originals, ...jam, ...base.curses, ...training],
+  const loans = { base: { ...base, treasury: treasuryAfter }, deck: [...originals, ...jam, ...base.curses, ...training],
     lockedLoadout: structuredClone({ upgradedStarterIds, vaultCardIds, relicIds, activeKeepsake, principal }),
     combatItems: [...relicIds, ...(activeKeepsake === null ? [] : [activeKeepsake])], principal, ownedLoans: structuredClone(ownedLoans),
     entry: { kind: 'loan', ownedLoans: structuredClone(ownedLoans), principal, treasuryAfter } };
+  const params = { ...destination, loans };
+  return state[arcPorts]?.loans?.(state, params) ?? params;
 }
 
 function salvageVault(base, kind, id, heroId, jobId) {
@@ -748,8 +776,7 @@ function embarkPlan(state, entity, selection, maxAct) {
     pack.world === 'kiln' ? kilnRouteForStar(pack.star) : towerRoute(sideDepth, null, pack.star);
   need(route, 'unknown route');
   const { depthId, routeId, sourcePackId: packId, world } = route;
-  const loans = checkoutLoadoutLoans(state.base, state.heroId, carrying, jobOf(state));
-  return allow({ routeKind, packId, world, depthId, routeId, loans }, true);
+  return allow(checkoutLoadoutLoans(state, carrying, { routeKind, packId, world, depthId, routeId }), true);
 }
 
 function plan(state, verb, entity, selection, maxAct) {
@@ -912,6 +939,13 @@ function upgradeSpoil(tx, card, node, from, forgeRankDelta = 1) {
   if (!loaned) leg.newCargo = leg.newCargo.map(spoil => spoil.card?.id === card.id ? { ...spoil, card } : spoil);
   tx.audit({ kind: 'upgrade', instanceId: card.id, sourceNodeId: node.id, sourceKind: from });
 }
+function smithUpgrade(tx, node, id) {
+  const leg = tx.next.activeLeg;
+  const card = smithFace(leg.deck.find(card => card.id === id));
+  leg.deck = leg.deck.map(instance => instance.id === id ? card : instance);
+  upgradeSpoil(tx, card, node, 'smith');
+}
+
 function freight({ next, audit }, node, itemId) {
   next.activeLeg.routeFreight = itemId;
   patchRoute(next, { routeFreight: itemId });
@@ -1210,7 +1244,8 @@ function settleFight(tx, node, record) {
           rng('drop-tier', 0).nextInt(1, 4) <= 3 ? 'uncommon' : 'rare', excluded, ['drop', 0]);
     offer = { gold, relic };
   }
-  changeGold(tx, offer.gold, node.id, 'combat');
+  const payout = next[arcPorts]?.payout?.(next, node, offer.gold) ?? offer.gold;
+  changeGold(tx, payout, node.id, 'combat');
   if (offer.relic) relicLoot(tx, offer.relic.id, node, 'combat');
   const draft = makeDraft(next, node);
   if (type === 'endpoint') {
@@ -1240,7 +1275,48 @@ function beginFight(tx, node, encounter, record, targetId = null, assistDef = nu
     ...combatOptions(leg), curseImmunity: origin.curseImmunity, visit: leg.routeKey, targetId, assistDef,
     startRng: nodeRng(next, node, 'combat', targetId) }, record);
   leg.scene = { ...scene, col: node.col, origin };
+  if (scene.combat.phase === COMBAT_PHASES.PLAYER && next[arcPorts]?.opening) {
+    const { block, energy, refitId } = next[arcPorts].opening(next, node);
+    origin.opening = { block, energy, refitId };
+    applyOpening(leg.scene, origin.opening, record);
+  }
   return settleFight(tx, node, record);
+}
+
+function arcBlock(player, amount, id, record) {
+  const before = player.block;
+  player.block += amount;
+  if (amount) record?.({ operation: 'block', source: { kind: 'arc', id }, before, after: player.block });
+}
+
+function applyOpening(fight, { block, energy, refitId }, record) {
+  need(validGold(block) && validGold(energy) && (refitId === null || typeof refitId === 'string'), 'invalid opening');
+  fight.combat.player.energy += energy;
+  arcBlock(fight.combat.player, block, 'opening', record);
+}
+
+// towerSetup preserves the deck instance ID. Run before card effects so
+// preview, replay and even a lethal play see the same one-time gain.
+function playHooks(state) {
+  const refitId = state[arcPorts] && state.activeLeg.scene.origin.opening?.refitId;
+  if (!refitId || !state.activeLeg.deck.some(card => card.id === refitId)) return;
+  return {
+    beforePlay({ fight, record }, { instance, trace }) {
+      if (instance.id !== refitId || fight.tower.refitUsed) return;
+      fight.tower.refitUsed = true;
+      arcBlock(fight.combat.player, 3, 'refit', record);
+      if (trace) trace.blockGain += 3;
+    },
+  };
+}
+
+function guardFight(fight, record) {
+  const { combat, inputs } = fight;
+  need(combat.phase === COMBAT_PHASES.PLAYER && combat.player.energy >= 1, 'guard unavailable');
+  need(inputs.length < MAX_ERA_INPUTS - 1 && !inputs.some(([op]) => op === 'arc-guard'), 'guard exhausted');
+  const player = { ...combat.player, energy: combat.player.energy - 1 };
+  arcBlock(player, 4, 'guard', record);
+  return { ...fight, combat: { ...combat, player }, inputs: [...inputs, ['arc-guard']] };
 }
 
 export function replayTowerFight(state, record) {
@@ -1252,14 +1328,27 @@ export function replayTowerFight(state, record) {
   let fight = startTowerCombat({ ...economy(state), hp: scene.entryHP, items: leg.combatItems }, node, encounter,
     { ...combatOptions(leg), curseImmunity: scene.origin.curseImmunity, visit: leg.routeKey, targetId, assistDef,
       startRng: restoreRng(scene.startRng) }, record);
-  for (const [op, instanceId, target] of scene.inputs) {
-    fight = op === 'end' ? endTowerTurn(fight, record) : playTowerCard(fight, instanceId, target, leg.combatItems, record);
+  if (Object.hasOwn(scene.origin, 'opening')) {
+    need(state[arcPorts], 'unbound opening');
+    applyOpening(fight, scene.origin.opening, record);
+  }
+  const hooks = playHooks(state);
+  for (const input of scene.inputs) {
+    const [op, instanceId, target] = input;
+    if (op === 'arc-guard') {
+      need(state[arcPorts] && input.length === 1, 'invalid guard input');
+      fight = guardFight(fight, record);
+    } else if (op === 'end') fight = endTowerTurn(fight, record);
+    else {
+      need(op === 'play', 'unknown combat input');
+      fight = playTowerCard(fight, instanceId, target, leg.combatItems, record, hooks);
+    }
   }
   return deepFreeze({ ...fight, origin: scene.origin, col: scene.col, inputs: scene.inputs });
 }
 export function previewTowerPlay(state, instanceId, targetId = null) {
   need(state.activeLeg?.scene.kind === 'fight', 'no active combat');
-  return forecastPlay(state.activeLeg.scene, instanceId, targetId, state.activeLeg.combatItems);
+  return forecastPlay(state.activeLeg.scene, instanceId, targetId, state.activeLeg.combatItems, playHooks(state));
 }
 export function previewTowerRunEndTurn(state) {
   need(state.activeLeg?.scene.kind === 'fight', 'no active combat');
@@ -1365,11 +1454,7 @@ function commitVerb(state, { verbId, entityId, selection }, params, record) {
       advance(next, ['stillness']);
       break;
     case 'rest': case 'smith': {
-      if (params.upgrade) {
-        const card = smithFace(leg.deck.find(card => card.id === params.upgrade));
-        leg.deck = leg.deck.map(instance => instance.id === card.id ? card : instance);
-        upgradeSpoil(tx, card, node, 'smith');
-      }
+      if (params.upgrade) smithUpgrade(tx, node, params.upgrade);
       leg.hp += params.heal;
       advance(next, ['rest', params.upgrade ?? null]);
       break;
@@ -1378,14 +1463,60 @@ function commitVerb(state, { verbId, entityId, selection }, params, record) {
       changeGold(tx, -params.quote.freight, node.id, 'freight');
       freight(tx, node, params.freight);
       break;
-    case 'deliver':
+    case 'deliver': {
+      const reason = next[arcPorts]?.deliver?.(next);
+      need(!reason, reason);
       changeGold(tx, -params.quote.total, node.id, 'deliver');
       freight(tx, node, null);
       if (!leg.transit) patchRow(next, { done: true, receipt: ['deliver'] });
       return markClear(tx, node, 'deliver');
+    }
     default: need(false, 'unhandled verb');
   }
   return tx.publish();
+}
+
+// K owns the outer action and revision. Supply only this substep's receipts.
+export function applyArcEffect(tower, effect, record) {
+  const ports = tower[arcPorts];
+  need(schemaOk(tower) && typeof ports?.effect === 'function', 'unbound arc effect');
+  const reason = ports.effect(tower, effect);
+  need(reason === null, reason ?? 'invalid arc effect');
+  const tx = transaction(tower);
+  const { next } = tx;
+  const leg = next.activeLeg;
+  const row = rowOf(next);
+  const node = currentNode(next);
+  need(row && !row.done && !leg.peaceful && !leg.transit && node?.r === row.r && node.col === row.col, 'inactive row');
+  const { scene } = leg;
+  switch (effect.kind) {
+    case 'smith': {
+      shape(effect, ['kind', 'id', 'cost'], [], path);
+      need(scene.kind === 'shop' && node.type === 'shop' && node.r === 4 && !row.sold.includes('arc-smith'), 'smith unavailable');
+      need(effect.cost === 25 && wallet(leg) >= 25, 'invalid smith payment');
+      need(typeof effect.id === 'string' && canUpgrade(next, effect.id), 'invalidUpgrade');
+      changeGold(tx, -25, node.id, 'smith');
+      smithUpgrade(tx, node, effect.id);
+      patchRow(next, { sold: [...row.sold, 'arc-smith'] });
+      break;
+    }
+    case 'work':
+      shape(effect, ['kind', 'itemId'], [], path);
+      need(scene.kind === 'rest' && node.type === 'rest' && node.r === 10 && !leg.routeFreight &&
+        effect.itemId === freightFor(packOf(next)).id, 'work unavailable');
+      freight(tx, node, effect.itemId);
+      advance(next, ['work', effect.itemId]);
+      break;
+    case 'guard':
+      shape(effect, ['kind', 'energy', 'block'], [], path);
+      need(effect.energy === 1 && effect.block === 4 && scene.kind === 'fight' && scene.origin.nodeId === node.id &&
+        [5, 7, 9].includes(node.r) && ['normal', 'elite'].includes(node.type), 'invalid guard');
+      leg.scene = guardFight(scene, record);
+      break;
+    default: need(false, 'unknown arc effect');
+  }
+  const result = deepFreeze(tx.flush());
+  return { tower: result, entries: result.ledgerHead.pendingEntries.slice(tower.ledgerHead.pendingEntries.length) };
 }
 
 const stampFields = ['type', 'campaignId', 'revision'];
@@ -1419,7 +1550,7 @@ function reduceTower(state, command, record, maxAct, replayingJournal) {
   shape(command, playing ? [...stampFields, 'cardInstanceId'] : stampFields, playing ? ['targetId'] : [], path);
   const { scene } = leg;
   const { cardInstanceId, targetId } = command;
-  const fight = playing ? playTowerCard(scene, cardInstanceId, targetId, leg.combatItems, record) : endTowerTurn(scene, record);
+  const fight = playing ? playTowerCard(scene, cardInstanceId, targetId, leg.combatItems, record, playHooks(state)) : endTowerTurn(scene, record);
   fight.inputs = [...scene.inputs, playing ? ['play', cardInstanceId, targetId ?? null] : ['end']];
   if (fight.combat.phase === COMBAT_PHASES.PLAYER && fight.inputs.length < MAX_ERA_INPUTS) {
     return deepFreeze({ ...state, revision: state.revision + 1, activeLeg: { ...leg, scene: fight } });

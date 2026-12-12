@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, realpath, writeFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
-import { PANTHEON_PAIRS } from '../../src/engine/pantheon-cup-duel.js';
+import { cupTier, PANTHEON_PAIRS } from '../../src/engine/pantheon-cup-duel.js';
 import { tavernRules } from '../../src/engine/tavern.js';
 import { minigameControl } from '../../src/ui/minigame-view.js';
 import { TAVERN_KEY, tavernCodec } from '../../src/ui/tavern-storage.js';
@@ -108,10 +108,13 @@ async function verifyState(p, name, state, locale) {
   assert.equal(journal.gameId, cup);
   const root = end ? receipt : table;
   const body = await text(p, root);
+  const labels = await p.evaluate(() => [...document.querySelectorAll('main [aria-label], main [title]')]
+    .flatMap(el => [el.getAttribute('aria-label'), el.title]).join(' '));
+  assert.doesNotMatch(body + ' ' + labels, /\b[a-z]+(?:[-_][a-z]+)+\b|\b(?:hermes|dionysus|heracles|cupid|zeus|ares|hecate|undefined|null)\b|\uFFFD/);
   assert.ok(body.includes(zh ? '诸神酒桌' : 'Pantheon Cup Duel'), body);
   assert.ok(body.includes(v.keeperTipsy + '/15'), body);
-  assert.ok(body.includes(v.playerTipsy + '/' + (v.playerMaxTipsy ?? 19)), body);
-  assert.ok((await text(p, '[data-tolerance]')).includes('Lv' + (v.level ?? 3)));
+  assert.ok(body.includes(v.playerTipsy + '/' + cupTier(v.xpStart).playerMaxTipsy), body);
+  assert.ok((await text(p, '[data-tolerance]')).includes('Lv' + cupTier(v.xpEnd ?? v.xpStart).level));
   const enabled = async suffix => assert.equal(await p.evaluate(sel => {
     const el = document.querySelector(sel);
     return !!el && !el.disabled && el.getAttribute('aria-disabled') !== 'true';
@@ -329,7 +332,10 @@ async function interactions(p) {
   await p.evaluate(key => {
     const set = Storage.prototype.setItem;
     Storage.prototype.setItem = function (id, value) {
-      if (id === key) throw new DOMException('quota', 'QuotaExceededError');
+      if (id === key) {
+        Storage.prototype.setItem = set;
+        throw new DOMException('quota', 'QuotaExceededError');
+      }
       return set.call(this, id, value);
     };
   }, TAVERN_KEY);
@@ -343,6 +349,7 @@ async function raceAndRestore(browser, p) {
   const rival = await browser.newPage(), gate = await browser.newPage();
   try {
     for (const tab of [rival, gate]) await instrument(tab);
+    await p.command('Page.bringToFront');
     const beforePeek = openCup({ ...readCup, commands: readCup.commands.slice(0, -1) });
     await load(p, beforePeek, 'en');
     await observeTurns(p, true, TAVERN_KEY);
@@ -356,6 +363,10 @@ async function raceAndRestore(browser, p) {
     } finally { await p.evaluate(() => { window.releasePublication = true; }); }
     await ready(p, table);
     assert.match(await text(p, slot(0)), /Hecate/);
+    // Drop the held-transaction observer before installing a new fixture.
+    await p.evaluate(() => { window.loading = true; });
+    await p.command('Page.reload');
+    await ready(p, table);
     await load(p, states.claim, 'en');
     await navigate(gate, '/tavern.html');
     await ready(gate, '.tavern-lobby');

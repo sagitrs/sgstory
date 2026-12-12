@@ -1,8 +1,8 @@
 import { HAMLET_SNAPSHOT_LIMIT, sha256Hex } from './hamlet-serialize.js';
 import { array, deepFreeze, integer, shape } from './types.js';
 import { MAX_WORLD_REVISION, validCampaignId, validWorldSeed } from './world-expedition.js';
-import { WORLDS_SAVE_KEY } from '../ui/worlds-storage.js';
 
+const WORLDS_SAVE_KEY = 'sgstory.worlds.v1';
 const PAGE_SIZE = 32, ENTRY_LIMIT = 8192, PAGE_LIMIT = 272 * 1024;
 const encoder = new TextEncoder();
 const need = (ok, why) => { if (!ok) throw new TypeError(`arc journal: ${why}`); };

@@ -56,6 +56,11 @@ async function live(n = 0) {
   return { db, session, api, store, reopen: () => store.open({ raw: db.raw, generation: session.generation }) };
 }
 
+test('Arc page keys share the Worlds save prefix', () => {
+  const digest = sha256Hex('page');
+  assert.equal(arcPageKey(campaignId, 12, digest), `${key}.arc9.${campaignId}.12.${digest}`);
+});
+
 test('canonical receipts, chained page boundaries, frozen replay retains WeakMap state', () => {
   for (const n of [0, 1, 31, 32, 33, 64]) {
     const { journal, snapshot, state, pages, read, api } = history(n);

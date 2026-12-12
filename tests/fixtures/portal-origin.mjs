@@ -71,7 +71,7 @@ const travelerStandees = images('standees',
 const paths = {
   '/': new Set(['/', ...launcher]),
   '/index.html': new Set(['/index.html', ...launcher]),
-  '/worlds.html': new Set(['/worlds.html', '/src/ui/traveler-persona.js', '/src/ui/combat-pace.js', ...storyModules, ...travelerModules, ...travelerStandees,
+  '/worlds.html': new Set(['/worlds.html', '/src/ui/arc-link.js', '/src/ui/traveler-persona.js', '/src/ui/combat-pace.js', ...storyModules, ...travelerModules, ...travelerStandees,
     ...images('cards', 'comet-pulse first-spark greed-debt meteor-ray mirror-prism orbit-guard'),
     ...images('enemies', 'celestial-arbiter far-parallax near-parallax orrery-hound void-sentinel'),
     ...images('relics', 'brass-ephemeris falling-pin morning-lens')]),

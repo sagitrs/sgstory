@@ -62,3 +62,14 @@ export function resolveCustomEntry({ hash, customStatus = 'empty', runId, revisi
   }
   return { kind: 'sandbox', panel };
 }
+
+export const START_HREF = './worlds.html#start';
+
+export function resolveArcEntry({ hash, identity, pending }) {
+  if (hash === '' || hash === '#start') {
+    if (identity === 'no-traveler') return { kind: 'start' };
+    if (identity === 'ready' && pending) return { kind: 'resume-story' };
+  }
+  return resolveWorldsEntry({ hash, hasStory: identity === 'ready',
+    storyAway: identity === 'away', storyRecovery: identity === 'recovery' });
+}

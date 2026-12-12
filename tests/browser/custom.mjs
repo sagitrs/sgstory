@@ -275,7 +275,9 @@ const screenshot = await shots('entry');
 const clock = performance.now();
 try {
   watch(browser); await monitor(browser); await navigate(browser, '/');
-  await browser.until(() => !!document.querySelector('[data-portal-camp]'));
+  await browser.until(() => location.hash === '#start' && !!document.querySelector('[data-arc="start"]'));
+  assert.equal(await raw(browser, WORLDS_SAVE_KEY), null);
+  assert.deepEqual(await writes(browser), []);
   for (const [width, height] of [[350, 740], [360, 640], [390, 844]]) for (const locale of ['en', 'zh-CN']) {
     const p = browser;
     const capture = label => screenshot.capture(p, `${width}x${height}-${locale}-${label}`);
@@ -286,6 +288,7 @@ try {
     for (const path of ['/', '/index.html']) {
       await navigate(p, path);
       await p.until(() => location.pathname === '/worlds.html' && location.hash === '#camp' && !!document.querySelector('[data-portal-camp]'));
+      assert.equal(await raw(p), storyBytes);
       assert.deepEqual(await writes(p), []);
       assert.ok((await rects(p, '.camp-footer button')).every(([left, top, right, bottom, , h]) => left >= 0 && top >= 0 && right <= width && bottom <= height && h >= 44));
       await fit(p);
@@ -296,7 +299,7 @@ try {
     assert.deepEqual(await writes(p), [['storage', 'setItem', LOCALE_KEY]]);
     await p.tap(locale === 'en' ? control('lang-en') : control('lang-zh'));
     if (locale === 'zh-CN') await p.evaluate(key => localStorage.setItem(key, 'zh-CN'), LOCALE_KEY);
-    await navigate(p); await reload(p, 'junction');
+    await navigate(p, '/worlds.html'); await reload(p, 'junction');
     await settings(p); assert.deepEqual(await linkInfo(p, modal), []); await capture('story-settings');
     await sheetPack(p);
     assert.equal(await text(p, `${modal} h2`), locale === 'zh-CN' ? '本层卡池' : 'Floor Pack');

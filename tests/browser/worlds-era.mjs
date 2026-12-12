@@ -5,9 +5,13 @@ import { createEra, currentEraEvent, currentEraNode, eraDestinations, eraDoorHin
 import { inspectEraPlay, previewEraPlay } from '../../src/engine/world-era-combat.js';
 import { eraNodesAt } from '../../src/engine/world-era-map.js';
 import { serializeEra } from '../../src/engine/world-era-serialize.js';
-import { createTower, currentTowerEvent, towerQuotes, towerStock, resolveTowerVerb } from '../../src/engine/tower-run.js';
-import { serializeTower } from '../../src/engine/tower-serialize.js';
-import { act as towerAct, embark as towerEmbark, policy as towerPolicy, recall as towerRecall, step as towerStep } from '../fixtures/tower-policy.js';
+import { createTraveler, resolveTravelerVerb, dispatchTraveler, travelerTowerView } from '../../src/engine/traveler-run.js';
+import { serializeTraveler, sealTravelerLedgerPages } from '../../src/engine/traveler-serialize.js';
+import { towerEnvelopeFor } from '../../src/ui/tower-storage.js';
+import { currentTowerEvent, quoteReturn, towerQuotes, towerStock, resolveTowerVerb } from '../../src/engine/tower-run.js';
+import { memorySlot } from '../fixtures/traveler-policy.js';
+import { travelerCarryKey } from '../../src/ui/traveler-storage.js';
+import { policy as towerPolicy, verb as towerVerb } from '../fixtures/tower-policy.js';
 import { BOX, CLASP, LAB_RARES, ordinaryEraRelic, RING, RING_RARES } from '../../src/worlds/era-items.js';
 import { WORLDS_SAVE_KEY } from '../../src/ui/worlds-era-storage.js';
 import { newLoadout } from '../../src/ui/hamlet-view.js';
@@ -185,9 +189,24 @@ async function ui(p, state, action) {
   await p.settled();
 }
 
+// Predict the exact promoted ledger and receipts from the pre-click storage.
+async function continuation(p, command) {
+  const disk = memorySlot(await raw(p));
+  for (const [key, value] of await p.evaluate(() => Object.entries(localStorage))) disk.values.set(key, value);
+  const slot = await disk.open();
+  const { campaignId, revision } = slot.project();
+  const next = slot.dispatch(command.type === 'VERB' ? { ...resolveTravelerVerb(slot.project(),
+    command.verbId, command.entityId, command.selection).command, confirmed: true } : { ...command, campaignId, revision });
+  assert.equal(await slot.commit(next), 'saved');
+  return { state: slot.run.state, bytes: disk.raw };
+}
+const departure = (p, id, principal = 0) => continuation(p, towerVerb('embark', id,
+  { routeKind: 'chronicle', loadout: { ...newLoadout(), principal } }));
+
 const mutations = records => records.filter(([, operation]) => operation !== 'open');
 let races = 0;
-async function race(p, b, expected, act, prepare = async () => {}) {
+async function race(p, b, result, act, prepare = async () => {}) {
+  const expected = result.bytes ? result.state : result;
   const before = await raw(p);
   await reload(b); await prepare(b);
   assert.deepEqual(await writes(b), []);
@@ -211,7 +230,7 @@ async function race(p, b, expected, act, prepare = async () => {}) {
   assert.deepEqual(mutations(await writes(p)).slice(baseline.length), [['storage', 'setItem', WORLDS_SAVE_KEY], ['idb', 'put', WORLDS_SAVE_KEY]]);
   assert.deepEqual(mutations(await writes(b)), loserBaseline);
   const snapshot = JSON.parse(published).snapshot;
-  if (expected.mode === 'tower') assert.deepEqual(JSON.parse(snapshot), JSON.parse(serializeTower(expected)),
+  if (result.bytes) assert.deepEqual(JSON.parse(snapshot), JSON.parse(JSON.parse(result.bytes).snapshot),
     'exactly one cost, prize and terminal receipt, independent of journal field insertion order');
   else assert.equal(snapshot, serializeEra(expected), 'historical writer preserves exact bytes');
   assert.deepEqual(await announcements(b), []);
@@ -261,7 +280,12 @@ async function drag(p, from, to, { event = false, cancel = false, verify = async
       // The shared arrow may cross the battlefield; its mask must keep all intent ink clear.
       const mask = svg.querySelector('mask > path').getAttribute('d');
       return [...document.querySelectorAll('.enemy .intent')].every(node => {
-        const r = node.getBoundingClientRect(); return mask.includes(`M${r.left - box.left - 2} ${r.top - box.top - 2}h`);
+        // The stage masks the entire overhead, including the intent and name.
+        const ink = node.getBoundingClientRect();
+        const r = node.closest('.actor-overhead').getBoundingClientRect();
+        return ink.width > 0 && ink.height > 0 && r.left <= ink.left && r.top <= ink.top &&
+          r.right >= ink.right && r.bottom >= ink.bottom &&
+          mask.includes(`M${r.left - box.left - 2} ${r.top - box.top - 2}h${r.width + 4}v${r.height + 4}h${-r.width - 4}Z`);
       });
     }
     const obstacles = [...document.querySelectorAll('.climb-story-heading, .climb-story, .worlds-forecast, .worlds-target')]
@@ -312,8 +336,11 @@ async function inspectCountdown(p, state, lang, id, shotName) {
   await press(p, card(instance.id)); await press(p, control('details'));
   assert.equal((await text(p, content)).split(countdown).length, 2);
   assert.ok((await text(p, content)).includes(rule));
+  await p.evaluate(() => document.querySelector('.worlds-sheet').addEventListener('close', () => { window.detailsClosed = true; }, { once: true }));
   await closeModal(p);
+  await p.until(() => window.detailsClosed);
   if (shotName) await shot.capture(p, `${shotName}-hand`);
+  await p.evaluate(() => document.querySelector('[data-control="deck"]').focus());
   await press(p, control('deck'));
   const stack = `.inspector[open] [data-inspector-stack*="${id}"]`;
   assert.equal(await text(p, `${stack} .inspector-micro`), countdown);
@@ -432,31 +459,46 @@ function towerUICommand(state, action) {
   const { entityId, selection } = action;
   const id = action.verbId === 'duel' ? 'attack' : action.verbId;
   const result = resolveTowerVerb(state, id, entityId, id !== 'draft' && selection === null ? undefined : selection);
-  return result.requiresConfirm ? { ...result.command, confirmed: true } : result.command;
+  return result.requiresConfirm || (id === 'draft' && selection != null) ? { ...result.command, confirmed: true } : result.command;
 }
 
 async function organic(p) {
-  await install(p, null); await reload(p, 'base'); await openPortal(p);
+  await install(p, null); await p.evaluate(() => history.replaceState(null, '', '#camp')); await reload(p, 'base'); await openPortal(p);
   assert.deepEqual(await writes(p), []);
   await p.evaluate(() => { const seed = document.querySelector('#worlds-seed'); seed.value = '0'; seed.dispatchEvent(new Event('input', { bubbles: true })); });
   await p.tap(control('start-warrior')); await ready(p, 'base');
-  let s = await saved(p);
-  assert.deepEqual(s, createTower({ seed: '0', campaignId: s.campaignId }));
-  // Fund a live Chronicle clear, check in at F20, then embark for Marsh.
-  await embarkUI(p, 'tower:21', 99);
-  s = towerEmbark(s, 'tower:21', { ...newLoadout(), principal: 99 });
+  const registered = await saved(p);
+  assert.equal(registered.schema, 'worlds/9');
+  assert.deepEqual(registered.actor, createTraveler({ seed: '0', campaignId: registered.campaignId }));
+
+  // Keep the funded Chronicle and Marsh journey on the original traveler rules.
+  let s = createTraveler({ seed: '0', campaignId: 'era-organic' });
+  await install(p, towerEnvelopeFor(serializeTraveler(s)));
+  await reload(p, 'base');
+  assert.deepEqual(await saved(p), s);
+  const stepTraveler = command => {
+    s = sealTravelerLedgerPages(dispatchTraveler(s, { ...command, campaignId: s.campaignId, revision: s.revision })).state;
+  };
+  const depart = async (id, principal = 0) => {
+    await embarkUI(p, id, principal);
+    stepTraveler({ type: 'VERB', verbId: 'embark', entityId: id, confirmed: true,
+      selection: { routeKind: 'chronicle', loadout: { ...newLoadout(), principal } } });
+  };
+  await depart('tower:21', 99);
   for (let n = 0; n < 160 && s.activeLeg; n++) {
-    const action = towerPolicy(s, { deliver: true });
-    await ui(p, s, action); s = towerStep(s, towerUICommand(s, action));
+    const tower = travelerTowerView(s);
+    const action = towerPolicy(tower, { deliver: true });
+    await ui(p, tower, action);
+    stepTraveler(towerUICommand(tower, action));
   }
   assert.deepEqual(await settle(p), s);
   assert.equal(s.lastReturn.reason, 'deliver');
   assert.equal(s.stars.kiln, 4);
-  await embarkUI(p, 'side:marsh');
-  const arrived = towerEmbark(s, 'side:marsh', newLoadout());
+  await depart('side:marsh');
+  const arrived = travelerTowerView(s);
   const admission = verb('select-node', 'marsh:3:1:0');
   await ui(p, arrived, admission);
-  s = towerStep(arrived, towerUICommand(arrived, admission));
+  stepTraveler(towerUICommand(arrived, admission));
   assert.deepEqual(await settle(p), s);
   assert.equal(s.activeLeg.world, 'marsh');
   assert.equal(s.activeLeg.scene.entryHP, s.base.maxHP);
@@ -468,7 +510,7 @@ const p = await openChromium(process.env.CHROMIUM_BIN ?? 'chromium', { touchPoin
 try {
   const b = await p.newPage();
   const counters = [p, b].map(watch);
-  for (const page of [p, b]) { await monitor(page); await navigate(page); await ready(page, 'base'); }
+  for (const page of [p, b]) { await monitor(page); await navigate(page, '/worlds.html'); await page.until(() => !!document.querySelector('[data-arc="start"]')); }
   await organic(p);
   for (const [index, [width, height, lang]] of [[390, 844, 'en'], [390, 844, 'zh'], [350, 740, 'en'], [350, 740, 'zh']].entries()) {
     const label = `${width}x${height}-${lang === 'zh' ? 'zh-CN' : 'en'}`;
@@ -557,7 +599,7 @@ try {
       await showCard(p, id);
       assert.ok(await has(p, `${card(id)}[aria-disabled="true"]`));
       await press(p, card(id));
-      assert.match(await text(p, '.toolbar-summary'), /No living, unstunned Furnace-kin target|没有存活且未眩晕的熔炉族目标/);
+      assert.match(await text(p, '[data-stage-forecast]'), /No living, unstunned Furnace-kin target|没有存活且未眩晕的熔炉族目标/);
       for (const enemy of state.scene.combat.enemies) assert.equal(await p.evaluate(s => document.querySelector(s).dataset.dropState, target(enemy.id)), 'idle');
       assert.deepEqual(await writes(p), []);
     }
@@ -596,6 +638,7 @@ try {
   }), true);
 
   const districtCamp = await load(p, data.district, 'en');
+  const districtRoot = await raw(p);
   assert.equal(districtCamp.origin.kind, 'carry6');
   assert.equal(districtCamp.origin.boundary.origin.kind, 'carry5');
   assert.deepEqual(districtCamp.origin.boundary.origin.boundary, data.district);
@@ -620,7 +663,10 @@ try {
   await openChoice(p, 'anvil-rare');
   assert.equal(await p.evaluate(() => document.querySelectorAll('[data-control^="era-pick-"]').length), 3);
   assert.ok((await text(p, content)).includes('+')); await closeModal(p);
-  assert.deepEqual((await saved(p)).origin.boundary.origin.boundary.visits, data.district.visits);
+  const { rootDigest, chunkCount } = (await saved(p)).origin;
+  const chunks = await Promise.all(Array.from({ length: chunkCount }, (_, i) => raw(p, travelerCarryKey(rootDigest, i))));
+  assert.equal(chunks.join(''), districtRoot);
+  assert.deepEqual(districtCamp.origin.boundary.origin.boundary.visits, data.district.visits);
   assert.deepEqual((await saved(p)).districtUses, {});
   await press(p, control('all-addresses')); await p.settled();
   await press(p, control('address-central-lab')); await p.settled();
@@ -637,10 +683,12 @@ try {
     assert.equal(await raw(p), bytes); assert.deepEqual(await writes(p), count);
   }
   await warning('ordinary-lab', /no longer hand it in here.*Give up/s, districtRelic);
-  const decoded = towerAct(lab, 'decode', currentTowerEvent(lab).choices.find(c => c.id === 'decode').target);
+  const decodedResult = await continuation(p, towerVerb('decode',
+    currentTowerEvent(travelerTowerView(lab)).choices.find(c => c.id === 'decode').target));
+  const decoded = decodedResult.state;
   await openChoice(p, 'decode');
   assert.match(await text(p, content), /Remove Frequency Jam.*Two distinct.*Senate/s);
-  await race(p, b, decoded, confirm, page => openChoice(page, 'decode'));
+  await race(p, b, decodedResult, confirm, page => openChoice(page, 'decode'));
   assert.equal(decoded.base.keepsakes.includes(BOX), false);
   assert.equal(decoded.activeLeg.deck.some(c => c.cardId === 'frequency-jam'), false);
   assert.equal(decoded.base.vaultRelics.filter(id => LAB_RARES.includes(id)).length, 2);
@@ -652,12 +700,14 @@ try {
   assert.equal(await p.evaluate(() => document.querySelectorAll('[data-address-used="true"]').length), 1);
   await press(p, control('address-junk-shop')); await p.settled();
   const junk = await saved(p);
-  assert.ok(resolveTowerVerb(junk, 'observe', 'ironback-statue').hostility.length);
-  await discover(p, junk, 'observe', 'ironback-statue'); await discover(p, junk, 'talk', 'young-shopkeeper', 'junk-prior-hostility');
+  assert.ok(resolveTowerVerb(travelerTowerView(junk), 'observe', 'ironback-statue').hostility.length);
+  await discover(p, travelerTowerView(junk), 'observe', 'ironback-statue'); await discover(p, travelerTowerView(junk), 'talk', 'young-shopkeeper', 'junk-prior-hostility');
   await warning('shop-uncommon', /Copper Ring.*no longer hand it in here/s);
-  const memorial = towerAct(junk, 'return-ring', currentTowerEvent(junk).choices.find(c => c.id === 'return-ring').target);
+  const memorialResult = await continuation(p, towerVerb('return-ring',
+    currentTowerEvent(travelerTowerView(junk)).choices.find(c => c.id === 'return-ring').target));
+  const memorial = memorialResult.state;
   await openChoice(p, 'return-ring');
-  await race(p, b, memorial, confirm, page => openChoice(page, 'return-ring'));
+  await race(p, b, memorialResult, confirm, page => openChoice(page, 'return-ring'));
   assert.equal(memorial.base.keepsakes.includes(RING), false);
   assert.ok(RING_RARES.every(id => memorial.base.vaultRelics.includes(id)));
   assert.equal(memorial.activeLeg.hp, memorial.base.maxHP);
@@ -673,11 +723,12 @@ try {
   }
   assert.ok(await has(p, '[data-card-category="cargo"][data-inspector-stack*="furnace-cipher-log"]:not([data-rarity])'));
   await shot.capture(p, 'district-reserved-rares'); await p.key('Escape');
-  const beforeOnward = await saved(p);
+  const { legId, reason } = quoteReturn(travelerTowerView(await saved(p)));
+  const returned = await continuation(p, { type: 'RETURN', legId, reason, confirmed: true });
   await press(p, control('next-floor')); await waitModal(p);
   assert.match(await text(p, content), /Peaceful visit complete/);
   await press(p, control('hamlet-confirm-return')); await ready(p, 'base');
-  assert.deepEqual(await saved(p), towerRecall(beforeOnward));
+  assert.deepEqual(await saved(p), returned.state);
   await embarkUI(p, 'side:marsh'); await ready(p, 'junction');
   assert.equal((await saved(p)).activeLeg.world, 'marsh');
 
@@ -708,18 +759,20 @@ try {
   assert.equal(await has(p, '[data-destination="preview"], [data-destination="tower:27"]'), false);
   assert.match(await text(p, '[data-tower-act2] [data-destination="tower:24"]:enabled'), /F24 潮根渡/);
   await closePortal(p);
+  const { state: newOrder } = await departure(p, 'kiln:epilogue6');
   await embarkUI(p, 'kiln:epilogue6');
-  const newOrder = towerEmbark(carried(data.order), 'kiln:epilogue6', newLoadout());
   assert.deepEqual(await saved(p), newOrder);
   assert.equal(await has(p, card('attack')), false);
   assert.ok(await has(p, `${control('next-floor')}:enabled`));
   await shot.capture(p, 'new-order');
-  await discover(p, newOrder, 'talk', 'keeper');
+  await discover(p, travelerTowerView(newOrder), 'talk', 'keeper');
 
   const reversed = await load(p, data.reversed, 'en');
   const principal = Math.min(reversed.base.treasury, 200);
+  const expectedTransit = await departure(p, 'tower:21', principal);
   await embarkUI(p, 'tower:21', principal);
-  const transit = towerEmbark(reversed, 'tower:21', { ...newLoadout(), principal });
+  assert.deepEqual(await saved(p), expectedTransit.state);
+  const transit = travelerTowerView(expectedTransit.state);
   const quote = towerQuotes(transit).deliver;
   assert.equal(quote.freight, eraQuotes(data.reversed).deliver.freight);
   assert.equal(quote.freight, 30);
@@ -728,8 +781,8 @@ try {
   await select(p, 'deliver', 'crown-anvil'); await waitModal(p);
   assert.match(await text(p, content), new RegExp(`30 G freight \\+ ${quote.gold} G tribute = ${quote.total} G total`)); await closeModal(p);
   await openChoice(p, 'freight'); assert.match(await text(p, content), /30 G/);
+  const { state: freight } = await continuation(p, towerVerb('freight', quote.itemId));
   await confirm(p); await ready(p, 'junction');
-  const freight = towerAct(transit, 'freight', quote.itemId);
   assert.deepEqual(await saved(p), freight);
   assert.equal(await has(p, control('freight')), false);
   assert.equal(await has(p, control('goods')), false);
@@ -757,8 +810,9 @@ try {
     'a Marsh clear alone does not open F24');
   await shot.capture(p, 'carried-marsh-stop');
   await closePortal(p);
+  const nextMarsh = await departure(p, 'side:marsh');
   await embarkUI(p, 'side:marsh'); await ready(p, 'junction');
-  assert.deepEqual(await saved(p), towerEmbark(carried(marshStop), 'side:marsh', newLoadout()));
+  assert.deepEqual(await saved(p), nextMarsh.state);
   assert.equal(races, 4);
   for (const page of [p, b]) { await assertOtherSlots(page); assert.deepEqual(page.errors, []); }
   await assetCount(); await shot.finish();

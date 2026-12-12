@@ -17,9 +17,12 @@ import { CUSTOM_SAVE_KEY } from '../../src/ui/custom-storage.js';
 import { KILN_SAVE_KEY } from '../../src/ui/kiln-storage.js';
 import { SAVE_KEY } from '../../src/ui/storage.js';
 import { WORLDS_SAVE_KEY as KEY, travelerCarryKey, worldsTravelerCodec } from '../../src/ui/traveler-storage.js';
-import { towerPageKey, worldsTowerCodec } from '../../src/ui/tower-storage.js';
+import * as arcApi from '../../src/engine/arc-run.js';
+import { createArcStore } from '../../src/ui/arc-storage.js';
+import { createTraveler } from '../../src/engine/traveler-run.js';
+import { towerEnvelopeFor, towerPageKey, worldsTowerCodec } from '../../src/ui/tower-storage.js';
 import { carryTower } from '../../src/engine/tower-serialize.js';
-import { projectTravelerCarry } from '../../src/engine/traveler-serialize.js';
+import { projectTravelerCarry, serializeTraveler } from '../../src/engine/traveler-serialize.js';
 import { projectSafeBridge5 } from '../../src/engine/hamlet-serialize.js';
 
 export const control = id => `[data-control="${id}"]`;
@@ -70,8 +73,15 @@ export async function pauseTravelerArt(p) {
 const unwrap = state => state?.mode === 'bridge6' ? unwrap(state.v6) : state?.mode === 'bridge5' ? state.v5 : state;
 export const saved = async p => {
   const bytes = await raw(p);
-  let head, campaignId, origin;
-  try { ({ ledgerHead: head, campaignId, origin } = JSON.parse(JSON.parse(bytes).snapshot)); } catch { /* Let the codec handle recovery. */ }
+  let head, campaignId, origin, schema;
+  try { ({ ledgerHead: head, campaignId, origin, schema } = JSON.parse(JSON.parse(bytes).snapshot)); } catch { /* Let the codec handle recovery. */ }
+  if (schema === 'worlds/9') {
+    const pages = await p.evaluate(key => Object.fromEntries(Object.entries(localStorage)
+      .filter(([k]) => k.startsWith(key + '.arc9.'))), KEY);
+    const result = createArcStore({ getItem: k => pages[k] ?? null }, arcApi).inspect(bytes);
+    assert.equal(result.kind, 'arc');
+    return result.state;
+  }
   const keys = Array.from({ length: head?.pageCount ?? 0 }, (_, i) => towerPageKey(campaignId, i));
   if (origin?.kind === 'carry') {
     for (let i = 0; i < origin.chunkCount; i++) keys.push(travelerCarryKey(origin.rootDigest, i));
@@ -189,7 +199,17 @@ export async function install(p, bytes, locale = 'en') {
 }
 
 export { watch };
-export const navigate = (p, pathname = '/worlds.html') => p.command('Page.navigate', { url: new URL(pathname, p.url).href });
+// Legacy suites without an explicit URL start at camp when unregistered.
+// Leave existing saves on the bare route so a subsequent reload can resume.
+export async function navigate(p, pathname) {
+  await p.command('Page.navigate', { url: new URL(pathname ?? '/worlds.html', p.url).href });
+  if (pathname !== undefined) return;
+  await p.until(() => location.pathname === '/worlds.html' && !!document.querySelector('.bands[data-phase]'));
+  if (await raw(p) === null && await p.evaluate(() => !!document.querySelector('[data-arc="start"]'))) {
+    await press(p, '[data-arc-action="nav-camp"]');
+    await ready(p, 'base');
+  }
+}
 export const encode = (snapshot, revision = '1-2-3-4') => JSON.stringify({ revision, snapshot: typeof snapshot === 'string' ? snapshot : JSON.stringify(snapshot) });
 export const waitModal = p => p.until(() => !!document.querySelector('.worlds-sheet[open]'));
 export const closeModal = async p => { await press(p, `${modal} ${control('close-sheet')}`); await p.until(() => !document.querySelector('.worlds-sheet[open]')); };
@@ -251,7 +271,9 @@ async function main() {
   const count = watch(p);
   try {
     await monitor(p);
-    await navigate(p); await ready(p);
+    await navigate(p, '/worlds.html'); await p.until(() => !!document.querySelector('[data-arc="start"]'));
+    assert.equal(await raw(p), null);
+    assert.deepEqual(await writes(p), []);
     let checkpoints = 0;
     for (const [i, [version, file]] of [[1, 'base'], [1, 'exchange-strip'], [1, 'kiln-senate-seat'], [1, 'marsh-contested'], [1, 'mid-duel'],
       [2, 'base'], [2, 'pool-room'], [2, 'marsh-pool'], [2, 'mid-duel-relic-specialty'], [3, 'base'], [3, 'scene-assist'],
@@ -344,9 +366,18 @@ async function main() {
     assert.deepEqual(await writes(p), []);
     await p.tap(control('camp-recovery')); await p.tap(control('replace-rogue')); await ready(p, 'base');
     assert.match(JSON.parse(await raw(p)).revision, /^\d+(?:-\d+){3}$/);
+    const replacement = await saved(p);
+    assert.equal(replacement.schema, 'worlds/9');
+    assert.equal(replacement.actor.equippedJobId, 'rogue');
+    assert.equal(replacement.actor.base.treasury, 99);
+    assert.equal(replacement.revision, 0);
+    await shot.capture(p, 'replaced-base');
+    const legacy = createTraveler({ initialJobId: 'rogue', seed: 0 });
+    await install(p, towerEnvelopeFor(serializeTraveler(legacy)));
+    await reload(p, 'base');
+    assert.deepEqual(await saved(p), legacy);
     assert.equal((await saved(p)).equippedJobId, 'rogue');
     assert.equal((await saved(p)).base.treasury, 99);
-    await shot.capture(p, 'replaced-base');
     await embarkUI(p); await ready(p, 'junction');
     assert.match(await text(p, '.worlds-rating'), /3 ★.*Year 0/);
     const replaced = await raw(p);

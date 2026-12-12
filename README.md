@@ -8,6 +8,27 @@ The legacy `0.0.x` line is preserved read-only on the `archive/0.0.x-pre-0.1.0` 
 
 `0.1.0` is a mobile-first, card-driven tower climber for the Web, built with native JavaScript ES modules. It uses Slay the Spire combat rules and supports both drag-to-target and tap-to-select play. Work is tracked in Issue [#2080](https://github.com/sagitrs/sgstory/issues/2080).
 
+## Reproduce the 0.3.0 checks
+
+Use Node.js 22+ and set `CHROMIUM_BIN` to full Chrome 144 for native
+back/forward cache tests. Set `FONTCONFIG_FILE` to a config with Noto CJK.
+Run the performance check on an idle host. Keep output outside the checkout.
+
+```sh
+npm test
+node tools/overhaul/frozen.mjs
+node tools/overhaul/run.mjs --gate --seeds=0..199 --jobs=warrior,rogue --retries=2 --out=/tmp/sgstory-gate
+node tools/ci/run-daily.mjs --out /tmp/sgstory-daily --dry-run
+node tests/browser/arc-inspector.mjs --out /tmp/sgstory-inspector
+node tests/browser/arc-story.mjs --out /tmp/sgstory-audit
+node tests/browser/arc-save.mjs --out /tmp/sgstory-audit
+```
+
+Both arc-story and arc-save run their core checks without arguments.
+Use `--out` for captures and JSON reports. Split either suite with zero-based
+`--shard=i/n` and separate output directories per worker. Run every index
+from 0 through n−1. The performance comparison stays together on shard 0.
+
 ## Directory layout
 
 ```
@@ -19,10 +40,27 @@ tests/        Node test-runner suites
 
 Strict headless separation: `src/engine/` and `src/worlds/` have zero DOM or browser imports, so the simulation can run unmodified under Node.js.
 
-## Play SGStory 0.2.0-dev
+## Play SGStory 0.3.0-dev
 
 Run `npm start` (Node.js 22+) and open <http://127.0.0.1:4173>.
-The homepage opens [F20 · Ashen Crossroads](./worlds.html#camp), a seven-building
+The homepage opens [Story](./worlds.html#start). With an empty Story slot,
+choose Warrior or Rogue to start Fight 1 on F21. Advanced lets you enter a
+seed. Opening the page alone leaves the slot empty. [Direct entry](./worlds.html)
+also resumes an unfinished expedition or a pending decision.
+
+New runs use worlds/9. Follow the route through F21–F29, build your deck and
+choose between delivery and a duel. Delivery requires the material and two
+victory seals. Build before earning the second seal. Guard spends one energy
+for four block. Pause keeps your hand and expedition intact, including when
+you visit camp. Check the recall preview before confirming a return, since
+earnings can be lost.
+
+Older worlds/1–8 campaigns resume under their existing rules. Continue through
+the old writer until a safe camp transition permits an upgrade. To start over,
+use the confirmed replacement in Story Settings. Sandbox and Tavern keep
+separate saves. Use the same browser and origin to find your campaign again.
+
+[F20 · Ashen Crossroads](./worlds.html#camp) is a seven-building
 camp with four upgrade buildings, the Outfitter’s Lodge, a Story Portal (Tower
 and Echo), and the [Sandbox](./custom.html#sandbox) for Custom Expedition and
 Card Lab. Browse recent expedition receipts in Returns.

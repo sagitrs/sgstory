@@ -1,0 +1,215 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { setImmediate as settled } from 'node:timers/promises';
+import { arc as dark } from '../../src/ui/arc-link.js';
+import { START_HREF, resolveArcEntry, resolveWorldsEntry } from '../../src/ui/portal-routes.js';
+import { createTraveler, travelerTowerView } from '../../src/engine/traveler-run.js';
+import { worldsTowerCodec, WORLDS_SAVE_KEY } from '../../src/ui/tower-storage.js';
+import { start, embark, select } from '../fixtures/tower-policy.js';
+
+test('only start and empty fragments opt into quick start or pending resume', () => {
+  assert.equal(START_HREF, './worlds.html#start');
+  for (const identity of ['no-traveler', 'ready', 'away', 'recovery']) for (const pending of [true, false]) {
+    for (const hash of ['', '#start', '#camp', '#camp/return/a-1/4', '#portal/chronicle', '#portal/echo', '#start/', '#sandbox']) {
+      const original = resolveWorldsEntry({ hash, storyRecovery: identity === 'recovery',
+        storyAway: identity === 'away', hasStory: identity === 'ready' });
+      const start = !hash || hash === '#start';
+      const expected = start && identity === 'no-traveler' ? { kind: 'start' } :
+        start && pending && identity === 'ready' ? { kind: 'resume-story' } : original;
+      assert.deepEqual(resolveArcEntry({ hash, identity, pending }), expected);
+    }
+  }
+});
+
+// Import the actual entrypoint with a minimal event surface and two module
+// doubles. No test hooks are installed in the controller or connector.
+export let arc, waitForSaveTurn;
+let serial = 0;
+async function mount(t, { raw = null, pending = null, enabled = true, coordinator = true, legacy = false } = {}) {
+  const writes = [], commits = [], quotes = [];
+  const elements = new Map();
+  const doc = new EventTarget();
+  function element() {
+    return Object.assign(new EventTarget(), {
+      ownerDocument: doc, textContent: '', style: {}, dataset: {}, classList: { add() {} }, open: false,
+      append() {}, setAttribute() {}, removeAttribute() {}, toggleAttribute() {}, focus() {},
+      close() { this.open = false; }, showModal() { this.open = true; },
+      querySelector: key => elements.get(key) ?? null, querySelectorAll: () => [], contains: () => true,
+      matches: () => false, closest(selector) {
+        if (selector === '[data-arc-action]' && this.dataset.arcAction) return this;
+        if (selector === '[data-control]' && this.dataset.control) return this;
+        return null;
+      },
+    });
+  }
+  for (const id of ['#game', '.bands', '.notice', '.climb-aim', '.inspector', '.worlds-sheet', '.save-conflict',
+    '.hamlet-bridge', '[data-testid="story-live"]']) elements.set(id, element());
+  const root = elements.get('#game'), bands = elements.get('.bands');
+  const location = { hash: '#start' };
+  const storage = {
+    getItem: key => key === WORLDS_SAVE_KEY ? raw : null,
+    setItem(key, data) { writes.push(key); raw = data; },
+  };
+  const window = Object.assign(new EventTarget(), { localStorage: storage, matchMedia: () => new EventTarget() });
+  Object.assign(doc, { defaultView: window, documentElement: {}, createElement: element,
+    createElementNS: element, querySelector: root.querySelector });
+  const history = { replaceState(a, b, url) { location.hash = new URL(url, 'https://example.org').hash; } };
+  Object.assign(globalThis, { location, history, document: doc, window });
+  t.after(() => { for (const k of ['location', 'history', 'document', 'window']) delete globalThis[k]; });
+  const makeState = (campaignId = 'arc-fixture', revision = 12) => ({
+    schema: 'worlds/9', mode: 'arc', campaignId, revision, meta: { pending }, actor: createTraveler({ campaignId }),
+  });
+  const stats = { opens: 0, reads: 0, fail: false, generation: null };
+  const api = {
+    arcTower(s) {
+      const tower = travelerTowerView(s.actor);
+      return { ...tower, revision: s.revision, activeLeg: pending ? null : select(embark(start())).activeLeg };
+    },
+    arcPublic: s => ({ campaignId: s.campaignId, revision: s.revision, pending, choices: [],
+      recall: { legId: 'leg-1', reason: 'emergency-recall', keepCap: 1, eligibleIds: ['loot'] } }),
+    quoteArc(s, intent) {
+      quotes.push(intent);
+      return { allowed: true, requiresConfirm: intent.type !== 'END_TURN',
+        command: { ...intent, campaignId: s.campaignId, revision: s.revision } };
+    },
+  };
+  const actions = {
+    start: { kind: 'start', job: 'rogue' },
+    ...Object.fromEntries(['pause', 'resume', 'recall'].map(id => [id, { kind: 'local', id }])),
+    keep: { kind: 'local', id: 'keep', value: 'loot' }, fake: { kind: 'local', id: 'keep', value: 'forged' },
+    submit: { kind: 'submit', intent: { type: 'ARC', op: 'legacy', pairs: [] } },
+    end: { kind: 'submit', intent: { type: 'END_TURN' } },
+  };
+  arc = enabled ? {
+    api, presentArc: ({ state, local }) => ({ html: local.dialog ?? (state ? 'saved-' + state.revision : 'start'), actions, vm: null }),
+    readArcAction: (screen, key) => screen.actions[key],
+    createArcStore(writer) {
+      function publish(state) {
+        if (stats.fail) return { status: 'failed' };
+        writer.setItem(WORLDS_SAVE_KEY, String(state.revision));
+        return { status: 'saved', state, facts: [] };
+      }
+      return {
+        invalidate() {},
+        inspect(bytes) {
+          stats.reads++;
+          return { kind: legacy ? 'legacy' : bytes === null ? 'empty' : 'arc', refs: new Map(),
+            state: legacy ? start() : bytes === null ? null : makeState() };
+        },
+        async open(admission) {
+          stats.opens++;
+          assert.deepEqual(admission, { raw, generation: stats.generation });
+          return { generation: stats.generation,
+            start(init, opts) { commits.push({ init, opts }); return publish(makeState(init.campaignId, 0)); },
+            commit(cmd) { commits.push(cmd); return publish(makeState(cmd.campaignId, cmd.revision + 1)); } };
+        },
+      };
+    },
+  } : dark;
+  waitForSaveTurn = async (key, options) => {
+    assert.equal(key, WORLDS_SAVE_KEY);
+    assert.deepEqual(options, { requireCoordinator: true });
+    return { status: coordinator ? 'ready' : 'failed', generation: stats.generation };
+  };
+  const hook = registerHooks({ resolve(specifier, context, next) {
+    if (context.parentURL?.includes('/worlds-app.js?') && ['./arc-link.js', './storage.js'].includes(specifier)) {
+      return { url: import.meta.url, shortCircuit: true };
+    }
+    return next(specifier, context);
+  } });
+  try { await import('../../src/ui/worlds-app.js?test=' + ++serial); }
+  finally { hook.deregister(); }
+  await settled();
+  function click(id, control = false) {
+    const target = element();
+    target.dataset[control ? 'control' : 'arcAction'] = id;
+    const event = new Event('click', { cancelable: true });
+    Object.defineProperties(event, { target: { value: target }, detail: { value: 1 } });
+    root.dispatchEvent(event);
+  }
+  return { click, stats, writes, commits, quotes, bands, location, elements };
+}
+
+test('dark start remains F20 and a missing coordinator offers retry without a start', async t => {
+  assert.equal(dark, null);
+  const darkPage = await mount(t, { enabled: false });
+  assert.match(darkPage.bands.innerHTML, /data-portal-camp="no-traveler"/);
+  const offline = await mount(t, { coordinator: false });
+  assert.match(offline.bands.innerHTML, /reload-save/);
+  assert.equal(offline.stats.reads, 0);
+  assert.deepEqual(offline.writes, []);
+});
+
+test('one durable quick start, pause and resume are local, failed commits retain the hot screen', async t => {
+  const p = await mount(t);
+  assert.equal(p.bands.innerHTML, 'start');
+  assert.equal(p.stats.opens, 0);
+  p.click('start');
+  p.click('start');
+  assert.equal(p.bands.innerHTML, 'start');
+  await settled();
+  assert.equal(p.commits.length, 1);
+  assert.equal(p.commits[0].init.start, 'quick');
+  assert.equal(p.commits[0].init.initialJobId, 'rogue');
+  assert.deepEqual(p.commits[0].opts, { replace: false });
+  p.click('pause');
+  assert.equal(p.bands.innerHTML, 'pause');
+  p.click('resume');
+  p.stats.fail = true;
+  p.click('end');
+  await settled();
+  assert.equal(p.bands.innerHTML, 'saved-0');
+  assert.equal(p.writes.length, 1);
+  p.stats.fail = false;
+  p.click('end');
+  await settled();
+  assert.equal(p.bands.innerHTML, 'saved-1');
+  assert.equal(p.stats.reads, 1);
+  assert.equal(p.stats.opens, 1);
+});
+
+test('pending choice blocks normal commands and confirm re-quotes', async t => {
+  const p = await mount(t, { raw: '12', pending: { kind: 'legacy' } });
+  assert.equal(p.location.hash, '');
+  p.click('end');
+  p.click('submit');
+  assert.equal(p.quotes.length, 1);
+  assert.equal(p.commits.length, 0);
+  p.click('confirm-verb', true);
+  await settled();
+  assert.equal(p.quotes.length, 2);
+  assert.equal(p.commits[0].confirmed, true);
+  assert.equal(p.commits[0].revision, 12);
+});
+
+test('recall previews without publishing, then returns only eligible spoils', async t => {
+  const p = await mount(t, { raw: '12' });
+  p.click('recall');
+  p.click('fake');
+  p.click('keep');
+  assert.equal(p.bands.innerHTML, 'recall');
+  assert.deepEqual(p.writes, []);
+  p.click('recall');
+  await settled();
+  assert.deepEqual(p.commits, [{ type: 'RETURN', campaignId: 'arc-fixture', revision: 12, legId: 'leg-1',
+    reason: 'emergency-recall', keptIds: ['loot'], confirmed: true }]);
+});
+
+test('legacy safe boundary projects at camp with no promotion write', async t => {
+  const p = await mount(t, { raw: worldsTowerCodec().encode(start()), legacy: true });
+  assert.equal(p.location.hash, '#camp');
+  assert.match(p.bands.innerHTML, /data-portal-camp="ready"/);
+  assert.equal(p.stats.opens, 0);
+  assert.deepEqual(p.writes, []);
+});
+
+test('changed generation refuses admission even with identical root bytes', async t => {
+  const p = await mount(t, { raw: '12' });
+  p.stats.generation = 5;
+  p.click('end');
+  await settled();
+  assert.equal(p.elements.get('.save-conflict').open, true);
+  assert.equal(p.stats.opens, 0);
+  assert.deepEqual(p.writes, []);
+});

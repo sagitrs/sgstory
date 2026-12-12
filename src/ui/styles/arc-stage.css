@@ -1,0 +1,256 @@
+/* Node I stage. Every rule stays under [data-arc]; the --arc-* tokens come
+   from Node D's arc-panels.css so both surfaces share one visual language. */
+[data-arc] .arc-stage-place {
+  color: var(--arc-muted);
+  font-size: .8125rem;
+  font-variant-numeric: tabular-nums;
+}
+[data-arc] .arc-stage-door-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--arc-gap);
+}
+[data-arc] .arc-stage-door {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--arc-line);
+  border-radius: var(--arc-radius);
+  background: var(--arc-panel);
+}
+[data-arc] .arc-stage-door-name {
+  font: 700 16px/1.2 Georgia, system-ui, serif;
+  color: var(--arc-accent);
+}
+[data-arc] .arc-stage-door-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+[data-arc] .arc-stage-door-fact {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-weight: 700;
+  font-size: .875rem;
+}
+[data-arc] .arc-stage-label {
+  color: var(--arc-muted);
+  font-size: .6875rem;
+  font-weight: 800;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+[data-arc] .arc-stage-door-cue {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border: 1px solid var(--arc-line);
+  border-radius: 999px;
+  color: var(--arc-accent);
+  font-size: .75rem;
+  font-weight: 800;
+}
+[data-arc] .arc-stage-door-btn {
+  width: 100%;
+  margin-top: auto;
+}
+[data-arc] .arc-stage-escort {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--arc-line);
+  border-inline-start: 4px solid var(--arc-accent);
+  border-radius: var(--arc-radius);
+  background: color-mix(in srgb, var(--arc-panel) 88%, var(--arc-accent));
+}
+[data-arc] .arc-stage-escort-line {
+  font-size: .9375rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+[data-arc] .arc-stage-escort-btn {
+  align-self: flex-start;
+}
+[data-arc] .arc-stage-choice-list,
+[data-arc] .arc-stage-deploy-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+[data-arc] .arc-stage-choice {
+  display: flex;
+  min-width: 0;
+}
+[data-arc] .arc-stage-choice-btn {
+  width: 100%;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 12px;
+  text-align: start;
+}
+[data-arc] .arc-stage-choice-title {
+  color: var(--arc-text);
+  font-size: .9375rem;
+  font-weight: 800;
+}
+[data-arc] .arc-stage-choice-body {
+  color: var(--arc-muted);
+  font-size: .8125rem;
+  font-weight: 500;
+}
+[data-arc] .arc-stage-choice-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+[data-arc] .arc-stage-cost,
+[data-arc] .arc-stage-gain,
+[data-arc] .arc-stage-badge,
+[data-arc] .arc-stage-shortfall,
+[data-arc] .arc-stage-reason {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px solid var(--arc-line);
+  border-radius: 999px;
+  font-size: .75rem;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+[data-arc] .arc-stage-cost {
+  font-variant-numeric: tabular-nums;
+}
+[data-arc] .arc-stage-gain {
+  color: var(--arc-accent);
+}
+[data-arc] .arc-stage-badge {
+  background: color-mix(in srgb, var(--arc-accent) 16%, transparent);
+}
+[data-arc] .arc-stage-shortfall {
+  color: #ff9f86;
+  border-color: #d2704f;
+}
+[data-arc] .arc-stage-reason {
+  color: #ffd9c9;
+  border-color: #d2704f;
+  background: #3a1f19;
+}
+[data-arc] .arc-stage-choice.is-disabled {
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px dashed var(--arc-line);
+  border-radius: var(--arc-radius);
+  opacity: .85;
+}
+[data-arc] .arc-stage-more {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--arc-line);
+}
+[data-arc] .arc-stage-more-toggle {
+  align-self: flex-start;
+}
+[data-arc] .arc-stage-dialog-close {
+  display: flex;
+}
+[data-arc] .arc-stage-reasons {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+[data-arc] .arc-stage-ok {
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, #7fbf8a 55%, var(--arc-line));
+  border-radius: 999px;
+  color: #b9e4bf;
+  font-size: .75rem;
+  font-weight: 800;
+}
+[data-arc] .arc-stage-endpoint-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--arc-gap);
+}
+[data-arc] .arc-stage-endpoint-btn {
+  min-height: 56px;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+}
+[data-arc] .arc-stage-endpoint-btn.is-disabled {
+  opacity: .7;
+  cursor: default;
+}
+[data-arc] .arc-stage-relics {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+[data-arc] .arc-stage-relic {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--arc-line);
+  border-radius: var(--arc-radius);
+  background: var(--arc-panel);
+}
+[data-arc] .arc-stage-relic-name {
+  font: 700 16px/1.2 Georgia, system-ui, serif;
+}
+[data-arc] .arc-stage-relic-rules {
+  color: var(--arc-muted);
+  font-size: .8125rem;
+}
+[data-arc] .arc-stage-relic-detail {
+  display: grid;
+  gap: 6px;
+}
+[data-arc] .arc-stage-relic-detail > div {
+  display: grid;
+  grid-template-columns: minmax(84px, auto) minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--arc-line) 70%, transparent);
+}
+[data-arc] .arc-stage-relic-detail dt {
+  color: var(--arc-muted);
+  font-size: .75rem;
+  font-weight: 800;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+[data-arc] .arc-stage-relic-detail dd {
+  font-size: .875rem;
+}
+[data-arc] .arc-stage-deploy-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+[data-arc] .arc-stage-notice {
+  padding: 8px 10px;
+  border: 1px solid var(--arc-line);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--arc-panel) 70%, transparent);
+  font-size: .875rem;
+}
+@media (max-width: 340px) {
+  [data-arc] .arc-stage-door-list,
+  [data-arc] .arc-stage-deploy-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-arc] * {
+    animation-duration: 0s !important;
+    transition-duration: 0s !important;
+  }
+}

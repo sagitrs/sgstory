@@ -30,7 +30,7 @@ function statuses(actor, locale, cues) {
   }).join('')}${ordinary.hidden ? `<span class="chip" aria-label="${esc(t('statusOverflow', ordinary.hidden))}">+${ordinary.hidden}</span>` : ''}</span>`;
 }
 
-function actorButton(actor, locale, { job, persona, index, faction, shortName, morningRite, statuses: pinned, doom } = {}) {
+function actorButton(actor, locale, { job, persona, override, index, faction, shortName, morningRite, statuses: pinned, doom } = {}) {
   const t = translator(locale), copy = stageCopy(locale);
   const { id, name, hp, maxHp, block, intent } = actor;
   const title = index ? `${name} #${index}` : name;
@@ -44,7 +44,7 @@ function actorButton(actor, locale, { job, persona, index, faction, shortName, m
       <span class="actor-identity"><strong class="actor-name" title="${esc(title)}">${esc(shortName ?? name)}</strong>${index ? `<b>#${index}</b>` : ''}</span>
       ${faction ? `<span class="tower-faction" data-faction="${esc(faction.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"
         data-emblem="${esc(faction.emblem)}"><path d="${esc(faction.path)}"/></svg>${esc(faction.name)}</span>` : ''}</span>
-    <span class="actor-face">${standee(actor, job, persona)}</span>
+    <span class="actor-face">${standee(actor, job, persona, override)}</span>
     ${previewSlot}
     <span class="actor-footplate"><span class="vitals"><span>♥ ${hp}/${maxHp}</span><span class="shield">${icon('block')} ${block}</span></span>
       <span class="hp-bar" aria-hidden="true" style="--hp:${hp / maxHp * 100}%">
@@ -106,18 +106,21 @@ function hand(vm, page, { stress, endTurn } = {}) {
 }
 
 /** Read-only combat projection. Cues are view data, never patched into legacy HTML. */
-export function battleStage(vm, { hud, job, persona = activeTravelerPersona(), page, arena, meta = '', action = '', narrative, cues = {} }) {
+export function battleStage(vm, { hud, job, persona = activeTravelerPersona(), page, arena, meta = '', action = '', narrative, arcArt, cues = {} }) {
   const { locale, battle, player, enemies } = vm;
   const copy = stageCopy(locale);
+  const backdrop = arcArt?.backdrop?.(arcArt.depth, 'battle');
+  const background = backdrop ? `<span class="art battle-art" aria-hidden="true">${backdrop}</span>` : art(battle, 'battle-art');
   const group = enemy => enemy.definition?.id ?? enemy.name;
   const counts = new Map();
   for (const enemy of vm.enemyRoster ?? enemies) counts.set(group(enemy), (counts.get(group(enemy)) ?? 0) + 1);
   return `${hud}<header class="battle-header"><div class="battle-heading-group"><h1 class="battle-heading" title="${esc(battle.name)}">${esc(arena ?? battle.name)}</h1>
     <div><span class="battle-turn">${copy.turn(battle.turn)}</span>${meta}</div></div>${action}</header>
     <main class="stage battle-stage" data-testid="stage" aria-label="${copy.field}"><div class="stage-content">
-      <div class="battlefield" data-enemy-count="${enemies.length}">${art(battle, 'battle-art')}${seal()}
+      <div class="battlefield" data-enemy-count="${enemies.length}"${arcArt ? ' data-arc="battle" style="padding:0"' : ''}>${background}${seal()}
         ${actorButton(player, locale, { job, persona, statuses: cues.playerStatuses })}
         ${enemies.map(enemy => actorButton(enemy, locale, { ...cues.enemies?.get(enemy.id),
+          override: arcArt?.enemy?.({ depth: arcArt.depth, id: enemy.definition?.id, uid: enemy.id }),
           index: counts.get(group(enemy)) > 1 ? enemy.id.replace(/^enemy-/, '') : null })).join('')}
       </div></div></main>${battleBar(vm, cues.mechanism)}${forecast(vm, narrative, cues)}${hand(vm, page, cues)}`;
 }

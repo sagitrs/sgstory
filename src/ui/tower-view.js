@@ -10,7 +10,7 @@ import { EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
 import { ACT2_BOUND_SKILLS, ACT2_FACTIONS, ACT2_FREIGHT, ACT2_LOCAL_CARDS, ACT2_RELICS } from '../worlds/tower-act2.js';
 import { ACT3_BOUND_SKILLS, ACT3_FACTIONS, ACT3_FREIGHT, ACT3_LOCAL_CARDS, ACT3_RELICS } from '../worlds/tower-act3.js';
 import { FREQUENCY_JAM } from '../worlds/era-items.js';
-import { ACTIVE_KEEPSAKES, HAMLET_TRACKS, isTrainingCard, upgradeRequirementHint } from '../worlds/hamlet-rules.js';
+import { ACTIVE_KEEPSAKES, HAMLET_TRACKS, isTrainingCard, ROUTE_FREIGHT_IDS, upgradeRequirementHint } from '../worlds/hamlet-rules.js';
 import { classifyTowerCard, classifyTowerRelic, isMasterworkCard, isTowerCardUpgradable, TOWER_DEPTHS,
   towerAuthoredPack, towerCardDefinition, towerFloorPack, towerRelicDefinition } from '../worlds/tower-catalog.js';
 import { masterworkLoanFace, TOWER_CARDS, TOWER_CURSES, TOWER_STATUSES } from '../worlds/tower-keywords.js';
@@ -355,7 +355,7 @@ function handFor(state, vm, subhand) {
   return discovery;
 }
 
-export function towerModel(state, locale, { subhand, dismissed } = {}) {
+export function towerModel(state, locale, { subhand, dismissed, arcView } = {}) {
   const t = towerTranslator(locale), view = hamletScene(state), leg = state.activeLeg;
   const { scene } = view, { kind, combat, address } = scene;
   const pack = towerFloorPack(leg?.packId), world = leg?.world, stars = pack?.star;
@@ -373,10 +373,16 @@ export function towerModel(state, locale, { subhand, dismissed } = {}) {
   const defs = [...new Map([...outfits, ...eraCardCatalog(view), ...(combat?.cards ?? []), ...towerDefinitions]
     .map(def => [def.id, def])).values()];
   const { print, zone } = towerPrinter(view, locale, defs, ally);
-  const item = id => towerItem(id, locale, defs);
+  const item = id => {
+    // A projected contract can name material outside this Tower catalog.
+    if (arcView?.contract && arcView.contract.itemId === id && !ROUTE_FREIGHT_IDS.includes(id) && !Object.hasOwn(freightRules, id)) {
+      return { name: t('cargo'), hooks: [] };
+    }
+    return towerItem(id, locale, defs);
+  };
   const pileZones = combat ? ['drawPile', 'discardPile', 'exhaustPile'].map(id => zone(id, combat[id])) : [];
   const service = kind === 'junction' && leg.peaceful && eraPeacefulSite(world, stars);
-  const outcome = dismissed === state.revision ? null : towerOutcome(state);
+  const outcome = arcView || dismissed === state.revision ? null : towerOutcome(state);
   const phase = combat ? 'combat' : outcome && kind === 'map' ? 'outcome' : ['event', 'shop', 'rest', 'endpoint'].includes(kind) ? 'node' : kind === 'clear' ? 'reward' : kind;
   const room = ['node', 'outcome'].includes(phase) || service || Boolean(address) || (kind === 'junction' && !!node);
   const vm = { locale, phase, band: !leg ? 'hamlet-base' : combat ? 'combat' : room ? 'climb-node' : `climb-${phase}`,
@@ -389,6 +395,8 @@ export function towerModel(state, locale, { subhand, dismissed } = {}) {
   if (kind === 'minigame') return { ...vm, band: 'minigame' };
   if (!leg) return vm;
   if (combat) return towerBattleModel(state, vm, battleEvent, defs, pileZones);
+  // Public choices own the noncombat controls, including the endpoint price.
+  if (arcView) return { ...vm, band: 'arc-stage' };
   const site = service || (node?.type === 'endpoint' ? (authored ? pack : EXPEDITION_WORLDS[world]).endpoint : null);
   const targets = phase === 'outcome' || !room ? [] : event ? [...event.cast.map(person => ({ ...person, entityKind: 'character' })),
     ...event.fixtures.map(prop => ({ ...prop, entityKind: 'object' }))] : site?.targets ?? [ERA_ROW_FIXTURES[node?.type]].filter(Boolean);
@@ -427,11 +435,14 @@ function routeMarkup(state, vm, t) {
     }).join('')}</li>`).join('')}</ol>`;
 }
 
-export function towerMarkup(state, vm, { page, narrative }) {
+export function towerMarkup(state, vm, { page, narrative, arcStage, arcArt } = {}) {
   const { locale, view, phase, pack } = vm, t = towerTranslator(locale), leg = state.activeLeg;
   if (!leg) return hamletMarkup(state, vm, { page, narrative });
   const { scene } = leg, { kind } = scene;
-  if (kind === 'minigame') return minigameMarkup(scene.view, locale, { story: true, gameId: scene.gameId });
+  if (kind === 'minigame') {
+    const game = minigameMarkup(scene.view, locale, { story: true, gameId: scene.gameId });
+    return arcStage ? game.replace('</header>', () => arcStage + '</header>') : game;
+  }
   const recall = button('hamlet-recall', esc(t(kind === 'clear' ? 'finishReturn' : 'recall')), 'aria-haspopup="dialog"');
   const onward = (leg.peaceful || leg.transit) && resolveTowerVerb(state, 'next-floor').allowed &&
     fixed('next-floor', t('onwardCamp'), 'next-floor');
@@ -439,9 +450,14 @@ export function towerMarkup(state, vm, { page, narrative }) {
   const badge = vm.authored ? `<span class="floor-pack-badge">F${vm.floor}</span>` : sourceBadge(pack?.id);
   const rating = `<span class="worlds-rating"${vm.authored ? '' : ` data-chaos="${vm.stars}"`}>${esc(vm.authored ? t(vm.world) : eraRating(locale, vm.world, vm.stars, true))}</span>`;
   const echo = leg.routeKind === 'commission' ? `<span class="hamlet-echo-badge">${esc(t('commission'))}</span>` : '';
-  const block = (body, cls = '') => `<main class="stage ${cls}" data-testid="stage">${art(towerBackdrop(vm), 'backdrop')}${body}</main>`;
-  if (phase === 'combat') return battleStage(vm, { hud, job: leg.jobId ?? state.heroId, page, narrative,
-    meta: `${rating} ${badge} ${echo}`, action: recall, cues: towerBattleCues(vm) });
+  if (phase === 'combat') return battleStage(vm, { hud, job: leg.jobId ?? state.heroId, page, narrative, persona: vm.persona, arcArt,
+    meta: `${rating} ${badge} ${echo}`, action: arcStage ?? recall, cues: towerBattleCues(vm) });
+  const svg = arcArt?.backdrop?.(arcArt.depth, 'tower');
+  const background = svg ? `<span class="art backdrop" aria-hidden="true">${svg}</span>` : art(towerBackdrop(vm), 'backdrop');
+  const block = (body, cls = '') => `<main class="stage ${cls}" data-testid="stage">${background}${body}</main>`;
+  if (arcStage != null) return `<div style="grid-row:1/-1;display:flex;flex-direction:column;min-height:0;height:100%">
+    ${hud}<main class="stage" data-testid="stage" data-arc="tower" style="min-height:0;flex:1;padding:0">
+    ${background}<div style="position:relative;overflow:auto">${arcStage}</div></main></div>`;
   const title = heading(vm.title), paragraphs = vm.paragraphs.map(p).join('');
   if (['climb-junction', 'climb-map'].includes(vm.band)) return `${hud}${block(`<div class="hamlet-map">
     <div class="climb-map-heading">${title}<div>${rating} ${badge} ${echo}</div>${echo ? p(t('echoLine')) : ''}</div>${routeMarkup(state, vm, t)}</div>`)}${nav(recall)}`;

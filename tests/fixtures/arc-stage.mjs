@@ -16,7 +16,7 @@ export const campaignId = 'arc-fixture';
 export const revision = 12;
 export const sizes = [[350, 740], [360, 640], [390, 844]];
 export const locales = ['zh-CN', 'en'];
-export const STAGE_CASES = Object.freeze(['doors', 'shop', 'bardin', 'escort', 'relic', 'deploy', 'endpoint', 'more']);
+export const STAGE_CASES = Object.freeze(['doors', 'shop', 'bardin', 'escort', 'relic', 'deploy', 'endpoint', 'more', 'clear']);
 
 // Injected story copy (H's storyCopy stand-in). Index 0 is en, index 1 is zh.
 export const STAGE_TEXTS = Object.freeze({
@@ -36,7 +36,10 @@ export const STAGE_TEXTS = Object.freeze({
   relicTriggerRivet: ['Whenever you first play the paired card each fight.',
     '每场战斗首次打出组合牌时。'],
   relicEffectRivet: ['Gain +3 Block.', '获得 +3 格挡。'],
-  relicSynergyRivet: ['Pairs with grit or twin-cut.', '与 grit 或 twin-cut 组合。'],
+  relicSynergyRivet: ['Pairs with Grit or Twin Cut.', '与斗志或双斩组合。'],
+  deployment: ['Put the ore to work', '部署矿料'],
+  draftCard: ['Grit', '斗志'],
+  skipDraft: ['Skip', '跳过'],
   deployBlockChoice: ['Opening Block +6', '开场格挡 +6'],
   deployBlockChoiceBody: ['Start the next fight with 6 extra Block.', '下一场战斗开场多 6 点格挡。'],
   deployEnergyChoice: ['Turn 1 Energy +1', '首回合能量 +1'],
@@ -175,6 +178,7 @@ function relicCase(view) {
 }
 
 function deployCase(view) {
+  view.notice = 'deployment';
   view.scene = 'reward';
   view.depth = 'tower:22';
   view.row = 2;
@@ -212,7 +216,14 @@ function viewFor(name) {
   else if (name === 'escort') escortCase(view);
   else if (name === 'relic') relicCase(view);
   else if (name === 'deploy') deployCase(view);
-  else if (name === 'endpoint') endpointCase(view);
+  else if (name === 'clear') {
+    view.scene = 'clear';
+    view.row = 11;
+    view.choices = [
+      choice('draft/-/grit', { titleKey: 'draftCard', intent: { type: 'VERB', verbId: 'draft', selection: 'grit' } }),
+      choice('draft/-/-', { titleKey: 'skipDraft', intent: { type: 'VERB', verbId: 'draft', selection: null } }),
+    ];
+  } else if (name === 'endpoint') endpointCase(view);
   else throw new Error(`Unknown arc-stage case: ${String(name)}`);
   return view;
 }
@@ -234,6 +245,7 @@ export const STATES = Object.freeze([
   { state: 'endpoint-both', case: 'endpoint' },
   { state: 'relic-detail', case: 'relic' },
   { state: 'dig-choice', case: 'deploy' },
+  { state: 'clear-draft', case: 'clear' },
 ]);
 
 // Mounts one stage into an isolated document. The page owns the geometry and

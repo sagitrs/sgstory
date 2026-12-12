@@ -14,13 +14,16 @@ const COPY = {
   kicker: ['The Stage', '战场'],
   titleStage: ['The road ahead', '前路'],
   titleDoors: ['Choose a door', '选择门牌'],
+  titleClear: ['Clear Draft', '通层选牌'],
+  titleDraft: ['Card Reward', '战后选牌'],
+  draftLead: ['Choose one card to keep, or skip this reward.', '选择一张牌带走，或跳过本次奖励。'],
   titleEvent: ['Event', '事件'],
   titleShop: ['Shop', '商店'],
   titleFight: ['Fight', '战斗'],
   titleReward: ['Rewards', '奖励'],
   titleEndpoint: ['Endpoint: Duel or Deliver', '终点：决斗或交付'],
   titleDeploy: ['Deployment choice', '部署选择'],
-  place: [(depth, row) => `${depth} · row ${row}`, (depth, row) => `${depth} · 第 ${row} 行`],
+  place: [(depth, row) => `F${depth} · Row ${row}`, (depth, row) => `${depth}层 · 第 ${row} 行`],
   doorsLead: ['Each door shows its risk and what it can give. One door is still a real choice.',
     '每扇门都标明风险与可得物。只有一扇门时也照常显示。'],
   doorsCount: [count => `${count} doors`, count => `${count} 扇门`],
@@ -111,14 +114,14 @@ const COPY = {
   relicWhen: ['When', '何时'],
   relicEffect: ['What it does', '作用'],
   relicSynergy: ['Which card it pairs with', '组合卡牌'],
-  relicRules: ['Rules', '规则'],
+  relicRules: ['Rules: ', '规则：'],
   relicEmpty: ['No relic details are available.', '暂无可查看的遗物。'],
   deployLead: ['Pick one opening bonus for the next fight.', '为下一场战斗选择一项开场加成。'],
   deployBlock: ['+6 opening Block', '+6 开场格挡'],
   deployBlockBody: ['Start the next fight with 6 extra Block.', '下一场战斗开场多 6 点格挡。'],
   deployEnergy: ['+1 Energy on turn 1', '+1 首回合能量'],
   deployEnergyBody: ['Start the next fight with one extra Energy on turn 1.', '下一场战斗首回合多 1 点能量。'],
-  noticeLabel: ['Last result', '上一步结果'],
+  noticeLabel: ['Last step: ', '上一步结果：'],
 };
 
 export const STAGE_TEXT_KEYS = Object.freeze(Object.keys(COPY));
@@ -432,7 +435,7 @@ function doorsSection({ doors, choices, add, lang, locale }) {
     `<ul class="arc-stage-door-list">${rendered.join('')}</ul></section>`;
 }
 
-function choicesSection({ choices, add, lang, locale, copy, formatItem, dialog }) {
+function choicesSection({ draft, choices, add, lang, locale, copy, formatItem, dialog }) {
   const primary = orderChoices(choices.filter(choice => !isSecondary(choice)));
   const secondary = orderChoices(choices.filter(isSecondary));
   const shown = primary.slice(0, 2);
@@ -456,7 +459,7 @@ function choicesSection({ choices, add, lang, locale, copy, formatItem, dialog }
       `${esc(arcStageText('cancel', lang))}</button></div>`
     : '';
   return `<section class="arc-stage-choices" data-arc-stage="choices" data-arc-primary-count="${shown.length}">` +
-    `<p class="arc-note">${esc(arcStageText('choicesLead', lang))}</p>` +
+    `<p class="arc-note">${esc(arcStageText(draft ? 'draftLead' : 'choicesLead', lang))}</p>` +
     `<ul class="arc-stage-choice-list">${rendered.join('')}</ul>` +
     (moreOpen && expanded ? `<div class="arc-stage-more" data-arc-more="open"><ul class="arc-stage-choice-list">${expanded}</ul></div>` : '') +
     more + cancel + '</section>';
@@ -618,14 +621,16 @@ export function arcStage({ view, local = null, locale = 'zh', copy, formatItem }
   const relics = Array.isArray(view.relics) ? view.relics.filter(relic => relic && typeof relic.id === 'string') : [];
   const scene = typeof view.scene === 'string' && view.scene ? view.scene : 'camp';
   const dialog = typeof local?.dialog === 'string' && local.dialog ? local.dialog : null;
-  const endpoint = view.row === 11;
+  const draft = ['clear', 'reward'].includes(scene) && choices.some(choice => choice.key.startsWith('draft/'));
+  const endpoint = !draft && view.row === 11;
   const deployPending = view.pending?.kind === 'deploy';
   const battle = scene === 'fight' || scene === 'elite';
-  const choiceScene = ['event', 'shop', 'rest', 'district', 'revisit'].includes(scene);
+  const choiceScene = draft || ['event', 'shop', 'rest', 'district', 'revisit'].includes(scene);
   const rewardScene = ['reward', 'treasure', 'relic'].includes(scene);
 
   let titleKey = 'titleStage';
-  if (endpoint) titleKey = 'titleEndpoint';
+  if (draft) titleKey = scene === 'clear' ? 'titleClear' : 'titleDraft';
+  else if (endpoint) titleKey = 'titleEndpoint';
   else if (deployPending) titleKey = 'titleDeploy';
   else if (battle) titleKey = 'titleFight';
   else if (scene === 'shop') titleKey = 'titleShop';
@@ -635,7 +640,7 @@ export function arcStage({ view, local = null, locale = 'zh', copy, formatItem }
 
   const place = typeof view.depth === 'string' && Number.isFinite(view.row)
     ? `<p class="arc-note arc-stage-place" data-arc-depth="${esc(view.depth)}" data-arc-row="${esc(view.row)}">` +
-      `${esc(arcStageText('place', lang, view.depth, view.row))}</p>`
+      `${esc(arcStageText('place', lang, view.depth.replace(/^tower:/, ''), view.row))}</p>`
     : '';
   const sections = [];
   if (endpoint) {
@@ -646,7 +651,7 @@ export function arcStage({ view, local = null, locale = 'zh', copy, formatItem }
       sections.push(escortSection({ choices, contract, add, lang, locale, copy, formatItem }));
     }
     if (choiceScene && choices.length) {
-      sections.push(choicesSection({ choices, add, lang, locale, copy, formatItem, dialog }));
+      sections.push(choicesSection({ draft, choices, add, lang, locale, copy, formatItem, dialog }));
     }
     if (rewardScene && relics.length) sections.push(relicSection({ relics, lang, locale, copy, formatItem }));
   }

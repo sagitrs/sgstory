@@ -1,0 +1,160 @@
+/* Node D panels. Every rule is scoped under [data-arc]; shared tokens are
+   exposed as custom properties so Node I can reuse the panel language. */
+[data-arc] {
+  --arc-bg: var(--bg, #22221e);
+  --arc-surface: var(--surface, #38352b);
+  --arc-accent: var(--accent, #e7bc77);
+  --arc-text: var(--text, #fff2dd);
+  --arc-line: var(--line, color-mix(in srgb, var(--arc-accent) 32%, transparent));
+  --arc-muted: var(--muted, color-mix(in srgb, var(--arc-text) 72%, var(--arc-bg)));
+  --arc-panel: var(--panel, color-mix(in srgb, var(--arc-bg) 86%, #08080b));
+  --arc-radius: 12px;
+  --arc-gap: 10px;
+  --arc-control-min: 44px;
+  --arc-pad: 14px;
+  --arc-focus: 2px solid var(--arc-accent);
+
+  display: flex;
+  flex-direction: column;
+  gap: var(--arc-gap);
+  min-width: 0;
+  max-width: 100%;
+  min-height: 100%;
+  padding: var(--arc-pad);
+  color: var(--arc-text);
+  font: 15px/1.35 system-ui, sans-serif;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+[data-arc] :is(h1, h2, h3, p, dl, dd, dt, ul, li, article, section) { margin: 0; }
+[data-arc] :is(ul) { padding: 0; list-style: none; }
+
+[data-arc] .arc-head { display: flex; flex-direction: column; gap: 4px; }
+[data-arc] .arc-kicker {
+  font-size: .75rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--arc-accent);
+}
+[data-arc] .arc-title { font: 700 clamp(20px, 6cqw, 26px)/1.15 Georgia, system-ui, serif; }
+[data-arc] .arc-subtitle { font: 700 15px/1.2 system-ui, sans-serif; color: var(--arc-accent); }
+[data-arc] .arc-lead { color: var(--arc-text); }
+[data-arc] .arc-note { color: var(--arc-muted); font-size: .8125rem; }
+[data-arc] .arc-empty {
+  border: 1px dashed var(--arc-line); border-radius: var(--arc-radius);
+  padding: 10px 12px; background: color-mix(in srgb, var(--arc-panel) 70%, transparent);
+}
+
+[data-arc] .arc-control {
+  box-sizing: border-box;
+  min-width: var(--arc-control-min);
+  min-height: var(--arc-control-min);
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  border: 1px solid var(--arc-line); border-radius: var(--arc-radius);
+  padding: 8px 12px; background: var(--arc-panel); color: inherit;
+  font: 700 .9375rem/1.2 system-ui, sans-serif; text-decoration: none;
+  touch-action: manipulation;
+}
+[data-arc] .arc-control:focus-visible { outline: var(--arc-focus); outline-offset: 2px; }
+[data-arc] .arc-primary { background: var(--arc-accent); color: #20180d; border-color: var(--arc-accent); }
+[data-arc] .arc-secondary { background: transparent; }
+[data-arc] .arc-quiet { background: transparent; border-color: transparent; color: var(--arc-muted); }
+[data-arc] .arc-control[aria-disabled="true"] { opacity: .55; cursor: default; }
+[data-arc] .arc-control[aria-pressed="true"] { border-color: var(--arc-accent); box-shadow: inset 0 0 0 1px var(--arc-accent); }
+
+[data-arc] .arc-actions { display: flex; flex-wrap: wrap; gap: var(--arc-gap); }
+[data-arc] .arc-actions > .arc-control { flex: 1 1 140px; }
+
+[data-arc] .arc-jobs {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--arc-gap);
+}
+[data-arc] .arc-job {
+  display: flex; flex-direction: column; align-items: stretch; gap: 6px;
+  padding: 12px; border: 1px solid var(--arc-line); border-radius: var(--arc-radius);
+  background: var(--arc-panel); min-width: 0;
+}
+[data-arc] .arc-job-name { font: 700 18px/1.2 Georgia, system-ui, serif; }
+[data-arc] .arc-job-tag { color: var(--arc-muted); font-size: .875rem; flex: 1 1 auto; }
+[data-arc] .arc-cta { width: 100%; }
+
+[data-arc] .arc-standee {
+  display: block; position: relative; height: clamp(120px, 26cqh, 200px);
+  border-radius: var(--arc-radius); overflow: hidden;
+  background: radial-gradient(ellipse at 50% 78%, color-mix(in srgb, var(--arc-accent) 18%, transparent), transparent 68%);
+}
+[data-arc] .arc-standee img { display: block; width: 100%; height: 100%; object-fit: contain; object-position: center bottom; }
+[data-arc] .arc-standee-fallback { background: var(--arc-surface); }
+
+[data-arc] .arc-start-extras { display: flex; flex-wrap: wrap; align-items: center; gap: var(--arc-gap); }
+[data-arc] .arc-links { display: flex; flex-wrap: wrap; gap: 6px; margin-inline-start: auto; }
+[data-arc] .arc-links .arc-link { font-size: .8125rem; padding: 8px 10px; }
+
+[data-arc] .arc-advanced { display: flex; flex-direction: column; gap: 8px; }
+[data-arc] .arc-field { display: flex; flex-direction: column; gap: 4px; font-weight: 700; font-size: .875rem; }
+[data-arc] .arc-input {
+  box-sizing: border-box; min-height: var(--arc-control-min); width: 100%;
+  border: 1px solid var(--arc-line); border-radius: var(--arc-radius);
+  padding: 8px 12px; background: var(--arc-bg); color: var(--arc-text); font: inherit;
+}
+[data-arc] .arc-input:focus-visible { outline: var(--arc-focus); outline-offset: 2px; }
+[data-arc] .arc-loadout { display: flex; flex-direction: column; gap: 6px; }
+[data-arc] .arc-loadout-title { font: 700 14px/1.2 system-ui, sans-serif; }
+[data-arc] .arc-loadout-row {
+  display: flex; gap: 8px; justify-content: space-between;
+  padding: 8px 10px; border: 1px solid var(--arc-line); border-radius: 9px;
+}
+[data-arc] .arc-loadout-label { color: var(--arc-muted); font-size: .8125rem; }
+[data-arc] .arc-loadout-value { font-weight: 700; font-size: .8125rem; text-align: end; }
+
+[data-arc] .arc-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+[data-arc] .arc-summary > div {
+  display: flex; flex-direction: column; gap: 2px; padding: 8px 10px;
+  border: 1px solid var(--arc-line); border-radius: 9px; background: var(--arc-panel);
+}
+[data-arc] .arc-summary dt { color: var(--arc-muted); font-size: .75rem; }
+[data-arc] .arc-summary dd { font-weight: 800; font-variant-numeric: tabular-nums; }
+[data-arc] .arc-summary .arc-lost dd { color: #ff9f86; }
+[data-arc] .arc-summary .arc-lost-none dd { color: var(--arc-muted); font-weight: 600; }
+
+[data-arc] .arc-warning {
+  border: 1px solid #d2704f; border-left-width: 4px; border-radius: 9px;
+  padding: 8px 10px; background: #3a1f19; color: #ffd9c9; font-size: .875rem;
+}
+[data-arc] .arc-spoils { display: flex; flex-direction: column; gap: 6px; }
+[data-arc] .arc-spoil {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 10px; border: 1px solid var(--arc-line); border-radius: 9px;
+}
+[data-arc] .arc-spoil-name { font-weight: 700; font-size: .875rem; min-width: 0; }
+[data-arc] .arc-spoil-toggles { display: flex; gap: 4px; }
+[data-arc] .arc-toggle { min-width: var(--arc-control-min); padding: 4px 8px; font-size: .8125rem; }
+[data-arc] .arc-next { display: flex; flex-direction: column; gap: 4px; }
+[data-arc] .arc-next li { font-size: .875rem; color: var(--arc-text); }
+
+[data-arc] .arc-legacy { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--arc-gap); }
+[data-arc] .arc-column { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+[data-arc] .arc-faces { display: flex; flex-direction: column; gap: 6px; }
+[data-arc] .arc-face-btn, [data-arc] .arc-slot-btn {
+  width: 100%; justify-content: flex-start; flex-wrap: wrap; text-align: start;
+}
+[data-arc] .arc-face-paired .arc-face-btn, [data-arc] .arc-slot-paired .arc-slot-btn {
+  border-color: var(--arc-accent);
+}
+[data-arc] .arc-face-tag { color: var(--arc-accent); font-size: .75rem; font-weight: 800; }
+[data-arc] .arc-count { font-weight: 800; color: var(--arc-accent); font-variant-numeric: tabular-nums; }
+
+[data-arc] .arc-letter {
+  display: flex; flex-direction: column; gap: 10px; padding: var(--arc-pad);
+  border: 1px solid var(--arc-line); border-radius: var(--arc-radius);
+  background: var(--arc-panel);
+  font: 16px/1.6 Georgia, system-ui, serif;
+}
+[data-arc] .arc-letter-line { color: var(--arc-text); }
+[data-arc] .arc-letter-sign { text-align: end; color: var(--arc-muted); font-style: italic; }
+
+@media (max-width: 340px) {
+  [data-arc] .arc-jobs, [data-arc] .arc-legacy, [data-arc] .arc-summary { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-arc] * { animation-duration: 0s !important; transition-duration: 0s !important; }
+}

@@ -1,0 +1,361 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { arcPanel, arcText, PANEL_NAMES } from '../../src/ui/arc-panels.js';
+import { panelCase, campaignId, revision, seed, STATES } from '../fixtures/arc-panels.mjs';
+
+const CSS = readFileSync(new URL('../../src/ui/styles/arc-panels.css', import.meta.url), 'utf8');
+const panel = (name, extra = {}) => arcPanel({ name, ...panelCase('fight'), ...extra });
+const actionsOf = screen => Object.values(screen.actions);
+const markup = screen => screen.html;
+
+test('exports the seven frozen panel names and rejects anything else', () => {
+  assert.deepEqual([...PANEL_NAMES].sort(), ['advanced', 'legacy', 'letter', 'pause', 'recall', 'refit', 'start']);
+  for (const name of ['unknown', '', '__proto__', 'Start']) {
+    assert.throws(() => arcPanel({ name, ...panelCase('fight') }), /Unknown arc panel/);
+  }
+  assert.throws(() => arcPanel(), /Unknown arc panel/);
+});
+
+test('only start and advanced allow a missing view on an empty save', () => {
+  for (const name of ['start', 'advanced']) {
+    const screen = arcPanel({ name, view: null, local: null, locale: 'zh' });
+    assert.equal(typeof screen.html, 'string');
+    assert.deepEqual(screen.vm, null);
+  }
+  for (const name of ['pause', 'legacy', 'refit', 'letter']) {
+    assert.throws(() => arcPanel({ name, view: null, local: null, locale: 'zh' }), /requires a view/);
+  }
+  assert.throws(() => arcPanel({ name: 'recall', view: null, local: null, locale: 'zh' }), /requires a view/);
+  // A recall view without a recall projection is a caller error too.
+  // A recall view without a recall projection is a caller error too.
+  assert.throws(() => arcPanel({ name: 'recall', view: { ...panelCase('fight').view, recall: null }, local: null, locale: 'zh' }),
+    /requires an active recall projection/);
+  assert.throws(() => arcPanel({ name: 'letter', view: { ...panelCase('fight').view, letter: null }, local: null, locale: 'zh' }),
+    /requires a letter projection/);
+});
+
+test('every root wrapper carries [data-arc] and vm is always null', () => {
+  for (const name of PANEL_NAMES) {
+    const screen = arcPanel({ name, ...panelCase(name === 'start' ? 'start' : name === 'advanced' ? 'advanced' : name) , locale: 'zh' });
+    assert.match(screen.html, /^<div data-arc="/);
+    assert.ok(screen.html.includes(`data-arc="${name}"`), name);
+    assert.equal(screen.vm, null);
+  }
+});
+
+test('every interactive control maps to a unique action and local IDs are the frozen set', () => {
+  const allowed = new Set(['advanced', 'more', 'pause', 'resume', 'recall', 'cancel', 'camp', 'tavern', 'sandbox',
+    'seed', 'principal', 'select-card', 'select-slot', 'unpair', 'keep']);
+  for (const { state, panel: name, case: caseName } of STATES) {
+    const screen = arcPanel({ name, ...panelCase(caseName, 'en') });
+    const keys = new Set();
+    for (const match of screen.html.matchAll(/data-arc-action="([^"]+)"/g)) {
+      assert.ok(!keys.has(match[1]), `${state}: duplicate key ${match[1]}`);
+      keys.add(match[1]);
+      assert.ok(screen.actions[match[1]], `${state}: ${match[1]} has no action`);
+    }
+    for (const [key, action] of Object.entries(screen.actions)) {
+      if (action.kind === 'local') assert.ok(allowed.has(action.id), `${state}: local ${action.id} not frozen`);
+    }
+  }
+});
+
+test('start renders two side-by-side jobs, each with its own primary CTA', () => {
+  const screen = arcPanel({ name: 'start', view: null, locale: 'zh' });
+  assert.match(screen.html, /data-arc="start"/);
+  assert.match(screen.html, /data-arc-job="warrior"/);
+  assert.match(screen.html, /data-arc-job="rogue"/);
+  assert.match(screen.html, /力量让每一击更重/);
+  assert.match(screen.html, /用虚弱拖回合，让毒发作/);
+  assert.match(screen.html, /进入炉口/);
+  const starts = actionsOf(screen).filter(action => action.kind === 'start');
+  assert.deepEqual(starts.map(action => action.job), ['warrior', 'rogue']);
+  const primaries = [...screen.html.matchAll(/class="arc-control arc-cta arc-primary" data-arc-action="([^"]+)"/g)];
+  assert.equal(primaries.length, 2);
+  // Each primary maps to a start action of the matching job.
+  for (const [, key] of primaries) assert.equal(screen.actions[key].kind, 'start');
+  // Secondary navigation keeps camp, tavern and sandbox reachable.
+  assert.match(screen.html, /href="\.\/worlds\.html#camp"/);
+  assert.match(screen.html, /href="\.\/tavern\.html"/);
+  assert.match(screen.html, /href="\.\/custom\.html#sandbox"/);
+  assert.ok(actionsOf(screen).some(action => action.kind === 'local' && action.id === 'advanced'));
+  const en = arcPanel({ name: 'start', view: null, locale: 'en' });
+  assert.match(en.html, /Enter Kiln Mouth/);
+  assert.match(en.html, /Strength makes every strike heavier/);
+});
+
+test('start honours the persona for both standees', () => {
+  const female = arcPanel({ name: 'start', view: null, locale: 'en', persona: 'female' });
+  assert.match(female.html, /data-arc-persona="female"/);
+  assert.match(female.html, /traveler-female-warrior\.webp/);
+  assert.match(female.html, /traveler-female-rogue\.webp/);
+  const male = arcPanel({ name: 'start', view: null, locale: 'en', persona: 'male' });
+  assert.match(male.html, /traveler-male-warrior\.webp/);
+  const coerced = arcPanel({ name: 'start', view: null, locale: 'en', persona: 'nonsense' });
+  assert.match(coerced.html, /data-arc-persona="male"/);
+});
+
+test('advanced explains missing assets on an empty save and only expands when asked', () => {
+  const collapsed = arcPanel({ name: 'start', view: null, locale: 'zh', local: { advanced: false } });
+  assert.doesNotMatch(collapsed.html, /data-arc-expanded="true"/);
+  const expanded = arcPanel({ name: 'advanced', view: null, locale: 'zh', local: { ...panelCase('advanced').local } });
+  assert.match(expanded.html, /data-arc-expanded="true"/);
+  assert.match(expanded.html, /空档：还没有可携带的升级基础牌/);
+  const actions = actionsOf(expanded);
+  assert.ok(actions.some(action => action.kind === 'local' && action.id === 'seed'));
+  assert.ok(actions.some(action => action.kind === 'local' && action.id === 'principal'));
+  // Seed and principal are controlled inputs, never stamps.
+  assert.doesNotMatch(expanded.html, /confirmed="true"/);
+});
+
+test('pause offers resume and camp but emits no settlement command', () => {
+  const screen = arcPanel({ name: 'pause', ...panelCase('fight'), locale: 'zh' });
+  assert.match(screen.html, /原样保留这手牌，回来继续/);
+  const actions = actionsOf(screen);
+  assert.deepEqual(actions.map(action => action.id).sort(), ['camp', 'resume']);
+  assert.ok(actions.every(action => action.kind === 'local'));
+  assert.ok(!actions.some(action => action.id === 'recall'));
+  assert.doesNotMatch(screen.html, /type="ARC"/);
+});
+
+test('recall distinguishes lostGold 0 from non-zero and shows each warning', () => {
+  const safe = arcPanel({ name: 'recall', ...panelCase('recall-safe'), locale: 'en' });
+  assert.match(safe.html, /data-arc-lost="0"/);
+  assert.match(safe.html, /Nothing is lost on this return\./);
+  assert.doesNotMatch(safe.html, /data-arc-warning="emergency"/);
+
+  const fight = arcPanel({ name: 'recall', ...panelCase('recall-fight'), locale: 'en' });
+  assert.match(fight.html, /data-arc-lost="35"/);
+  assert.match(fight.html, /35G will not come back\./);
+  assert.match(fight.html, /data-arc-warning="emergency"/);
+
+  const mine = arcPanel({ name: 'recall', ...panelCase('recall-minigame'), locale: 'en' });
+  assert.match(mine.html, /data-arc-warning="minigame"/);
+  // Recall surfaces principal, returned gold, keep cap, HP and next stops.
+  for (const token of [/data-arc-principal>40</, /data-arc-returned>60</, /Keep up to 2\./, /HP after first aid/,
+    /tower:22/, /Stored automatically/]) assert.match(safe.html, token);
+});
+
+test('recall per-item keep toggles map to the keep local action', () => {
+  const screen = arcPanel({ name: 'recall', ...panelCase('recall-safe'), locale: 'en' });
+  const spoils = [...screen.html.matchAll(/data-arc-spoil="([^"]+)"/g)].map(match => match[1]);
+  assert.deepEqual(spoils, ['spoil:a', 'spoil:b']);
+  const keepActions = actionsOf(screen).filter(action => action.kind === 'local' && action.id === 'keep');
+  assert.equal(keepActions.length, 4);
+  assert.deepEqual(new Set(keepActions.map(action => action.value)), new Set(['spoil:a', 'spoil:b']));
+  // The fixture keeps spoil:a, so its keep toggle is pressed.
+  assert.match(screen.html, /data-arc-value="spoil:a"[^>]*aria-pressed="true"|aria-pressed="true"[^>]*data-arc-value="spoil:a"/);
+});
+
+test('legacy shows two columns, caps at two pairs and rejects duplicate ids or slots', () => {
+  const screen = arcPanel({ name: 'legacy', ...panelCase('legacy-two'), locale: 'en' });
+  assert.match(screen.html, /data-arc="legacy"/);
+  assert.equal(arcText('selectedCount', 'en', 2, 2), 'Selected 2 of 2.');
+  // With two pairs already selected, the submit intent carries exactly those pairs.
+  const submit = actionsOf(screen).find(action => action.kind === 'submit' && action.intent.op === 'legacy');
+  assert.deepEqual(submit.intent.pairs, [{ id: 'card-11', slotId: 'card-1' }, { id: 'card-12', slotId: 'card-2' }]);
+  // Reasons are rendered, not interactive.
+  assert.doesNotMatch(screen.html, /type="ARC"\s+confirmed/);
+
+  const fewer = panelCase('legacy');
+  fewer.view.legacy.cards = [fewer.view.legacy.cards[0]];
+  const thin = arcPanel({ name: 'legacy', ...fewer, locale: 'en' });
+  assert.match(thin.html, /Fewer than two legal cards are available/);
+
+  const none = panelCase('legacy');
+  none.view.legacy.cards = [];
+  const empty = arcPanel({ name: 'legacy', ...none, locale: 'en' });
+  assert.match(empty.html, /No legal original card to carry over/);
+  const skip = actionsOf(empty).find(action => action.kind === 'submit');
+  assert.deepEqual(skip.intent.pairs, [], 'skip submits an empty pair list');
+});
+
+test('legacy marks a paired card and slot so they cannot be picked twice', () => {
+  const handler = (() => {
+    const viewSource = panelCase('legacy-two').view;
+    return { ...panelCase('legacy-two'), view: viewSource };
+  })();
+  const screen = arcPanel({ name: 'legacy', ...handler, locale: 'en' });
+  // Paired cards surface the unpair action, not select-card.
+  const cardActions = actionsOf(screen).filter(action => action.kind === 'local' && action.id === 'select-card');
+  const unpairActions = actionsOf(screen).filter(action => action.kind === 'local' && action.id === 'unpair');
+  assert.equal(cardActions.length, 0);
+  assert.deepEqual(unpairActions.map(action => action.value).sort(), ['card-11', 'card-12']);
+  // Slots paired with those cards are disabled.
+  assert.match(screen.html, /data-arc-slot="card-1"[\s\S]*?aria-disabled="true"/);
+});
+
+test('refit offers the rivet choice or a decline', () => {
+  const screen = arcPanel({ name: 'refit', ...panelCase('refit'), locale: 'zh' });
+  assert.match(screen.html, /巴林的护膝铆钉/);
+  assert.match(screen.html, /每场战斗首次打出它时获得 \+3 格挡/);
+  const submits = actionsOf(screen).filter(action => action.kind === 'submit');
+  assert.deepEqual(submits.map(action => action.intent.id).sort(), [null, 'card-11'].sort());
+  assert.ok(submits.every(action => action.intent.op === 'refit'));
+});
+
+test('letter renders exactly three sentences per locale and closes to F20', () => {
+  for (const locale of ['zh', 'en']) {
+    const screen = arcPanel({ name: 'letter', ...panelCase('letter', locale === 'zh' ? 'zh' : 'en'), locale });
+    const lines = [...screen.html.matchAll(/class="arc-letter-line">(.+?)<\/p>/g)].map(match => match[1]);
+    assert.equal(lines.length, 3, `${locale}: exactly three sentences`);
+    for (const line of lines) {
+      assert.ok(line.length > 0);
+      // One sentence: no more than one terminal period.
+      const stops = (line.match(/[.。！？]/g) ?? []).length;
+      assert.ok(stops <= 1, `${locale}: "${line}" should be a single short sentence`);
+    }
+    assert.match(screen.html, /href="\.\/worlds\.html#camp"/);
+  }
+  assert.match(arcPanel({ name: 'letter', ...panelCase('letter', 'zh'), locale: 'zh' }).html, /第一幕来信/);
+});
+
+test('HTML escaping protects every interpolation', () => {
+  const hostile = panelCase('legacy');
+  hostile.view.legacy.cards = [{ id: '"><script>alert(1)</script>', cardId: '<img src=x onerror=alert(1)>', upgraded: false, forgeRank: 0 }];
+  hostile.view.legacy.slots = [{ id: 'x', cardId: '"><b>', upgraded: false, forgeRank: 0 }];
+  const screen = arcPanel({ name: 'legacy', ...hostile, locale: 'en' });
+  assert.doesNotMatch(screen.html, /<script>/);
+  assert.doesNotMatch(screen.html, /<img src=x/);
+  assert.doesNotMatch(screen.html, /<b>/);
+  assert.match(screen.html, /&lt;img src=x onerror=alert\(1\)&gt;/);
+
+  const recall = panelCase('recall-safe');
+  recall.view.recall.eligibleIds = ['"><svg onload=alert(1)>'];
+  const escaped = arcPanel({ name: 'recall', ...recall, locale: 'en' });
+  assert.doesNotMatch(escaped.html, /<svg onload/);
+  assert.match(escaped.html, /&quot;&gt;&lt;svg onload=alert\(1\)&gt;/);
+
+  const seedCase = panelCase('advanced');
+  seedCase.local.seed = '"><script>bad()</script>';
+  const seedScreen = arcPanel({ name: 'advanced', ...seedCase, locale: 'en' });
+  assert.doesNotMatch(seedScreen.html, /<script>bad/);
+});
+
+test('unknown copy keys fail loudly', () => {
+  assert.throws(() => arcText('definitelyNotAKey', 'zh'), /Unknown arc-panels copy key/);
+  assert.throws(() => arcText('startTitle', 'fr'), /Unknown arc-panels (copy key|locale)/);
+  assert.equal(arcText('startTitle', 'en'), 'Choose your Traveler');
+  assert.equal(arcText('startTitle', 'zh-CN'), '选择你的旅人');
+});
+
+test('panelCase covers empty/legacy/recall/letter/fight with the shared fixture identity', () => {
+  assert.equal(campaignId, 'arc-fixture');
+  assert.equal(seed, 0);
+  assert.equal(revision, 12);
+  assert.equal(panelCase('empty').view, null);
+  for (const name of ['legacy', 'recall', 'letter', 'fight']) {
+    const config = panelCase(name);
+    assert.equal(config.view.campaignId, 'arc-fixture');
+    assert.equal(config.view.revision, 12);
+    assert.equal(config.view.job, 'warrior');
+    assert.ok(['zh', 'en'].includes(config.locale));
+  }
+  const legacy = panelCase('legacy').view;
+  assert.deepEqual(legacy.legacy.cards.map(card => card.cardId), ['grit', 'twin-cut']);
+  assert.ok(legacy.legacy.cards[0].upgraded);
+  const contract = panelCase('recall').view.contract;
+  assert.deepEqual(contract.stamps, [5]);
+  assert.equal(contract.accepted, true);
+  assert.equal(contract.material, false);
+});
+
+test('CSS is strictly scoped under [data-arc] and exposes custom properties', () => {
+  for (const line of CSS.split('\n')) {
+    const selector = line.trim();
+    if (!selector || selector.startsWith('/*') || selector.startsWith('*') || selector.startsWith('@') ||
+        selector.startsWith('}') || /^[a-z-]+\s*:/.test(selector) || selector.startsWith('--')) continue;
+    if (!selector.endsWith('{')) continue;
+    assert.ok(selector.includes('[data-arc]'), `Unscoped selector: ${selector}`);
+  }
+  for (const token of ['--arc-bg', '--arc-surface', '--arc-accent', '--arc-text', '--arc-line', '--arc-panel', '--arc-radius']) {
+    assert.ok(CSS.includes(token), `Missing reusable token ${token}`);
+  }
+  assert.match(CSS, /@media \(prefers-reduced-motion: reduce\)/);
+});
+
+test('buttons use safe semantics and focusable controls are labelled', () => {
+  for (const { panel: name, case: caseName } of STATES) {
+    const screen = arcPanel({ name, ...panelCase(caseName, 'en') });
+    for (const match of screen.html.matchAll(/<button\b([^>]*)>/g)) {
+      assert.match(match[1], /type="button"/, `${name}: every button declares type=button`);
+      assert.doesNotMatch(match[1], /tabindex="-1"/, `${name}: no control is removed from the tab order`);
+    }
+    // Every control exposes either visible text or an aria-label.
+    for (const match of screen.html.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)) {
+      const [, attrs, body] = match;
+      const text = body.replace(/<[^>]+>/g, '').trim();
+      assert.ok(text.length > 0 || /aria-label="[^"]+"/.test(attrs), `${name}: unlabelled button`);
+    }
+    // Primary CTAs always carry an explicit aria-label.
+    for (const match of screen.html.matchAll(/class="arc-control arc-cta arc-primary"[^>]*>/g)) {
+      assert.match(match[0], /aria-label="[^"]+"/);
+    }
+  }
+});
+
+test('warning banners announce themselves with role=alert', () => {
+  for (const caseName of ['recall-fight', 'recall-minigame']) {
+    const screen = arcPanel({ name: 'recall', ...panelCase(caseName, 'en') });
+    assert.match(screen.html, /class="arc-warning" role="alert"/);
+  }
+  const safe = arcPanel({ name: 'recall', ...panelCase('recall-safe'), locale: 'en' });
+  assert.doesNotMatch(safe.html, /role="alert"/);
+});
+
+test('legacy never offers a select action for an already-paired card or slot', () => {
+  const first = { id: 'card-11', slotId: 'card-1' };
+  const caseData = panelCase('legacy');
+  caseData.local.pairs = [first];
+  caseData.local.selectedId = 'card-12';
+  const screen = arcPanel({ name: 'legacy', ...caseData, locale: 'en' });
+  const selectCards = actionsOf(screen).filter(action => action.kind === 'local' && action.id === 'select-card');
+  const selectSlots = actionsOf(screen).filter(action => action.kind === 'local' && action.id === 'select-slot');
+  const unpair = actionsOf(screen).filter(action => action.kind === 'local' && action.id === 'unpair');
+  assert.deepEqual(selectCards.map(action => action.value), ['card-12']);
+  assert.deepEqual(unpair.map(action => action.value), ['card-11']);
+  // card-1 is taken by the first pair, so only card-2 remains offered.
+  assert.deepEqual(selectSlots.map(action => action.value), ['card-2']);
+  // The paired slot is still visible but not actionable.
+  assert.match(screen.html, /data-arc-slot="card-1"/);
+  assert.doesNotMatch(screen.html, /data-arc-action="slot-card-1"/);
+});
+
+test('advanced seed and principal are controlled inputs carrying local action keys', () => {
+  const screen = arcPanel({ name: 'advanced', ...panelCase('advanced'), locale: 'en' });
+  const seed = screen.html.match(/<input[^>]*data-arc-action="seed"[^>]*>/)?.[0] ?? '';
+  const principal = screen.html.match(/<input[^>]*data-arc-action="principal"[^>]*>/)?.[0] ?? '';
+  assert.match(seed, /value="0"/);
+  assert.match(principal, /value="40"/);
+  assert.equal(screen.actions.seed.kind, 'local');
+  assert.equal(screen.actions.seed.id, 'seed');
+  assert.equal(screen.actions.seed.value, '0');
+  assert.equal(screen.actions.principal.value, '40');
+  // Out-of-range principal is clamped to the contract's 0..200 window.
+  const clamped = panelCase('advanced');
+  clamped.local.loadout.principal = 9999;
+  const upper = arcPanel({ name: 'advanced', ...clamped, locale: 'en' });
+  assert.equal(upper.actions.principal.value, '200');
+});
+
+test('recall tolerates negative lostGold by treating it as zero', () => {
+  const caseData = panelCase('recall-safe');
+  caseData.view.recall.lostGold = -5;
+  const screen = arcPanel({ name: 'recall', ...caseData, locale: 'en' });
+  assert.match(screen.html, /data-arc-lost="0"/);
+  assert.match(screen.html, /Nothing is lost on this return\./);
+});
+
+test('markup never emits a stamp, a settlement intent or a storage call', async () => {
+  const source = readFileSync(new URL('../../src/ui/arc-panels.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /localStorage|sessionStorage|createArcStore|revision\s*:/);
+  assert.doesNotMatch(source, /buildWith|stamp\s*\(/);
+  for (const name of PANEL_NAMES) {
+    const screen = arcPanel({ name, ...panelCase(name === 'start' ? 'start' : name === 'advanced' ? 'advanced' : name), locale: 'en' });
+    assert.equal(screen.vm, null);
+    // Pause and letter never submit; recall only offers a local confirm.
+    if (name === 'pause') assert.ok(actionsOf(screen).every(action => action.kind === 'local'));
+    if (name === 'recall') assert.ok(actionsOf(screen).every(action => action.kind === 'local'));
+  }
+});

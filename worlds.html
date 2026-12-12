@@ -4,10 +4,21 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#22221e">
+  <link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./src/ui/styles/main.css">
   <link rel="stylesheet" href="./src/ui/styles/worlds.css">
   <link rel="stylesheet" href="./src/ui/styles/battle-stage.css">
   <link rel="stylesheet" href="./src/ui/styles/minigame.css">
+  <link rel="stylesheet" href="./src/ui/styles/arc-panels.css">
+  <link rel="stylesheet" href="./src/ui/styles/arc-stage.css">
+  <link rel="stylesheet" href="./src/ui/styles/arc-art.css">
+  <style>
+    /* Keep the shared inspector touch targets large on the Story page. */
+    .inspector :is(.inspector-header, .inspector-zones, .inspector-chips) button {
+      min-width: 44px;
+      min-height: 44px;
+    }
+  </style>
   <title>SGStory — F20 &amp; Story</title>
   <script type="module" src="./src/ui/worlds-app.js"></script>
 </head>

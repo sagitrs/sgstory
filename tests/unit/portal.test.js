@@ -11,7 +11,7 @@ import { kilnRouteForStar } from '../../src/worlds/tower-catalog.js';
 import { icon } from '../../src/ui/components/primitives.js';
 import { campBuildingName, portalTranslator } from '../../src/ui/portal-copy.js';
 import { CAMP_HREF, CUSTOM_HREF, PORTAL_HREFS, SANDBOX_HREF, WORLDS_HREF, campReturnHref, parsePortalHash,
-  resolveCustomEntry, resolveWorldsEntry } from '../../src/ui/portal-routes.js';
+  resolveCustomEntry, resolveWorldsEntry, resolveArcEntry, START_HREF } from '../../src/ui/portal-routes.js';
 import { campBuildingSheetMarkup, campMarkup, portalMarkup, portalSubtitle, projectCampState,
   projectReturnsView, returnsSheetMarkup } from '../../src/ui/portal-view.js';
 
@@ -401,5 +401,20 @@ test('Portal shell sources have no browser globals, app controllers, or storage 
     const source = await readFile(new URL(`../../src/ui/${module}.js`, import.meta.url), 'utf8');
     assert.doesNotMatch(source, /\b(?:localStorage|sessionStorage|indexedDB|window|document)\b/);
     assert.doesNotMatch(source, /['"][^'"\n]*(?:worlds-app|custom-app|storage|traveler-persona)\.js['"]/);
+  }
+});
+
+test('Arc entry respects explicit destinations and only offers quick start on an empty slot', () => {
+  assert.equal(START_HREF, './worlds.html#start');
+  for (const identity of ['no-traveler', 'ready', 'away', 'recovery']) for (const pending of [true, false]) {
+    const camp = { kind: 'camp', identity };
+    for (const hash of ['', '#start']) {
+      const expected = identity === 'no-traveler' ? { kind: 'start' } :
+        identity === 'away' || (identity === 'ready' && pending) ? { kind: 'resume-story' } : camp;
+      assert.deepEqual(resolveArcEntry({ hash, identity, pending }), expected);
+    }
+    for (const hash of ['#camp', '#camp/return/r1/1', '#portal/chronicle', '#portal/echo']) {
+      assert.deepEqual(resolveArcEntry({ hash, identity, pending }), { ...parsePortalHash(hash), identity });
+    }
   }
 });

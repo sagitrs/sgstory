@@ -1,1 +1,1 @@
-location.replace('./worlds.html#camp');
+location.replace('./worlds.html#start')

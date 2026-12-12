@@ -188,6 +188,16 @@ async function ownerPath(p, identity, story, prefix, locale) {
   await seed(p, story, null, locale);
   const baseline = await isolated(p);
   await navigate(p, prefix);
+  if (identity === 'no-traveler') {
+    await p.until(() => location.hash === '#start' && !!document.querySelector('[data-arc="start"]'));
+    await untouched(p);
+    await press(p, '[data-arc-action="nav-camp"]');
+  } else if (identity === 'away') {
+    await ready(p, 'combat');
+    assert.equal(await locationOf(p), prefix + 'worlds.html');
+    await untouched(p);
+    await settings(p); await click(p, 'suspend-story');
+  }
   await p.until(path => location.pathname === path && location.hash === '#camp' && !!document.querySelector('[data-portal-camp]'), prefix + 'worlds.html');
   await assertCamp(p, identity, locale);
   await untouched(p);
@@ -422,8 +432,9 @@ async function reentry(p, other) {
   await click(p, 'start-warrior'); await p.settled();
   assert.equal(await locationOf(p), '/sgstory/worlds.html#portal/echo');
   const created = await saved(p);
-  assert.equal(created.schema, 'worlds/8');
-  assert.equal(created.activeLeg, null); assert.equal(created.revision, 0);
+  assert.equal(created.schema, 'worlds/9');
+  assert.equal(created.actor.schema, 'worlds/8');
+  assert.equal(created.actor.activeLeg, null); assert.equal(created.revision, 0);
   assert.deepEqual((await writes(p)).filter(([store]) => store === 'storage'), [['storage', 'setItem', WORLDS_SAVE_KEY]]);
 
   const broken = '{unreadable Story';

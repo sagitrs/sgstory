@@ -50,7 +50,14 @@ const towerModules = [...js('engine', 'tower-combat tower-run tower-serialize jo
   ...js('worlds', 'tower-catalog tower-keywords tower-act2 tower-act3 traveler-jobs'), ...js('ui', 'tower-storage tower-copy tower-view')];
 const travelerModules = [...js('engine', 'traveler-run traveler-serialize'),
   ...js('ui', 'traveler-storage traveler-view traveler-copy')];
+const arcModules = [
+  ...js('engine', 'arc-custody arc-escort arc-journal arc-read arc-run arc-story'),
+  ...js('ui', 'arc-art arc-panels arc-presenter arc-stage arc-storage'),
+  ...js('worlds', 'arc-economy arc-story-content'),
+  ...['panels', 'stage', 'art'].map(name => `/src/ui/styles/arc-${name}.css`),
+];
 const storyModules = [
+    ...arcModules,
     ...common, ...hamletModules, ...towerModules, '/src/ui/styles/worlds.css', '/src/ui/styles/battle-stage.css',
     ...js('ui', 'battle-stage-view battle-standees battle-stage-copy minigame-view kiln-cup-view dwarven-dig-view'), '/src/ui/styles/minigame.css',
     ...js('engine', 'forge-overheat kiln-cup-duel dwarven-vein-dig dwarven-saboteur-duel minigames'), ...js('worlds', 'minigame-printings tavern-tables'),
@@ -64,7 +71,7 @@ const storyModules = [
     ...js('ui', `worlds-app worlds-view worlds-copy worlds-storage worlds-story worlds-climb-view worlds-climb-story
       worlds-era-storage worlds-era-view worlds-era-story worlds-era-copy floor-pack-view portal-copy portal-routes portal-view custom-copy custom-storage relic-format reward-detail`)];
 const launcher = ['/src/ui/mode-launcher.js', '/assets/icon.svg', '/manifest.webmanifest'];
-const storyOnly = new Set([...js('ui', 'worlds-app worlds-storage worlds-climb-view worlds-climb-story worlds-era-storage hamlet-view hamlet-storage tower-storage tower-view'),
+const storyOnly = new Set([...arcModules, ...js('ui', 'worlds-app worlds-storage worlds-climb-view worlds-climb-story worlds-era-storage hamlet-view hamlet-storage tower-storage tower-view'),
   ...js('engine', 'world-expedition-serialize world-pool-serialize world-v3-serialize world-climb-serialize world-era-serialize')]);
 const travelerStandees = images('standees',
   'traveler-male-warrior traveler-male-rogue traveler-female-warrior traveler-female-rogue');

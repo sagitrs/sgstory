@@ -290,7 +290,7 @@ function render() {
   renderNotice();
 }
 
-function reverify({ force = false, localeChanged = false, turn } = {}) {
+function reverify({ force = false, localeChanged = false, turn, raw } = {}) {
   if (blocked()) return;
   const changed = Boolean(turn) || storyChanged();
   const returnsOpen = modal.open && modal.dataset.sheet === 'camp-returns';
@@ -303,7 +303,7 @@ function reverify({ force = false, localeChanged = false, turn } = {}) {
   offer = opener = null;
   if (arc && (changed || renderedHash !== location.hash)) local = freshLocal();
   if (changed) {
-    readStory(turn);
+    readStory(turn, raw);
     session = baseSession(snapshot);
     state = presented(session);
     failed = !unavailable && storyRaw === undefined;
@@ -361,7 +361,7 @@ function writeFailed(replacing) {
 }
 
 async function publish(nextSnapshot, action, init, replacing) {
-  if (arc) {
+  if (init || isArc(snapshot)) {
     const turn = await waitForSaveTurn(WORLDS_SAVE_KEY, { requireCoordinator: true });
     if (turn.status !== 'ready') {
       if (generation === undefined) unavailable = true;
@@ -373,8 +373,6 @@ async function publish(nextSnapshot, action, init, replacing) {
     if (turn.generation !== generation || storyChanged() || renderedHash !== location.hash || invalidated) {
       return { status: 'stale' };
     }
-  }
-  if (init || isArc(snapshot)) {
     arcSession ??= await arcStore.open({ raw: storyRaw, generation });
     if (arcSession.rejected || storyChanged() || invalidated || renderedHash !== location.hash) return { status: 'stale' };
     if (arcSession.unavailable) {
@@ -389,9 +387,9 @@ async function publish(nextSnapshot, action, init, replacing) {
   }
   if (!slot) {
     slot = await openWorldsTravelerSlot(writerStorage);
-    if (storyChanged() || (arc && (invalidated || renderedHash !== location.hash))) return { status: 'stale' };
     if (arc) generation = slot.generation;
   }
+  if (storyChanged() || (arc && (invalidated || renderedHash !== location.hash))) return { status: 'stale' };
   stagedParts.clear();
   const status = await slot.commit(nextSnapshot, undefined, undefined, { replace: replacing });
   // The legacy wrapper spreads the slot, freezing its opening generation.
@@ -1380,6 +1378,20 @@ root.addEventListener('click', event => {
     case 'prev': case 'next': page += id === 'next' ? 1 : -1; render(); break;
   }
 });
+// Peek only for routing. The store validates the snapshot and referenced
+// pages after the v9 publication barrier.
+function arcEnvelope(raw) {
+  if (!raw) return false;
+  try { return isArc(JSON.parse(JSON.parse(raw).snapshot)); }
+  catch { return false; } // Let inspect classify malformed saves.
+}
+
+function passiveTurn() {
+  let available = false;
+  try { available = Boolean(window.indexedDB); } catch { /* Storage denied. */ }
+  return { status: available ? 'ready' : 'failed' };
+}
+
 const revealSensitive = () => session?.activeLeg?.scene.kind === 'minigame' || Boolean(session?.lastReturn?.minigameReceipt) ||
   (tower() && Boolean(towerOutcome(session)?.minigame));
 let invalidated = false, request = 0;
@@ -1392,12 +1404,22 @@ async function refreshExternal(options = {}, incoming) {
     if (saving || conflict.open) return;
     if (invalidated || awaitingPublication || unavailable || storyChanged()) {
       const ticket = ++request, raw = readBytes();
-      awaitingPublication = true;
-      const turn = await waitForSaveTurn(WORLDS_SAVE_KEY, { requireCoordinator: true });
-      if (ticket !== request) return;
-      if (raw !== readBytes()) return refreshExternal(options);
+      const coordinate = awaitingPublication || unavailable || arcSession ||
+        isArc(snapshot) || arcEnvelope(raw) || (storyRaw !== raw && arcEnvelope(storyRaw)) ||
+        (incoming !== raw && arcEnvelope(incoming)) ||
+        revealSensitive() || hasMinigameJournal(incoming) || hasMinigameJournal(raw);
+      let turn;
+      if (coordinate) {
+        awaitingPublication = true;
+        turn = await waitForSaveTurn(WORLDS_SAVE_KEY, { requireCoordinator: true });
+        if (ticket !== request) return;
+        if (raw !== readBytes()) return refreshExternal(options);
+      } else if (!options.persisted || storyChanged()) {
+        // An unchanged legacy restore keeps the current sheet and its focus.
+        turn = passiveTurn();
+      }
       awaitingPublication = invalidated = false;
-      reverify({ ...options, turn, localeChanged: locale !== loadLocale(storage, navigator) });
+      reverify({ ...options, turn, raw, localeChanged: locale !== loadLocale(storage, navigator) });
     } else reverify(options);
     return;
   }
@@ -1412,7 +1434,7 @@ async function refreshExternal(options = {}, incoming) {
 
 window.addEventListener('storage', ({ key, newValue }) => {
   if (arc && (key === null || key === WORLDS_SAVE_KEY || key?.startsWith(WORLDS_SAVE_KEY + '.'))) {
-    void refreshExternal({ invalidate: true });
+    void refreshExternal({ invalidate: true }, newValue);
   } else if (key === null || key === WORLDS_SAVE_KEY || key === CUSTOM_SAVE_KEY || key === LOCALE_KEY || storyParts.has(key)) {
     void refreshExternal({ localeChanged: key === LOCALE_KEY || key === null }, newValue);
   }
@@ -1420,23 +1442,13 @@ window.addEventListener('storage', ({ key, newValue }) => {
 window.addEventListener('hashchange', () => void refreshExternal());
 window.addEventListener('pageshow', ({ persisted }) => {
   if (arc && !persisted) return;
-  void refreshExternal({ invalidate: persisted, localeChanged: persisted && locale !== loadLocale(storage, navigator) });
+  void refreshExternal({ persisted, invalidate: persisted, localeChanged: persisted && locale !== loadLocale(storage, navigator) });
 });
 
 function discoverStory() {
   const raw = readBytes();
-  // Only peek at the envelope for routing. The store validates the actual
-  // snapshot and referenced pages after the v9 publication barrier.
-  if (raw) {
-    let root;
-    try { root = JSON.parse(JSON.parse(raw).snapshot); }
-    catch { /* Let inspect classify malformed saves. */ }
-    if (isArc(root)) return refreshExternal({ invalidate: true });
-  }
-
-  let available = false;
-  try { available = Boolean(window.indexedDB); } catch { /* Storage denied. */ }
-  readStory({ status: available ? 'ready' : 'failed' }, raw);
+  if (arcEnvelope(raw)) return refreshExternal({ invalidate: true });
+  readStory(passiveTurn(), raw);
   session = baseSession(snapshot);
   state = presented(session);
   failed = false;

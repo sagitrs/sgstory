@@ -1,3 +1,4 @@
+import { KILN_CUP_DUEL_V2, pantheonCupDuel } from './pantheon-cup-duel.js';
 import { KILN_CUP_DUEL, kilnCupDuel } from './kiln-cup-duel.js';
 import { FORGE_OVERHEAT, forgeOverheat } from './forge-overheat.js';
 import { DWARVEN_VEIN_DIG, DWARVEN_VEIN_DIG_V2, dwarvenVeinDig } from './dwarven-vein-dig.js';
@@ -5,6 +6,7 @@ import { dwarvenSaboteurDuel } from './dwarven-saboteur-duel.js';
 import { createRng } from './rng.js';
 
 export const MINIGAMES = Object.freeze({ [FORGE_OVERHEAT]: forgeOverheat, [KILN_CUP_DUEL]: kilnCupDuel,
+  [KILN_CUP_DUEL_V2]: pantheonCupDuel,
   [DWARVEN_VEIN_DIG]: dwarvenVeinDig, [DWARVEN_VEIN_DIG_V2]: dwarvenSaboteurDuel });
 export const minigameArity = Object.freeze(Object.assign({ 'mg-start': 2, 'mg-claim': 2, 'mg-forfeit': 1 },
   ...Object.values(MINIGAMES).map(game => game.actions)));
@@ -24,12 +26,15 @@ function sceneFor(gameId, r, col, privateGame) {
 
 export function openMinigame(gameId, context) {
   const kernel = MINIGAMES[gameId];
+  // The cup kernel draws later rounds lazily. Keep its seed and event coordinates stable.
+  if (gameId === KILN_CUP_DUEL_V2) context = { ...context };
   return sceneFor(gameId, context.r, context.col, kernel.deal({
     ...context, rng: purpose => minigameRng(gameId, context, purpose),
   }));
 }
 
 export function allowsMinigameAction(scene, action) {
+  if (scene?.gameId === KILN_CUP_DUEL_V2) return games.has(scene) && pantheonCupDuel.allows(scene.view, action);
   const [verb, choice] = action;
   if (!games.has(scene) || !scene.view.legal.includes(verb)) return false;
   const kernel = MINIGAMES[scene.gameId];

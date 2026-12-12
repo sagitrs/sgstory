@@ -5,6 +5,8 @@ import { setImmediate as settled } from 'node:timers/promises';
 import { START_HREF, resolveArcEntry, resolveWorldsEntry } from '../../src/ui/portal-routes.js';
 import { createTraveler, travelerTowerView } from '../../src/engine/traveler-run.js';
 import { worldsTowerCodec, WORLDS_SAVE_KEY } from '../../src/ui/tower-storage.js';
+import { LOCALE_KEY } from '../../src/ui/i18n.js';
+export { WORLDS_SAVE_KEY, travelerCarryKey, worldsTravelerCodec } from '../../src/ui/traveler-storage.js';
 import { start, embark, select } from '../fixtures/tower-policy.js';
 
 test('only start and empty fragments opt into quick start or pending resume', () => {
@@ -21,9 +23,9 @@ test('only start and empty fragments opt into quick start or pending resume', ()
   }
 });
 
-// Import the actual entrypoint with a minimal event surface and two module
+// Import the actual entrypoint with a minimal event surface and module
 // doubles. No test hooks are installed in the controller or connector.
-export let arc, waitForSaveTurn;
+export let arc, waitForSaveTurn, openWorldsTravelerSlot;
 const arcRoot = JSON.stringify({ snapshot: JSON.stringify({ schema: 'worlds/9' }) });
 let serial = 0;
 async function mount(t, { raw = null, pending = null, enabled = true, coordinator = true, legacy = false } = {}) {
@@ -47,8 +49,14 @@ async function mount(t, { raw = null, pending = null, enabled = true, coordinato
     '.hamlet-bridge', '[data-testid="story-live"]']) elements.set(id, element());
   const root = elements.get('#game'), bands = elements.get('.bands');
   const location = { hash: '#start' };
+  let locale = 'en';
+  function install(bytes, lang = locale) {
+    raw = bytes;
+    locale = lang;
+    window.dispatchEvent(Object.assign(new Event('storage'), { key: null }));
+  }
   const storage = {
-    getItem: key => key === WORLDS_SAVE_KEY ? raw : null,
+    getItem: key => key === WORLDS_SAVE_KEY ? raw : key === LOCALE_KEY ? locale : null,
     setItem(key, data) { writes.push(key); raw = data; },
   };
   const window = Object.assign(new EventTarget(), { localStorage: storage, indexedDB: {}, matchMedia: () => new EventTarget() });
@@ -60,7 +68,7 @@ async function mount(t, { raw = null, pending = null, enabled = true, coordinato
   const makeState = (campaignId = 'arc-fixture', revision = 12) => ({
     schema: 'worlds/9', mode: 'arc', campaignId, revision, meta: { pending }, actor: createTraveler({ campaignId }),
   });
-  const stats = { turns: 0, opens: 0, reads: 0, fail: false, generation: null };
+  const stats = { coordinator, legacy: [], turns: 0, opens: 0, reads: 0, fail: false, generation: null };
   const api = {
     arcTower(s) {
       const tower = travelerTowerView(s.actor);
@@ -94,8 +102,9 @@ async function mount(t, { raw = null, pending = null, enabled = true, coordinato
         invalidate() {},
         inspect(bytes) {
           stats.reads++;
-          return { kind: legacy ? 'legacy' : bytes === null ? 'empty' : 'arc', refs: new Map(),
-            state: legacy ? start() : bytes === null ? null : makeState() };
+          const tower = legacy && bytes !== null && bytes !== arcRoot;
+          return { kind: tower ? 'legacy' : bytes === null ? 'empty' : 'arc', refs: new Map(),
+            state: tower ? start() : bytes === null ? null : makeState() };
         },
         async open(admission) {
           stats.opens++;
@@ -111,10 +120,17 @@ async function mount(t, { raw = null, pending = null, enabled = true, coordinato
     stats.turns++;
     assert.equal(key, WORLDS_SAVE_KEY);
     assert.deepEqual(options, { requireCoordinator: true });
-    return { status: coordinator ? 'ready' : 'failed', generation: stats.generation };
+    return { status: stats.coordinator ? 'ready' : 'failed', generation: stats.generation };
+  };
+  openWorldsTravelerSlot = async () => {
+    stats.legacy.push('open');
+    return { generation: 0, run: {}, commit() {
+      stats.legacy.push('commit');
+      return 'stale';
+    } };
   };
   const hook = registerHooks({ resolve(specifier, context, next) {
-    if (context.parentURL?.includes('/worlds-app.js?') && ['./arc-link.js', './storage.js'].includes(specifier)) {
+    if (context.parentURL?.includes('/worlds-app.js?') && ['./arc-link.js', './storage.js', './traveler-storage.js'].includes(specifier)) {
       return { url: import.meta.url, shortCircuit: true };
     }
     return next(specifier, context);
@@ -129,7 +145,7 @@ async function mount(t, { raw = null, pending = null, enabled = true, coordinato
     Object.defineProperties(event, { target: { value: target }, detail: { value: 1 } });
     root.dispatchEvent(event);
   }
-  return { click, stats, writes, commits, quotes, bands, location, elements };
+  return { install, click, stats, writes, commits, quotes, bands, location, elements };
 }
 
 test('dark start remains F20 and a missing coordinator offers retry without a start', async t => {
@@ -141,7 +157,7 @@ test('dark start remains F20 and a missing coordinator offers retry without a st
   assert.deepEqual(offline.writes, []);
 });
 
-test('empty and legacy discovery defer coordination until admission or restore', async t => {
+test('empty and legacy discovery and passive restores defer coordination until admission', async t => {
   for (const raw of [null, worldsTowerCodec().encode(start())]) {
     const p = await mount(t, { raw, legacy: raw !== null });
     window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: false }));
@@ -156,9 +172,13 @@ test('empty and legacy discovery defer coordination until admission or restore',
       assert.equal(p.stats.opens, 1);
       assert.equal(p.commits.length, 1);
     } else {
+      p.click('camp-outfitter', true);
+      p.click('traveler-review', true);
       window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
       await settled();
-      assert.equal(p.stats.turns, 1);
+      assert.equal(p.stats.turns, 0);
+      assert.equal(p.elements.get('.worlds-sheet').open, true);
+      assert.equal(p.elements.get('.worlds-sheet').dataset.sheet, 'traveler-confirm');
       assert.deepEqual(p.writes, []);
     }
   }
@@ -261,5 +281,70 @@ test('changed generation refuses admission even with identical root bytes', asyn
   await settled();
   assert.equal(p.elements.get('.save-conflict').open, true);
   assert.equal(p.stats.opens, 0);
+  assert.deepEqual(p.writes, []);
+});
+
+test('warm legacy discovery updates camp and locale without coordinator access', async t => {
+  const p = await mount(t, { legacy: true });
+  assert.equal(p.bands.innerHTML, 'start');
+  p.install(worldsTowerCodec().encode(start()), 'zh-CN');
+  await settled();
+  assert.equal(document.documentElement.lang, 'zh-CN');
+  assert.match(p.bands.innerHTML, /data-portal-camp="ready"/);
+  document.dispatchEvent(new Event('visibilitychange'));
+  window.dispatchEvent(new Event('hashchange'));
+  await settled();
+  assert.equal(p.stats.turns, 0);
+  assert.equal(p.stats.opens, 0);
+  assert.deepEqual(p.stats.legacy, []);
+  assert.deepEqual(p.writes, []);
+});
+
+test('legacy job switch reaches slot commit directly and surfaces its conflict', async t => {
+  const p = await mount(t, { raw: worldsTowerCodec().encode(start()), legacy: true });
+  for (const id of ['camp-outfitter', 'traveler-review', 'traveler-confirm']) p.click(id, true);
+  await settled();
+  assert.deepEqual(p.stats.legacy, ['open', 'commit']);
+  assert.equal(p.stats.turns, 0);
+  assert.equal(p.elements.get('.save-conflict').open, true);
+});
+
+test('both transitions across v9 and recovery from coordinator failure require admission', async t => {
+  const legacy = worldsTowerCodec().encode(start());
+  const p = await mount(t, { raw: legacy, legacy: true });
+  p.install(arcRoot);
+  await settled();
+  assert.equal(p.stats.turns, 1);
+  p.stats.coordinator = false;
+  p.install(legacy);
+  await settled();
+  assert.equal(p.stats.turns, 2);
+  assert.match(p.bands.innerHTML, /reload-save/);
+  p.stats.coordinator = true;
+  document.dispatchEvent(new Event('visibilitychange'));
+  await settled();
+  assert.equal(p.stats.turns, 3);
+  assert.match(p.bands.innerHTML, /data-portal-camp="ready"/);
+});
+
+test('replacing a legacy camp requires v9 admission before start', async t => {
+  const p = await mount(t, { raw: worldsTowerCodec().encode(start()), legacy: true });
+  p.stats.generation = 6;
+  p.elements.set('#replacement-seed', { value: '' });
+  p.click('new-campaign', true);
+  p.click('replace-warrior', true);
+  await settled();
+  assert.equal(p.stats.turns, 1);
+  assert.equal(p.stats.opens, 1);
+  assert.deepEqual(p.commits[0].opts, { replace: true });
+});
+
+test('incoming v9 and minigame events keep the barrier even if storage has already cleared', async t => {
+  const p = await mount(t);
+  for (const newValue of [arcRoot, '"mg-start"']) {
+    window.dispatchEvent(Object.assign(new Event('storage'), { key: WORLDS_SAVE_KEY, newValue }));
+    await settled();
+  }
+  assert.equal(p.stats.turns, 2);
   assert.deepEqual(p.writes, []);
 });

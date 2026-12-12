@@ -207,7 +207,7 @@ async function checkEra(lang) {
 try {
   await monitor(browser); await monitor(story);
   await navigate(browser, '/custom.html'); await ready(browser);
-  await navigate(story); await ready(story);
+  await navigate(story, '/worlds.html#camp'); await ready(story);
   for (const [width, height] of sizeCases) for (const lang of ['zh-CN', 'en']) {
     const cell = `${width}x${height}-${lang}`;
     const capture = (name, page = browser) => screenshot(page, name, cell);
@@ -301,7 +301,7 @@ try {
     await capture('07-story-f20-loadout-relics', story);
     if (!audit) {
       await closeModal(story);
-      await navigate(story); await ready(story, 'base');
+      await navigate(story, '/worlds.html#camp'); await ready(story, 'base');
       await click(story, 'hamlet-vault'); await waitModal(story);
       assert.match(await text(story, '[data-vault-group="vaultRelics"]'), timing(lang));
       await loadStory(clear, lang, 'reward');

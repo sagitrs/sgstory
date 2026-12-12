@@ -303,7 +303,7 @@ async function inheritanceAndGuards(p) {
     assert.equal((await applySwitch(p)).schema, 'worlds/8');
   }
   for (const [checkpoint, reason] of [[{ bytes: null }, /Register/], [{ bytes: '{unreadable' }, /Recover/], [commission, /open commission/]]) {
-    await load(p, checkpoint);
+    await load(p, checkpoint, 'en', '#camp');
     await compare(p);
     assert.match(await text(p, '[data-job-reason]'), reason);
     assert.ok(await has(p, `${control('traveler-review')}:disabled`));

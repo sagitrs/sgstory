@@ -456,11 +456,12 @@ async function verifyProduction() {
 }
 
 const settingsDialog = '.worlds-sheet[open][data-sheet="preferences"]';
-const pagesWithSettings = ['/worlds.html', '/custom.html'];
+const pagesWithSettings = ['/worlds.html#camp', '/custom.html'];
 
 async function loadSettingsPage(page, path, lang) {
   await navigate(page, path);
-  await page.until(path => location.pathname === path && document.querySelector('[data-control="settings"]'), path);
+  await page.until(path => new URL(path, location.origin).pathname === location.pathname &&
+    document.querySelector('[data-control="settings"]'), path);
   await page.evaluate((localeKey, lang, key) => {
     localStorage.setItem(localeKey, lang === 'zh-CN' ? 'zh' : lang);
     localStorage.removeItem(key);
@@ -548,7 +549,7 @@ async function verifySettings() {
     assert.equal(await p.evaluate(key => localStorage.getItem(key), KEY), 'fast');
     assert.deepEqual(await writes(p), []);
   }
-  await loadSettingsPage(p, '/worlds.html', 'en');
+  await loadSettingsPage(p, '/worlds.html#camp', 'en');
   const second = await p.newPage();
   try {
     await monitor(second);
@@ -588,7 +589,7 @@ async function audit() {
       await p.shot(path);
       images.push(path);
     };
-    await loadSettingsPage(p, '/worlds.html', lang);
+    await loadSettingsPage(p, '/worlds.html#camp', lang);
     await openSettings(p);
     await checkSettings(p, lang, 'standard');
     await p.evaluate(() => document.fonts.ready.then(() => undefined));

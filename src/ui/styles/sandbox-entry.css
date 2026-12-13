@@ -1,0 +1,113 @@
+/* #game already deducts all four safe-area insets from the available height. */
+.custom .sandbox-entry {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  background: radial-gradient(ellipse at 100% 0, #e6ac6417, transparent 55%);
+  font-size: max(14px, 1rem);
+}
+.sandbox-entry .portal-header {
+  min-height: 52px;
+  padding-block: 3px 4px;
+  grid-template-columns: auto auto;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+}
+.custom .sandbox-entry .portal-body { gap: 8px; padding: 12px; }
+.sandbox-entry h1 { font: bold 1.7rem/1.2 Georgia, serif; color: var(--target); }
+.sandbox-entry header p { margin-block: 4px 6px; color: var(--text); }
+.sandbox-entry :is(button, .portal-back, input, select, summary) {
+  min-width: 44px;
+  min-height: 44px;
+  font-size: max(14px, .94rem);
+}
+.sandbox-entry :is(button, select, input, summary):focus-visible {
+  outline: 2px solid #fff2b8;
+  outline-offset: -3px;
+}
+.sandbox-entry :is(.portal-header button, .sandbox-lane button, #custom-printing) {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 10px;
+  color: var(--text);
+}
+.sandbox-entry .portal-resume {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  padding: 5px;
+  font-size: .94rem;
+}
+.sandbox-entry .portal-resume button { background: var(--target); color: #261b14; font-weight: bold; }
+.sandbox-lane {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  min-height: 68px;
+}
+.sandbox-lane [data-select-lane] {
+  align-self: stretch;
+  display: grid;
+  grid-template-columns: 1.1em minmax(0, 1fr);
+  gap: 2px 7px;
+  align-content: center;
+  text-align: start;
+  font-size: 1rem;
+  line-height: 1.25;
+}
+.sandbox-lane [aria-pressed="true"] {
+  color: var(--target);
+  border-color: var(--target);
+  background: linear-gradient(105deg, #604329, #332d29);
+}
+.sandbox-lane [aria-hidden] { grid-row: span 2; align-self: center; font-weight: bold; }
+.sandbox-entry small { font-size: max(12px, .86rem); color: var(--muted); }
+.sandbox-lane .short-example { display: none; }
+.sandbox-lane [data-play-lane] {
+  width: max(52px, 3.2rem);
+  aspect-ratio: 1;
+  padding: 2px;
+  font-weight: bold;
+  color: var(--target);
+  border-color: var(--accent);
+}
+.sandbox-lane [data-play-lane]:disabled { opacity: .55; }
+.sandbox-entry summary { cursor: pointer; padding: 11px 6px; }
+.sandbox-expert { border-block: 1px solid var(--line); }
+.sandbox-expert > summary { color: var(--target); font-weight: bold; }
+.sandbox-entry .portal-custom-form { padding-block: 8px; }
+.sandbox-entry :is(.portal-custom-form, .sandbox-picker, .sandbox-folds, .sandbox-folds ul, .sandbox-tools label) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.sandbox-entry .custom-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.sandbox-entry :is(select, input:not([type="checkbox"])) { width: 100%; max-width: 100%; }
+.sandbox-entry :is(label, fieldset, li, details, .sandbox-printing span) { min-width: 0; }
+.sandbox-entry label:has([type="checkbox"]) { display: flex; align-items: center; min-height: 44px; }
+.custom .sandbox-entry input[type="checkbox"] {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  accent-color: var(--target);
+}
+.sandbox-entry .sandbox-minigames small { display: block; }
+.custom .worlds-sheet[data-sheet="encounter-details"] { overflow-wrap: anywhere; }
+.custom[data-sandbox-run] .floor-pack-badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.custom[data-sandbox-run] :is(.battle-stop, .climb-arrival > span:last-child) { min-width: 0; }
+.sandbox-entry :is(.sandbox-layers, .lab-options p, .custom-fields label, .sandbox-tools label, .sandbox-picker button, .sandbox-mix button) {
+  font-size: max(14px, .94rem);
+}
+.sandbox-entry .sandbox-footer { grid-template-columns: minmax(0, 1fr); font-size: max(12px, .86rem); }
+.sandbox-entry .sandbox-footer #sandbox-setup-notes { font-size: max(14px, .94rem); }
+.sandbox-entry .portal-footer [data-control="start-custom"] { min-height: 56px; font-size: 1.06rem; }
+@container (max-width: 350px) or (max-width: 21rem) {
+  .sandbox-lane small:not(.short-example) { display: none; }
+  .sandbox-lane .short-example { display: block; }
+  .sandbox-entry .lab-options { grid-template-columns: minmax(0, 1fr); }
+}
+.sandbox-entry .portal-body > header {
+  position: sticky;
+  top: -12px;
+  z-index: 1;
+  background: var(--bg);
+}
+.sandbox-entry .portal-body { scroll-padding-top: 6rem; }

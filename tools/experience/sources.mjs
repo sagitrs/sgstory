@@ -86,10 +86,11 @@ const tower = new Set(words(`comet-pulse dawn-reserve first-spark fixed-star gre
   void-sentinel zenith-sphinx brass-ephemeris falling-pin morning-lens`));
 const practice = new Set(words(`grit twin-cut cleave opening marked-cut riposte brace hold-fast shield-bash
   venom-blade deadly-flask viper-strike quick-shiv fan-of-knives blade-dance blur-step caltrops evasive-roll`));
+const starters = new Set(words('strike defend breaching-blow neutralize smoke-step'));
 const common = [...story, 'sandbox-editor', 'classic', 'kiln'];
 function drawing(group, key) {
   if (group === 'standees') return {
-    modes: [...story, 'sandbox-editor'], consumers: ui('battle-standees arc-panels'),
+    modes: ['index', ...story, 'sandbox-editor'], consumers: ui('battle-standees arc-panels'),
     fallback: key.split('-').at(-1), generator: 'StandeeArt',
   };
   if (group === 'pantheon') return {
@@ -97,6 +98,7 @@ function drawing(group, key) {
     fallback: 'inline-svg', generator: 'PANTHEON_ART',
   };
   const modes = tower.has(key) ? [...story, 'classic'] : [...common];
+  if (group === 'cards' && starters.has(key)) modes.push('index');
   if (practice.has(key)) modes.push('table-forge-overheat', 'table-kiln-cup-duel');
   const consumers = ui('components/primitives');
   if (group === 'cards') consumers.push(...ui('components/card-visual arc-faces'));
@@ -121,7 +123,25 @@ export function projectTavernTableCount(repoRoot = ROOT) {
   return TAVERN_TABLES.length;
 }
 
-export function getSourceInventory(repoRoot = ROOT) {
+const dynamicTargets = ui(`arc-panels arc-link traveler-storage custom-storage pantheon-cup-view pantheon-art
+  pantheon-audio pantheon-fx tower-view arc-art story-envelope story-legacy story-host entry-shell
+  worlds-app tavern-app custom-app context-view release-panel release-client offline-run`);
+const routerEntries = new Set(['index', 'worlds', 'tavern', 'custom']);
+
+function linkedStyles(html, allowed) {
+  const result = [];
+  for (const [tag] of html.matchAll(/<link\b[^>]*>/gi)) {
+    const attrs = Object.fromEntries([...tag.matchAll(/\s([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)]
+      .map(([, key, a, b, c]) => [key.toLowerCase(), a ?? b ?? c]));
+    if (!attrs.rel?.toLowerCase().split(/\s+/).includes('stylesheet')) continue;
+    assert(attrs.href?.startsWith('./') && allowed.includes(attrs.href.slice(2)), 'unknown stylesheet ' + attrs.href);
+    result.push(attrs.href.slice(2));
+  }
+  return result;
+}
+
+export function getSourceInventory(options = ROOT) {
+  const repoRoot = typeof options === 'string' ? options : options.root ?? options.source ?? ROOT;
   const read = path => readFileSync(join(repoRoot, path), 'utf8');
   const registered = MEDIA.slice(1).map(item => item.path).sort();
   const ledgers = ['', 'pantheon/', 'standees/'].map(dir => 'assets/art/' + dir + 'ledger.json');
@@ -138,21 +158,31 @@ export function getSourceInventory(repoRoot = ROOT) {
   }
   const entries = structuredClone(ENTRYPOINTS);
   const extra = styles('entry lifecycle context sandbox-entry').filter(path => existsSync(join(repoRoot, path)));
-  for (const entry of Object.values(entries)) {
+  const css = [...new Set(Object.values(entries).flatMap(e => [...e.css, ...e.lazyCss])), ...extra];
+  for (const [key, entry] of Object.entries(entries)) {
     const html = read(entry.html);
-    const scripts = [...html.matchAll(/<script\b[^>]*\bsrc=["']\.\/([^"']+)["']/gi)].map(m => m[1]);
+    const markup = html.replace(/<!--[\s\S]*?-->/g, '');
+    entry.css = linkedStyles(markup, css);
+    entry.styles = entry.css;
+    entry.optional = [...PHASES[key], ...entry.lazyCss];
+    const scripts = [...markup.matchAll(/<script\b[^>]*\bsrc=["']\.\/([^"']+)["']/gi)].map(m => m[1]);
     assert(scripts.length === 1 && [entry.script, boot[0]].includes(scripts[0]), 'unknown entry script');
     entry.script = scripts[0];
     entry.inlineStyles = [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map(m => m[1]);
-    for (const [, ref] of html.matchAll(/\b(?:href|src)\s*=\s*["']([^"']*)["']/gi)) {
+    for (const [, ref] of markup.matchAll(/\b(?:href|src)\s*=\s*["']([^"']*)["']/gi)) {
       if (ref.startsWith('#')) continue;
       assert(ref.startsWith('./'), 'invalid source URL ' + ref);
       const path = ref.slice(2).split('#')[0];
-      assert([entry.script, ...entry.css, ...extra, 'assets/icon.svg', 'manifest.webmanifest', ...ENTRIES.map(k => k + '.html')]
+      assert([entry.script, ...entry.css, 'assets/icon.svg', 'manifest.webmanifest', ...ENTRIES.map(k => k + '.html')]
         .includes(path), 'unknown HTML source ' + path);
     }
   }
-  const css = [...new Set(Object.values(entries).flatMap(e => [...e.css, ...e.lazyCss])), ...extra];
+  // prepareHost can switch among all four router entries without a new document.
+  const styleRecords = css.map(path => ({
+    path, modes: ENTRIES.filter(key => entries[key].css.includes(path) || entries[key].lazyCss.includes(path) ||
+      (routerEntries.has(key) && path !== 'src/ui/styles/kiln.css')),
+  }));
+  const dynamicImports = dynamicTargets.filter(path => existsSync(join(repoRoot, path)));
   for (const path of css) {
     const text = read(path);
     assert(!/@import\b|url\(\s*["']?(?!["'#])/i.test(text), 'unregistered CSS dependency ' + path);
@@ -163,6 +193,8 @@ export function getSourceInventory(repoRoot = ROOT) {
     assert(stat.isFile() && stat.size, 'missing source ' + path);
   }
   return structuredClone({ entries, packages: PACKAGES, modes: MODES, phases: PHASES, css, inlineStyles: INLINE_STYLES,
+    styles: styleRecords, cssImports: [], dynamicImports,
+    worker: 'tools/experience/worker.js', manifest: 'manifest.webmanifest',
     drawSources: DRAW_SOURCES, cardSurfaces: CARD_SURFACES,
     dictionaries: DICTIONARIES, assets: MEDIA, tavernTableCount: projectTavernTableCount(repoRoot) });
 }

@@ -82,9 +82,9 @@ export function inventory(root, subtrees = ['']) {
         normalized = normalized.replace(/http:\/\/www\.w3\.org\/2000\/svg(?=["'])/g, '');
       }
       if (path.endsWith('.js')) {
-        normalized = normalized.replace(/=\s*["']https:\/\/sgstory\.invalid["']/g, '');
+        normalized = normalized.replace(/["']https:\/\/sgstory\.invalid["']/g, '');
       }
-      assert(!/https?:\/\/|(?:["'`(=]|^)\s*\/\/[^/\s"'`]|node_modules\/|tools\/experience\/|-----BEGIN [^-]*PRIVATE KEY-----/im.test(normalized),
+      assert(!/https?:\/\/|["'`(=]\s*\/\/[^/\s"'`]+|node_modules\/|tools\/experience\/|-----BEGIN [^-]*PRIVATE KEY-----/i.test(normalized),
         'external URL or forbidden content ' + path);
       if (path.endsWith('.js') && !path.startsWith('src/')) {
         assert(!/(?:@license|@preserve|bundled license|sourceMappingURL|\b(?:require|eval|importScripts)\s*\()/i.test(text),

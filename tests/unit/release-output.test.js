@@ -34,7 +34,7 @@ function fixture(root, id = A, change = () => {}) {
     assets[key] = { url, imports, bytes: Buffer.byteLength(text), sha256: sha(text) };
   }
   const js = 'import "./shared-123.js";export const next=()=>import("./lazy-123.js")';
-  const shared = 'import "./main-123.js";', lazy = 'export default "桌' + id[0] + '"';
+  const shared = 'import "./main-123.js";export const origin=x=>new URL(x,"https://sgstory.invalid")', lazy = 'export default "桌' + id[0] + '"';
   const css = 'body{color:red}';
   asset('main', dir + 'js/main-123.js', js, ['shared', 'lazy']);
   asset('shared', dir + 'js/shared-123.js', shared, ['main']);
@@ -44,7 +44,7 @@ function fixture(root, id = A, change = () => {}) {
   asset('pwa', dir + 'manifest.webmanifest', '{"scope":"../../","start_url":"../../"}');
   put(join(root, 'manifest.webmanifest'), '{"scope":"./","start_url":"./"}');
   const integrity = Object.fromEntries([['main', js], ['shared', shared], ['lazy', lazy]]
-    .map(([key, body]) => [assets[key].url, sri(body)]));
+    .map(([key, body]) => ['./' + assets[key].url, sri(body)]));
   for (const mode of MODES) {
     if (!ENTRIES.includes(mode)) {
       entries[mode] = { entry: 'lazy', critical: ['lazy'], optional: [] };
@@ -97,6 +97,59 @@ test('K source entrypoints, ledgers, modes, isolated count and orphan protection
   assert.throws(() => getSourceInventory(path()), /orphan/);
 });
 
+test('build inventory follows actual HTML and limits dynamic imports and index media', t => {
+  const data = getSourceInventory({ root: ROOT });
+  assert.deepEqual(data, getSourceInventory(ROOT));
+  assert.deepEqual(getSourceInventory({}), data);
+  assert.deepEqual(data.cssImports, []);
+  assert.equal(data.worker, 'tools/experience/worker.js');
+  assert.equal(data.manifest, 'manifest.webmanifest');
+  assert(data.dynamicImports.includes('src/ui/arc-panels.js'));
+  assert(data.dynamicImports.every(file => existsSync(join(ROOT, file))));
+  assert.deepEqual(data.styles.map(style => style.path), data.css);
+  for (const [key, entry] of Object.entries(data.entries)) {
+    assert.deepEqual(entry.styles, entry.css);
+    assert.deepEqual(entry.optional, [...data.phases[key], ...entry.lazyCss]);
+    for (const path of [...entry.styles, ...entry.lazyCss]) {
+      assert(data.styles.find(style => style.path === path).modes.includes(key));
+    }
+  }
+  const modes = name => data.styles.find(style => style.path === 'src/ui/styles/' + name + '.css').modes;
+  assert.deepEqual(modes('tavern'), ['index', 'worlds', 'tavern', 'custom']);
+  assert.deepEqual(modes('kiln'), ['kiln']);
+  const index = data.assets.filter(asset => asset.modes.includes('index'));
+  assert.equal(index.length, 10);
+  assert(index.every(asset => asset.path === 'assets/icon.svg' || asset.path.startsWith('assets/art/standees/') ||
+    /^assets\/art\/cards\/(strike|defend|breaching-blow|neutralize|smoke-step)\.webp$/.test(asset.path)));
+
+  const path = workspace(t);
+  for (const name of ['assets', 'src', 'manifest.webmanifest', ...ENTRIES.map(key => key + '.html')]) {
+    cpSync(join(ROOT, name), path(name), { recursive: true });
+  }
+  put(path('src/ui/styles/entry.css'), 'body{}');
+  put(path('src/ui/story-host.js'), 'export {}');
+  const page = '<link href="./src/ui/styles/entry.css" rel="stylesheet">' +
+    '<link rel="stylesheet" href="./src/ui/styles/main.css"><script src="./src/ui/mode-launcher.js"></script>';
+  put(path('index.html'), page);
+  const next = getSourceInventory({ source: path() });
+  assert.deepEqual(next.entries.index.styles, ['src/ui/styles/entry.css', 'src/ui/styles/main.css']);
+  assert(next.dynamicImports.includes('src/ui/story-host.js'));
+  put(path('index.html'), page.replace('entry.css', 'unregistered.css'));
+  assert.throws(() => getSourceInventory({ root: path(), source: path() }), /unknown stylesheet/);
+});
+
+test('audit accepts worker comments and the inlined origin sentinel while rejecting CDN URLs', t => {
+  const path = workspace(t);
+  fixture(path('good'), A, (_, edit) => edit('worker', code => '// Keep this worker local\n//No external requests\n' + code));
+  assert.equal(audit({ root: path('good'), all: true }).current, A);
+  for (const [key, text] of [['worker', 'const url="//cdn.example.com/a.js"'],
+    ['index', '<link href=//cdn.example.com/a.js>'], ['worker', 'const url="https://sgstory.invalid/extra"']]) {
+    const root = path('bad-' + sha(text));
+    fixture(root, A, (_, edit) => edit(key, code => code + '\n' + text));
+    assert.throws(() => audit({ root }), /external URL/);
+  }
+});
+
 test('stage, promote, rollback and signed history retain old closures and exact K paths', t => {
   const path = workspace(t);
   fixture(path('A'));
@@ -128,7 +181,10 @@ test('stage, promote, rollback and signed history retain old closures and exact 
     // Shallow CI exports have no K archive. Exercise the missing-snapshot refusal.
     assert.throws(() => compose({ ...stageOptions, legacySnapshot: path('missing') }), /ENOENT/);
   }
+  put(path('A.meta/provenance.json'), JSON.stringify({ recipe: { esbuild: 'fixture' } }));
+  put(path('B.meta/provenance.json'), JSON.stringify({ toolchain: 'preferred', recipe: 'other' }));
   const stage = compose(stageOptions);
+  assert.deepEqual(stage.retain.map(record => record.toolchain), [{ esbuild: 'fixture' }, 'preferred']);
   assert.equal(stage.builds.length, 2);
   if (snapshot) {
     assert.equal(stage.files['src/ui/app.js'].sha256, sha(readFileSync(path('K/src/ui/app.js'))));

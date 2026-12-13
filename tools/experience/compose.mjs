@@ -104,7 +104,7 @@ export function compose({ keep, next, current, out, legacySnapshot }) {
       const root = prior.builds.includes(build) ? keep : next;
       const provenance = join(resolve(root) + '.meta', 'provenance.json');
       const data = existsSync(provenance) ? readJSON(provenance) : null;
-      const toolchain = data?.toolchain ?? null;
+      const toolchain = data?.toolchain ?? data?.recipe ?? null;
       const rootManifest = readFileSync(join(root, 'manifest.webmanifest')).toString('base64');
       records.push({ ...build, toolchain, rootManifest, metafileSha256: result.metafiles[build.id], siteSha256: root === keep ? prior.siteSha256 : incoming.siteSha256 });
     }

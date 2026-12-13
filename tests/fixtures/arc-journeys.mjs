@@ -307,12 +307,13 @@ export async function context(h, suite) {
     await navigate(p, 'assets/icon.svg');
     return p;
   }
-  async function load(p, fixture, entry = 'worlds.html#start') {
+  async function load(p, fixture, entry = 'worlds.html#start', beforeNavigate) {
     await p.evaluate((key, locale) => {
       for (const k of Object.keys(localStorage)) if (k === key || k.startsWith(key + '.arc9.')) localStorage.removeItem(k);
       localStorage.setItem('sgstory.locale.v1', locale);
     }, key, p.locale);
     if (fixture.root !== null) await h.install(p, fixture);
+    if (beforeNavigate) await beforeNavigate(p);
     const installed = performance.now();
     await navigate(p, entry);
     return installed;
@@ -618,6 +619,7 @@ export async function journeys(harness) {
       await ready(p, end);
       const again = await checkpoint(h, ctx, p, s.view);
       assert.deepEqual(again.bytes, s.bytes);
+      if (real) await click(p, action('journey'));
       await click(p, real ? action('recall') : control('hamlet-recall'));
       const loss = real ? s.view.recall.lostGold : 35;
       assert.ok(loss > 0);

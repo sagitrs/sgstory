@@ -1,4 +1,5 @@
 #game.tavern {
+  position: relative;
   --bg: #251a16;
   --surface: #3b2821;
   --accent: #da9d68;
@@ -9,6 +10,7 @@
 #tavern-page { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
 #tavern-page > .minigame-scene { grid-row: 1 / 3; }
 .tavern [data-checking], .tavern[data-suspended] { visibility: hidden; }
+.tavern [data-cinema-masked] { visibility: hidden; }
 .tavern h1, .tavern h2 { font-family: Georgia, serif; }
 .tavern-header {
   height: 52px;
@@ -39,6 +41,7 @@
 .tavern-lobby { overflow: auto; overscroll-behavior: contain; padding: 8px 12px 12px; }
 .tavern-lobby > * + * { margin-top: 8px; }
 .tavern-note { color: #f0cfb4; font-size: .84rem; }
+.tavern .tavern-pace-note { margin: -4px 8px 0; color: #f0cfb4; font-size: .8rem; line-height: 1.4; }
 .tavern :is(.tavern-card, .tavern-resume, .tavern-notice) {
   display: grid;
   gap: 5px;

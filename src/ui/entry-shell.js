@@ -16,12 +16,15 @@ const kit = Object.freeze({ upgradedStarterIds: empty, vaultCardIds: empty, reli
 // Only null after admission qualifies. All other bytes belong to the host's
 // original reader, including legacy, unrecognized and corrupt envelopes.
 async function admit(storage, signal, { requireCoordinator = false } = {}) {
+  const raw = storage?.getItem(WORLDS_SAVE_KEY);
+  if (raw !== null && typeof raw !== 'string') throw new Error('Unreadable save');
+  if (raw !== null && !requireCoordinator) return { empty: false, generation: null };
   const turn = await waitForSaveTurn(WORLDS_SAVE_KEY, { requireCoordinator });
   signal.throwIfAborted();
   if (turn.status !== 'ready' || turn.generation === undefined) throw new Error('Save unavailable');
-  const raw = storage?.getItem(WORLDS_SAVE_KEY);
-  if (raw !== null && typeof raw !== 'string') throw new Error('Unreadable save');
-  return { empty: raw === null, generation: turn.generation };
+  const live = storage?.getItem(WORLDS_SAVE_KEY);
+  if (live !== null && typeof live !== 'string') throw new Error('Unreadable save');
+  return { empty: live === null, generation: turn.generation };
 }
 
 export async function mountEntryShell(options) {

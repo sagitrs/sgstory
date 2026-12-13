@@ -354,7 +354,7 @@
     gap: 2px;
     & button { min-width: 44px; padding-inline: 2px; }
     & [data-arc-action="escort-guard"] { width: 54px; white-space: normal; text-wrap: balance; }
-    & .gold { white-space: nowrap; }
+    & .gold { font-size: 14px; white-space: nowrap; }
     & .battle-heading-group {
       display: grid; grid-template-columns: auto auto auto; gap: 0 4px;
       justify-content: start; align-content: center; font: 12px/14px system-ui;
@@ -365,6 +365,8 @@
     & [data-route-landmarks] { color: var(--target); }
   }
   & .hand .card-visual { position: relative; }
-  & .hand .card-rivet { position: absolute; top: 22px; right: 0; z-index: 1; border-radius: 50%; background: var(--panel); padding: 2px; }
+  & .hand [data-rivet] .card-head { flex-direction: column; }
+  /* The hand button's accessible name already includes the rivet state. */
+  & .hand .rivet-label { display: none; }
   & .hand .rivet-dot { width: 10px; height: 10px; }
 }

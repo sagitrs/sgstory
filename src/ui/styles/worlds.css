@@ -1042,15 +1042,17 @@
 .worlds .hud[data-story-hud] {
   min-height: 54px;
   padding-block: 4px;
+  & .hud-stats { font-size: 14px; }
+  & .traveler-identity, & button { font-size: 12px; }
   & button { border-radius: 5px; transform: none; }
 }
 @media (max-width: 420px) {
   .worlds .hud[data-story-hud] {
     padding-inline: 5px;
     & .traveler-identity { display: none; }
-    & .hud-stats { grid-template-columns: auto auto; font-size: 13px; gap: 1px 4px; }
+    & .hud-stats { grid-template-columns: auto auto; gap: 1px 4px; }
     & .floor-chip { padding-inline: 3px; }
-    & nav button { padding-inline: 4px; font-size: 12px; }
+    & nav button { padding-inline: 4px; }
   }
 }
 

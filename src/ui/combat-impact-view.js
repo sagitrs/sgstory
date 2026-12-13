@@ -670,27 +670,41 @@ function storyBatch({ root, host, audio, signal, plan, old, targetId, done }) {
       animate(card, [{ opacity: .92, translate: '0px 0px' },
         { opacity: 0, scale: .4, translate: shift([tx - x, ty - y], 1) }], 120);
     }
+    let slip;
+    function removeSlip() {
+      slip?.remove();
+      slip = null;
+    }
     function inject(f, elapsed) {
       const source = old.actors.get(f.sourceId);
       if (!source || !old.discardCenter || !live) return;
       const [x, y] = center(aim(source));
       const [tx, ty] = old.discardCenter;
-      if (quiet || f.static) return badge('inject', [x, y], f, label(f));
       if (f.kind === 'land') {
-        if (elapsed >= durationMs) return;
+        removeSlip();
+        if (quiet || elapsed >= durationMs) return;
         const ring = fx('land', [tx, ty], f);
         size(ring, old.discardPile.width, old.discardPile.height);
         Object.assign(ring.style, { borderRadius: '9px', boxShadow: '0 0 9px 3px #ffda89', opacity: '0' });
         animate(ring, [{ opacity: 1 }, { opacity: 0 }], fast ? 19 : 100, f.ms);
+      } else if (quiet || f.static) {
+        badge('route', [x, y], f, label(f));
       } else if (elapsed < f.land) {
-        const slip = fx('inject', [x, y], f);
+        slip = fx('inject', [x, y], f);
         slip.textContent = zh ? '疑虑' : 'Doubt';
         Object.assign(slip.style, { font: 'bold 14px system-ui', background: '#f9e6be', color: '#42263d',
           border: '2px double #874268', padding: '8px 3px', borderRadius: '4px', opacity: '0' });
         const bend = clamp(x + (tx - x) / 2 + 46, 32, game.width - 32) - x;
-        animate(slip, [{ opacity: 1, translate: '0px 0px', rotate: '-10deg' },
-          { opacity: 1, translate: shift([bend, (ty - y) / 2 - 38], 1), rotate: '9deg' },
-          { opacity: 1, translate: shift([tx - x, ty - y], 1), rotate: '0deg' }], f.land - f.ms, f.ms);
+        // The first rAF may arrive late. Seek to the batch's absolute launch
+        // time and hold the destination until either landing callback runs.
+        const flight = slip.animate([
+          { opacity: 1, translate: '0px 0px', rotate: '-10deg', easing: 'ease-in' },
+          { opacity: 1, translate: `${bend}px ${(ty - y) / 2 - 38}px`, rotate: '9deg', easing: 'ease-out' },
+          { opacity: 1, translate: `${tx - x}px ${ty - y}px`, rotate: '0deg' },
+        ], { duration: f.land - f.ms, delay: 0, fill: 'both' });
+        handles.push(flight);
+        flight.startTime = epoch + f.ms;
+        flight.onfinish = removeSlip;
         badge('route', [x, y - 23], f, label(f));
       }
     }
@@ -701,14 +715,22 @@ function storyBatch({ root, host, audio, signal, plan, old, targetId, done }) {
       if (!node) {
         const paired = frames.some(h => h.sourceId === f.sourceId && h.bellIndex === 2);
         const text = paired ? source.intent?.match(/5\s*×\s*2/)?.[0] ?? '5×2' : '5';
-        node = badge('bell', center(source.intentRect ?? aim(source)), f, text);
+        node = badge('bell', center(source.intentRect ?? aim(source)), f, text + ' · ');
         node.style.color = '#ffde94';
+        for (let i = 1; i <= (paired ? 2 : 1); i++) {
+          const dot = document.createElement('span');
+          dot.dataset.bellDot = String(i);
+          dot.textContent = '○';
+          node.append(dot);
+        }
         bells.set(f.sourceId, node);
       }
       node.dataset.bellIndex = String(f.bellIndex);
-      const title = node.textContent.split(' · ')[0];
-      const pips = title === '5' ? '●' : f.bellIndex === 1 ? '●○' : '●●';
-      node.textContent = title + ' · ' + pips;
+      for (const dot of node.children) {
+        if (Number(dot.dataset.bellDot) > f.bellIndex) continue;
+        dot.dataset.active = '';
+        dot.textContent = '●';
+      }
       stamp(node, f);
     }
     function flash(f, point, elapsed) {

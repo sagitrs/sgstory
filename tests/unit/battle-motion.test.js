@@ -70,7 +70,7 @@ function stage(t, pace = 'standard') {
     style = { setProperty(k, v) { this[k] = v; }, getPropertyValue(k) { return this[k]; } };
     offsetWidth = 50;
     constructor(text = '') { this.firstChild = this.lastChild = { nodeValue: text }; }
-    get textContent() { return this.lastChild.nodeValue; }
+    get textContent() { return this.lastChild.nodeValue + this.children.map(c => c.textContent).join(''); }
     set textContent(text) { this.lastChild.nodeValue = text; }
     getBoundingClientRect() { return { left: 0, top: 0, width: 350, height: 320, right: 350, bottom: 320 }; }
     querySelector(key) { return this[key]; }
@@ -224,30 +224,62 @@ test('legacy play bypasses story audio and holds, reduced and missing WAAPI leav
   fx.play(null, old, null, null, { plan: twinPlan('fast', true) });
   assert.equal(fx.calls.at(-1)[0], 'confirm');
   assert.equal(fx.animations.length, 0);
-  assert.equal(fx.host.children[0].textContent, '2 hits');
+  assert.equal(fx.host.children[0].textContent, '2 hits−8 HP');
   fx.clear();
   assert.equal(fx.host.children.length, 0);
 });
 
-test('F29 uses the old aim and pile, and pips never mutate the new intent', t => {
-  const fx = stage(t);
-  const source = { id: 'horn-vigil', enemyInstanceId: 'enemy-1' };
-  const make = (contacts, cues) => deriveStoryImpact({ event: { action: { type: 'END_TURN' } },
-    evidence: { contacts, cues, verified: true } });
-  const before = fx.draw(40, 0);
-  fx.root['[data-control="discardPile"]'] = before.face;
-  const old = fx.capture();
-  assert.deepEqual(old.discardCenter, [175, 160]);
-  fx.draw(40, 0);
-  const inject = { operation: 'inject', source, cardId: 'doubt', cardInstanceId: 'temp-1', pile: 'discardPile' };
-  fx.play(null, old, null, null, { plan: make([], [inject]) });
-  fx.advance(70);
-  assert.equal(fx.animations[0].options.duration, 200);
-  assert.equal(fx.host.children.find(n => n.dataset.impactKind === 'route').textContent, 'Doubt → Discard');
-  fx.advance(270);
-  assert.equal(fx.host.children.at(-1).dataset.impactKind, 'land');
-  fx.clear();
+const horn = { id: 'horn-vigil', enemyInstanceId: 'enemy-1' };
+const inject = { operation: 'inject', source: horn, cardId: 'doubt', cardInstanceId: 'temp-1', pile: 'discardPile' };
+const hornPlan = (contacts, cues, pace, reduced) => deriveStoryImpact({ event: { action: { type: 'END_TURN' } },
+  evidence: { contacts, cues, verified: true }, pace, reduced });
 
+for (const [pace, start, land] of [['standard', 70, 270], ['fast', 12, 76]]) {
+  test(pace + ' Doubt flight seeks past a late first frame and cannot snap back on landing', t => {
+    const fx = stage(t, pace);
+    const before = fx.draw(40, 0);
+    before.face.getBoundingClientRect = () => ({ left: 30, top: 270, width: 40, height: 40 });
+    fx.root['[data-control="discardPile"]'] = before.face;
+    const old = fx.capture();
+    assert.deepEqual(old.discardCenter, [50, 290]);
+    fx.draw(40, 0);
+    fx.play(null, old, null, null, { plan: hornPlan([], [inject], pace) });
+    fx.advance(start - 1);
+    assert.equal(fx.animations.length, 0);
+    fx.advance(start + 8);
+    const flight = fx.animations[0];
+    assert.deepEqual(flight.options, { duration: land - start, delay: 0, fill: 'both' });
+    assert.equal(flight.startTime, 1000 + start);
+    assert.equal(flight.startTime + flight.options.duration, 1000 + land);
+    assert.equal(flight.frames[0].translate, '0px 0px');
+    assert.equal(flight.frames[1].translate, '-16.5px 27px');
+    assert.equal(flight.frames.at(-1).translate, '-125px 130px');
+    assert.equal(fx.host.children.find(n => n.dataset.impactKind === 'route').textContent, 'Doubt → Discard');
+    fx.advance(land - 1);
+    assert.equal(flight.node.isConnected, true);
+    // Exercise both callback orders, including a delayed WAAPI finish event.
+    if (pace === 'standard') {
+      flight.onfinish();
+      assert.equal(flight.node.isConnected, false);
+    }
+    fx.advance(land);
+    assert.equal(flight.node.isConnected, false);
+    assert.equal(fx.host.children.at(-1).dataset.impactKind, 'land');
+    if (pace === 'fast') flight.onfinish();
+  });
+}
+
+test('reduced Doubt shows the static route without a flight node', t => {
+  const fx = stage(t);
+  fx.root['[data-control="discardPile"]'] = fx.draw(40, 0).face;
+  fx.play(null, fx.capture(), null, null, { plan: hornPlan([], [inject], 'standard', true) });
+  assert.deepEqual(fx.host.children.map(n => n.dataset.impactKind), ['route']);
+  assert.equal(fx.host.children[0].textContent, 'Doubt → Discard');
+  assert.equal(fx.animations.length, 0);
+});
+
+test('F29 lights separate dots on the old intent without changing the new one', t => {
+  const fx = stage(t);
   const field = fx.root['.battlefield'];
   function drawPair(hp, intent) {
     const enemy = fx.draw(40, 0);
@@ -260,13 +292,18 @@ test('F29 uses the old aim and pile, and pips never mutate the new intent', t =>
   drawPair(80, 'Hit you 5×2');
   const scene = fx.capture();
   const { enemy, hero } = drawPair(70, 'Block 4');
-  const plan = make([80, 75].map((hp0, ordinal) => ({ ordinal, sourceId: 'enemy-1', targetId: 'player',
-    raw: 5, hp0, hp1: hp0 - 5, b0: 0, b1: 0, blocked: 0, hpLoss: 5, kind: 'attack' })), [{ source }]);
+  const plan = hornPlan([80, 75].map((hp0, ordinal) => ({ ordinal, sourceId: 'enemy-1', targetId: 'player',
+    raw: 5, hp0, hp1: hp0 - 5, b0: 0, b1: 0, blocked: 0, hpLoss: 5, kind: 'attack' })), [{ source: horn }]);
   fx.play(null, scene, null, null, { plan });
-  fx.advance(270 + 135);
+  fx.advance(135);
   const bell = fx.host.children.find(n => n.dataset.impactKind === 'bell');
   assert.equal(bell.textContent, '5×2 · ●○');
-  fx.advance(270 + 235);
+  const dots = () => bell.children.map(dot => [dot.dataset.bellDot, dot.dataset.active, dot.textContent]);
+  assert.equal(bell.dataset.bellIndex, '1');
+  assert.deepEqual(dots(), [['1', '', '●'], ['2', undefined, '○']]);
+  fx.advance(235);
+  assert.equal(bell.dataset.bellIndex, '2');
+  assert.deepEqual(dots(), [['1', '', '●'], ['2', '', '●']]);
   assert.equal(bell.textContent, '5×2 · ●●');
   assert.equal(enemy.shield.textContent, 'Block 4');
   assert.equal(hero.health.textContent, '♥ 70/80');

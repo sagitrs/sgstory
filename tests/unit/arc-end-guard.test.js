@@ -7,6 +7,7 @@ import { STATUS_CARDS } from '../../src/worlds/affliction-cards.js';
 import { MAX_ERA_INPUTS } from '../../src/worlds/era-rules.js';
 import { TOWER_CURSES } from '../../src/worlds/tower-keywords.js';
 import { endGuardCopy, endRisk, needsEndGuard } from '../../src/ui/tower-view.js';
+import { endRisk as forecastRisk } from '../../src/ui/story-forecast.js';
 import { campaignCase } from '../fixtures/arc-campaigns.js';
 
 const initial = createArc(campaignCase('quick').init);
@@ -25,8 +26,10 @@ function exact(fight, expectedLoss) {
   const after = endTowerTurn(fight);
   const loss = Math.max(0, fight.combat.player.hp - after.combat.player.hp);
   if (expectedLoss != null) assert.equal(loss, expectedLoss);
+  const { blocked, remainingBlock } = risk;
+  for (const n of [blocked, remainingBlock]) assert.ok(n === null || Number.isSafeInteger(n) && n >= 0);
   assert.deepEqual(risk, { kind: 'exact', hpLoss: loss, min: loss, max: loss,
-    blocked: null, remainingBlock: null, reason: null });
+    blocked, remainingBlock, reason: null });
   return { risk, after };
 }
 
@@ -47,7 +50,8 @@ function copy(fight, risk, zh, en) {
   }
 }
 
-test('quick opening 80 → 72 and Defend for 5 → 77, with no inferred block', () => {
+test('quick opening 80 → 72 and Defend for 5 → 77, with observed block', () => {
+  assert.equal(endRisk, forecastRisk);
   const fight = quick();
   assert.equal(fight.combat.player.hp, 80);
   const { risk, after } = exact(fight, 8);
@@ -56,7 +60,10 @@ test('quick opening 80 → 72 and Defend for 5 → 77, with no inferred block', 
   const { command } = quoteArc(initial, { type: 'PLAY_CARD', cardInstanceId: 'card-9', targetId: null });
   const defended = scene(stepArc(initial, command).state);
   assert.equal(defended.combat.player.block, 5);
-  assert.equal(exact(defended, 3).after.combat.player.hp, 77);
+  const defense = exact(defended, 3);
+  assert.equal(defense.after.combat.player.hp, 77);
+  assert.equal(defense.risk.blocked, 5);
+  assert.equal(defense.risk.remainingBlock, 0);
   assert.equal(guard(defended), false);
   assert.equal(guard(defended, { selectedId: 'card-11' }), true);
   assert.equal(guard(defended, { aimed: true }), true);
@@ -135,7 +142,7 @@ test('unsupported candidates short circuit, hooks and forced exits fail closed',
   assert.equal(calls, 1);
   unknown({ fight, hooks: { unsupported() {} } }, 'uncertain');
   fight.inputs = Array.from({ length: MAX_ERA_INPUTS - 1 }, () => ['end']);
-  unknown({ fight }, 'unavailable');
+  unknown({ fight }, 'limit');
 });
 
 test('only the current turn counts, including resolved energized and overload starts', () => {

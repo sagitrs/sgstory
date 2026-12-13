@@ -14,10 +14,12 @@ import { portalOrigin, watch } from '../fixtures/portal-origin.mjs';
 import { at, chisel, MASTERWORK, policy, verb } from '../fixtures/tower-policy.js';
 import { act, embark, start, until } from '../fixtures/traveler-policy.js';
 import { openChromium } from './chromium.mjs';
+import { execute } from './arc-build-flow.mjs';
+import { storyInspector } from './arc-flow-cards.mjs';
 import { control, playFightAction, press, reload, viewport } from './worlds.mjs';
 
 const started = performance.now();
-const bin = process.env.CHROMIUM_BIN ?? 'chromium';
+const bin = process.env.FULL ?? process.env.CHROME_BIN ?? process.env.CHROMIUM_BIN ?? 'chromium';
 const outIndex = process.argv.indexOf('--out');
 const outArg = outIndex === -1 ? null : process.argv[outIndex + 1];
 assert.ok(outIndex === -1 || outArg, '--out needs a directory');
@@ -268,10 +270,12 @@ async function runCombo(locale, size, mount, { capture: shots = true } = {}) {
   const clock = performance.now();
 
   await loadFixture(browser, fixtures.warrior, locale, mount);
+  assert.equal(await browser.evaluate(() => document.querySelector('[data-control="items"]').innerText.trim()), '◈ 0');
   assert.deepEqual(await battleCounts(browser), { hand: 5, draw: 5, discard: 0, exhaust: 0, deck: true });
   await battleGeometry(browser, [width, height]);
 
   await openZone(browser, 'deck');
+  assert.equal(await browser.evaluate(() => !!document.querySelector('.inspector[open] .card-face[data-surface]')), false);
   const deck = assertView(await inspectView(browser), { zone: 'run', count: 10, locale });
   assert.deepEqual(deck.tiles.map(tile => tile.count).sort((a, b) => a - b), [1, 4, 5]);
   assert.equal(new Set(deck.tiles.map(tile => tile.stack)).size, 3);
@@ -369,12 +373,28 @@ try {
   await origin.close();
 }
 
+// Keep the v8 image set separate. Story uses verified worlds/9 (arc/1)
+// prefixes, its own Chromium profiles and the very same checks as --case=cards.
+const modern = await portalOrigin({ cacheControl: 'private, max-age=60' });
+const storySamples = [];
+try {
+  for (const locale of LOCALES) {
+    for (const [width, height] of [...SIZES, [1280, 800]]) {
+      const sample = { locale, width, height, mode: 'standard', prefix: locale === 'en' ? '/' : '/sgstory/' };
+      await execute({ records: [] }, modern, sample, 'cards', storyInspector);
+      storySamples.push(sample);
+    }
+  }
+} finally {
+  await modern.close();
+}
+
 const seconds = Math.round((performance.now() - started) / 100) / 10;
 if (out) {
   const report = { sha: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
     base: execFileSync('git', ['rev-parse', 'main'], { encoding: 'utf8' }).trim(), seconds,
     states: NAMED, sizes: SIZES.map(size => `${size[0]}x${size[1]}`), locales: LOCALES,
-    pngs, timings };
+    pngs, timings, storySamples };
   await writeFile(join(out, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);
 }
-console.log(`arc-inspector ok · ${seconds}s · ${pngs.length} png · ${timings.length} combos`);
+console.log(`arc-inspector ok · ${seconds}s · ${pngs.length} png · ${timings.length} v8 combos · ${storySamples.length} worlds/9`);

@@ -208,8 +208,8 @@ function hand(view, w, b, cinema = false) {
         view.choices?.['mg-cup-card']?.some(choice => choice.startsWith(i + '-'));
       const glow = playable ? (min >= 4 ? ' data-playable="high"' : ' data-playable="low"') : '';
       const lock = why ? '<i class="clasp" aria-hidden="true"></i>' : '';
-      return b(`tarot-${i}`, `<i class="back" aria-hidden="true"></i>${badge(id)}<b>${short(id)}</b><span>≥${min}</span>${micro(id)}${lock}`,
-        `data-tarot-slot="${i}" aria-pressed="false" aria-label="${label}" title="${label}" data-locked="${!!why}"${card.why === 'seal' ? ' data-sealed' : ''}${glow}`);
+      return b(`tarot-${i}`, `<i class="back" data-tarot-art-slot="${i}" aria-hidden="true"></i><b>${short(id)}<em>${micro(id)}</em></b><span>≥${min}</span>${lock}`,
+        `data-tarot-slot="${i}" data-locked="${!!why}"${card.why === 'seal' ? ' data-sealed' : ''}${glow} aria-pressed="false" aria-label="${label}" title="${label}"`);
     }
     return b(`tarot-${i}`, `${badge(id)}<b>${short(id)}</b><span>≥${min}</span>${micro(id)}${why ? zh ? ' · 锁' : ' · ×' : ''}`,
       `data-tarot-slot="${i}" aria-pressed="false" aria-label="${label}" title="${label}" data-locked="${!!why}"`);
@@ -311,7 +311,7 @@ export function pantheonMarkup(view, locale, { story = false, receipt, host, gam
     <div class="menu"><div><b>${menu}</b><small>${context}</small></div>
       ${view.tray.map(id => `<span>${badge(id)}${brew(id)} ${signed(pairs[id].value)} · ${short(id)}</span>`).join('')}</div>
     <div class="cups">${cinema ? cinemaCups(view, w, b) : cups(view, w, b)}</div>
-    <div class="feedback"><p aria-live="polite">${prompt(view, w)}</p>${review}</div>
+    <div class="feedback"><p aria-live="polite">${prompt(view, w)}</p>${review}${cinema ? '<i class="mini" aria-hidden="true"></i>' : ''}</div>
     <div class="tarot"${cinema ? ' data-rail' : ''}>${hand(view, w, b, cinema)}</div>
     <nav>${actions}</nav></main>`;
 }
@@ -340,6 +340,11 @@ function paint(root, view, w, card, selected = []) {
     const slot = Number(node.dataset.cupSlot);
     node.setAttribute('aria-pressed', String(selected.includes(slot)));
     node.setAttribute('aria-disabled', String(!!card && !view.choices['mg-cup-card'].includes(`${card.slot}-${slot}`)));
+  }
+  const mini = root.querySelector('.feedback .mini');
+  if (mini) {
+    if (card) mini.dataset.previewSlot = String(card.slot);
+    else delete mini.dataset.previewSlot;
   }
   root.querySelector('.feedback p').textContent = prompt(view, w, card, selected);
   root.querySelector('[data-control="pantheon-cancel"]').setAttribute('aria-disabled', String(!active));

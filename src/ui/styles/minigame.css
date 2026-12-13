@@ -507,6 +507,7 @@
   & .cups > section { display: block; position: relative; min-width: 0; }
   & .pantheon-cup-art {
     position: absolute;
+    overflow: clip;
     pointer-events: none;
     inset: 4% 6%;
     background: radial-gradient(ellipse 44% 6% at 50% 85%, #140b09 10%, transparent);
@@ -527,8 +528,16 @@
   & .cups span { margin-top: auto; }
   & .cups span b { display: block; color: #ffda88; background: none; }
   & .cups strong { margin: auto; width: 32px; height: 34px; border: 1px solid #f1c180; font: bold 24px/1 serif; }
+  & .pantheon-cup-art > :is(img, svg) {
+    transform-origin: bottom left;
+    transition: transform 85ms ease-out;
+  }
   & .cups section:has([aria-pressed="true"]) .pantheon-cup-art {
     background: radial-gradient(ellipse, #ffbe5c88, transparent 70%);
+  }
+  & .cups section:has([aria-pressed="true"]) .pantheon-cup-art > :is(img, svg) {
+    transform: translateY(-3px) rotate(-3deg);
+    transition-duration: 110ms;
   }
 
   & [data-rail] {
@@ -626,6 +635,7 @@
   @media (prefers-reduced-motion: reduce) {
     &, & *, & *::before, & *::after { animation: none !important; transition: none !important; }
     & .pantheon-bg::after { display: none !important; }
+    & .cups section:has([aria-pressed="true"]) .pantheon-cup-art > :is(img, svg) { transform: none !important; }
   }
 }
 

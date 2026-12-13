@@ -254,7 +254,7 @@ function cinemaStage(data, { zh, t }, b, settings, terminal, soundOn) {
   const speaker = `<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
     <path d="M3 9h4l5-4v14l-5-4H3Z"/><path d="${soundOn ? 'M16 9q3 3 0 6M19 6q6 6 0 12' : 'M4 3l16 18'}"/></svg>`;
   const sound = b('sound', speaker, `aria-label="${zh ? '酒桌声音' : 'Table sound'}" aria-pressed="${!!soundOn}"`);
-  return `<section class="minigame-scene pantheon-scene" data-pantheon data-cinema data-drunk-tier="${tier}" data-keeper-pose="${pose}" data-testid="pantheon-${terminal ? 'receipt' : 'table'}">
+  return `<main class="minigame-scene pantheon-scene" data-pantheon data-cinema data-drunk-tier="${tier}" data-keeper-pose="${pose}" data-testid="pantheon-${terminal ? 'receipt' : 'table'}">
     <div class="pantheon-bg" aria-hidden="true"></div>
     <header><h1>${zh ? '诸神酒桌' : t('title')}<small>${zh ? '第 ' + round + '/9 轮' : 'Round ' + round + '/9'}</small></h1>
       ${b('rules', t('rules'), dialog)}${sound}${settings}${terminal ? '' : b('leave', t('leave'), dialog)}</header>
@@ -289,7 +289,6 @@ export function pantheonMarkup(view, locale, { story = false, receipt, host, gam
   const header = cinema ? '' : `<header><h1>${t('title')} <small>${data.round}/9</small></h1>${b('rules', t('rules'), dialog)}${settings}
     ${terminal ? '' : b('leave', t('leave'), dialog)}</header>`;
   const review = data.last ? b('recap', t('recap'), dialog) : '';
-  const close = cinema ? '</section>' : '</main>';
   const open = cinema ? cinemaStage(data, w, b, settings, terminal, cinema.soundOn) :
     `<main class="minigame-scene" data-pantheon data-testid="pantheon-${terminal ? 'receipt' : 'table'}">${header}${meters(data, w)}`;
   if (terminal || view.phase === 'claim') {
@@ -300,7 +299,7 @@ export function pantheonMarkup(view, locale, { story = false, receipt, host, gam
       b('gold', view.overkill ? '12G + 6G = 18G' : '12G');
     return `${open}
       <section class="result" aria-live="polite"><h2>${t(data.outcome)}</h2>${line(summary)}
-      ${!terminal ? line(mode(host, zh)) + (name ? line(name) : '') : ''}${review}</section><nav>${actions}</nav>${close}`;
+      ${!terminal ? line(mode(host, zh)) + (name ? line(name) : '') : ''}${review}</section><nav>${actions}</nav></main>`;
   }
   const tray = view.phase === 'tray';
   const context = cinema ? (zh ? '奖品仅模拟' : 'Simulated prizes') : mode(host ?? (!story ? { kind: 'sandbox' } : null), zh);
@@ -314,7 +313,7 @@ export function pantheonMarkup(view, locale, { story = false, receipt, host, gam
     <div class="cups">${cinema ? cinemaCups(view, w, b) : cups(view, w, b)}</div>
     <div class="feedback"><p aria-live="polite">${prompt(view, w)}</p>${review}</div>
     <div class="tarot"${cinema ? ' data-rail' : ''}>${hand(view, w, b, cinema)}</div>
-    <nav>${actions}</nav>${close}`;
+    <nav>${actions}</nav></main>`;
 }
 
 // A published view is replaced on every command. Never carry previews across publications.

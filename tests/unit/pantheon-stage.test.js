@@ -42,7 +42,7 @@ for (const locale of locales) {
   test(`${locale} · cinema anchors, public order and phase-specific controls`, () => {
     for (const view of [...views, { ...win, phase: 'terminal' }]) {
       const html = render(view);
-      assert.match(html, /^<section class="minigame-scene pantheon-scene" data-pantheon data-cinema/);
+      assert.match(html, /^<main class="minigame-scene pantheon-scene" data-pantheon data-cinema/);
       for (const token of ['class="pantheon-bg" aria-hidden="true"', 'data-stage', 'data-meter="player"',
         'data-meter="keeper"', 'data-art-slot="keeper"', 'data-tolerance', 'data-control="settings"']) {
         assert.ok(html.includes(token), token);

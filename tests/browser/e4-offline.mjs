@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { isCacheReply } from '../../src/ui/cache-protocol.js';
 
 const warrior = '[data-arc-action=job-warrior]';
@@ -150,6 +151,10 @@ async function controller(p, keys) {
 
 async function prepare(p, ok = true) {
   assert.equal(await p.evaluate(() => offlineRun.prepare()), ok);
+  return checkPreparation(p, ok);
+}
+
+async function checkPreparation(p, ok) {
   const replies = await p.evaluate(() => probe.replies.slice(-3));
   for (const [req, res] of replies) assert.ok(isCacheReply(res, req) && res.controlled);
   const last = replies.at(-1)[1];
@@ -213,6 +218,47 @@ async function quota(p, base) {
   } finally { await p.command('Target.detachFromTarget', { sessionId }); }
 }
 
+const namespace = base => 'sgstory-assets-v1-' + createHash('sha256').update(base).digest('hex');
+
+async function resetAfterStoryStart(p, base) {
+  // Story schedules preparation on the next frame. Allow the worker's full
+  // protocol timeout for the art package, independent of the short UI poll.
+  const deadline = performance.now() + 120000;
+  while (!await p.evaluate(() => offlineRun.state.available)) {
+    assert.ok(performance.now() < deadline, 'Story did not automatically prepare and verify its run');
+    await delay(100);
+  }
+  const pin = await checkPreparation(p, true);
+  assert.ok(pin.packageKeys.includes('story-current'));
+
+  // This profile is dedicated to one mount. Keep client bindings, discard
+  // the published package and candidate pointers before injecting faults.
+  await p.evaluate(async ns => {
+    for (const name of await caches.keys()) await caches.delete(name);
+    await new Promise((resolve, reject) => {
+      const open = indexedDB.open(ns);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result;
+        const tx = db.transaction('assets', 'readwrite');
+        tx.onabort = () => reject(tx.error);
+        tx.oncomplete = () => resolve();
+        const request = tx.objectStore('assets').openCursor();
+        request.onsuccess = () => {
+          const cursor = request.result;
+          if (!cursor) return;
+          if (cursor.value.name || cursor.value.candidate) cursor.delete();
+          cursor.continue();
+        };
+        db.close();
+      };
+    });
+    offlineRun.revoke();
+  }, namespace(base));
+  assert.deepEqual(await p.evaluate(() => caches.keys()), []);
+  assert.equal(await p.evaluate(() => offlineRun.status()), null);
+}
+
 async function faults(p, site, base, id) {
   assert.equal(await p.evaluate(() => offlineRun.verify()), false);
   assert.equal(await p.evaluate(() => offlineRun.state.available), false);
@@ -229,7 +275,7 @@ async function faults(p, site, base, id) {
 }
 
 async function storage(p, base, root, pin) {
-  const ns = 'sgstory-assets-v1-' + createHash('sha256').update(base).digest('hex');
+  const ns = namespace(base);
   const data = await p.evaluate(async ns => {
     const get = request => new Promise((resolve, reject) => {
       request.onsuccess = () => resolve(request.result);
@@ -302,7 +348,8 @@ async function disconnected(p, url, selector, id) {
   const rows = p.responses.slice(start).filter(r => ['Document', 'Script', 'Stylesheet', 'Image'].includes(r.type));
   assert.ok(rows.some(r => r.type === 'Document') && rows.some(r => r.type === 'Script'));
   for (const r of rows) {
-    assert.ok(r.sw && !r.disk && r.status === 200, JSON.stringify(r));
+    // Chrome 144 can also flag a worker Cache Storage hit as fromDiskCache.
+    assert.ok(r.sw && r.status === 200, JSON.stringify(r));
     if (r.url.includes('/r/')) assert.ok(r.url.includes('/r/' + id + '/'), r.url);
   }
   assert.equal(await p.evaluate(() => __SG_RELEASE__.buildId), id);
@@ -336,12 +383,13 @@ async function matrix(h, opts, site, base, p) {
   await track(p);
   const firstVisit = await first(p, base);
   await navigate(p, base + 'worlds.html', warrior);
+  await controller(p);
   await p.tap(warrior);
   await visible(p, cards);
   await p.settled();
-  await controller(p);
   const initial = await hand(p);
   assert.ok(initial.cards.length && initial.revision === 0);
+  await resetAfterStoryStart(p, base);
   await faults(p, site, base, a);
   const pin = await prepare(p);
   assert.ok(pin.packageKeys.includes('story-current'));

@@ -531,6 +531,8 @@ async function lifecycle(h) {
   await h.committed(p, { type: 'PLAY_CARD', cardInstanceId: 'card-9', targetId: 'player' });
   const starts = (await evidence(p)).voices.length;
   assert.ok(starts > 0);
+  await p.command('Page.bringToFront');
+  await p.until(() => !document.hidden);
   const other = await h.peer();
   await monitor(other);
   await h.load(other, p.fixture, { peer: true });
@@ -549,6 +551,7 @@ async function lifecycle(h) {
   await h.unchanged(other);
   await evidence(other);
   await other.closePage();
+  await p.command('Page.bringToFront');
 
   const { entries, currentIndex } = await p.command('Page.getNavigationHistory');
   await p.evaluate(() => { quality.original = true; });
@@ -595,6 +598,7 @@ async function race(h) {
   cue((await evidence(winner)).voices, 38, 'standard', false, true);
   await h.unchanged(winner);
   await other.closePage();
+  await p.command('Page.bringToFront');
 }
 
 async function rejected(h) {
@@ -614,6 +618,7 @@ async function rejected(h) {
   assert.equal(await other.evaluate(() => quality.denied), true);
   assert.deepEqual((await evidence(other)).voices, []);
   await other.closePage();
+  await p.command('Page.bringToFront');
 }
 
 // Measure fixed drawer regions separately. The grid deliberately contains
@@ -670,6 +675,7 @@ async function inputChecks(h) {
     await evidence(peer);
   } finally {
     await peer.closePage();
+    await p.command('Page.bringToFront');
   }
   await h.unchanged(p);
   for (const edge of [0, 4]) {

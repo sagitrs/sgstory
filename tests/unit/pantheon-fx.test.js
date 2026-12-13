@@ -955,6 +955,7 @@ test('unused covered cups stay covered, exhausted seals never glow, and the tray
     assert.ok(flow.active);
     const nodes = kind => h.overlay.firstChild.children.filter(e => e.dataset.fx === kind);
     if (a.shot.command[0] === 'mg-cup-lock') {
+      assert.equal(nodes('card').flatMap(c => c.children).filter(n => n.dataset.seal === '' && n.firstChild?.firstChild?.tag === 'svg' && !n.textContent?.includes('\u26d3')).length, 4);
       assert.equal(nodes('playable').length, 1);
       assert.equal(nodes('unlock').length, 1);
     } else {

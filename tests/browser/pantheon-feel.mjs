@@ -675,7 +675,7 @@ async function seek(t) {
       right <= 0 || left >= innerWidth || bottom <= 0 || top >= innerHeight)) throw Error('Invisible '+kind);
     if (box?.dataset.artKey.startsWith('tarot-')) {
       for (const node of el.children) {
-        if (node.textContent === '⛓' && !visible(node)) continue; // Previous seal expires in act IV.
+        if (node.hasAttribute('data-seal') && !visible(node)) continue; // Previous seal expires in act IV.
         const r = node.getBoundingClientRect();
         if (!visible(node) || r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight)
           throw Error('Clipped '+kind+' '+node.textContent);

@@ -412,6 +412,18 @@ function glyph(el, path, fill = '#884728', stroke = brass, extra = '') {
   el.innerHTML = `<svg aria-hidden="true" style="pointer-events:none;width:100%;height:100%" viewBox="0 0 100 100">
     <path d="${path}" fill="${fill}" stroke="${stroke}" stroke-width="3" stroke-linejoin="round"/>${extra}</svg>`;
 }
+function sealIcon(overlay) {
+  const icon = element(overlay, 'div', { position: 'relative', width: '32px', height: '32px' });
+  glyph(icon, 'M8 53H92', 'none', '#172338', `
+    <g fill="#263449" stroke="#d9e6f6" stroke-width="5">
+      <rect x="3" y="44" width="26" height="18" rx="9"/>
+      <rect x="71" y="44" width="26" height="18" rx="9"/>
+      <path d="M17 53H34M66 53H83M34 44V32a16 16 0 0 1 32 0V44" fill="none" stroke-width="8"/>
+    </g>
+    <rect x="25" y="39" width="50" height="42" rx="7" fill="#ac6425" stroke="#ffda8a" stroke-width="5"/>
+    <path fill="#29180e" d="M46 60a7 7 0 1 1 8 0l2 11H44Z"/>`);
+  return overlay;
+}
 function fallback(el, key) {
   if (shapes[key]) return glyph(el, shapes[key]);
   if (key.startsWith('keeper-')) {
@@ -619,8 +631,9 @@ function stage(layer, shot, after, plan, animate, signal, paintArt, fast) {
     show(old, 0, exit);
     if (c.why === 'seal') {
       const chain = element(old, 'div', { inset: '0', display: 'grid', placeItems: 'center',
-        color: '#e0ebfc', fontSize: '22px', background: '#17233855' });
-      chain.textContent = '⛓';
+        background: '#17233855' });
+      chain.dataset.seal = '';
+      sealIcon(chain);
       if (T3 < end) show(chain, 0, T3);
     }
     if (playable(before, i)) show(piece('playable', b, { border: '2px solid #ffcd70' }), 0, Math.min(update, exit));
@@ -631,7 +644,8 @@ function stage(layer, shot, after, plan, animate, signal, paintArt, fast) {
     }
     if (!next) return;
     if (next.why === 'seal' && c.why !== 'seal' && action === card)
-      show(label(hand[j], '⛓', blue, 'seal'), update, end, slide ? [toward(hand[j], b), still] : undefined);
+      show(sealIcon(piece('seal', hand[j], { display: 'grid', placeItems: 'center' })),
+        update, end, slide ? [toward(hand[j], b), still] : undefined);
     if (next.min !== c.min && update < end)
       show(paintTarot('card', hand[j], next.id, next.min), update, end);
     const legal = playable(after, j);
@@ -745,10 +759,11 @@ function stage(layer, shot, after, plan, animate, signal, paintArt, fast) {
     for (const id of ids) {
       if (id === 'seal' || id === 'fog') after.hand.forEach((h, i) => {
         if (id === 'seal' && h.why !== 'seal') return;
-        const sealed = id === 'seal', b = hand[i];
-        stampEffect(label(sealed ? b : center(b, b.w, 18, 0, -b.h * .35),
-          sealed ? '⛓' : '≋ ≥' + h.min, '#d2e5ff', id,
-          { background: sealed ? '#21263965' : '#212639', fontSize: sealed ? '24px' : '12px' }));
+        const b = hand[i];
+        stampEffect(id === 'seal' ?
+          sealIcon(piece('seal', b, { background: '#21263965', display: 'grid', placeItems: 'center' })) :
+          label(center(b, b.w, 18, 0, -b.h * .35), '≋ ≥' + h.min, '#d2e5ff', id,
+            { background: '#212639', fontSize: '12px' }));
       });
       if (id === 'ward') stampEffect(symbol('shield', center(keeperMeter, 24, 24, 0, keeperMeter.h * .45), '#46576b', blue));
       if (id === 'reverse') stampEffect(ring(center(keeperMeter, 30, 18, 0, keeperMeter.h * .45), '#79e2b3'));
@@ -763,7 +778,8 @@ function stage(layer, shot, after, plan, animate, signal, paintArt, fast) {
   const focus = item('cast') ?? item('essence');
   if (focus) {
     const stop = last ? T3 : finish(item('release'));
-    const shade = piece('dim', { ...board, y: top, h: bottom - top }, { background: '#130807' });
+    const shade = piece('dim', { ...board, y: top, h: bottom - top }, {
+      background: 'linear-gradient(transparent, #130807 20%, #130807 88%, transparent)' });
     show(shade, focus.at, stop, [{ opacity: 0 }, { opacity: .44, offset: .17 }, { opacity: .44, offset: .8 }, { opacity: 0 }]);
   }
   function tarotTrack(c, run) {
@@ -998,8 +1014,8 @@ function stage(layer, shot, after, plan, animate, signal, paintArt, fast) {
       }
       case 'toll': case 'playerDelta': case 'keeperDelta': {
         const meter = kind === 'keeperDelta' ? keeperMeter : playerMeter;
-        run(label(center(meter, 48, 22, 0, -meter.h * .29), signed(value), value < 0 ? blue : brass, kind,
-          { background: value < 0 ? '#183450' : '#703718', borderRadius: '50%' }), [move(0, 9, .65), still, move(0, -8)]);
+        run(label(center(meter, 48, 22, 0, meter.h / 2 + 17), signed(value), value < 0 ? blue : brass, kind,
+          { background: value < 0 ? '#183450' : '#703718', borderRadius: '50%' }), [move(0, 6, .7), still, move(0, -4)]);
         break;
       }
       case 'surge': case 'relief': {

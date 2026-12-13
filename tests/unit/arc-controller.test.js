@@ -1477,6 +1477,26 @@ function idleCamp() {
   return engine.createArc({ ...campaignCase('legacy').init, start: 'camp' });
 }
 
+test('Camp opens preferences and restores focus to the current Settings control', async t => {
+  const p = await mount(t, { real: idleCamp(), hash: '#camp' });
+  const dialog = p.elements.get('.worlds-sheet');
+  const topBar = p.element(), fallback = p.element();
+  p.elements.set('[data-control="open-settings"]', topBar);
+  p.elements.set('[data-control="settings"]', fallback);
+  for (const [id, button] of [['open-settings', topBar], ['settings', fallback]]) {
+    p.click(id, true, 0, button);
+    assert.equal(dialog.open, true);
+    assert.equal(dialog.dataset.sheet, 'preferences');
+    dialog.focus();
+    p.click('close-sheet', true);
+    assert.equal(dialog.open, false);
+    dialog.dispatchEvent(new Event('close'));
+    assert.equal(document.activeElement, button);
+    p.elements.delete('[data-control="open-settings"]');
+  }
+  assert.deepEqual(p.writes, []);
+});
+
 test('idle Camp gates Settings, coverage, pointer activity, freeze and update safety', async t => {
   const packages = [], covers = [], bound = [];
   const release = {

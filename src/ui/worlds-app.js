@@ -238,6 +238,7 @@ const impacts = mountCombatImpact(root, { signal, getPace: () => pace.pace, audi
 const arrow = mountTargetingArrow(root);
 const climbAim = root.querySelector('.climb-aim');
 const control = id => bands.querySelector(`[data-control="${id}"]`);
+const settingsControl = () => control('open-settings') ?? control('settings');
 let battlePointer = false, deferredPersona = false;
 const appearance = mountTravelerPersona(storage, window, () => {
   paintTravelerPreferences(root, appearance, locale);
@@ -461,11 +462,11 @@ function render(projection) {
     entry.kind === 'portal' ? storyPortal(memories) :
     hamlet() ? (tower() ? towerMarkup : hamletMarkup)(session, vm, options) :
     (era() ? legacy.eraMarkup : native() ? legacy.climbMarkup : legacy.worldsMarkup)(state, vm, options);
-  if (release && (entry.kind === 'start' || unavailable) && !control('settings')) {
+  if (release && (entry.kind === 'start' || unavailable) && !settingsControl()) {
     (bands.querySelector('.arc-start-extras') ?? bands).insertAdjacentHTML?.('beforeend',
       button('settings', esc(t('settings')), 'class="arc-control arc-secondary" aria-haspopup="dialog"'));
   }
-  if (screen && view?.pending && !local.dialog && !control('settings') && !control('suspend-story') &&
+  if (screen && view?.pending && !local.dialog && !settingsControl() && !control('suspend-story') &&
       !Object.values(screen.actions).some(action => action.kind === 'local' && action.id === 'pause')) {
     bands.querySelector('[data-arc]')?.insertAdjacentHTML('afterbegin',
       button('suspend-story', locale === 'zh' ? '暂停' : 'Pause', 'class="arc-control"'));
@@ -1358,7 +1359,11 @@ scope.listen(modal, 'close', () => {
   if (modal.open) return;
   if (!conflict.open) {
     if (opener?.isConnected) opener.focus({ preventScroll: true });
-    else if (opener?.dataset.control) control(opener.dataset.control)?.focus({ preventScroll: true });
+    else if (opener?.dataset.control) {
+      const id = opener.dataset.control;
+      const replacement = id === 'open-settings' || id === 'settings' ? settingsControl() : control(id);
+      replacement?.focus({ preventScroll: true });
+    }
     // The sheet cleared input on entry. A delayed close event must not
     // clear a new selection already made on the board.
   }
@@ -1427,7 +1432,7 @@ function settings() {
     ${entry.kind === 'resume-story' && hamlet() && session?.activeLeg && (!view || view.recall || view.scene === 'clear') ? button('hamlet-recall', esc(t(session.activeLeg.scene.kind === 'clear' ? 'finishReturn' : 'recallTitle')), 'aria-haspopup="dialog"') : ''}
     ${entry.kind === 'resume-story' && !hamlet() && state && (vm.phase === 'combat' || resolveVerb()(state, 'extract').allowed) ?
       button('extract-combat', esc(portalTranslator(locale)('recallStory')), 'aria-haspopup="dialog"') : ''}
-    ${entry.kind === 'resume-story' ? button('suspend-story', esc(portalTranslator(locale)('suspendStory'))) : ''}`, closeButton(), control('settings'));
+    ${entry.kind === 'resume-story' ? button('suspend-story', esc(portalTranslator(locale)('suspendStory'))) : ''}`, closeButton(), settingsControl());
   if (release) {
     const options = { locale, signal, opener, read: releaseInputs, onAction: (action, value) => release.onAction?.(action, value) };
     panelBinding = release.bindPanel ? release.bindPanel(modal, options) : bindReleasePanel(modal, options);
@@ -2057,7 +2062,7 @@ scope.listen(root, 'click', event => {
   const id = clicked?.dataset.control;
   if (!id) return;
   if (id === 'reload-save') return location.reload();
-  if (unavailable && !['settings', 'close-sheet', 'game-sound', 'lang-en', 'lang-zh'].includes(id)) return;
+  if (unavailable && !['open-settings', 'settings', 'close-sheet', 'game-sound', 'lang-en', 'lang-zh'].includes(id)) return;
   if (blocked() || (view && (event.detail > 1 || event.repeat || invalidated ||
       clicked.matches(':disabled, [aria-disabled="true"]')))) return;
   if (view && (id === 'confirm-verb' || id.startsWith('arc-card-') || id.startsWith('era-pick-')) &&
@@ -2194,7 +2199,7 @@ scope.listen(root, 'click', event => {
   }
   if (legacy && !view && modal.open && offer && /^(pattern|pick|faction)-/.test(id)) return legacyActions().pick(id);
   switch (id) {
-    case 'settings': settings(); break;
+    case 'open-settings': case 'settings': settings(); break;
     case 'end-turn-guard': toggleGuard(clicked); break;
     case 'floor-pack': sheet('floor-pack', floorPackTitle(locale), tower() ? towerPackMarkup(session, locale) :
       floorPackMarkup(locale, hamlet() ? hamletPackInfo(session) : storyPackInfo(state, vm)), closeButton(), clicked); break;

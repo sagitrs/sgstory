@@ -84,6 +84,8 @@ async function restore(ctx, h, p, fixture) {
   });
   await navigate(p, 'tavern.html');
   assert.equal((await h.read(p)).root, fixture.root);
+  // The concurrent writers needed single-tap END. Restore the default before pageshow.
+  if (ctx.real) await p.evaluate(k => localStorage.removeItem(k), guardKey);
   await p.evaluate(() => history.back());
   await p.until(() => window.nativeRestore === true && !window.priorChild.isConnected);
   await ready(p, end);
@@ -91,7 +93,7 @@ async function restore(ctx, h, p, fixture) {
   // A fast native restore keeps the previous pointer timestamp alive.
   if (ctx.real) await new Promise(resolve => setTimeout(resolve, 330));
   assert.equal((await h.read(p)).root, fixture.root);
-  await click(p, end);
+  await guardedEnd(ctx, p);
   await ready(p, end);
   assert.equal(project(ctx.api, await h.read(p)).view.revision, rootOf(fixture).revision + 1);
 }
@@ -221,6 +223,7 @@ export async function races(harness) {
         page => page.evaluate(k => localStorage.setItem(k, '0'), guardKey) : undefined);
       await ready(p, fixture.root ? end : action('job-rogue'));
       const baseline = await foreign(p);
+      if (ctx.real && name === 'two-tab') delete baseline[guardKey];
       await task(p, fixture, newPage);
       assert.deepEqual(await foreign(p), baseline, 'cross-slot write');
       const actual = new Map(await p.evaluate(() => Object.entries(localStorage)));

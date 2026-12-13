@@ -164,9 +164,19 @@ async function firstFloor(h, p) {
   record.more = record.steps.reduce((n,s) => n + s.more, 0);
   record.confirm = record.steps.reduce((n,s) => n + s.confirm, 0);
   const expected = commands.map(c => ({ ...c, campaignId: init.campaignId }));
-  record.mismatches = record.steps.flatMap(({ index, command }) => {
+  record.mismatches = record.steps.flatMap(({ index, command, confirm }) => {
     const plan = expected[index - 1];
-    return isDeepStrictEqual(command, plan) ? [] : [{ index, command, plan }];
+    const actual = { ...command };
+    if (plan.type === 'PLAY_CARD' && plan.targetId === null) {
+      assert.ok(command.targetId === 'player' || command.targetId === null, 'self target at step ' + index);
+      actual.targetId = null;
+    }
+    // The policy pre-confirms doors and passes even though the UI has no prompt.
+    const singleTap = plan.verbId === 'select-node' || plan.verbId === 'pass';
+    assert.equal(confirm, Number(plan.confirmed === true && !singleTap), 'confirmation at step ' + index);
+    if (confirm) assert.equal(command.confirmed, true);
+    if (singleTap && !Object.hasOwn(command, 'confirmed')) delete plan.confirmed;
+    return isDeepStrictEqual(actual, plan) ? [] : [{ index, command, plan }];
   });
   assert.deepEqual([record.physicalTaps, record.more, record.confirm, record.mismatches], [record.target, 4, 10, []]);
   assert.equal(record.steps.some(s => s.extraGuard), false);

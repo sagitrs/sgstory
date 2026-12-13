@@ -214,14 +214,78 @@
 [data-arc] .arc-face-tag { color: var(--arc-accent); font-size: .75rem; font-weight: 800; }
 [data-arc] .arc-count { font-weight: 800; color: var(--arc-accent); font-variant-numeric: tabular-nums; }
 
-[data-arc] .arc-letter {
-  display: flex; flex-direction: column; gap: 10px; padding: var(--arc-pad);
-  border: 1px solid var(--arc-line); border-radius: var(--arc-radius);
-  background: var(--arc-panel);
-  font: 16px/1.6 Georgia, system-ui, serif;
+/* In the pending host the pause bar owns its own row. Only the candidates
+   shrink when space is tight, leaving the draft and both exits in view. */
+[data-arc][data-arc="pending"]:has(> .arc-flow) { height: 100%; min-height: 0; gap: 4px; }
+[data-arc].arc-flow {
+  --arc-gap: 6px;
+  grid-row: 1 / -1; height: 100%; max-height: 100dvh; min-height: 0;
+  padding: 8px 10px; font-size: 14px; line-height: 1.24;
+  font-variant-numeric: tabular-nums;
 }
-[data-arc] .arc-letter-line { color: var(--arc-text); }
-[data-arc] .arc-letter-sign { text-align: end; color: var(--arc-muted); font-style: italic; }
+[data-arc].arc-flow > * { flex: none; }
+[data-arc].arc-flow .arc-kicker { font-size: max(12px, .75rem); }
+[data-arc].arc-flow .arc-control {
+  padding: 4px 6px; font-size: 13px; transform: none; translate: none;
+}
+[data-arc].arc-flow .arc-actions { flex-wrap: nowrap; }
+[data-arc].arc-flow .arc-actions .arc-control { font-size: 15px; }
+[data-arc].arc-flow > .arc-flow-list {
+  flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain;
+  padding: 4px; margin-inline: -4px;
+}
+[data-arc] .arc-flow-list li { display: flex; align-items: center; gap: 6px; }
+[data-arc] .arc-flow-list li + li { margin-top: 6px; }
+[data-arc] .arc-flow-list [data-arc-refit] button { width: 100%; }
+[data-arc] .arc-flow-list [data-arc-refit] button[aria-pressed="true"]::after { content: "✓"; color: var(--arc-accent); }
+[data-arc] .arc-flow-list .card-face, [data-arc] .arc-played .card-face {
+  display: grid; grid-template-columns: 66px minmax(0, 1fr); gap: 8px;
+  flex: 1; height: auto; min-width: 0; padding: 5px; text-align: start;
+}
+[data-arc] .arc-flow-list .card-visual, [data-arc] .arc-played .card-visual { position: relative; }
+[data-arc] .arc-flow-list .art, [data-arc] .arc-played .art { width: 100%; height: clamp(58px, 10cqh, 84px); border-radius: 5px; }
+[data-arc] .arc-flow-list .card-head, [data-arc] .arc-played .card-head { position: absolute; inset: 0 auto auto 0; z-index: 1; }
+[data-arc] .arc-flow-list .card-copy, [data-arc] .arc-played .card-copy { align-items: start; }
+[data-arc] .arc-flow-list .card-name, [data-arc] .arc-played .card-name { font-size: 15px; }
+[data-arc] :is(.arc-flow-list, .arc-played) :is(.cost, .card-micro) { font-size: 14px; }
+[data-arc] :is(.arc-flow-list, .arc-played) .card-rule { font-size: 12px; }
+[data-arc] .arc-flow-list .card-hint { color: var(--arc-muted); font-size: 12px; }
+[data-arc] .arc-flow-list .card-rivet { background: var(--arc-panel); font-size: 12px; }
+
+[data-arc="legacy"].arc-flow header, [data-arc] .arc-picked, [data-arc] .arc-slot-row {
+  display: flex; align-items: center; gap: 5px;
+}
+[data-arc="legacy"].arc-flow .arc-title { margin-inline-end: auto; font-size: 18px; }
+[data-arc] .arc-picked [data-legacy-kind="drop"] { flex: 1; color: var(--arc-accent); }
+[data-arc] .arc-picked [data-legacy-kind="reset"] { margin-inline-start: auto; }
+[data-arc] .arc-slot-row { margin-top: 4px; }
+[data-arc] .arc-slot-row span { margin-inline: auto 4px; color: var(--arc-muted); font-size: 12px; }
+[data-arc] .arc-composition {
+  border-block: 1px solid var(--arc-line); padding-block: 5px; font-size: 13px;
+}
+[data-arc] .arc-composition strong { font-size: 15px; }
+[data-arc] .arc-composition span, [data-arc].arc-flow footer [role="status"] { color: var(--arc-accent); font-weight: 700; }
+[data-arc] .arc-composition p { color: var(--arc-muted); font-size: 12px; }
+[data-arc].arc-flow footer .arc-actions { margin-top: 4px; }
+
+[data-arc][data-arc="keepsake"] {
+  min-height: 0; gap: 16px; padding: 18px; border: 1px solid var(--arc-line);
+  border-radius: var(--arc-radius); background: var(--arc-panel);
+  font: 17px/1.4 Georgia, system-ui, serif;
+}
+[data-arc].arc-flow > [data-arc="keepsake"] { flex: 1 1 auto; overflow: auto; justify-content: safe center; }
+[data-arc] .arc-played { color: var(--arc-accent); font: 14px/1.25 system-ui, sans-serif; }
+[data-arc] .arc-played small { padding: 2px 6px; background: var(--arc-surface); border-radius: 4px; font-size: 12px; }
+[data-arc] .arc-played .card-face { margin-top: 6px; grid-template-columns: 34% 1fr; color: var(--arc-text); }
+[data-arc] .arc-played .art { height: 104px; }
+[data-arc] .arc-change { padding-top: 12px; border-top: 1px solid var(--arc-line); }
+[data-arc] .arc-letter-sign { text-align: end; color: var(--arc-accent); font-style: italic; }
+
+@media (max-height: 660px) {
+  [data-arc="legacy"].arc-flow { --arc-gap: 4px; padding-top: 4px; }
+  [data-arc] .arc-composition { padding-block: 3px; }
+  [data-arc="legacy"] .arc-flow-list .art { height: 52px; }
+}
 
 @media (max-width: 340px) {
   [data-arc] .arc-jobs, [data-arc] .arc-legacy, [data-arc] .arc-summary { grid-template-columns: minmax(0, 1fr); }

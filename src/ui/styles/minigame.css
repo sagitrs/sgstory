@@ -414,3 +414,233 @@
 @media (max-height: 660px) {
   [data-pantheon].minigame-scene { gap: 4px; align-content: start; }
 }
+
+/* Cinema is opt-in. #game supplies the content box after safe-area padding. */
+:is(#tavern-page > .minigame-scene[data-pantheon][data-cinema], [data-pantheon][data-cinema]) {
+  --xp: 20px;
+  --cups: 118px;
+  --hand: 88px;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden auto;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 44px minmax(86px, 1fr) var(--xp) 42px 54px var(--cups) 46px var(--hand) 48px;
+  padding: 5px 10px;
+  gap: 3px;
+  background: linear-gradient(#201418, #6a3925 30%, #28191a 54%, #4c2b20 77%, #170f11);
+
+  @container (min-height: 620px) {
+    & { --xp: 22px; --cups: 128px; --hand: 92px; gap: 4px; padding-block: 6px; }
+  }
+  @container (min-height: 700px) {
+    & { --cups: 150px; --hand: 106px; gap: 6px; }
+  }
+  @container (min-height: 800px) {
+    & { --cups: 172px; --hand: 114px; gap: 8px; }
+  }
+  &:has(.result) { grid-template-rows: 44px max(86px, 26%) var(--xp) minmax(min-content, 1fr) 48px; }
+  & .result { background: #1d1111e8; border-block: 1px solid #ad754a; padding: 8px; }
+  & :is(.result, .feedback) button { min-width: 58px; }
+  & button {
+    --face: #38231f;
+    background: var(--face);
+    border-color: #b3875d;
+    transform: none;
+    translate: none;
+    scale: none;
+    transition: none;
+  }
+  & button:is(:active, :focus-visible, :hover, [aria-pressed="true"]) {
+    background: var(--face);
+    border-color: #ffe09b;
+    box-shadow: inset 0 0 0 2px #ffce83;
+  }
+  & nav button:last-child { --face: #80401f; border-color: #ffd089; }
+  & header { gap: 4px; background: #211517f5; box-shadow: 0 2px 0 #a3673d; }
+  & header h1 { font-size: 13px; line-height: 15px; }
+  & header small { display: block; font: 11px/13px system-ui, sans-serif; color: #fff0df; }
+  & header button { flex: 0 0 44px; width: 44px; padding: 0; font-size: 12px; }
+  & header svg { vertical-align: middle; }
+  & header [data-control="settings"] { font-size: 19px; }
+
+  & [data-stage] { display: grid; grid-template-columns: 26% 48% 26%; align-items: center; }
+  & [data-meter] {
+    padding: 5px 1px;
+    background: linear-gradient(110deg, #46291f, #1c1316 72%);
+    border: 1px solid #d09a60;
+    border-radius: 4px 12px;
+    box-shadow: inset 0 0 0 2px #170e0d, inset 0 0 0 3px #805231, 0 3px 6px #12090899;
+    font-size: 12px;
+  }
+  & [data-meter] b { display: block; font-size: 18px; color: #ffda88; }
+  & [data-meter] meter { width: 82%; margin: auto; color: #ef9b4e; }
+  & [data-meter] small { display: block; font-size: 10px; line-height: 15px; white-space: nowrap; }
+  & [data-meter="player"] small:not(:empty) { background: #862323; margin-inline: 4px; font-weight: bold; }
+  & .seat { position: relative; height: 100%; pointer-events: none; }
+  & .pantheon-keeper-art { position: absolute; inset: 3px 0; transform-origin: 50% 92%; }
+  & :is(.pantheon-keeper-art, .pantheon-cup-art) > :is(img, svg) {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    object-position: bottom;
+  }
+  &[data-keeper-pose="calm"] .pantheon-keeper-art { animation: pantheon-breathe 5.4s ease-in-out infinite; }
+  &[data-keeper-pose="reeling"] .pantheon-keeper-art { animation: pantheon-reel 3.4s ease-in-out infinite; }
+  & [data-wax] {
+    position: absolute;
+    inset: 12% 13% auto auto;
+    width: 20px;
+    height: 20px;
+    border: 3px double #ffab66;
+    border-radius: 50%;
+    background: radial-gradient(#ffd07e 14%, #912120 18%, #c23926);
+    box-shadow: 0 2px 3px #180f0c, 0 0 10px #ec512c;
+  }
+  & :is([data-tolerance], .feedback, .menu) { background: #201414ed; border-radius: 4px; }
+  & [data-trial], & .menu { font: 12px/18px system-ui, sans-serif; }
+  & .menu { grid-template-columns: 40% 60%; }
+  & .feedback p { font: 12px/15px system-ui, sans-serif; }
+
+  /* One grid cell per slot. Art and transparent controls share its containing block. */
+  & .cups > section { display: block; position: relative; min-width: 0; }
+  & .pantheon-cup-art {
+    position: absolute;
+    pointer-events: none;
+    inset: 4% 6%;
+    background: radial-gradient(ellipse 44% 6% at 50% 85%, #140b09 10%, transparent);
+  }
+  & .cups > section > :last-child {
+    --face: transparent;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    height: 100%;
+    font: 12px/15px system-ui, sans-serif;
+    border-color: transparent;
+  }
+  & .cups :is(b, span, strong) { background: #211513eb; border-radius: 5px; padding-inline: 3px; }
+  & .cups span { margin-top: auto; }
+  & .cups span b { display: block; color: #ffda88; background: none; }
+  & .cups strong { margin: auto; width: 32px; height: 34px; border: 1px solid #f1c180; font: bold 24px/1 serif; }
+  & .cups section:has([aria-pressed="true"]) .pantheon-cup-art {
+    background: radial-gradient(ellipse, #ffbe5c88, transparent 70%);
+  }
+
+  & [data-rail] {
+    background: linear-gradient(#b57844, #5b3220 5%, #2a1411 14%, #593122 86%, #201210);
+    box-shadow: 0 2px 4px #140a09;
+  }
+  & .tarot button {
+    --face: #38232a;
+    position: relative;
+    isolation: isolate;
+    gap: 1px;
+    padding: 0 1px;
+    font: 12px/15px system-ui, sans-serif;
+  }
+  & .tarot [data-locked="true"] { --face: #292326; filter: none; color: #dfd3cb; }
+  & .tarot [data-locked="true"] svg { color: #c6b3a5; }
+  & .tarot span { color: #ffdc95; }
+  & .back {
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
+    inset: 3px 4px 5px;
+    border: 1px solid #b88a56;
+    border-radius: 5px;
+    box-shadow: inset 0 0 8px #c787452b;
+  }
+  & .tarot :nth-child(1) > .back { transform: translateY(3px) rotate(-4deg); }
+  & .tarot :nth-child(2) > .back { transform: translateY(1px) rotate(-2deg); }
+  & .tarot :nth-child(4) > .back { transform: translateY(1px) rotate(2deg); }
+  & .tarot :nth-child(5) > .back { transform: translateY(3px) rotate(4deg); }
+  & .clasp {
+    position: absolute;
+    top: 8px;
+    right: 4px;
+    width: 10px;
+    height: 8px;
+    background: #e4bc82;
+    border-radius: 2px;
+    pointer-events: none;
+  }
+  & .clasp::before { content: ""; position: absolute; inset: -5px 1px 4px; border: 2px solid #e4bc82; border-radius: 5px; }
+  & [data-sealed]::after {
+    content: "";
+    position: absolute;
+    inset: 14px 6px auto auto;
+    width: 6px;
+    height: 20px;
+    background: radial-gradient(ellipse 3px 4px, transparent 40%, #cabcab 50% 80%, transparent 90%) 0 0 / 6px 6px;
+    pointer-events: none;
+  }
+  @container (max-width: 355px) {
+    & .tarot button { font-size: 11px; letter-spacing: -.2px; padding-inline: 0; }
+  }
+
+  &[data-drunk-tier="0"] { --edge: rgb(23 16 16 / 14%); }
+  &[data-drunk-tier="1"] { --edge: rgb(228 126 30 / 22%); --tilt: .35deg; --period: 5.8s; }
+  &[data-drunk-tier="2"] { --edge: rgb(157 27 18 / 33%); --tilt: .8deg; --period: 4.6s; }
+  &[data-drunk-tier="3"] { --edge: rgb(192 12 22 / 42%); --tilt: 1.2deg; --period: 4s; }
+  & .pantheon-bg {
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    pointer-events: none;
+    overflow: clip;
+    background: radial-gradient(ellipse at 50% 26%, #ffa54377, transparent 50%);
+    isolation: isolate;
+  }
+  & .pantheon-bg::before { box-shadow: inset 0 0 38px 12px var(--edge); border-radius: 12%; }
+  & .pantheon-bg > :is(img, svg) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -1; }
+  & .pantheon-bg::before, & .pantheon-bg::after {
+    content: "";
+    position: absolute;
+    inset: 2% 3%;
+    background: radial-gradient(ellipse at 6% 22%, #ffb34e70, transparent 10%),
+      radial-gradient(ellipse at 94% 24%, #ff932970, transparent 10%);
+  }
+  &:not([data-drunk-tier="0"]) .pantheon-bg::before { animation: pantheon-sway var(--period) ease-in-out infinite; }
+  & .pantheon-bg::after {
+    display: none;
+    opacity: .12;
+    translate: 1.5px;
+    background: linear-gradient(90deg, #ffa548, transparent 9% 91%, #ffa548);
+  }
+  &:is([data-drunk-tier="2"], [data-drunk-tier="3"]) .pantheon-bg::after { display: block; }
+  &[data-drunk-tier="3"] .pantheon-bg::after { animation: pantheon-pulse 1.15s ease-out infinite; }
+  &[data-drunk-tier="3"] [data-meter="player"] { animation: pantheon-heart 1.15s ease-out infinite; }
+  &[data-drunk-tier="2"] [data-playable="high"] .back,
+  &[data-drunk-tier="3"] [data-playable] .back {
+    border-color: #ffdc74;
+    box-shadow: 0 0 5px #ffb33b;
+    animation: pantheon-gold 2.6s ease-in-out infinite;
+  }
+  &[data-pace="fast"] :is(.pantheon-bg, .pantheon-keeper-art),
+  &[data-pace="fast"] .pantheon-bg::before { animation: none; }
+  @media (prefers-reduced-motion: reduce) {
+    &, & *, & *::before, & *::after { animation: none !important; transition: none !important; }
+    & .pantheon-bg::after { display: none !important; }
+  }
+}
+
+@keyframes pantheon-breathe { 50% { transform: translateY(-1px); } }
+@keyframes pantheon-reel {
+  0%, 100% { transform: translateX(-2px) rotate(-1.1deg); }
+  50% { transform: translateX(2px) rotate(1.1deg); }
+}
+@keyframes pantheon-sway {
+  0%, 100% { transform: translateY(-1px) rotate(calc(-1 * var(--tilt))); }
+  50% { transform: translateY(1px) rotate(var(--tilt)); }
+}
+@keyframes pantheon-pulse { 0%, 24%, 100% { opacity: .04; } 12%, 35% { opacity: .12; } }
+@keyframes pantheon-heart {
+  12%, 35% { box-shadow: inset 0 0 8px #e74420, 0 0 12px #ff492d; }
+  24% { box-shadow: 0 0 4px #d33a22; }
+}
+@keyframes pantheon-gold { 50% { box-shadow: 0 0 9px #ffb33b, inset 0 0 6px #ffa338; } }

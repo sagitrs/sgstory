@@ -196,13 +196,21 @@ function cups(view, w, b) {
   }).join('');
 }
 
-function hand(view, w, b) {
+function hand(view, w, b, cinema = false) {
   const { name, short, effect, micro, zh } = w;
-  return Array.from({ length: view.handCap }, (_, i) => {
+  return Array.from({ length: cinema ? 5 : view.handCap }, (_, i) => {
     const card = view.hand[i];
     if (!card) return '<span aria-hidden="true"></span>';
     const { id, min } = card, why = reason(card, view, w);
     const label = [name(id), `≥${min}`, effect(id), why].filter(Boolean).join(' · ');
+    if (cinema) {
+      const playable = view.phase === 'play' && !why && !card.locked &&
+        view.choices?.['mg-cup-card']?.some(choice => choice.startsWith(i + '-'));
+      const glow = playable ? (min >= 4 ? ' data-playable="high"' : ' data-playable="low"') : '';
+      const lock = why ? '<i class="clasp" aria-hidden="true"></i>' : '';
+      return b(`tarot-${i}`, `<i class="back" aria-hidden="true"></i>${badge(id)}<b>${short(id)}</b><span>≥${min}</span>${micro(id)}${lock}`,
+        `data-tarot-slot="${i}" aria-pressed="false" aria-label="${label}" title="${label}" data-locked="${!!why}"${card.why === 'seal' ? ' data-sealed' : ''}${glow}`);
+    }
     return b(`tarot-${i}`, `${badge(id)}<b>${short(id)}</b><span>≥${min}</span>${micro(id)}${why ? zh ? ' · 锁' : ' · ×' : ''}`,
       `data-tarot-slot="${i}" aria-pressed="false" aria-label="${label}" title="${label}" data-locked="${!!why}"`);
   }).join('');
@@ -210,46 +218,103 @@ function hand(view, w, b) {
 
 function meters(view, { t }) {
   const bar = (label, n, max) => `<div>${label} <b>${n}/${max}</b><meter aria-label="${label} · ${t('tipsy')}" max="${max}" value="${Math.min(n, max)}"></meter></div>`;
-  const { playerTipsy, keeperTipsy, xpStart, xpEnd = xpStart } = view;
+  const { playerTipsy, keeperTipsy, xpStart } = view;
   const { playerMaxTipsy } = cupTier(xpStart);
-  const { nextXP, level } = cupTier(xpEnd);
   return `<div class="scores" aria-live="polite">${bar(t('player'), playerTipsy, playerMaxTipsy)}${bar(t('keeper'), keeperTipsy, 15)}</div>
-    <div data-tolerance="${level}">${t('tolerance')} Lv${level}
+    ${tolerance(view, t)}`;
+}
+
+function tolerance({ xpStart, xpEnd = xpStart }, t) {
+  const { nextXP, level } = cupTier(xpEnd);
+  return `<div data-tolerance="${level}">${t('tolerance')} Lv${level}
       <progress aria-label="XP" max="${nextXP ?? 100}" value="${xpEnd}"></progress> XP ${xpEnd}${nextXP ? '/' + nextXP : ' MAX'}</div>`;
+}
+
+function keeperPose(k) {
+  return k >= 15 ? 'ko' : k >= 10 ? 'reeling' : k >= 5 ? 'flushed' : 'calm';
+}
+
+function drunkTier(p, m) {
+  return 100 * p >= 85 * m ? 3 : 100 * p >= 66 * m ? 2 : 100 * p >= 36 * m ? 1 : 0;
+}
+
+const banter = {
+  calm: ['Your pick.', '你先挑。'], flushed: ['One more!', '再来一杯！'],
+  reeling: ["Table's tilting.", '桌子在转。'], trial: ['My turn.', '轮到我了。'], ko: ['…', '……'],
+};
+
+function cinemaStage(data, { zh, t }, b, settings, terminal, soundOn) {
+  const { playerTipsy, keeperTipsy, round } = data;
+  const max = data.playerMaxTipsy ?? cupTier(data.xpStart).playerMaxTipsy;
+  const tier = drunkTier(playerTipsy, max), pose = keeperPose(keeperTipsy);
+  const trial = pose !== 'ko' && data.trialIds?.length;
+  const risk = tier === 3 ? (zh ? '危险' : 'At risk') : tier === 2 ? (zh ? '酣醉' : 'Reeling') : '';
+  const plaque = (side, n, limit, note) => `<div data-meter="${side}">${t(side)}<b>${n}/${limit}</b>
+    <meter aria-label="${t(side)} · ${t('tipsy')}" max="${limit}" value="${Math.min(n, limit)}"></meter><small>${note}</small></div>`;
+  const speaker = `<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 9h4l5-4v14l-5-4H3Z"/><path d="${soundOn ? 'M16 9q3 3 0 6M19 6q6 6 0 12' : 'M4 3l16 18'}"/></svg>`;
+  const sound = b('sound', speaker, `aria-label="${zh ? '酒桌声音' : 'Table sound'}" aria-pressed="${!!soundOn}"`);
+  return `<section class="minigame-scene pantheon-scene" data-pantheon data-cinema data-drunk-tier="${tier}" data-keeper-pose="${pose}" data-testid="pantheon-${terminal ? 'receipt' : 'table'}">
+    <div class="pantheon-bg" aria-hidden="true"></div>
+    <header><h1>${zh ? '诸神酒桌' : t('title')}<small>${zh ? '第 ' + round + '/9 轮' : 'Round ' + round + '/9'}</small></h1>
+      ${b('rules', t('rules'), dialog)}${sound}${settings}${terminal ? '' : b('leave', t('leave'), dialog)}</header>
+    <div data-stage aria-live="polite">
+      ${plaque('player', playerTipsy, max, risk)}
+      <div class="seat" aria-hidden="true"><div class="pantheon-keeper-art" data-art-slot="keeper"></div>${trial ? '<i data-wax></i>' : ''}</div>
+      ${plaque('keeper', keeperTipsy, 15, banter[trial ? 'trial' : pose][zh ? 1 : 0])}
+    </div>${tolerance(data, t)}`;
+}
+
+function cinemaCups(view, w, b) {
+  const tray = view.phase === 'tray';
+  const slots = tray ? view.tray.map((id, slot) => ({ id, slot, value: pairs[id].value })) : view.cups;
+  return slots.map(c => {
+    const { slot, id, mark, value } = c;
+    const modifier = mark === 'double' ? ' ×2' : mark === 'moon' ? ' −3' : '';
+    const original = id && pairs[id].value !== value ? signed(pairs[id].value) + ' → ' : '';
+    const face = id ? `<span>${w.brew(id)} · ${w.short(id)}<b>${original}${signed(value)}</b></span>` : '<strong>?</strong>';
+    const hit = tray ? `<div>${face}</div>` : b(`cup-${slot}`, `<b>${slot + 1}${modifier}</b>${face}`,
+      `data-cup-slot="${slot}" aria-label="${cupLabel(c, w)}" aria-pressed="false"`);
+    return `<section><div class="pantheon-cup-art" data-art-box="${slot}" aria-hidden="true"></div>${hit}</section>`;
+  }).join('');
 }
 
 export function pantheonMarkup(view, locale, { story = false, receipt, host, gameId = KILN_CUP_DUEL_V2 } = {}) {
   const w = words(locale), { zh, t, short, brew } = w;
   const b = (suffix, label, attrs) => control(gameId, suffix, label, attrs);
   const data = receipt ?? view, terminal = receipt || view.phase === 'terminal';
-  const settings = host?.settings ?? (terminal ? '' : story && host?.kind !== 'camp' ?
+  const cinema = host?.kind === 'tavern' && host.cinema;
+  const settings = host?.settings ?? (terminal && !cinema ? '' : story && host?.kind !== 'camp' ?
     button('hamlet-recall', t('recall'), dialog) : button('settings', '⚙', `aria-label="${t('settings')}" ${dialog}`));
-  const header = `<header><h1>${t('title')} <small>${data.round}/9</small></h1>${b('rules', t('rules'), dialog)}${settings}
+  const header = cinema ? '' : `<header><h1>${t('title')} <small>${data.round}/9</small></h1>${b('rules', t('rules'), dialog)}${settings}
     ${terminal ? '' : b('leave', t('leave'), dialog)}</header>`;
   const review = data.last ? b('recap', t('recap'), dialog) : '';
-  const open = `<main class="minigame-scene" data-pantheon data-testid="pantheon-${terminal ? 'receipt' : 'table'}">${header}`;
+  const close = cinema ? '</section>' : '</main>';
+  const open = cinema ? cinemaStage(data, w, b, settings, terminal, cinema.soundOn) :
+    `<main class="minigame-scene" data-pantheon data-testid="pantheon-${terminal ? 'receipt' : 'table'}">${header}${meters(data, w)}`;
   if (terminal || view.phase === 'claim') {
     const summary = receipt ? pantheonReceiptText(receipt, locale, host) : resultText(data, t);
     const name = view?.prize && (worldCopy(zh ? 'zh' : 'en', view.prize) ?? view.prize.name);
     const actions = terminal ? b('again', t('again'), disabled(!!host?.againDisabled)) + b('picker', esc(host?.back ?? t('picker'))) :
       (view.prize ? b('claim', t('prize') + (view.overkill ? ' +6G' : ''), dialog) : '') +
       b('gold', view.overkill ? '12G + 6G = 18G' : '12G');
-    return `${open}${meters(data, w)}
+    return `${open}
       <section class="result" aria-live="polite"><h2>${t(data.outcome)}</h2>${line(summary)}
-      ${!terminal ? line(mode(host, zh)) + (name ? line(name) : '') : ''}${review}</section><nav>${actions}</nav></main>`;
+      ${!terminal ? line(mode(host, zh)) + (name ? line(name) : '') : ''}${review}</section><nav>${actions}</nav>${close}`;
   }
   const tray = view.phase === 'tray';
-  const context = mode(host ?? (!story ? { kind: 'sandbox' } : null), zh);
+  const context = cinema ? (zh ? '奖品仅模拟' : 'Simulated prizes') : mode(host ?? (!story ? { kind: 'sandbox' } : null), zh);
   const actions = tray ? b('reroll', t(view.rerolled ? 'used' : 'reroll'), disabled(view.rerolled)) + b('lock', t('lock')) :
     b('cancel', t('cancel'), disabled(true)) + b('confirm', t(view.finisher === 'ares' ? 'smash' : 'confirm'), disabled(true));
-  return `${open}${meters(view, w)}
+  const menu = cinema && !tray ? (zh ? '酒单 · 已洗乱' : 'Menu · shuffled') : t(tray ? 'tray' : 'menu');
+  return `${open}
     <div data-trial>${trialLines(view, w).map(line).join('')}</div>
-    <div class="menu"><div><b>${t(tray ? 'tray' : 'menu')}</b><small>${context}</small></div>
+    <div class="menu"><div><b>${menu}</b><small>${context}</small></div>
       ${view.tray.map(id => `<span>${badge(id)}${brew(id)} ${signed(pairs[id].value)} · ${short(id)}</span>`).join('')}</div>
-    <div class="cups">${cups(view, w, b)}</div>
+    <div class="cups">${cinema ? cinemaCups(view, w, b) : cups(view, w, b)}</div>
     <div class="feedback"><p aria-live="polite">${prompt(view, w)}</p>${review}</div>
-    <div class="tarot">${hand(view, w, b)}</div>
-    <nav>${actions}</nav></main>`;
+    <div class="tarot"${cinema ? ' data-rail' : ''}>${hand(view, w, b, cinema)}</div>
+    <nav>${actions}</nav>${close}`;
 }
 
 // A published view is replaced on every command. Never carry previews across publications.

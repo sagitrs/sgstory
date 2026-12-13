@@ -549,8 +549,9 @@ root.addEventListener('click', event => {
 
 // bindInteraction owns activation. Cancel its press if the pointer ever
 // leaves a decision, even if it later returns to the same button.
-let decisionPress;
+let decisionPress, cancelledDecision = false;
 document.addEventListener('pointerdown', event => {
+  cancelledDecision = false;
   const button = event.target.closest?.('button[data-arc-action], button[data-arc-local], .worlds-sheet button[data-control]');
   decisionPress = view && button && event.isPrimary && event.button === 0 && !blocked() ?
     { button, screen, snapshot, pointerId: event.pointerId, x: event.clientX, y: event.clientY } : null;
@@ -561,6 +562,7 @@ for (const type of ['pointermove', 'pointerup', 'pointercancel']) document.addEv
   const hit = document.elementFromPoint?.(event.clientX, event.clientY) ?? event.target;
   if (type === 'pointercancel' || press.screen !== screen || press.snapshot !== snapshot || blocked() ||
       !press.button.contains(hit) || Math.hypot(event.clientX - press.x, event.clientY - press.y) > DRAG_THRESHOLD) {
+    cancelledDecision = true;
     decisionPress = null;
     input.clear();
   } else if (type === 'pointerup') decisionPress = null;
@@ -665,6 +667,7 @@ function verifiedStep(pending) {
   return { from: before.row, to: view.row, pace: motion.matches ? 'reduced' : pace.pace };
 }
 function retirePresentation() {
+  if (decisionPress) cancelledDecision = true;
   decisionPress = null;
   disarmEnd();
   presentation?.abort();
@@ -1786,15 +1789,19 @@ function localAction({ id, value, key: entity }, key, node) {
 }
 
 function arcAction(node) {
-  if (!screen || invalidated || document.hidden || !bands.contains(node) || screenState !== snapshot || blocked() || modal.open || root.querySelector('.inspector').open ||
+  if (!screen || invalidated || !bands.contains(node) || screenState !== snapshot || blocked() || modal.open || root.querySelector('.inspector').open ||
       renderedHash !== location.hash || node.matches(':disabled, [aria-disabled="true"]')) return null;
   if (view && (view.campaignId !== snapshot.campaignId || view.revision !== snapshot.revision ||
       !sameData(view.pending, snapshot.meta.pending) || (screen.story && screen.legId !== session.activeLeg?.legId))) return null;
   const bound = mountedActions.get(node);
   if (bound && (bound.screen !== screen || bound.key !== node.dataset.arcAction ||
       bound.arcChoiceKey !== node.dataset.arcChoiceKey)) return null;
-  return arc.readArcAction(screen, node.dataset.arcAction) ??
+  const action = arc.readArcAction(screen, node.dataset.arcAction) ??
     (!bound?.key && bound?.edit && screen.editLegacy ? { kind: 'local', id: 'legacy-edit', value: bound.edit } : null);
+  // The preview and confirm-recall share the local ID "recall".
+  if (document.hidden && !(action?.kind === 'local' && action.id === node.dataset.arcAction &&
+      ['journey', 'recall'].includes(action.id))) return null;
+  return action;
 }
 
 function cardPicker(choice, title, origin) {
@@ -1888,7 +1895,11 @@ root.addEventListener('click', event => {
   const node = screen && (event.target.closest('[data-arc-action]') ?? event.target.closest('[data-arc-local]'));
   if (node && !node.matches('input')) {
     event.preventDefault();
-    if (!event.repeat && event.detail < 2 && !(event.isTrusted && event.detail && node.matches('button'))) activateArc(node);
+    if (cancelledDecision && event.isTrusted && event.detail === 1 && node.matches('button')) {
+      cancelledDecision = false;
+      return;
+    }
+    if (!event.repeat && event.detail < 2) activateArc(node);
     return;
   }
   const clicked = event.target.closest('[data-control]');

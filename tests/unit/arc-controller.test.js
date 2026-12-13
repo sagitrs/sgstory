@@ -1335,3 +1335,74 @@ test('a failed art image reveals its emblem without changing the image source', 
   assert.equal(image.hidden, true);
   assert.equal(image.src, 'broken.webp');
 });
+
+test('hidden Story tabs can preview Journey and Recall but cannot confirm, edit or submit', async t => {
+  const p = await mount(t, { real: prefix(19) });
+  document.hidden = true;
+  p.click('escort-guard');
+  p.click('journey');
+  assert.ok(p.host.screen.actions.recall);
+  p.click('recall');
+  assert.equal(p.host.screen.actions['confirm-recall'].id, 'recall');
+  p.click('confirm-recall');
+  await settled();
+  assert.deepEqual([p.quotes, p.commits, p.writes], [[], [], []]);
+
+  const draft = await mount(t, { real: prefix(5) });
+  clickChoice(draft, 'draft/-/grit');
+  document.hidden = true;
+  clickChoice(draft, 'draft/-/kiln-tap');
+  draft.click('draft-take');
+  assert.equal(draft.host.screen.flow.selectedKey, 'draft/-/grit');
+  assert.deepEqual([draft.quotes, draft.writes], [[], []]);
+
+  const legacy = await mount(t, { real: prefix(47) });
+  const keep = legacy.element();
+  Object.assign(keep.dataset, { arcLocal: 'legacy-edit', legacyKind: 'keep', legacyKey: 'group:card-11', legacyDesired: '1' });
+  legacy.bands.querySelectorAll = selector => selector.includes('[data-arc-local') ? [keep] : [];
+  legacy.host.render();
+  document.hidden = true;
+  legacy.click(undefined, false, 0, keep);
+  legacy.click('legacy-skip');
+  assert.deepEqual(legacy.host.screen.legacyDraft.chosenIds, []);
+  assert.deepEqual(legacy.quotes, []);
+  document.hidden = false;
+  legacy.click('legacy-skip');
+  assert.equal(legacy.elements.get('.worlds-sheet').open, true);
+  document.hidden = true;
+  legacy.click('confirm-verb', true);
+  await settled();
+  assert.deepEqual([legacy.commits, legacy.writes, draft.commits], [[], [], []]);
+});
+
+test('a cancelled decision consumes one trailing trusted click but Guard accepts a click without pointer events', async t => {
+  const p = await mount(t, { real: prefix(19) });
+  const root = p.elements.get('#game'), guard = p.element();
+  guard.dataset.arcAction = 'escort-guard';
+  guard.matches = selector => selector === 'button';
+  guard.contains = target => target === guard;
+  const closest = guard.closest.bind(guard);
+  guard.closest = selector => selector.startsWith('button') ? guard : closest(selector);
+  function pointer(type, target = guard) {
+    const event = Object.assign(new Event(type), { pointerId: 1, isPrimary: true, button: 0, clientX: 10, clientY: 10 });
+    Object.defineProperty(event, 'target', { value: target });
+    document.dispatchEvent(event);
+    root.dispatchEvent(event);
+  }
+  function trustedClick() {
+    const event = new Event('click', { cancelable: true });
+    Object.defineProperties(event, { target: { value: guard }, isTrusted: { value: true }, detail: { value: 1 } });
+    root.dispatchEvent(event);
+  }
+  pointer('pointerdown');
+  pointer('pointermove', p.element());
+  pointer('pointermove');
+  pointer('pointerup');
+  trustedClick();
+  await settled();
+  assert.deepEqual([p.quotes, p.writes], [[], []]);
+  trustedClick();
+  await settled();
+  assert.deepEqual(p.commits.map(c => c.op), ['guard']);
+  assert.deepEqual(p.writes, [WORLDS_SAVE_KEY]);
+});

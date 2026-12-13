@@ -1036,6 +1036,8 @@
   & :is(header, footer) { flex: none; }
   & .drawer-content { min-height: 0; overflow: auto; overscroll-behavior: contain; align-content: start; }
   & button { min-width: 44px; min-height: 44px; border-radius: 5px; transform: none; }
+  & :is(button, small) { font-size: 12px; }
+  & :is(strong, b, [data-number]) { font-size: 14px; }
   & .climb-picks button { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
 }
 
@@ -1062,6 +1064,11 @@
   & .inspector-zones { padding-inline: 4px; gap: 2px; align-items: stretch; }
   & .inspector-zones button { font: 700 12px/14px system-ui; padding-block: 2px; }
   & .inspector-zones small { font: 12px/14px system-ui; }
+  & .inspector-chips { flex-wrap: wrap; overflow-x: visible; gap: 4px; }
+  & .inspector-chips button { margin-inline-start: 0; font-size: 12px; padding: 4px 8px; }
+  & :is(.inspector-summary, .chip, .auto-badge, .inspector-timings, .inspector-facts dt) { font-size: 12px; }
+  & :is(.cost, .inspector-count, strong, b, [data-number]) { font-size: 14px; }
+  & .inspector-tile[data-card-category="relic"] .art { flex: 0 0 62px; height: 62px; }
   & .inspector-tile:has(.card-face) { padding: 7px; min-height: 224px; }
   & .inspector-tile:has(.card-face) .inspector-count { position: absolute; top: 7px; right: 7px; z-index: 1; }
   & .card-face[data-surface="inspector"] {
@@ -1071,7 +1078,7 @@
     & .art { flex: 0 0 105px; height: 105px; aspect-ratio: 1; max-width: 100%; overflow: hidden; }
     & .art img { width: 100%; height: 100%; object-fit: contain; }
     & .card-name { font-size: 16px; }
-    & .card-micro, & .card-rule, & .card-hp-cost { font: 700 13px/16px system-ui; }
+    & .card-micro, & .card-rule, & .card-hp-cost { font: 700 14px/16px system-ui; }
     & .card-rivet { display: inline-flex; align-items: center; gap: 3px; font: 12px/14px system-ui; }
     & .rivet-dot { width: 9px; height: 9px; border: 1px solid var(--gold); border-radius: 50%; background: var(--accent); }
     & [data-rivet-shape="dent"] { background: var(--panel); border-color: var(--muted); box-shadow: inset 0 1px 2px #000; }

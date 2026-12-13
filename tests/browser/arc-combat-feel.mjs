@@ -116,6 +116,7 @@ function observe(k, bytes, prefs, mode, soundKey) {
   Object.defineProperty(Context.prototype, 'currentTime', { configurable: true, get() {
     const now = clock.call(this);
     if (t.writeAt != null && t.audioBase == null) t.audioBase = now;
+    if (t.cue) t.cue.base ??= now;
     return now;
   } });
   const sources = new WeakMap();
@@ -694,7 +695,7 @@ function recordFrames(freezeAt) {
         pct: parseFloat(getComputedStyle(bar).getPropertyValue('--hp')),
         width: parseFloat(getComputedStyle(bar, '::before').width), total: bar.getBoundingClientRect().width };
     }
-    const impacts = all('.impact-fx [data-impact-ordinal]').map(e => ({
+    const impacts = all('.impact-fx [data-impact-track][data-impact-ordinal]').map(e => ({
       ordinal: e.dataset.impactOrdinal, ms: Number(e.dataset.impactMs), label: e.innerText ?? e.textContent,
       rect: e.getBoundingClientRect().toJSON(), inert: getComputedStyle(e).pointerEvents === 'none' &&
         Boolean(e.closest('[aria-hidden=true]')),
@@ -1150,12 +1151,15 @@ async function stress(recipes) {
   check(t.compressors.length === 1 && mix.every((v,i) => Math.abs(v - [.42,-16,12,4,.004,.12][i]) < 1e-5), 'mix');
   const batches = [], errors = [];
   function batch(short) {
-    const controller = new AbortController(), base = ctx.currentTime;
+    const controller = new AbortController();
+    // Each owner anchors its batch on the first play's audio-clock read.
+    let base;
     function cue(owner, id, delayMs, required = true) {
       const offsets = recipes[id].map(ms => ms * (short && id.includes('.') ? .65 : 1));
       const start = t.voices.length;
       t.cue = { id, short, base, delayMs, owner: owner === a ? 'a' : 'b' };
       owner.play(id, { delayMs, short, signal: controller.signal });
+      base ??= t.cue.base;
       t.cue = null;
       const emitted = t.voices.slice(start).sort((x,y) => x.start - y.start);
       if (required) check(emitted.length === offsets.length, id + ' missing parts ' + emitted.length);
@@ -1168,7 +1172,7 @@ async function stress(recipes) {
       }
       return emitted;
     }
-    return { cue, abort: () => controller.abort(), base };
+    return { cue, abort: () => controller.abort(), get base() { return base; } };
   }
   for (const short of [false,true]) for (const id of Object.keys(recipes)) {
     const job = batch(short);
@@ -1177,6 +1181,19 @@ async function stress(recipes) {
     if (id === 'pulse') await wait(2410);
   }
   const active = () => t.voices.filter(v => v.stop > Math.max(v.start, ctx.currentTime));
+  // Let the ninth cue compete before the shared onset, then let the audio
+  // clock cross it. The queued bursts below are canceled before playback.
+  const burst = batch(false);
+  const voices = [];
+  for (let k = 0; k < 9; ++k) voices.push(...burst.cue(a, 'confirm', 25, k < 8));
+  await wait(65);
+  const onset = voices[0].start;
+  check(ctx.currentTime > onset, 'audio clock did not reach the burst');
+  check(voices.filter(v => v.start === onset && v.stop > onset).length === 8, 'expected eight simultaneous voices');
+  a.stop();
+  burst.abort();
+  await wait(20);
+  check(active().length === 0, 'burst left a source');
   for (let i = 0; i < 30; ++i) {
     const fast = i % 2 === 1, j = batch(fast), other = batch(!fast);
     const first = fast ? 32 : 135, second = fast ? 74 : 235;

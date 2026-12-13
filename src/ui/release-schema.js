@@ -115,7 +115,7 @@ export function validateManifest(input, expectedBuildId) {
     requireValid(exists(entry));
     if (entryKeys.includes(mode)) requireValid(assets[entry].url === root + mode + '.html');
     else {
-      requireValid(packages.includes(mode) || /^table-[a-zA-Z0-9_-]{1,128}$/.test(mode));
+      requireValid(packages.includes(mode) || mode === 'story-returns' || /^table-[a-zA-Z0-9_-]{1,128}$/.test(mode));
       requireValid(assets[entry].url.startsWith(root + 'js/'));
     }
     roots.add(entry);

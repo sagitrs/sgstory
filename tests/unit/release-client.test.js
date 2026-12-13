@@ -11,7 +11,7 @@ const hash = body => createHash('sha256').update(body).digest('hex');
 const epoch = 1_800_000_000_000;
 const date = time => new Date(time).toUTCString();
 
-function fixture(buildId) {
+function fixture(buildId, extraPackages = []) {
   const root = 'r/' + buildId + '/', files = new Map(), entries = {}, assets = {};
   function add(id, name, type, imports = []) {
     const body = id + buildId;
@@ -23,7 +23,8 @@ function fixture(buildId) {
   add('art', null, 'image/webp');
   add('sw', 'worker.js', 'text/javascript');
   add('pwa', 'manifest.webmanifest', 'application/manifest+json');
-  const packages = ['story-quick', 'story-current', 'story-legacy', 'sandbox-editor', 'tavern-lobby', 'table-test'];
+  const packages = ['story-quick', 'story-current', 'story-legacy', 'sandbox-editor', 'tavern-lobby', 'table-test',
+    ...extraPackages];
   for (const key of packages) {
     add(key, 'js/' + key + '-XYZ.js', 'text/javascript', ['art']);
     entries[key] = { entry: key, critical: [key, 'art'], optional: [] };
@@ -46,6 +47,13 @@ function response(body, type = 'application/json', headers = {}, status = 200) {
   return new Response(body, { status, headers: { 'Content-Type': type, Date: date(epoch),
     Age: '0', 'X-Cache': 'MISS', ...headers } });
 }
+
+test('story-returns is optional and does not authorize arbitrary story packages', () => {
+  const { manifest } = fixture(build('b'), ['story-returns']);
+  assert.equal(validateManifest(manifest), manifest);
+  assert.equal(validateManifest(B.manifest), B.manifest);
+  assert.throws(() => validateManifest(fixture(build('b'), ['story-arbitrary']).manifest));
+});
 
 test('strict wire keys, bounded IDs, paths and graph closure', () => {
   assert.deepEqual(validateRelease(JSON.stringify(B.pin)), B.pin);

@@ -42,6 +42,25 @@ test('read the legacy key only for a missing game key and persist explicit chang
   }
 });
 
+test('pageshow skips cold-load reads and refreshes on BFCache restore or synthetic events', () => {
+  const p = preferences();
+  const audio = mountGameAudio(p);
+  assert.deepEqual(p.reads, [key, legacy]);
+  emit(p.events, 'pageshow', { persisted: false });
+  assert.deepEqual(p.reads, [key, legacy]);
+
+  p.values.set(legacy, '0');
+  emit(p.events, 'pageshow', { persisted: true });
+  assert.deepEqual(p.reads, [key, legacy, key, legacy]);
+  assert.equal(audio.enabled, false);
+
+  p.values.set(key, '1');
+  emit(p.events, 'pageshow');
+  assert.deepEqual(p.reads, [key, legacy, key, legacy, key]);
+  assert.equal(audio.enabled, true);
+  audio.dispose();
+});
+
 test('shared preference follows relevant storage changes, clear and BFCache restoration', () => {
   const p = preferences('1', '0');
   const a = mountGameAudio({ ...p, onChange: () => p.changes.push(a.enabled) });

@@ -354,7 +354,8 @@ function makePage(doc, events, storage) {
 
   refresh();
   const listeners = [
-    [events, 'storage', sync], [events, 'pageshow', () => refresh(false, true)],
+    [events, 'storage', sync],
+    [events, 'pageshow', event => { if (event?.persisted !== false) refresh(false, true); }],
     [events, 'pagehide', hide], [events, 'blur', clear],
     [doc, 'visibilitychange', () => { if (hidden()) hide(); }],
   ];

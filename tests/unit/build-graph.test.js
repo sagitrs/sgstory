@@ -92,6 +92,25 @@ test('cycles terminate, critical manifests expand and optional packages stop at 
   assert.throws(() => stronglyConnected({ a: ['unknown'] }), /Unknown/)
 })
 
+test('only declared dynamic targets stop traversal of a shared chunk', () => {
+  const graph = createGraph()
+  for (const id of ['entry', 'shared', 'internal', 'helper', 'legacy', 'reader']) graph.add(id)
+  graph.link('entry', 'shared', 'static')
+  graph.link('shared', 'legacy', 'dynamic')
+  graph.link('shared', 'internal', 'dynamic')
+  graph.link('internal', 'helper', 'static')
+  graph.link('helper', 'shared', 'static')
+  graph.link('legacy', 'reader', 'static')
+  graph.link('entry', 'legacy', 'optional', 'current', 'legacy')
+  graph.link('entry', 'helper', 'optional', 'current')
+  const { entries } = graph.finish({ current: 'entry', legacy: 'legacy', other: 'shared' })
+  assert.deepEqual(entries.current.critical, ['entry', 'helper', 'internal', 'shared'])
+  assert.deepEqual(entries.current.optional, ['legacy'])
+  assert.deepEqual(entries.legacy.critical, ['legacy', 'reader'])
+  assert.deepEqual(entries.other.critical, ['helper', 'internal', 'legacy', 'reader', 'shared'])
+  assert.deepEqual(entries.other.optional, [])
+})
+
 test('rejects computed, unregistered and escaping paths before compilation', async () => {
   const check = js => checkDynamicImports(js, 'src/a.js', new Set(['src/b.js']))
   check("import('./b.js')")
@@ -273,6 +292,46 @@ if (installed) test('real CLI builds identical site and metadata, including cycl
     }
   }
   await assert.rejects(build({ source, commit, inventory, out: site }), /empty directory/)
+})
+
+if (installed) test('story-current keeps internal split dependencies and defers legacy, returns and host CSS', async t => {
+  const { dir, source, put, inventory } = fixture(t)
+  put('src/ui/worlds-app.js', `
+    export const load = () => import('./internal.js')
+    export const legacy = () => import('./legacy.js')
+    export const returns = () => import('./returns.js')
+  `)
+  for (const name of ['internal', 'legacy', 'returns']) put('src/ui/' + name + '.js', "export { a } from './a.js'")
+  Object.assign(inventory.packages, {
+    'story-current': 'src/ui/worlds-app.js',
+    'story-legacy': 'src/ui/legacy.js',
+    'story-returns': 'src/ui/returns.js'
+  })
+  inventory.dynamicImports = ['src/ui/internal.js']
+  const hosts = ['worlds', 'tavern', 'custom', 'kiln']
+  put('ui/host.css', '.host{display:grid}')
+  inventory.styles.push({ path: 'ui/host.css', modes: hosts })
+  const out = join(dir, 'out')
+  const version = await build({ source, commit, inventory, out })
+  const { assets, entries } = json(join(out, version.manifestUrl))
+  const { paths, lookup } = json(out + '.meta/provenance.json')
+  const current = entries['story-current']
+  const internal = paths['src/ui/internal.js']
+  assert.ok(assets[internal].imports.length > 0)
+  for (const id of [internal, ...assets[internal].imports]) assert.ok(current.critical.includes(id))
+  for (const pkg of ['story-legacy', 'story-returns']) {
+    assert.ok(current.optional.includes(entries[pkg].entry))
+    assert.ok(!current.critical.includes(entries[pkg].entry))
+  }
+  const sheet = paths['ui/host.css']
+  for (const key of hosts) {
+    assert.equal(lookup[key]['./ui/host.css'], sheet)
+    assert.ok(entries[key].optional.includes(sheet))
+    assert.ok(!entries[key].critical.includes(sheet))
+    assert.ok(entries[key].critical.includes(paths['ui/main.css']))
+  }
+  assert.equal(lookup.classic['./ui/host.css'], undefined)
+  assert.ok(!entries.classic.optional.includes(sheet))
 })
 
 if (installed) test('directory inventory provider and unimported asset-url work without markers', async t => {

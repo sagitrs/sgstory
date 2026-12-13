@@ -103,23 +103,31 @@ export function createGraph() {
     }
     const rootIds = new Set(Object.values(roots))
     for (const [mode, entry] of Object.entries(roots)) {
+      if (!edges.has(entry)) throw new Error('Unknown root: ' + entry)
+      // Resolve the mode's boundaries before walking shared chunks. A dynamic
+      // import alone does not make its target a separately installable package.
+      const declaredOptional = new Set()
+      for (const edge of edges.get(entry)) {
+        if (edge.mode !== null && edge.mode !== mode) continue
+        if (edge.kind === 'optional' || edge.kind === 'worker') declaredOptional.add(edge.to)
+      }
       const critical = new Set(), optional = new Set()
       const visited = new Set()
       function visit(id, scope) {
-        if (!edges.has(id)) throw new Error('Unknown root: ' + id)
         const state = JSON.stringify([id, scope])
         if (visited.has(state)) return
         visited.add(state)
         critical.add(id)
         for (const edge of edges.get(id)) {
           if (edge.mode !== null && edge.mode !== scope) continue
-          if (['optional', 'worker', 'dynamic'].includes(edge.kind)) continue
+          if (edge.kind === 'optional' || edge.kind === 'worker') continue
+          if (edge.kind === 'dynamic' && declaredOptional.has(edge.to)) continue
           visit(edge.to, edge.packageKey ?? scope)
         }
       }
       visit(entry, mode)
-      // The wire contains every physical import of shared chunks. Stop at
-      // the first optional target. Each package owns its own closure.
+      // Static requirements win over optional declarations. Keep only the
+      // first targets outside the closure, including leaves of shared roots.
       for (const id of critical) {
         covered.add(id)
         for (const next of imports[id]) {

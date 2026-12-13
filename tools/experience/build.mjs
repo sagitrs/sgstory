@@ -321,7 +321,17 @@ export async function build({ commit, out, source = repo, inventory }) {
   }
   for (const [key, pkg] of Object.entries(packages)) roots[key] = mapped(pkg.script)
   for (const [key, group] of Object.entries(modes)) {
-    for (const id of sorted(Object.values(direct[key]))) graph.link(roots[key], id, 'optional', key)
+    // Host styles authorized by the inventory but absent from the HTML
+    // are loaded by prepareHost. Only linked sheets are startup requirements.
+    const linked = new Set((entries[key]?.styles ?? []).map(mapped))
+    for (const id of sorted(Object.values(direct[key]))) {
+      if (!linked.has(id)) graph.link(roots[key], id, 'optional', key)
+    }
+    if (key === 'story-current') {
+      for (const pkg of ['story-legacy', 'story-returns']) {
+        if (Object.hasOwn(packages, pkg)) graph.link(roots[key], roots[pkg], 'optional', key, pkg)
+      }
+    }
     for (const kind of ['critical', 'optional']) {
       for (const path of group[kind] ?? []) {
         const pkg = Object.hasOwn(packages, path) ? path : null

@@ -63,6 +63,9 @@ test('manual protected main only, serialized jobs with exact grants', () => {
   assert.deepEqual([...workflow.matchAll(/^    permissions:\n((?:      [\w-]+: \w+\n)+)/gm)].map(m => m[1].trim()),
     ['contents: read\n      actions: read', 'contents: read\n      pages: write\n      id-token: write']);
   assert.equal(workflow.match(/^    runs-on: ubuntu-latest$/gm).length, 2);
+  const [build, deploy] = workflow.split('\n  deploy:\n');
+  assert.match(build, /^    timeout-minutes: 20$/m);
+  assert.match(deploy, /^    timeout-minutes: 15$/m);
   assert.doesNotMatch(workflow, /self-hosted|ci13600|pull-requests|gh release/);
   assert.match(workflow, /github.ref == 'refs\/heads\/main' && github.ref_protected/);
   assert.match(workflow, /deploy:\n    needs: build[\s\S]+name: github-pages/);

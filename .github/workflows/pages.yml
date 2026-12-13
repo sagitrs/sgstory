@@ -41,6 +41,7 @@ jobs:
   build:
     if: github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       actions: read
@@ -151,7 +152,9 @@ jobs:
 
   deploy:
     needs: build
+    if: needs.build.result == 'success' && github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -186,7 +189,7 @@ jobs:
             node tools/experience/publish.mjs verify-live --base-url "$BASE" --expected-current "$previous" \
               --staged-build-id "$target" --manifest "$archive/prior.json"
           else
-            [[ "$(curl -sS -o /dev/null -w '%{http_code}' "${BASE%/}/version.json")" == 404 ]]
+            [[ "$(curl -sS --connect-timeout 10 --max-time 15 -o /dev/null -w '%{http_code}' "${BASE%/}/version.json")" == 404 ]]
           fi
       - name: Publish verified Pages artifact
         id: deployment

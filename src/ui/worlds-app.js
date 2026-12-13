@@ -1,6 +1,7 @@
 import { arc } from './arc-link.js';
 import { setRecallIntent } from './arc-panels.js';
 import { COMBAT_PHASES, deepFreeze, sameData } from '../engine/types.js';
+import { isMasterworkCard } from '../worlds/tower-catalog.js';
 import { STARTING_GOLD } from '../worlds/climb-rules.js';
 import { validWorldSeed } from '../engine/world-expedition.js';
 import { isDigCellAction } from '../engine/dwarven-vein-dig.js';
@@ -26,7 +27,7 @@ import { mountCombatImpact } from './combat-impact-view.js';
 import { mountInspector } from './components/inspector.js';
 import { cardDetail, esc, icon } from './components/primitives.js';
 import { LOCALE_KEY, loadLocale, saveLocale } from './i18n.js';
-import { bindInteraction, dropStates, idleGesture } from './interaction.js';
+import { bindInteraction, DRAG_THRESHOLD, dropStates, idleGesture } from './interaction.js';
 import { mountTargetingArrow } from './overlay-arrow.js';
 import { describeConnectionPreview } from './viewmodel.js';
 import { worldsTranslator } from './worlds-copy.js';
@@ -73,6 +74,7 @@ function freshLocal() {
     seed: '', loadout: newLoadout(), selectedId: null };
 }
 let local = freshLocal(), recallContext;
+const mountedActions = new WeakMap();
 const stagedParts = new Map();
 const writerStorage = storage && {
   getItem(key) {
@@ -207,13 +209,17 @@ const appearance = mountTravelerPersona(storage, window, () => {
   syncTravelerStandees(root, appearance.persona, { deferBattle: battlePointer });
   deferredPersona = battlePointer;
 });
-const inspector = mountInspector(root.querySelector('.inspector'), () => vm, id => {
+function inspectorModel() {
+  if (!screen?.story) return vm;
+  return { ...vm, story: screen.story, inspectorZones: screen.inspectorZones?.() ?? vm.inspectorZones };
+}
+const inspector = mountInspector(root.querySelector('.inspector'), inspectorModel, id => {
   // The native dialog may already be closed before its queued close event.
   // Don't steal keyboard focus if the player has since returned to the board.
   if (!document.activeElement?.matches('.battle-tray [data-card-id], .battle-stage .actor')) {
     control(id)?.focus({ preventScroll: true });
   }
-});
+}, { get story() { return screen?.story; } });
 
 const storyFacts = () => ({
   hasStory: Boolean(snapshot), storyRecovery: unavailable || recovery || storyRaw === undefined,
@@ -235,17 +241,52 @@ function readReturns() {
   customReceipt = customCodec.decode(customRaw).run.state;
   return { ...campOptions(), requestedReturn: entry?.requestedReturn, customReceipt };
 }
-function storyPortal() {
+function storyPortal(memories) {
   const { section, identity } = entry, pt = portalTranslator(locale);
   const body = identity === 'ready' ? (tower() ? towerDestinationMarkup : destinationMarkup)(session, locale, section) :
     identity === 'away' ? paragraph(pt('away')) + button('resume-story', esc(pt('resumeStory'))) :
     identity === 'recovery' ? paragraph(pt('recoverReplace')) + button('camp-recovery', esc(pt('recoverStory')), 'aria-haspopup="dialog"') :
     `<section class="portal-registration"><h2>${esc(pt('registerTraveler'))}</h2>${paragraph(pt('noTraveler'))}
       ${travelerChoices(pt, locale, { seed, registering: true, persona: appearance.persona })}</section>`;
-  return portalMarkup({ activeSection: section, locale, body, headerMeta: jobBadge() });
+  const brief = identity === 'ready' && section === 'chronicle' ? memoryBrief(memories) : '';
+  return portalMarkup({ activeSection: section, locale, body: body + brief, headerMeta: jobBadge() });
 }
 
-function render() {
+function verifiedMemories() {
+  if (!isArc(snapshot) || recovery || unavailable) return [];
+  try {
+    const list = arc.readKeepsakes?.(snapshot);
+    return Array.isArray(list) ? list : [];
+  } catch { return []; }
+}
+
+const memoryTitle = () => locale === 'zh' ? '纪念卡' : 'Keepsakes';
+function memoryBrief(memories) {
+  const latest = memories.at(-1);
+  if (!latest) return '';
+  // The last sentence is the change at F20, after the byline and outcome.
+  const text = arc.api.storyCopy(latest.changeId, locale).trim().split(/(?<=[.。])\s*/).at(-1);
+  return text ? `<p data-arc-memory-brief>${esc(text)}</p>` : '';
+}
+
+function storyCamp(options, memories) {
+  const html = campMarkup(options);
+  if (!memories.length || entry.identity !== 'ready') return html;
+  const review = button('memory-open', esc(memoryTitle()), 'data-arc-local="memory-open" aria-haspopup="dialog"');
+  return html.replace('<div class="hamlet-buildings">', match => review + memoryBrief(memories) + match);
+}
+
+function reviewMemories(node) {
+  const memories = verifiedMemories();
+  if (!memories.length || entry.kind !== 'camp' || entry.identity !== 'ready' || modal.open || !bands.contains(node)) return;
+  const body = memories.map(memory => {
+    const markup = arc.keepsakeMarkup?.(memory, { locale, print: vm.print, review: true });
+    return markup || `<article>${memoryBrief([memory])}</article>`;
+  }).join('');
+  sheet('memory', memoryTitle(), body, button('memory-close', esc(t('close')), 'data-arc-local="memory-close" autofocus'), node);
+}
+
+function render(projection) {
   if (!saving) retirePresentation();
   firstCampaign = hintCard = comboEcho = undefined;
   if (isArc(snapshot) && guardEnabled === undefined) syncGuard();
@@ -268,10 +309,13 @@ function render() {
   screenState = snapshot;
   if (snapshot || recovery) seenStory = true;
   view = isArc(snapshot) ? arc.api.arcPublic(snapshot) : null;
+  const memories = verifiedMemories();
+  const routeMotion = verifiedStep(projection);
   screen = entry.kind === 'start' || (upstairs && view) ? arc.presentArc({
     api: arc.api, state: snapshot, local, locale, persona: appearance.persona, page, narrative: options.narrative, subhand,
-    story: { soundEnabled: audio.enabled },
+    story: { soundEnabled: audio.enabled }, memories, routeMotion,
   }) : null;
+  if (screen?.legacyDraft) local.legacyDraft = screen.legacyDraft;
   vm = screen ? screen.vm ?? shellVM : !upstairs && (entry.identity !== 'ready' || !hamlet()) ? shellVM :
     hamlet() ? (tower() ? towerModel : hamletModel)(session, locale, { subhand, dismissed }) : native() ?
     (era() ? eraModel : climbModel)(state, locale, { subhand, dismissed }) : worldsModel(state, locale);
@@ -292,8 +336,8 @@ function render() {
   bands.innerHTML = unavailable ? `<section role="alert">${paragraph(locale === 'zh' ?
     '暂时无法安全读取故事存档，请重试。' : 'Story storage is unavailable. Please retry.')}
     ${button('reload-save', locale === 'zh' ? '重试' : 'Retry')}</section>` :
-    screen ? screen.html : entry.kind === 'camp' ? campMarkup(entry.requestedReturn ? readReturns() : campOptions()) :
-    entry.kind === 'portal' ? storyPortal() :
+    screen ? screen.html : entry.kind === 'camp' ? storyCamp(entry.requestedReturn ? readReturns() : campOptions(), memories) :
+    entry.kind === 'portal' ? storyPortal(memories) :
     hamlet() ? (tower() ? towerMarkup : hamletMarkup)(session, vm, options) :
     (era() ? eraMarkup : native() ? climbMarkup : worldsMarkup)(state, vm, options);
   if (screen && view?.pending && !local.dialog && !control('settings') && !control('suspend-story') &&
@@ -313,6 +357,14 @@ function render() {
     if (view.contract?.accepted && view.scene === 'fight') warn('escort', locale === 'zh' ?
       '本战不会获得胜印。' : 'This fight earns no escort stamp.');
   }
+  // Route every Story button through bindInteraction's matching press/up
+  // adapter, including controls whose only public identity is an action key.
+  if (screen) for (const node of bands.querySelectorAll('button[data-arc-action], button[data-arc-local]')) {
+    const { arcAction: key, arcLocal, arcChoiceKey, legacyKind: kind, legacyKey, legacyDesired } = node.dataset;
+    const edit = arcLocal === 'legacy-edit' && Object.freeze({ kind, key: legacyKey, desired: Number(legacyDesired) });
+    mountedActions.set(node, Object.freeze({ screen, key, arcChoiceKey, edit }));
+    node.dataset.control ??= 'arc-' + (key ?? arcLocal);
+  }
   mountBattleTiles(bands, vm);
   syncTravelerStandees(bands, appearance.persona);
   renderNotice();
@@ -326,7 +378,7 @@ function reverify({ force = false, localeChanged = false, turn, raw } = {}) {
   const receiptChanged = (returnsOpen || entry?.requestedReturn) && customRaw !== readBytes(CUSTOM_SAVE_KEY);
   if (!force && !changed && !receiptChanged && !localeChanged && renderedHash === location.hash) return;
   const keepReturns = returnsOpen && renderedHash === location.hash;
-  const focus = (modal.open ? opener : document.activeElement)?.dataset.control;
+  const focused = (modal.open ? opener : document.activeElement)?.dataset;
   modal.close();
   root.querySelector('.inspector').close();
   offer = opener = null;
@@ -348,7 +400,7 @@ function reverify({ force = false, localeChanged = false, turn, raw } = {}) {
   if (localeChanged) locale = loadLocale(storage, navigator);
   render();
   if (keepReturns && entry.kind === 'camp') openReturns(control('camp-returns'));
-  else focusHeading(control(focus));
+  else focusHeading(arcFocus(focused) ?? control(focused?.control));
 }
 
 function visit(href) {
@@ -372,6 +424,8 @@ function renderNotice() {
 }
 
 function showConflict() {
+  local = freshLocal();
+  offer = recallContext = null;
   retirePresentation();
   input.clear();
   modal.close();
@@ -485,6 +539,25 @@ root.addEventListener('click', event => {
   commit({ type: 'END_TURN', campaignId, revision });
 }, true);
 
+// bindInteraction owns activation. Cancel its press if the pointer ever
+// leaves a decision, even if it later returns to the same button.
+let decisionPress;
+document.addEventListener('pointerdown', event => {
+  const button = event.target.closest?.('button[data-arc-action], button[data-arc-local], .worlds-sheet button[data-control]');
+  decisionPress = view && button && event.isPrimary && event.button === 0 && !blocked() ?
+    { button, screen, snapshot, pointerId: event.pointerId, x: event.clientX, y: event.clientY } : null;
+}, true);
+for (const type of ['pointermove', 'pointerup', 'pointercancel']) document.addEventListener(type, event => {
+  const press = decisionPress;
+  if (!press || event.pointerId !== press.pointerId) return;
+  const hit = document.elementFromPoint?.(event.clientX, event.clientY) ?? event.target;
+  if (type === 'pointercancel' || press.screen !== screen || press.snapshot !== snapshot || blocked() ||
+      !press.button.contains(hit) || Math.hypot(event.clientX - press.x, event.clientY - press.y) > DRAG_THRESHOLD) {
+    decisionPress = null;
+    input.clear();
+  } else if (type === 'pointerup') decisionPress = null;
+}, true);
+
 document.addEventListener('pointerdown', event => {
   if (armedEnd && (!event.isPrimary || event.target !== armedEnd.button)) disarmEnd();
 }, true);
@@ -493,9 +566,16 @@ document.addEventListener('click', event => {
 }, true);
 document.addEventListener('keydown', event => {
   if (!isArc(snapshot)) return;
-  if (event.repeat && ['Enter', ' '].includes(event.key) && event.target === control('end-turn')) event.preventDefault();
+  if (event.repeat && ['Enter', ' '].includes(event.key) && root.contains(event.target)) event.preventDefault();
   if (event.key !== 'Escape') return;
   disarmEnd();
+  if (!blocked() && !modal.open && !root.querySelector('.inspector').open && local.draft && !local.dialog) {
+    event.preventDefault();
+    const { key } = local.draft;
+    local.draft = null;
+    render();
+    return focusHeading(choiceNode(key));
+  }
   if (!blocked() && !modal.open && !root.querySelector('.inspector').open &&
       ['journey', 'recall'].includes(local.dialog) && renderedHash === location.hash) {
     event.preventDefault();
@@ -559,8 +639,25 @@ async function publish(nextSnapshot, action, init, replacing) {
 
 // Page-local presentation lifetime. Aborting it never cancels a storage operation.
 let presentation, pendingProjection;
-const projected = new Set();
+const projected = new Set(), steps = new Set();
+function verifiedStep(pending) {
+  if (!pending || pending !== pendingProjection || invalidated || document.hidden || !view ||
+      renderedHash !== location.hash || storyChanged()) return null;
+  const { beforePublic: before, leg } = pending;
+  const next = session.activeLeg;
+  if (!leg || leg.legId !== next?.legId || next.routeKind !== 'chronicle' || next.peaceful || next.transit ||
+      before.campaignId !== view.campaignId || before.revision + 1 !== view.revision ||
+      view.campaignId !== snapshot.campaignId || view.revision !== snapshot.revision ||
+      !Number.isInteger(before.row) || view.row !== before.row + 1 || view.depth !== before.depth ||
+      view.scene !== next.scene.kind || (next.scene.r != null && next.scene.r !== view.row)) return null;
+  const key = JSON.stringify([view.campaignId, leg.legId, before.row, view.row]);
+  if (steps.has(key)) return null;
+  steps.add(key);
+  pending.step = true;
+  return { from: before.row, to: view.row, pace: motion.matches ? 'reduced' : pace.pace };
+}
 function retirePresentation() {
+  decisionPress = null;
   disarmEnd();
   presentation?.abort();
   presentation = pendingProjection = null;
@@ -576,7 +673,8 @@ function observeLeg(leg) {
   const combat = scene.kind === 'fight' && vm.storyBattle ? scene.combat : null;
   return { legId, gold: principalLeft + earnedLeft, cargo: leg.newCargo.map(item => item.id),
     row: scene.r, col: scene.col, node: scene.origin?.nodeId, inputs: scene.inputs?.length,
-    combat: combat && { turn: combat.turn, player: actor(combat.player), enemies: combat.enemies.map(actor),
+    combat: combat && { refitId: scene.tower && !scene.tower.refitUsed ? scene.origin?.opening?.refitId : null,
+      turn: combat.turn, player: actor(combat.player), enemies: combat.enemies.map(actor),
       hand: combat.hand.map(({ id, cardId, upgraded }) => ({ id, cardId, upgraded })) } };
 }
 
@@ -592,7 +690,10 @@ function beginProjection(action) {
   if (battle && battle.token !== `${view.campaignId}:${view.revision}`) return null;
   const forecast = battle && forecastFor(action.cardInstanceId, action.targetId);
   const segment = action.type === 'PLAY_CARD' ? forecast?.play : action.type === 'END_TURN' ? forecast?.end : null;
-  pendingProjection = { sceneId, action, beforePublic: view, leg, segment,
+  const rest = screen?.flow?.rest;
+  const fire = rest?.direct && action.verbId === 'rest' && action.entityId == null &&
+    !Object.hasOwn(action, 'selection') && action.confirmed && rest.before === session.activeLeg?.hp;
+  pendingProjection = { sceneId, action, beforePublic: view, leg, segment, rest: fire ? rest : null,
     old: battle && impacts.capture(action.cardInstanceId), threat: battle && battle.forecast.end };
   return pendingProjection;
 }
@@ -635,12 +736,12 @@ function finishProjection(pending, { receipts = [], facts = [] }) {
 
 // Keep engine receipts and combat snapshots local. Only copy facts that are
 // visible at this transition, never the contents or order of a hidden pile.
-function arrivalCues({ action, afterPublic }, previous, receipts) {
+function arrivalCues({ action, afterPublic }, previous, receipts, step) {
   const next = session.activeLeg, cues = [];
   const scene = next?.scene;
   const arrived = scene?.r != null && (previous?.legId !== next.legId ||
     previous.row !== scene.r || previous.col !== scene.col);
-  if (arrived) {
+  if (step) {
     const floor = Number(afterPublic.depth?.split(':')[1]);
     const act = floor >= 27 ? 3 : floor >= 24 ? 2 : afterPublic.act ?? 1;
     cues.push({ kind: 'map.door', act });
@@ -744,10 +845,15 @@ function settledEvidence(event, pending, receipts, facts) {
   const { action } = event, { leg, segment } = pending;
   const tower = receipts.filter(r => r.source === 'tower' && r.data?.kind === r.kind &&
     r.data.revision === event.revision && r.data.legId === leg?.legId).map(r => r.data);
-  const cues = arrivalCues(event, leg, tower);
+  const cues = arrivalCues(event, leg, tower, pending.step);
   const evidence = { cues, verified: false, contacts: [], changes: [] };
   const combat = leg?.combat, scene = session.activeLeg?.scene;
   if (!combat || (!['PLAY_CARD', 'END_TURN'].includes(action.type) && action.op !== 'guard')) return evidence;
+  if (action.type === 'PLAY_CARD' && combat.refitId && action.cardInstanceId === combat.refitId &&
+      facts.some(f => f.operation === 'block' && f.source?.kind === 'arc' && f.source.id === 'refit' &&
+        f.after - f.before === 3)) {
+    cues.push({ kind: 'rivet', amount: 3, targetId: 'player', cardInstanceId: action.cardInstanceId });
+  }
   const next = scene?.kind === 'fight' && scene.origin.nodeId === leg.node ? scene.combat : null;
   const won = tower.some(r => r.kind === 'win' && r.nodeId === leg.node);
   const lost = tower.some(r => r.kind === 'return' && r.reason === 'defeat');
@@ -795,6 +901,9 @@ function onArcCommit(event, pending, receipts, facts) {
     evidence.summary = totals.filter(Boolean).join(' · ');
   }
   const reduced = motion.matches;
+  if (pending.rest && pending.rest.after === session.activeLeg?.hp && pending.leg.legId === session.activeLeg.legId) {
+    audio.play('rest.fire', { delayMs: 0, pan: 0, signal, reduced, short: pace.pace === 'fast' });
+  }
   const plan = deriveStoryImpact({ event, evidence, pace: pace.pace, reduced });
   // A Story plan replaces the legacy impact calculation entirely.
   if (pending.old) impacts.play(null, pending.old, t, action.targetId, { plan, signal });
@@ -892,14 +1001,15 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [], ol
       history.replaceState(null, '', WORLDS_HREF);
     }
     if (arc && invalidated) return;
-    render();
+    render(projection);
     if (quickStart && !document.hidden &&
         view?.campaignId === init.campaignId && view.revision === 0 && view.depth === 'tower:21' &&
         view.row === 1 && vm.storyBattle && !session.activeLeg.scene.inputs.length) {
       firstCampaign = init.campaignId;
     }
     const decisionFocus = finishProjection(projection, result);
-    const same = [...bands.querySelectorAll('[data-control], [data-target-id], [data-card-id]')].find(node =>
+    const same = focused?.arcAction ? arcFocus(focused) :
+      [...bands.querySelectorAll('[data-control], [data-target-id], [data-card-id]')].find(node =>
       ['control', 'targetId', 'cardId'].some(key => focused?.[key] && focused[key] === node.dataset[key]));
     const miningControl = miningFocus(action?.verbId, action?.entityId, action?.selection?.cell);
     const miningTarget = miningControl && bands.querySelector(`[data-control="${miningControl}"]`);
@@ -912,6 +1022,12 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [], ol
     root.removeAttribute('data-save-pending');
     void refreshExternal({ localeChanged: locale !== loadLocale(storage, navigator) });
   }
+}
+
+function arcFocus(previous) {
+  if (!screen || !previous?.arcAction) return;
+  return [...bands.querySelectorAll('[data-arc-action]')].find(({ dataset: next, disabled }) =>
+    !disabled && ['arcAction', 'arcChoiceKey', 'arcValue', 'legacyKey', 'legacyKind'].every(k => previous[k] === next[k]));
 }
 
 function focusHeading(focus = null) {
@@ -939,7 +1055,7 @@ function announceEcho() {
 
 function quote(intent) {
   const denied = { allowed: false, command: null, reasonKey: 'pendingChoice', params: {} };
-  if (!view || screenState !== snapshot || view.revision !== snapshot.revision ||
+  if (!view || invalidated || screenState !== snapshot || view.revision !== snapshot.revision ||
       view.campaignId !== snapshot.campaignId || !sameData(view.pending, snapshot.meta.pending)) return denied;
   if (view.pending && !(intent.type === 'ARC' && intent.op === view.pending.kind) &&
       !(intent.type === 'RETURN' && session.activeLeg)) return denied;
@@ -954,12 +1070,29 @@ function quote(intent) {
 function commit(action, confirmed = false, label) {
   if (!action || blocked() || location.hash !== renderedHash) return;
   if (isArc(snapshot)) {
-    const { campaignId, revision, confirmed: ignored, ...intent } = action;
+    const { campaignId, revision, stamp, confirmed: ignored, ...intent } = action;
     if (campaignId !== undefined && (campaignId !== snapshot.campaignId || revision !== snapshot.revision)) return;
     const result = quote(confirmed ? { ...intent, confirmed: true } : intent);
+    if (confirmed && intent.verbId === 'rest' && screen?.flow?.rest?.direct && !Object.hasOwn(intent, 'selection')) {
+      const choice = view.choices.find(c => c.key === 'rest/-/-');
+      if (!screen.verifyRest(choice, result)) {
+        message = 'changed';
+        return render();
+      }
+    }
     if (!result.allowed || result.readOnly || !result.command) return;
+    if (confirmed && modal.open && offer?.command && offer.screen !== undefined &&
+        (screen !== offer.screen || !sameData(offer.params, result.params) ||
+         !sameData({ ...offer.command, confirmed: true }, { ...result.command, confirmed: true }))) {
+      modal.close();
+      message = 'changed';
+      return render();
+    }
+    if (intent.verbId === 'draft' && (result.command.verbId !== 'draft' || result.command.entityId != null ||
+        result.command.selection !== intent.selection)) return;
+    if (intent.op === 'legacy' && (result.command.op !== 'legacy' || !sameData(intent.pairs, result.command.pairs))) return;
     if (result.requiresConfirm && !confirmed) {
-      offer = { command: result.command };
+      offer = { command: result.command, screen, params: result.params };
       return sheet('arc-confirm', t('confirm'), paragraph(label || t('confirm')),
         closeButton('cancel') + confirmButton());
     }
@@ -1087,7 +1220,7 @@ function inspectReward(verb, result, origin, selection) {
   const { id, kind, price } = stock;
   const view = kind === 'card' ? vm.print({ id, cardId: id }) : vm.item(id);
   const copy = rewardDetailCopy(verb, locale);
-  offer = { command: result.command };
+  offer = { command: result.command, screen, params: result.params };
   sheet(verb, copy.title, rewardDetailMarkup(view, { kind, locale, price, gold: vm.view?.gold ?? state.gold }),
     closeButton('cancel') + button('confirm-verb', esc(copy.confirm)), origin);
 }
@@ -1130,7 +1263,7 @@ function connectEra(verb, entityId, origin, selection, title) {
     return reader(heading, eraDiscovery(view ? result.params : result, locale), origin);
   }
   if (result.requiresConfirm) {
-    offer = { command: result.command };
+    offer = { command: result.command, screen, params: result.params };
     const nextStop = result.params.nextStop?.[storyLocale(locale)];
     const lines = forecastModern(verb, result).map(line => nextStop && line === nextStop ?
       `<p class="tower-boundary tower-branch-lock">${esc(line)}</p>` : paragraph(line));
@@ -1473,7 +1606,7 @@ function openLoadout(route, confirming = false, origin) {
   const allowed = view ? resolveModern('embark', route.id, { routeKind: route.kind, loadout: route.loadout }).allowed :
     tower() ? embarkQuote(session, route).allowed : validateEmbarkLoadout(session.base, session.heroId, route.loadout).allowed;
   sheet(confirming ? 'hamlet-confirm' : 'hamlet-loadout', t(confirming ? 'confirmEmbark' : 'loadout'),
-    (tower() ? towerLoadoutMarkup : loadoutMarkup)(session, vm, route, confirming), closeButton('cancel') + (confirming ? button('hamlet-edit', esc(t('back'))) : '') +
+    (tower() ? towerLoadoutMarkup : loadoutMarkup)(session, vm, route, confirming) + memoryBrief(verifiedMemories()), closeButton('cancel') + (confirming ? button('hamlet-edit', esc(t('back'))) : '') +
     button(confirming ? 'hamlet-depart' : 'hamlet-review', esc(t(confirming ? 'embark' : 'confirmEmbark')), allowed ? '' : 'disabled'), origin);
 }
 
@@ -1530,9 +1663,61 @@ function changePanel(dialog) {
   focusHeading(dialog ? null : control('arc-journey') ?? control('hamlet-recall'));
 }
 
-function localAction({ id, value }, key) {
+const choiceNode = key => [...bands.querySelectorAll('[data-arc-choice-key]')].find(n => n.dataset.arcChoiceKey === key);
+function draftChoice(key) {
+  if (!view || view.pending || !['reward', 'clear'].includes(view.scene)) return;
+  return view.choices.find(c => c.enabled && c.key === key && c.intent?.verbId === 'draft' &&
+    c.intent.selection != null && c.intent.selection === c.args.cardId);
+}
+
+function selectDraft(key) {
+  if (!draftChoice(key) || screen.flow.selectedKey === key) return;
+  local.draft = { campaignId: view.campaignId, revision: view.revision, key };
+  render();
+  focusHeading(choiceNode(key));
+}
+
+function draftAction(id, key, node) {
+  const choice = draftChoice(key);
+  if (!choice) return;
+  if (id === 'draft-select') return selectDraft(key);
+  if (id === 'draft-detail') {
+    const face = vm.print({ id: key, cardId: choice.args.cardId });
+    return sheet(id, face.name, rewardDetailMarkup(face, { kind: 'card', locale }), closeButton(), choiceNode(key) ?? node);
+  }
+  if (screen.flow.selectedKey !== key || local.draft?.key !== key) return;
+  if (view.scene === 'clear') return connectEra('draft', null, node, choice.intent.selection);
+  commit(choice.intent, true);
+}
+
+function relicDetail(id, node) {
+  const relic = screen.flow.relicLines?.find(r => r.id === id);
+  if (!relic) return;
+  const body = screen.flow.relicLines.map(entry => {
+    const item = vm.item(entry.id);
+    const lines = new Set([entry.triggerKey, entry.effectKey, entry.synergyKey].map(k => arc.api.storyCopy(k, locale)));
+    const details = [...lines].filter(line => line && !entry.rules.includes(line)).map(paragraph).join('');
+    return rewardDetailMarkup(item, { kind: 'relic', locale }) + details;
+  }).join('');
+  sheet('relic-detail', relic.name, body, closeButton(), node);
+}
+
+function editLegacy(edit, node) {
+  if (view.pending?.kind !== 'legacy' || !screen.editLegacy || !edit) return;
+  const draft = screen.editLegacy(edit);
+  if (draft === screen.legacyDraft) return;
+  local.legacyDraft = draft;
+  render();
+  focusHeading(arcFocus(node.dataset));
+}
+
+function localAction({ id, value, key: entity }, key, node) {
   const { pending, recall } = view ?? {};
   switch (id) {
+    case 'draft-select': case 'draft-take': case 'draft-detail':
+      return draftAction(id, value ?? entity ?? node.dataset.arcChoiceKey ?? screen.flow.selectedKey, node);
+    case 'relic-detail': return relicDetail(value ?? entity ?? node.dataset.arcRelic, node);
+    case 'legacy-edit': return editLegacy(value ?? mountedActions.get(node)?.edit, node);
     case 'camp':
       if (pending?.kind === 'letter' && !local.dialog) return commit({ type: 'ARC', op: 'letter', act: pending.act });
       return visit(CAMP_HREF);
@@ -1584,21 +1769,33 @@ function localAction({ id, value }, key) {
     case 'unpair': local.pairs = local.pairs.filter(pair => pair.id !== value); break;
     default: return;
   }
+  if (screen.legacyDraft && ['select-slot', 'unpair'].includes(id)) {
+    const { stamp } = screen.legacyDraft;
+    local.legacyDraft = { stamp, page: 0, chosenIds: local.pairs.map(pair => pair.id),
+      replacements: local.pairs.map(pair => screen.flow.legacy.slots.find(g => g.ids.includes(pair.slotId))?.key) };
+  }
   render();
 }
 
 function arcAction(node) {
-  if (!screen || !bands.contains(node) || screenState !== snapshot || blocked() || modal.open || root.querySelector('.inspector').open ||
+  if (!screen || invalidated || document.hidden || !bands.contains(node) || screenState !== snapshot || blocked() || modal.open || root.querySelector('.inspector').open ||
       renderedHash !== location.hash || node.matches(':disabled, [aria-disabled="true"]')) return null;
-  return arc.readArcAction(screen, node.dataset.arcAction);
+  if (view && (view.campaignId !== snapshot.campaignId || view.revision !== snapshot.revision ||
+      !sameData(view.pending, snapshot.meta.pending) || (screen.story && screen.legId !== session.activeLeg?.legId))) return null;
+  const bound = mountedActions.get(node);
+  if (bound && (bound.screen !== screen || bound.key !== node.dataset.arcAction ||
+      bound.arcChoiceKey !== node.dataset.arcChoiceKey)) return null;
+  return arc.readArcAction(screen, node.dataset.arcAction) ??
+    (!bound?.key && bound?.edit && screen.editLegacy ? { kind: 'local', id: 'legacy-edit', value: bound.edit } : null);
 }
 
 function cardPicker(choice, title, origin) {
   const options = state.deck.filter(card => choice.picker.ids.includes(card.id)).map(card => {
     const face = vm.print(card);
     let detail = face.rules;
-    if (choice.picker.verbId === 'smith') {
-      const next = vm.print({ ...card, upgraded: true, forgeRank: (card.forgeRank ?? 0) + 1 });
+    if (['smith', 'rest'].includes(choice.picker.verbId)) {
+      const next = vm.print(isMasterworkCard(card.cardId) ?
+        { ...card, forgeRank: (card.forgeRank ?? 0) + 1 } : { ...card, upgraded: true });
       detail += ` → ${next.name} · ${next.rules}`;
     }
     return { id: card.id, name: face.name, detail };
@@ -1617,10 +1814,10 @@ function activateArc(node) {
   if (action.kind === 'start' && entry.kind === 'start') return startArc(action.job, 'quick', local.seed);
   if (action.kind === 'local') {
     const current = screen;
-    localAction(action, node.dataset.arcAction);
+    localAction(action, node.dataset.arcAction, node);
+    if (['draft-select', 'legacy-edit'].includes(action.id)) return;
     if (screen !== current && screen && !local.dialog && action.id !== 'cancel') {
-      const same = [...bands.querySelectorAll('[data-arc-action]')].find(n => n.dataset.arcAction === node.dataset.arcAction);
-      focusHeading(same);
+      focusHeading(arcFocus(node.dataset));
     }
     return;
   }
@@ -1628,6 +1825,11 @@ function activateArc(node) {
   const choice = action.kind === 'choice' && view.choices.find(item => item.key === action.key);
   if (action.kind === 'choice' && !choice?.enabled) return;
   const title = node.textContent.trim();
+  if (choice?.intent?.verbId === 'draft' && choice.intent.selection != null) {
+    if (node.dataset.arcAction === 'draft-take') return draftAction('draft-take', choice.key, node);
+    return selectDraft(choice.key);
+  }
+  if (choice?.key === 'rest/-/-' && screen.flow?.rest?.direct) return commit(choice.intent, true);
   if (choice?.picker?.kind === 'card') return cardPicker(choice, title, node);
   if (choice?.picker) {
     const { verbId, entityId, ids } = choice.picker;
@@ -1635,6 +1837,10 @@ function activateArc(node) {
   }
   const intent = action.kind === 'submit' ? action.intent : choice?.intent;
   if (!intent) return;
+  if (intent.op === 'refit' && !view.choices.some(c => c.enabled && c.intent?.op === 'refit' && c.intent.id === intent.id)) return;
+  if (intent.op === 'legacy' && !intent.pairs.length && screen.legacyDraft?.chosenIds.length) {
+    return commit(intent, false, locale === 'zh' ? '跳过将放弃已选原件' : 'Skipping discards your selection');
+  }
   if (intent.type === 'RETURN') return openRecall(node);
   if (intent.type === 'VERB') return connectEra(intent.verbId, intent.entityId, node, intent.selection, title);
   commit(intent, false, title);
@@ -1671,17 +1877,28 @@ modal.addEventListener('change', event => {
   }
 });
 root.addEventListener('click', event => {
-  const node = screen && event.target.closest('[data-arc-action]');
+  const node = screen && (event.target.closest('[data-arc-action]') ?? event.target.closest('[data-arc-local]'));
   if (node && !node.matches('input')) {
     event.preventDefault();
-    if (event.detail < 2) activateArc(node);
+    if (!event.repeat && event.detail < 2 && !(event.isTrusted && event.detail && node.matches('button'))) activateArc(node);
     return;
   }
   const clicked = event.target.closest('[data-control]');
   const id = clicked?.dataset.control;
   if (!id) return;
   if (id === 'reload-save') return location.reload();
-  if (blocked() || (view && event.detail > 1)) return;
+  if (blocked() || (view && (event.detail > 1 || event.repeat || invalidated ||
+      clicked.matches(':disabled, [aria-disabled="true"]')))) return;
+  if (view && (id === 'confirm-verb' || id.startsWith('arc-card-') || id.startsWith('era-pick-')) &&
+      (document.hidden || !modal.open || !modal.contains(clicked) || root.querySelector('.inspector').open)) return;
+  if (view && (id === 'memory-open' || id === 'memory-close')) {
+    if (document.hidden || screenState !== snapshot || renderedHash !== location.hash || storyChanged() ||
+        root.querySelector('.inspector').open) return;
+    if (id === 'memory-open') return reviewMemories(clicked);
+    if (modal.open && modal.dataset.sheet === 'memory' && modal.contains(clicked)) modal.close();
+    return;
+  }
+  if (view && modal.open && modal.dataset.sheet === 'memory') return;
   if (soundControl(id)) return audio.setEnabled(!audio.enabled);
   if (id === 'combat-info' && vm.storyBattle && vm.phase === 'combat') return combatInfo(null, clicked);
   if (clicked.dataset.paceChoice && modal.open && modal.contains(clicked)) {
@@ -1698,7 +1915,7 @@ root.addEventListener('click', event => {
     if (!chosen || !choice?.enabled || !choice.picker?.ids.includes(chosen.id)) return;
     const { verbId, entityId } = choice.picker;
     if (verbId === 'smith') return commit({ type: 'ARC', op: 'smith', id: chosen.id }, false,
-      `${offer.title} · ${chosen.name} · ${chosen.detail}`);
+      [offer.title, chosen.name, chosen.detail, screen?.flow?.stakes?.[choice.key]].filter(Boolean).join(' · '));
     return connectEra(verbId, entityId, clicked, chosen.id, offer.title);
   }
   if (entry.kind === 'resume-story' && (view || isTraveler(snapshot))) {
@@ -1915,6 +2132,10 @@ async function refreshExternal(options = {}, incoming) {
     if (options.invalidate) {
       retirePresentation();
       invalidated = true;
+      if (isArc(snapshot)) {
+        local.draft = local.legacyDraft = null;
+        offer = null;
+      }
       arcStore?.invalidate();
     }
     if (saving || conflict.open) return;

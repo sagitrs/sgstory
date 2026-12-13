@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as engine from '../../src/engine/arc-run.js';
+import { readKeepsakes, withArcMemory } from '../../src/ui/arc-memory.js';
 import { presentArc, readArcAction } from '../../src/ui/arc-presenter.js';
 import { campaignCase } from '../fixtures/arc-campaigns.js';
 import { registerHooks } from 'node:module';
@@ -39,7 +40,7 @@ function campaign(n, name = 'legacy') {
   return commands.slice(0, n).reduce((state, cmd) => engine.stepArc(state, cmd).state, engine.createArc(init));
 }
 async function mount(t, { raw = null, pending = null, enabled = true, coordinator = true, legacy = false,
-  real, fresh = false, preference = null, sound = null, unknownRisk = false } = {}) {
+  real, memories = readKeepsakes, keepsakeMarkup, fresh = false, preference = null, sound = null, unknownRisk = false } = {}) {
   const writes = [], commits = [], quotes = [];
   const projections = [], batches = [], sounds = [];
   observeCommit = event => projections.push(event);
@@ -58,6 +59,7 @@ async function mount(t, { raw = null, pending = null, enabled = true, coordinato
         if (selector === '[data-control="confirm-target"]' && this.dataset.control === 'confirm-target') return this;
         if (selector === '[data-card-id]' && this.dataset.cardId) return this;
         if (selector === '[data-target-id]' && this.dataset.targetId) return this;
+        if (selector === '[data-arc-local]' && this.dataset.arcLocal) return this;
         if (selector === '[data-arc-action]' && this.dataset.arcAction) return this;
         if (selector === '[data-control]' && this.dataset.control) return this;
         return null;
@@ -127,7 +129,12 @@ async function mount(t, { raw = null, pending = null, enabled = true, coordinato
     end: { kind: 'submit', intent: { type: 'END_TURN' } },
   };
   arc = enabled ? {
-    api: real || fresh ? { ...engine, quoteArc(s, intent) { quotes.push(intent); return engine.quoteArc(s, intent); } } : api,
+    readKeepsakes: memories, keepsakeMarkup,
+    api: real || fresh ? { ...engine, quoteArc(s, intent) {
+      quotes.push(intent);
+      const result = engine.quoteArc(s, intent);
+      return stats.quote ? stats.quote(result) : result;
+    } } : api,
     presentArc: real || fresh ? presentArc : ({ state, local }) => ({ html: local.dialog ?? (state ? 'saved-' + state.revision : 'start'), actions, vm: null }),
     readArcAction: real || fresh ? readArcAction : (screen, key) => screen.actions[key],
     createArcStore(writer) {
@@ -158,7 +165,7 @@ async function mount(t, { raw = null, pending = null, enabled = true, coordinato
               commits.push(cmd);
               if (!real) return publish(makeState(cmd.campaignId, cmd.revision + 1));
               const facts = [];
-              const result = engine.stepArc(real, cmd, f => facts.push(f));
+              const result = withArcMemory(engine).stepArc(real, Object.freeze(cmd), f => facts.push(f));
               if (stats.extraFact) facts.push(stats.extraFact);
               if (!stats.fail) real = result.state;
               return publish(result.state, result.receipts, facts);
@@ -197,7 +204,7 @@ async function mount(t, { raw = null, pending = null, enabled = true, coordinato
     return { ...result, source: result.source + `\nimport { observeCommit } from '${import.meta.url}';
       const consume = onArcCommit;
       onArcCommit = (event, ...rest) => { observeCommit(event); return consume(event, ...rest); };
-      export const host = { commit, impacts, audio, render, get vm() { return vm; },
+      export const host = { commit, impacts, audio, render, inspectorModel, get screen() { return screen; }, get vm() { return vm; },
         trace(fn) {
           const settle = settledEvidence;
           settledEvidence = (...args) => {
@@ -787,10 +794,19 @@ test('string seed 0 publishes one batch per real command, with distinct arrival,
     const batch = p.sounds.slice(start);
     assert.ok(batch.every(s => s.signal === p.projections[i].signal && !s.signal.aborted));
     byStep.set(i + 1, batch.map(s => s.id));
-    if (i === 6) assert.equal(batch[0].act, 1);
+    if (i === 5) assert.equal(batch[0].act, 1);
+    const from = p.projections[i].beforePublic.row, to = p.projections[i].afterPublic.row;
+    const step = to === from + 1;
+    assert.equal(batch.filter(s => s.id === 'map.door').length, Number(step), 'door at step ' + (i + 1));
+    if (step) {
+      assert.deepEqual(p.host.screen.flow.route.motion, { from, to, pace: 'standard' });
+      p.host.render();
+      assert.equal(p.host.screen.flow.route.motion, undefined);
+      assert.equal(p.sounds.length, start + batch.length);
+    }
   }
-  assert.deepEqual(byStep.get(6), ['reward.take']);
-  assert.deepEqual(byStep.get(7), ['map.door', 'combat.draw']);
+  assert.deepEqual(byStep.get(6), ['map.door', 'reward.take']);
+  assert.deepEqual(byStep.get(7), ['combat.draw']);
   assert.deepEqual(byStep.get(18), ['shop.pay']);
   assert.deepEqual(byStep.get(19), ['map.door', 'combat.draw']);
   assert.deepEqual(byStep.get(20), ['combat.block']);
@@ -802,7 +818,7 @@ test('string seed 0 publishes one batch per real command, with distinct arrival,
   skip.host.commit({ ...commands[5], selection: null }, true);
   await settled();
   assert.equal(skip.projections.length, 1);
-  assert.deepEqual(skip.sounds, []);
+  assert.deepEqual(skip.sounds.map(s => s.id), ['map.door']);
 });
 
 test('settings and Story HUD share sound, repaint in place and expose denied persistence', async t => {
@@ -933,8 +949,8 @@ test('later acts close both enemy chains, Rite, Doubt and two actual Horn Vigil 
     await settled();
     p.host.commit(commands.at(-1), true);
     await settled();
-    assert.deepEqual(p.sounds.map(s => s.id), ['map.door', 'combat.draw']);
-    assert.equal(p.sounds[0].act, floor === 'f24' ? 2 : 3);
+    // Embarking starts a new leg. There is no verified +1 step yet.
+    assert.deepEqual(p.sounds.map(s => s.id), ['combat.draw']);
     for (const loss of damage) {
       p.host.commit({ type: 'END_TURN' });
       await settled();
@@ -1013,4 +1029,280 @@ test('Guard captures the battlefield and publishes a single block plan with its 
   assert.deepEqual(p.sounds, []);
   p.card(p.host.vm.cards[0].id);
   assert.equal(plans[0].signal.aborted, true);
+});
+
+function prefix(n, name = 'legacy', api = engine) {
+  const { init, commands } = campaignCase(name, name === 'legacy' ? { seed: '0' } : {});
+  return commands.slice(0, n).reduce((s, cmd) => api.stepArc(s, cmd).state, api.createArc(Object.freeze(init)));
+}
+
+function clickChoice(p, key) {
+  const find = () => Object.entries(p.host.screen.actions).find(([, action]) =>
+    action.key === key || action.id === 'draft-select' && action.value === key);
+  if (!find()) p.click('more');
+  assert.ok(find(), key);
+  return p.click(find()[0]);
+}
+
+test('draft switching, detail and Escape are local, only a fresh Take confirms once', async t => {
+  const p = await mount(t, { real: prefix(5) });
+  const modal = p.elements.get('.worlds-sheet');
+  clickChoice(p, 'draft/-/grit');
+  clickChoice(p, 'draft/-/grit');
+  assert.equal(p.host.screen.flow.selectedKey, 'draft/-/grit');
+  clickChoice(p, 'draft/-/kiln-tap');
+  assert.equal(p.host.screen.flow.selectedKey, 'draft/-/kiln-tap');
+  const opener = p.click('draft-detail');
+  assert.equal(modal.dataset.sheet, 'draft-detail');
+  assert.doesNotMatch(modal.innerHTML, /confirm-verb/);
+  p.click('draft-take');
+  modal.close();
+  modal.dispatchEvent(new Event('close'));
+  assert.equal(document.activeElement, opener);
+  document.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }));
+  assert.equal(p.host.screen.flow.selectedKey, null);
+  p.click('draft-take');
+  assert.deepEqual([p.commits, p.writes, p.sounds], [[], [], []]);
+  clickChoice(p, 'draft/-/twin-cut');
+  p.click('draft-take');
+  p.click('draft-take');
+  await settled();
+  assert.deepEqual(p.commits.map(c => [c.verbId, c.selection, c.confirmed]), [['draft', 'twin-cut', true]]);
+  assert.equal(p.writes.length, 1);
+  assert.equal(p.sounds.filter(s => s.id === 'reward.take').length, 1);
+});
+
+test('Skip never inherits the selected card, and clear still requires one settlement confirmation', async t => {
+  const p = await mount(t, { real: prefix(5) });
+  clickChoice(p, 'draft/-/grit');
+  clickChoice(p, 'draft/-/-');
+  await settled();
+  assert.equal(p.commits[0].selection, null);
+  assert.equal(p.commits[0].confirmed, undefined);
+  assert.ok(!p.sounds.some(s => s.id === 'reward.take'));
+  const clear = await mount(t, { real: prefix(Infinity, 'clear-draft') });
+  clickChoice(clear, 'draft/-/shield-wall');
+  clear.click('draft-take');
+  assert.equal(clear.elements.get('.worlds-sheet').open, true);
+  assert.equal(clear.commits.length, 0);
+  clear.click('confirm-verb', true);
+  await settled();
+  assert.deepEqual(clear.commits.map(c => [c.verbId, c.confirmed]), [['draft', true]]);
+});
+
+test('pure rest confirms in one press and plays one fire at persisted arrival, including zero healing', async t => {
+  for (const n of [37, 44]) {
+    const p = await mount(t, { real: prefix(n) });
+    clickChoice(p, 'rest/-/-');
+    assert.deepEqual(p.sounds, []);
+    assert.equal(p.elements.get('.worlds-sheet').open, false);
+    await settled();
+    assert.deepEqual(p.commits.map(c => [c.verbId, c.confirmed]), [['rest', true]]);
+    assert.equal(p.host.vm.view.hp, 80);
+    const fires = () => p.sounds.filter(s => s.id === 'rest.fire');
+    assert.equal(fires().length, 1);
+    assert.equal(fires()[0].signal, p.projections[0].signal);
+    assert.equal(fires()[0].delayMs, 0);
+    p.host.render();
+    window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+    await settled();
+    assert.equal(fires().length, 1);
+  }
+});
+
+test('changed rest quote, failed write, work and upgrade cannot publish fire', async t => {
+  for (const mode of ['changed', 'failed', 'work', 'upgrade']) {
+    const p = await mount(t, { real: prefix(44) });
+    if (mode === 'changed') p.stats.quote = q => ({ ...q, params: { heal: 5 } });
+    p.stats.fail = mode === 'failed';
+    const service = mode === 'work' || mode === 'upgrade';
+    clickChoice(p, mode === 'work' ? 'work/-/-' : mode === 'upgrade' ? 'rest/-/upgrade' : 'rest/-/-');
+    if (service) {
+      if (mode === 'upgrade') p.click('arc-card-0', true);
+      assert.equal(p.elements.get('.worlds-sheet').open, true);
+      assert.deepEqual(p.commits, []);
+      p.click('confirm-verb', true);
+    }
+    await settled();
+    assert.equal(p.writes.length, Number(service), mode);
+    assert.equal(p.sounds.some(s => s.id === 'rest.fire'), false);
+    if (mode === 'changed') {
+      assert.deepEqual(p.commits, []);
+      assert.equal(p.elements.get('.notice').hidden, false);
+    }
+  }
+});
+
+test('legacy controls use absolute counts and a live quote, cancel keeps picks and BFCache retires them', async t => {
+  for (const submit of [true, false]) {
+    const p = await mount(t, { real: prefix(47) });
+    const edit = (kind, key, desired) => {
+      const node = p.element();
+      Object.assign(node.dataset, { arcLocal: 'legacy-edit', legacyKind: kind, legacyKey: key, legacyDesired: String(desired) });
+      return node;
+    };
+    const keep = edit('keep', 'group:card-11', 1), slot = edit('add-slot', 'strike', 1);
+    p.bands.querySelectorAll = selector => selector.includes('[data-arc-local') ? [keep, slot] : [];
+    p.host.render();
+    p.click(undefined, false, 0, keep);
+    p.click(undefined, false, 0, keep);
+    assert.deepEqual(p.host.screen.legacyDraft.chosenIds, ['card-11']);
+    assert.equal(p.host.screen.actions['legacy-submit'], undefined);
+    assert.deepEqual(p.quotes, []);
+    p.click(undefined, false, 0, slot);
+    const pairs = [{ id: 'card-11', slotId: 'card-1' }];
+    assert.deepEqual(p.quotes, [{ type: 'ARC', op: 'legacy', pairs }]);
+    p.click('legacy-submit');
+    assert.equal(p.elements.get('.worlds-sheet').open, true);
+    p.click('close-sheet', true);
+    assert.deepEqual(p.host.screen.flow.legacy.pairs, pairs);
+    assert.deepEqual(p.writes, []);
+    if (!submit) {
+      window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+      await settled();
+      assert.deepEqual(p.host.screen.legacyDraft.chosenIds, []);
+      assert.equal(p.host.screen.actions['legacy-submit'], undefined);
+    }
+    p.click(submit ? 'legacy-submit' : 'legacy-skip');
+    assert.deepEqual(p.commits, []);
+    p.click('confirm-verb', true);
+    await settled();
+    assert.deepEqual(p.commits.map(c => [c.op, c.pairs, c.confirmed]), [['legacy', submit ? pairs : [], true]]);
+  }
+});
+
+test('F22 refit survives a broken preview and a lethal play without duplicating the block sound', async t => {
+  const play = id => ({ type: 'PLAY_CARD', cardInstanceId: id, targetId: id === 'card-12' ? null : 'enemy-1' });
+  for (const lethal of [false, true]) {
+    let state = prefix(Infinity, 'refit');
+    const step = intent => { state = engine.stepArc(state, engine.quoteArc(state, intent).command).state; };
+    step({ type: 'ARC', op: 'refit', id: 'card-11' });
+    const sequence = lethal ? [3, 4, null, 10, 5, null, 5, 3, 12, null] : [null];
+    for (const n of sequence) step(n ? play('card-' + n) : { type: 'END_TURN' });
+    const p = await mount(t, { real: state });
+    if (!lethal) p.stats.extraFact = { operation: 'lose-hp', before: 1000, after: 1 };
+    p.host.commit(play('card-11'));
+    await settled();
+    const evidence = p.batches[0];
+    assert.equal(evidence.terminal, lethal);
+    if (lethal) {
+      const drawer = p.host.inspectorModel();
+      assert.equal(drawer.story, p.host.screen.story);
+      assert.equal(drawer.inspectorZones, p.host.inspectorModel().inspectorZones);
+      if (p.host.vm.story) {
+        const run = drawer.inspectorZones.find(z => z.id === 'run');
+        assert.deepEqual(run.stacks.filter(s => s.rivet === 'ready').map(s => s.count), [1]);
+      }
+    }
+    if (!lethal) assert.equal(evidence.verified, false);
+    assert.deepEqual(evidence.cues.filter(c => c.kind === 'rivet'),
+      [{ kind: 'rivet', amount: 3, targetId: 'player', cardInstanceId: 'card-11' }]);
+    assert.deepEqual(p.sounds.map(s => s.id).filter(id => ['legacy.rivet', 'combat.block'].includes(id)), ['legacy.rivet']);
+    p.host.render();
+    assert.equal(p.sounds.filter(s => s.id === 'legacy.rivet').length, 1);
+  }
+});
+
+test('verified letter reaches camp and next departure, review and fallback never archive twice', async t => {
+  const letter = prefix(Infinity, 'letter1', withArcMemory(engine));
+  const [memory] = readKeepsakes(letter);
+  assert.ok(memory.played);
+  const reviews = [];
+  const p = await mount(t, { real: letter, keepsakeMarkup(record, options) {
+    reviews.push([record, options.review, typeof options.print]);
+    return '<article>Reviewed</article>';
+  } });
+  assert.equal(p.host.screen.flow.memory, memory);
+  p.click('letter-close');
+  await settled();
+  assert.equal(p.commits[0].op, 'letter');
+  assert.match(p.bands.innerHTML, /camp-portal.*data-arc-local="memory-open".*weekly coal cart/s);
+  const modal = p.elements.get('.worlds-sheet');
+  const opener = p.click('memory-open', true);
+  assert.deepEqual(reviews, [[memory, true, 'function']]);
+  assert.match(modal.innerHTML, /Reviewed.*data-arc-local="memory-close"/s);
+  assert.doesNotMatch(modal.innerHTML, /letter-close|confirm-verb/);
+  p.click('memory-close', true);
+  modal.dispatchEvent(new Event('close'));
+  assert.equal(document.activeElement, opener);
+  p.location.hash = '#portal/chronicle';
+  window.dispatchEvent(new Event('hashchange'));
+  await settled();
+  const target = p.element();
+  Object.assign(target.dataset, { hamletDestination: 'chronicle', destination: 'tower:24' });
+  p.click('destination', true, 0, target);
+  assert.match(modal.innerHTML, /data-arc-memory-brief.*weekly coal cart/s);
+  assert.equal(p.writes.length, 1);
+  assert.deepEqual(p.sounds, []);
+  const camp = withArcMemory(engine).stepArc(letter, Object.freeze(p.commits[0])).state;
+  const fallback = await mount(t, { real: camp });
+  fallback.click('memory-open', true);
+  assert.match(fallback.elements.get('.worlds-sheet').innerHTML, /weekly coal cart/);
+  assert.deepEqual(fallback.writes, []);
+  const broken = await mount(t, { real: camp, memories() { throw Error('missing evidence'); } });
+  assert.match(broken.bands.innerHTML, /camp-portal/);
+  assert.doesNotMatch(broken.bands.innerHTML, /memory-open|weekly coal cart/);
+  assert.deepEqual(broken.writes, []);
+});
+
+test('a Story press cannot survive dragging out, cancellation, blur, multitouch or a repaint', async t => {
+  const p = await mount(t, { real: prefix(37) });
+  const root = p.elements.get('#game');
+  const node = p.element();
+  const key = Object.keys(p.host.screen.actions).find(k => p.host.screen.actions[k].key === 'rest/-/-');
+  assert.ok(key);
+  node.dataset.arcAction = key;
+  node.dataset.arcChoiceKey = 'rest/-/-';
+  node.contains = other => other === node;
+  const closest = node.closest.bind(node);
+  node.closest = selector => selector.startsWith('button') ? node : closest(selector);
+  node.click = () => p.click(key, false, 0, node);
+  let mounted = [node];
+  p.bands.querySelectorAll = selector => selector.startsWith('button[') ? mounted : [];
+  p.host.render();
+  function pointer(type, target = node, pointerId = 1) {
+    const event = Object.assign(new Event(type), { pointerId, isPrimary: pointerId === 1, button: 0, clientX: 10, clientY: 10 });
+    Object.defineProperty(event, 'target', { value: target });
+    document.dispatchEvent(event);
+    root.dispatchEvent(event);
+  }
+  for (const cancel of [
+    () => pointer('pointermove', p.element()), () => pointer('pointercancel'),
+    () => window.dispatchEvent(new Event('blur')), () => pointer('pointerdown', p.element(), 2),
+    () => { document.hidden = true; document.dispatchEvent(new Event('visibilitychange')); document.hidden = false; },
+    () => p.host.render(),
+  ]) {
+    pointer('pointerdown');
+    cancel();
+    pointer('pointerup');
+    await settled();
+    assert.deepEqual(p.commits, []);
+  }
+  mounted = [];
+  p.host.render();
+  node.click();
+  assert.deepEqual(p.commits, []);
+  mounted = [node];
+  p.host.render();
+  pointer('pointerdown');
+  pointer('pointerup');
+  await settled();
+  assert.deepEqual(p.commits.map(c => c.verbId), ['rest']);
+});
+
+test('a frozen local detail action can only open a newly gained relic and restores its opener', async t => {
+  const p = await mount(t, { real: prefix(5) });
+  const modal = p.elements.get('.worlds-sheet');
+  const action = Object.entries(p.host.screen.actions).find(([, a]) => a.id === 'relic-detail');
+  assert.ok(action && Object.isFrozen(action[1]));
+  p.click('relic-detail-lodged-rivet');
+  assert.equal(modal.open, false);
+  const opener = p.click(action[0]);
+  assert.equal(modal.dataset.sheet, 'relic-detail');
+  assert.match(modal.innerHTML, /Slag Apron/);
+  assert.doesNotMatch(modal.innerHTML, /confirm-verb/);
+  modal.close();
+  modal.dispatchEvent(new Event('close'));
+  assert.equal(document.activeElement, opener);
+  assert.deepEqual([p.writes, p.sounds], [[], []]);
 });

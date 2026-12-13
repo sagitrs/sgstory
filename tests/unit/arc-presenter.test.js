@@ -94,10 +94,14 @@ test('I choices route by projected key with prices, real relic rules and no lega
       assert.equal(readArcAction(screen, 'endpoint-duel').key, data.view.choices[0].key);
     } else if (name === 'relic') {
       const item = screen.vm.item('lodged-rivet');
-      assert.ok(screen.html.includes(formatRelicRules(item, locale)));
+      const line = screen.flow.relicLines.find(r => r.id === 'lodged-rivet');
+      assert.equal(line.rules, formatRelicRules(item, locale));
+      assert.ok(screen.html.includes(item.name));
+      assert.ok(Object.values(screen.actions).some(a => a.id === 'relic-detail' && a.value === line.id));
     } else {
       const expanded = render(data, { local: { expanded: true } });
-      const keys = Object.values(expanded.actions).filter(a => a.kind === 'choice').map(a => a.key);
+      const keys = Object.values(expanded.actions).flatMap(a =>
+        a.kind === 'choice' ? [a.key] : a.id === 'draft-select' ? [a.value] : []);
       assert.deepEqual(keys.sort(), data.view.choices.filter(c => c.enabled).map(c => c.key).sort());
     }
   }
@@ -212,11 +216,22 @@ test('real Story campaigns resolve instance, spoil and legacy labels in both loc
       const { html } = presentArc({ state, api, locale, local });
       const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
       assert.doesNotMatch(text, /tower:\d+|leg\s*\d+:spoil:|\bcard\s+\d+\b|\b(strike|defend|grit)\b|twin cut/);
-      if (name === 'refit') assert.match(text, en ? /Grit\+ Twin Cut\+/ : /斗志\+ 双斩\+/);
-      if (name === 'legacy') assert.match(text, en ? /Grit #1 Grit #2 Twin Cut\+.*Strike #1.*Defend #1/ : /斗志 #1 斗志 #2 双斩\+.*打击 #1.*防御 #1/);
+      if (name === 'refit') assert.match(text, en ? /Grit\s*\+.*Twin Cut\s*\+/ : /斗志\s*\+.*双斩\s*\+/);
+      if (name === 'legacy') {
+        if (html.includes('data-legacy-kind')) {
+          assert.match(text, en ? /Grit.*×2.*Twin Cut\s*\+.*Strike ×0.*Defend ×0/ : /斗志.*×2.*双斩\s*\+.*打击 ×0.*防御 ×0/);
+          assert.doesNotMatch(text, /#1|#2/);
+        } else {
+          assert.match(text, en ? /Grit #1 Grit #2 Twin Cut\+.*Strike #1.*Defend #1/ : /斗志 #1 斗志 #2 双斩\+.*打击 #1.*防御 #1/);
+        }
+      }
       if (name === 'recall') assert.match(text, en ? /Slag Apron.*Grit #1.*Grit #2.*Twin Cut\+/ : /炉裙.*斗志 #1.*斗志 #2.*双斩\+/);
-      if (name === 'clear-draft') assert.match(text, en ? /Clear Draft.*Rules: / : /通层选牌.*规则：/);
-      if (name === 'dig-choice') assert.match(text, en ? /F22 · Row 7.*Last step: / : /22层 · 第 7 行.*上一步结果：/);
+      if (name === 'clear-draft') {
+        assert.match(text, en ? /Clear Draft.*First Hammer/ : /通层选牌.*第一把锤/);
+        if (html.includes('data-arc-decision="draft"')) assert.match(html, /data-arc-settlement/);
+        else assert.match(text, en ? /Rules: / : /规则：/);
+      }
+      if (name === 'dig-choice') assert.match(text, en ? /F22 (?:· Row 7|R7\/11).*Last step: / : /(?:22层 · 第 7 行|F22 R7\/11).*上一步结果：/);
     }
   }
 });
@@ -306,4 +321,117 @@ test('Story options reach only the combat surface and preserve default risk and 
   assert.match(custom.html, /Lose 3 HP now/);
   const panel = presentArc({ api, state, story, local: { dialog: 'pause' } });
   assert.doesNotMatch(panel.html, /data-story-combat|confirm-target/);
+});
+
+function storyAt(revision, job = 'warrior') {
+  const { init, commands } = campaignCase('legacy', { seed: '0', job });
+  return commands.slice(0, revision).reduce((s, cmd) => api.stepArc(s, cmd).state, api.createArc(init));
+}
+
+test('one proved hint, one gain per relic and keyed printed offers in both first wins', () => {
+  for (const [revision, job, id, hint] of [[5, 'warrior', 'grit', /Twin Cut \+4/], [13, 'rogue', 'venom-blade', /poison ticks/]]) {
+    const state = storyAt(revision, job), view = api.arcPublic(state);
+    const key = 'draft/-/' + id;
+    const draft = { campaignId: state.campaignId, revision, key };
+    const screen = presentArc({ state, locale: 'en', local: { draft },
+      api: { ...api, arcPublic: () => ({ ...view, relics: [...view.relics, ...view.relics] }) } });
+    const { faces, selectedKey, hintByKey, relicLines } = screen.flow;
+    assert.equal(selectedKey, key);
+    assert.deepEqual(Object.keys(hintByKey), [key]);
+    assert.match(hintByKey[key], hint);
+    assert.equal(faces[key].cardId, id);
+    if (job === 'warrior') assert.equal(faces['draft/-/twin-cut'].copies, 1);
+    assert.deepEqual(Object.values(faces).map(face => face.cost), [1, 0, 1]);
+    assert.deepEqual(relicLines.map(r => r.id), [...new Set(view.relics.map(r => r.id))]);
+    assert.doesNotMatch(screen.html, /data-arc-notice|synergy-/);
+    assert.equal(presentArc({ state, api, local: { draft: { ...draft, revision: 0 } } }).flow.selectedKey, null);
+  }
+});
+
+test('only public route labels reach the strip, and native inspector faces preserve stack rivets', () => {
+  const state = storyAt(16);
+  const motion = { from: 2, to: 3, pace: 'standard' };
+  const screen = presentArc({ api, state, locale: 'en', routeMotion: motion });
+  assert.deepEqual(screen.flow.route, { position: 'F21 R3/11', seals: '0/2 seals', material: 'No core',
+    landmarks: ['Shop', 'Fight'], motion });
+  assert.equal(presentArc({ api, state }).flow.route.motion, undefined);
+  assert.equal(screen.story.key, [state.campaignId, 16, api.arcTower(state).activeLeg.legId].join('/'));
+  const face = screen.story.renderFace({ definitionId: 'strike', name: 'Strike', rivet: 'ready', cost: 0 },
+    { surface: 'inspector', locale: 'en' });
+  assert.match(face, /data-surface="inspector"/);
+  assert.match(face, /data-rivet="ready"/);
+  assert.doesNotMatch(JSON.stringify(presentArc({ api, state: storyAt(28) }).flow.route), /kiln:|ironback|scavenger|gameId|seed/);
+});
+
+test('Bardin and Ironback static prices survive denied quotes and smith competes with actual stock', () => {
+  const show = state => presentArc({ api, state, locale: 'en', local: { expanded: true } });
+  const state = storyAt(16);
+  assert.equal(api.arcPublic(state).choices.find(c => c.key === 'refit/bardin/-').cost.gold, 0);
+  const bardin = show(state).flow.stakes;
+  assert.match(bardin.situation, /Bardin/);
+  assert.match(bardin['lend-a-hand/bardin/-'], /7 HP.*Upgrade/);
+  assert.match(bardin['refit/bardin/-'], /60G/);
+  const iron = show(storyAt(29)).flow.stakes;
+  assert.match(iron['lift/ironback/-'], /7 HP/);
+  assert.match(iron['pay/ironback/-'], /45G/);
+  assert.match(iron['scrap/ironback/-'], /25G/);
+  const { init, commands } = campaignCase('shop');
+  const shop = show(commands.reduce((s, cmd) => api.stepArc(s, cmd).state, api.createArc(init))).flow;
+  assert.match(shop.stakes['smith/-/-'], /5 G, 25 G short.*Sealed Forge Core/);
+  assert.match(shop.stakes['buy/good/-'], /Affordable · 0 G left/);
+  assert.equal(shop.faces['buy/class-card/-'].cost, 1);
+  assert.match(show(storyAt(17)).flow.stakes['smith/-/-'], /6 G, 24 G short/);
+  assert.equal(show(storyAt(18)).flow.stakes['buy/good/-'], 'Short 24 G');
+});
+
+test('direct rest requires a closed, costless heal quote even at full health', () => {
+  for (const [revision, before, heal] of [[37, 69, 11], [44, 80, 0]]) {
+    const state = storyAt(revision), view = api.arcPublic(state);
+    const choice = view.choices.find(c => c.key === 'rest/-/-');
+    const { flow, verifyRest } = presentArc({ state, api });
+    assert.deepEqual([flow.rest.before, flow.rest.after, flow.rest.heal, flow.rest.direct], [before, 80, heal, true]);
+    assert.ok(flow.rest.best && flow.rest.best === flow.comparison);
+    const q = api.quoteArc(state, choice.intent);
+    assert.equal(verifyRest(choice, q), true);
+    for (const change of [{ enabled: false }, { key: 'rest/-/upgrade' }, { picker: {} },
+      ...['gold', 'hp', 'energy'].map(key => ({ cost: { ...choice.cost, [key]: 1 } })),
+      ...[{ selection: 'card-1' }, { entityId: 'bench' }, { verbId: 'pass' }, { type: 'ARC' }].map(extra =>
+        ({ intent: { ...choice.intent, ...extra } }))]) {
+      assert.equal(verifyRest({ ...choice, ...change }, q), false);
+    }
+    for (const change of [{ readOnly: true }, { command: null }, { allowed: false }, { params: { heal: heal + 1 } },
+      { params: { heal, remove: 'card-1' } }, { params: { heal, branch: 'work' } }]) {
+      assert.equal(verifyRest(choice, { ...q, ...change }), false);
+    }
+  }
+});
+
+test('legacy quotes complete groups only, retires denied submits and ignores stale selection stamps', () => {
+  const state = storyAt(47), calls = [];
+  let allowed = true;
+  const show = legacyDraft => presentArc({ state, local: { legacyDraft }, api: { ...api, quoteArc(s, intent) {
+    calls.push(intent);
+    return allowed ? api.quoteArc(s, intent) : { allowed: false, reasonKey: 'invalidLegacy' };
+  } } });
+  const empty = show();
+  assert.equal(readArcAction(empty, 'legacy-submit'), null);
+  assert.match(empty.html, /data-arc-decision="legacy"/);
+  assert.doesNotMatch(empty.html, /^<div style="[^"]*overflow:auto/);
+  const keep = empty.editLegacy({ kind: 'keep', key: 'group:card-11', desired: 1 });
+  const partial = show(keep);
+  assert.deepEqual(calls, []);
+  assert.equal(partial.flow.faces['group:card-11'].upgraded, true);
+  const draft = partial.editLegacy({ kind: 'add-slot', key: 'strike', desired: 1 });
+  const ready = show(draft);
+  const intent = { type: 'ARC', op: 'legacy', pairs: [{ id: 'card-11', slotId: 'card-1' }] };
+  assert.deepEqual(calls, [intent]);
+  assert.deepEqual(readArcAction(ready, 'legacy-submit').intent, intent);
+  allowed = false;
+  assert.equal(readArcAction(show(draft), 'legacy-submit'), null);
+  for (const key of ['campaignId', 'revision', 'from', 'to']) {
+    const stale = show({ ...draft, stamp: { ...draft.stamp, [key]: 'other' } });
+    assert.deepEqual(stale.legacyDraft.chosenIds, []);
+    assert.deepEqual(stale.actions['legacy-skip'].intent.pairs, []);
+  }
+  assert.equal(calls.length, 2);
 });

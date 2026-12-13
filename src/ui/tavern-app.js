@@ -7,6 +7,9 @@ import { combatPaceMarkup, mountCombatPace, paintCombatPacePreferences } from '.
 import { LOCALE_KEY, loadLocale, saveLocale } from './i18n.js';
 import { MINIGAME_VIEWS, handleMinigameControl, minigameAnnouncement, minigameControl,
   minigameMarkup, miningFocus, minigameReceiptText, minigameRules } from './minigame-view.js';
+import { mountPantheonArt, paintPantheonArt } from './pantheon-art.js';
+import { mountPantheonAudio } from './pantheon-audio.js';
+import { capturePantheon, playPantheon } from './pantheon-fx.js';
 import { CAMP_HREF } from './portal-routes.js';
 import { tavernText } from './tavern-copy.js';
 import { TAVERN_KEY, openTavernSlot, randomTable, readTavern } from './tavern-storage.js';
@@ -30,8 +33,20 @@ try { storage = window.localStorage; } catch { /* The catalog remains available.
 let locale = loadLocale(storage, navigator);
 let practiceJob = 'warrior', published, projection, notice = 'checking', focusReturn;
 let pending = false, readId = 0, suspended = false, refreshPending = false;
+let audio = null, mountAbort = null;
+let presenting = false, cinemaFlow = null, cinemaAbort = null, cinemaToken = 0;
+const motion = matchMedia('(prefers-reduced-motion: reduce)');
+const reducedMotion = () => motion.matches;
+const cinemaScene = () => page.querySelector('[data-pantheon][data-cinema]');
+const isCinemaActive = () => !notice && !suspended && !page.inert && !page.hasAttribute('data-checking') &&
+  projection?.table.gameId === KILN_CUP_DUEL_V2 && !!cinemaScene();
 const appearance = mountTravelerPersona(storage, window, () => paintTravelerPreferences(modal, appearance, locale));
-const pace = mountCombatPace(storage, window, () => paintCombatPacePreferences(modal, pace, locale));
+const pace = mountCombatPace(storage, window, () => {
+  cancelCinema();
+  const scene = cinemaScene();
+  if (scene) scene.dataset.pace = pace.pace;
+  paintCombatPacePreferences(modal, pace, locale);
+});
 
 const t = key => tavernText(locale)(key);
 const localized = pair => pair[locale === 'zh' ? 1 : 0];
@@ -43,7 +58,8 @@ const route = () => ['#table', '#receipt'].includes(location.hash) ? location.ha
 const settingsButton = () => button('settings', '<span aria-hidden="true">⚙</span>',
   `${dialog} aria-label="${esc(t('settings'))}"`);
 const abandonText = () => t(published?.state?.active?.gameId === KILN_CUP_DUEL_V2 ? 'abandonCup' : 'abandonText');
-const host = () => ({
+const host = table => ({
+  ...(table?.gameId === KILN_CUP_DUEL_V2 && !notice && { cinema: { soundOn: audio.enabled } }),
   kind: 'tavern',
   settings: settingsButton(), practice: t('practice'), back: t('back'), prize: t('prize'), upgrade: t('upgrade'),
   againDisabled: Boolean(published?.state?.active), awardUpgrade: t('awardUpgrade'), hungover: t('hungover'), abandon: t('abandon'), abandonText: abandonText(),
@@ -89,24 +105,88 @@ function lobby() {
     </main>`;
 }
 
-function render(focus = document.activeElement?.dataset.control) {
+function syncSoundUi() {
+  const toggle = page.querySelector('[data-control="pantheon-sound"]');
+  if (!toggle || !audio) return;
+  toggle.setAttribute('aria-pressed', String(audio.enabled));
+  toggle.querySelector('svg path:last-child').setAttribute('d', audio.enabled ? 'M16 9q3 3 0 6M19 6q6 6 0 12' : 'M4 3l16 18');
+}
+
+function mountSceneArt(cold = false) {
+  if (pending || presenting || !isCinemaActive()) return;
+  const view = projection.receipt ?? projection.scene.view;
+  const artData = { keeperTipsy: view.keeperTipsy };
+  if (!projection.receipt && ['tray', 'play', 'pick'].includes(view.phase)) {
+    artData.tray = [...view.tray];
+    artData.cups = view.cups.map(({ slot, id }) => ({ slot, id }));
+  }
+  const scene = cinemaScene();
+  mountAbort = new AbortController();
+  const { signal } = mountAbort;
+  const mount = () => mountPantheonArt(scene, artData, signal);
+  if (!cold) return mount();
+
+  // Paint a complete cold scene immediately. Coalesce rapid initial navigation
+  // and commands before spending network work on a short-lived board.
+  paintPantheonArt('table-backdrop', scene.querySelector('.pantheon-bg'), signal, true);
+  paintPantheonArt('keeper-' + scene.dataset.keeperPose, scene.querySelector('.pantheon-keeper-art'), signal, true);
+  for (const box of scene.querySelectorAll('[data-art-box]')) {
+    const slot = Number(box.dataset.artBox);
+    const id = artData.cups.length ? artData.cups.find(cup => cup.slot === slot)?.id : artData.tray[slot];
+    paintPantheonArt(id ? 'brew-' + id : 'cup-cloche', box, signal, true);
+  }
+  const load = setTimeout(mount, 100);
+  signal.addEventListener('abort', () => clearTimeout(load), { once: true });
+}
+
+function unmaskCinema() {
+  presenting = false;
+  cinemaFlow = cinemaAbort = null;
+  delete page.dataset.cinemaMasked;
+  if (!suspended && !page.hasAttribute('data-checking')) page.inert = false;
+}
+
+function cancelCinema(replacing = false) {
+  // Invalidate pending captures too, even if the original settings return before publication.
+  if (replacing || !presenting) cinemaToken++;
+  const controller = cinemaAbort;
+  cinemaFlow?.cancel();
+  controller?.abort();
+  cinemaAbort = null;
+  // A replacement owns its own focus, announcement and art.
+  if (presenting) unmaskCinema();
+}
+
+function render(focus = document.activeElement?.dataset.control, replay) {
+  mountAbort?.abort();
+  mountAbort = null;
+  if (suspended || page.hasAttribute('data-checking')) return;
   const previousScroll = page.querySelector('main')?.scrollTop ?? 0;
   document.documentElement.lang = lang();
   document.title = `SGStory · ${t('title')}`;
   const state = published?.state, target = route();
   const table = target === 'table' ? state?.active : target === 'receipt' ? state?.last : null;
-  projection = byId.has(table?.gameId) && !notice ? tavernRules.replay(table) : null;
+  projection = byId.has(table?.gameId) && !notice ? replay ?? tavernRules.replay(table) : null;
+  const cold = projection?.table.gameId === KILN_CUP_DUEL_V2 && !audio;
+  if (cold) {
+    audio = mountPantheonAudio({ storage, events: window, onChange: syncSoundUi });
+  }
   page.innerHTML = projection ? minigameMarkup(projection.scene?.view, locale,
-    { gameId: table.gameId, receipt: projection.receipt, host: host() }) : lobby();
-  page.querySelector('main').scrollTop = previousScroll;
+    { gameId: table.gameId, receipt: projection.receipt, host: host(table) }) : lobby();
+  const main = page.querySelector('main');
+  if (main) main.scrollTop = previousScroll;
+  const scene = cinemaScene();
+  if (scene) scene.dataset.pace = pace.pace;
+  if (presenting) return;
+  mountSceneArt(cold);
   if (!modal.open && focus) control(focus)?.focus({ preventScroll: true });
 }
 
-function navigate(target, focus, replace = false) {
-  live.textContent = '';
+function navigate(target, focus, replace = false, replay) {
+  if (!presenting) live.textContent = '';
   const hash = target ? `#${target}` : '';
   if (location.hash !== hash) history[replace ? 'replaceState' : 'pushState'](null, '', location.pathname + location.search + hash);
-  render(focus);
+  render(focus, replay);
 }
 
 function closeSheet(restore = true) {
@@ -133,6 +213,7 @@ function settings(trigger, focus) {
   sheet('preferences', t('settings'), `<fieldset><legend>${esc(language)}</legend><div class="tavern-pair">${['zh', 'en'].map(id =>
     button(`lang-${id}`, id === 'zh' ? '中文' : 'English', `lang="${id === 'zh' ? 'zh-CN' : 'en'}" aria-pressed="${locale === id}"`)).join('')}</div></fieldset>
     ${appearanceMarkup(appearance, locale)}${combatPaceMarkup(pace, locale)}
+    <p class="tavern-pace-note">${esc(locale === 'zh' ? '同样控制酒桌演出' : 'Also controls table effects')}</p>
     <div class="tavern-pair">${projection ? label('tavern-back', 'back') : ''}<a href="${CAMP_HREF}">${t('camp')}</a></div>`,
   '', trigger);
   if (focus) control(focus)?.focus({ preventScroll: true });
@@ -141,6 +222,7 @@ function settings(trigger, focus) {
 function changeLocale(next) {
   if (locale === next) return;
   const focus = document.activeElement?.dataset.control;
+  cancelCinema(true);
   locale = next;
   render(focus);
   if (modal.dataset.sheet === 'preferences') settings(null, focus);
@@ -149,6 +231,7 @@ function changeLocale(next) {
 async function refresh({ watch = false, forceConflict = false } = {}) {
   if (suspended) return;
   if (pending) { refreshPending = true; return; }
+  mountAbort?.abort();
   refreshPending = false;
   const token = ++readId, previous = published;
   const hold = forceConflict || notice === 'conflict' || (watch && (route() === 'table' || modal.open));
@@ -159,6 +242,7 @@ async function refresh({ watch = false, forceConflict = false } = {}) {
   page.inert = true;
   page.dataset.checking = '';
   if (modal.open) modal.dataset.checking = '';
+  cancelCinema(true);
   const next = await readTavern(storage);
   if (token !== readId || suspended) return;
   const changed = previous && (previous.raw !== next.raw || previous.generation !== next.generation);
@@ -179,10 +263,51 @@ async function refresh({ watch = false, forceConflict = false } = {}) {
   } else render(focus);
 }
 
+const cinemaCommands = new Set(['mg-cup-lock', 'mg-cup-reroll', 'mg-cup-card', 'mg-cup-take']);
+let startWidth, startHeight;
+
+function captureTurn(action, prior, table) {
+  if (action.kind !== 'command' || !cinemaCommands.has(action.command[0]) ||
+      table?.gameId !== KILN_CUP_DUEL_V2 || route() !== 'table' || !isCinemaActive() ||
+      projection.table !== table || modal.open) return null;
+  const shot = capturePantheon(root, projection.scene.view, action.command, locale);
+  if (!shot) return null;
+  startWidth = root.clientWidth;
+  startHeight = root.clientHeight;
+  return { shot, token: cinemaToken, scene: projection, startRoute: route(), startLocale: locale,
+    startPace: pace.pace, startWidth, startHeight, startHidden: document.hidden, startReduced: reducedMotion(),
+    startTableId: table.tableId, startCommandCount: table.commands.length, startRevision: prior.revision,
+    startAction: shot.command };
+}
+
+function publishedTurn(turn, result) {
+  if (!turn || result.status !== 'saved' || suspended || notice || turn.token !== cinemaToken ||
+      turn.scene !== projection || published?.raw !== result.raw || published.generation !== result.generation ||
+      turn.startRoute !== 'table' || route() !== 'table' || document.hidden || turn.startHidden ||
+      locale !== turn.startLocale || pace.pace !== turn.startPace || reducedMotion() !== turn.startReduced ||
+      root.clientWidth !== turn.startWidth || root.clientHeight !== turn.startHeight) return null;
+  const nextTable = result.state.active ?? result.state.last;
+  if (nextTable?.tableId !== turn.startTableId || nextTable.commands.length !== turn.startCommandCount + 1 ||
+      result.state.revision !== turn.startRevision + 1) return null;
+  const command = nextTable.commands.at(-1);
+  if (command.length !== turn.startAction.length || command.some((v, i) => v !== turn.startAction[i])) return null;
+
+  // Replay once for both the page and the public effects snapshot.
+  const replay = tavernRules.replay(nextTable);
+  const { phase = 'terminal', round, playerTipsy, keeperTipsy, playerMaxTipsy, xpStart, hand, handCap,
+    tray, cups, trialIds, finisher, outcome, overkill, last, choices, rerolled } = replay.receipt ?? replay.scene.view;
+  if (command[0] === 'mg-cup-take' && last?.round !== turn.shot.before.round) return null;
+  const after = structuredClone({ phase, round, playerTipsy, keeperTipsy, playerMaxTipsy, xpStart, hand, handCap,
+    tray, cups, trialIds, finisher, outcome, overkill, last, choices, rerolled });
+  return { replay, shot: turn.shot, after, reduced: turn.startReduced };
+}
+
 async function commit(action) {
-  if (pending || notice || !published || page.inert || suspended) return;
+  if (presenting || pending || notice || !published || page.inert || suspended) return;
   const baseline = published, prior = baseline.state, table = prior?.active;
   const focus = document.activeElement?.dataset.control;
+  const turn = captureTurn(action, prior, table);
+  mountAbort?.abort();
   pending = true;
   root.setAttribute('aria-busy', 'true');
   root.dataset.pending = '';
@@ -199,6 +324,7 @@ async function commit(action) {
     root.removeAttribute('aria-busy');
   }
   if (suspended) return;
+  if (page.hasAttribute('data-checking') && result.status !== 'saved') return refresh({ forceConflict: true });
   if (result.status === 'stale') return refresh({ forceConflict: true });
   if (result.status !== 'saved') {
     notice = result.status === 'recovery' ? 'recovery' : 'failed';
@@ -213,13 +339,37 @@ async function commit(action) {
   if (refreshPending) {
     refreshPending = false;
     await refresh({ watch: true });
-    if (notice || published?.raw !== result.raw) return;
+    if (suspended || notice || published?.raw !== result.raw || published.generation !== result.generation) return;
   }
-  if (action.kind === 'open') navigate('table', 'settings');
-  else if (!result.state.active) navigate('receipt', minigameControl(table.gameId, 'again'), true);
-  else render(miningFocus(...action.command) ?? (closedSheet ? focusReturn : focus));
-  if (projection) live.textContent = projection.receipt ? minigameReceiptText(projection.receipt, locale, host()) :
+  const effect = publishedTurn(turn, result);
+  const desiredFocus = action.kind === 'open' ? 'settings' : !result.state.active ? minigameControl(table.gameId, 'again') :
+    miningFocus(...action.command) ?? (closedSheet ? focusReturn : focus);
+  if (effect && !effect.reduced) {
+    presenting = true;
+    page.dataset.cinemaMasked = '';
+    page.inert = true;
+  }
+  const myToken = ++cinemaToken;
+  if (action.kind === 'open') navigate('table', desiredFocus);
+  else if (!result.state.active) navigate('receipt', desiredFocus, true, effect?.replay);
+  else render(desiredFocus, effect?.replay);
+  if (!projection) return;
+  const desiredLive = projection.receipt ? minigameReceiptText(projection.receipt, locale, host()) :
     minigameAnnouncement(projection.scene, locale);
+  if (!presenting) live.textContent = desiredLive;
+  if (!effect) return;
+
+  cinemaAbort = new AbortController();
+  const flow = playPantheon({ shot: effect.shot, after: effect.after, overlay: root, pace: pace.pace,
+    reduced: effect.reduced, audio, signal: cinemaAbort.signal, onFinish() {
+      if (cinemaToken !== myToken || effect.reduced) return;
+      unmaskCinema();
+      mountSceneArt();
+      if (!modal.open && !suspended && !page.inert && desiredFocus) control(desiredFocus)?.focus({ preventScroll: true });
+      if (!suspended && !page.hasAttribute('data-checking') && !notice) live.textContent = desiredLive;
+    } });
+  // Reduced motion and unavailable animation APIs can finish synchronously.
+  if (flow.active) cinemaFlow = flow;
 }
 
 const submit = (...command) => commit({ kind: 'command', command });
@@ -239,7 +389,18 @@ function rules(table, trigger) {
 
 root.addEventListener('click', event => {
   const clicked = event.target.closest('[data-control]'), id = clicked?.dataset.control;
-  if (!clicked || pending || page.inert || suspended || clicked.getAttribute('aria-disabled') === 'true') return;
+  if (presenting || pending || page.inert || suspended) return;
+  if (event.isTrusted && isCinemaActive() && cinemaScene().contains(event.target)) {
+    if (id === 'pantheon-sound') {
+      const next = !audio.enabled;
+      audio.setEnabled(next);
+      if (next) audio.unlock(event);
+      if (audio.pageOnly) live.textContent = locale === 'zh' ? '仅本页生效' : 'This page only';
+      return;
+    }
+    audio.unlock(event);
+  }
+  if (!clicked || id === 'pantheon-sound' || clicked.getAttribute('aria-disabled') === 'true') return;
   if (id === 'settings') return settings(clicked);
   if (id === 'tavern-close') return closeSheet();
   if (id === 'tavern-reload') {
@@ -286,6 +447,7 @@ modal.addEventListener('cancel', event => {
 });
 window.addEventListener('hashchange', () => {
   if (suspended) return;
+  cancelCinema(true);
   closeSheet(false);
   if (page.inert) return;
   if (published && ((route() === 'table' && !published.state?.active) ||
@@ -295,25 +457,43 @@ window.addEventListener('hashchange', () => {
 window.addEventListener('storage', event => {
   if (event.storageArea && event.storageArea !== storage) return;
   if (event.key === TAVERN_KEY || event.key === null) void refresh({ watch: true });
-  if (event.key === LOCALE_KEY || event.key === null) changeLocale(loadLocale(storage, navigator));
+  if (event.key === LOCALE_KEY || event.key === null) {
+    const next = loadLocale(storage, navigator);
+    if (next === locale) cancelCinema();
+    else changeLocale(next);
+  }
 });
 window.addEventListener('pagehide', () => {
   suspended = true;
   readId++;
   root.dataset.suspended = '';
   root.inert = true;
+  mountAbort?.abort();
+  cancelCinema(true);
+  audio?.dispose();
+  audio = null;
   live.textContent = '';
 });
 window.addEventListener('pageshow', event => {
   if (!event.persisted) return;
   suspended = false;
+  page.inert = true;
   page.dataset.checking = '';
+  cancelCinema(true);
   if (modal.open) modal.dataset.checking = '';
   changeLocale(loadLocale(storage, navigator));
   delete root.dataset.suspended;
   root.inert = false;
   void refresh({ watch: true });
 });
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) cancelCinema();
+});
+window.addEventListener('resize', () => {
+  if (root.clientWidth !== startWidth || root.clientHeight !== startHeight) cancelCinema();
+});
+motion.addEventListener('change', () => cancelCinema());
 
 render();
 void refresh();

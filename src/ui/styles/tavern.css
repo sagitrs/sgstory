@@ -98,7 +98,7 @@
 .tavern [data-release-panel] summary { display: list-item; cursor: pointer; }
 .tavern [data-release-panel] button { padding: 6px 10px; }
 #game.tavern :is(button, a, summary, code[tabindex]) { min-width: 44px; min-height: 44px; }
-#game #tavern-page :is(small, .dig-vein-label, .tarot button > b, .tarot button, .dig-intent, .dig-feedback,
+#game #tavern-page :is(small:not([data-pantheon] [data-meter] small), .dig-vein-label, .tarot button > b, .tarot button, .dig-intent, .dig-feedback,
   .forge-heat, .forge-next, .forge-stoker, .forge-preview, .forge-coals) {
   font-size: 12px;
 }

@@ -31,20 +31,19 @@ export function createHostTemplate() {
     <p class="tavern-live" aria-live="polite"></p>`;
 }
 
-// The shared mounts use older preference names internally. Translate both
-// storage and cross-tab events without probing their legacy fallback keys.
+// Keep shared preference names intact while excluding legacy fallbacks and game slots.
 function preferences(storage, scope) {
-  const keys = new Map([[TRAVELER_PERSONA_KEY, 'sgstory.traveler.v1'],
-    [COMBAT_PACE_KEY, 'sgstory.combat-pace.v1'], [GAME_SOUND_KEY, GAME_SOUND_KEY]]);
+  const keys = new Set([TRAVELER_PERSONA_KEY, COMBAT_PACE_KEY, GAME_SOUND_KEY]);
   const listeners = new Set();
   const prefs = storage && {
-    getItem: key => keys.has(key) ? storage.getItem(keys.get(key)) : null,
-    setItem(key, value) { if (keys.has(key)) storage.setItem(keys.get(key), value); },
+    getItem: key => keys.has(key) ? storage.getItem(key) : null,
+    setItem(key, value) { if (keys.has(key)) storage.setItem(key, value); },
   };
   scope.listen(window, 'storage', event => {
     if (event.storageArea && event.storageArea !== storage) return;
-    const key = event.key === null ? null : [...keys].find(([, name]) => name === event.key)?.[0];
-    if (key !== undefined) for (const notify of listeners) notify({ key, storageArea: prefs });
+    const { key } = event;
+    if (key !== null && !keys.has(key)) return;
+    for (const notify of listeners) notify({ key, storageArea: prefs });
   });
   const events = {
     document,

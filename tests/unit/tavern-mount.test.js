@@ -2,9 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createMountScope } from '../../src/ui/mount-scope.js';
 import { releasePanelModel } from '../../src/ui/release-panel.js';
+import { GAME_SOUND_KEY } from '../../src/ui/audio-bus.js';
+import { COMBAT_PACE_KEY } from '../../src/ui/combat-pace.js';
+import { LOCALE_KEY } from '../../src/ui/i18n.js';
+import { TAVERN_KEY } from '../../src/ui/tavern-storage.js';
+import { TRAVELER_PERSONA_KEY } from '../../src/ui/traveler-persona.js';
 
-const slot = 'sgstory.tavern.v1';
-const allowed = new Set([slot, 'sgstory.locale.v1', 'sgstory.sound.v1', 'sgstory.traveler.v1', 'sgstory.combat-pace.v1']);
+const allowed = new Set([TAVERN_KEY, LOCALE_KEY, GAME_SOUND_KEY, TRAVELER_PERSONA_KEY, COMBAT_PACE_KEY]);
 const foreign = ['worlds', 'custom', 'run', 'kiln', 'worlds.shard'].map(name => `sgstory.${name}.v1`);
 const turn = () => new Promise(resolve => setImmediate(resolve));
 
@@ -81,6 +85,7 @@ function harness(t) {
   Object.assign(doc, { documentElement: {}, defaultView: win,
     createElement: () => Object.assign(new Element(), { ownerDocument: doc }) });
   root.ownerDocument = doc;
+  modal.querySelector = selector => selector === 'button' ? new Element() : null;
   const rail = new Element();
   rail.getBoundingClientRect = () => ({ x: 0, y: 600, width: 350, height: 90 });
   root.querySelector = selector => selector.includes('rail') || selector.includes('tarot') ? rail : ({ '#tavern-page': page, '#tavern-sheet': modal, '.tavern-live': live })[selector] ?? main;
@@ -107,9 +112,9 @@ function harness(t) {
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
     t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : delete globalThis[key]);
   }
-  const click = (control, extra = {}) => {
-    const target = Object.assign(new Element(), { dataset: { control }, closest: s => s === '[data-control]' ? target : null });
-    root.emit('click', { target, isTrusted: true, ...extra });
+  const click = (control, dataset = {}) => {
+    const target = Object.assign(new Element(), { dataset: { control, ...dataset }, closest: s => s === '[data-control]' ? target : null });
+    root.emit('click', { target, isTrusted: true });
   };
   const route = { mode: 'tavern', hash: '', routeKey: 'entry' };
   const options = { root, scope, route, publishContext: model => contexts.push(model) };
@@ -137,6 +142,32 @@ test('Tavern module import and trusted template preparation leave the document a
   assert.match(app.createHostTemplate(), /tavern-page[\s\S]+tavern-sheet[\s\S]+tavern-live/);
   assert.deepEqual(h.log, []);
   assert.deepEqual(h.audio, []);
+  h.clean();
+});
+
+test('Tavern shares canonical preferences and ignores other games’ storage events', async t => {
+  const h = harness(t);
+  const host = await h.mount();
+  h.click('settings');
+  h.click('pace-fast', { paceChoice: 'fast' });
+  h.click('persona-female', { personaChoice: 'female' });
+  h.click('lang-zh');
+  assert.equal(h.data.get(COMBAT_PACE_KEY), 'fast');
+  assert.equal(h.data.get(TRAVELER_PERSONA_KEY), 'female');
+  assert.equal(h.data.get(LOCALE_KEY), 'zh');
+  h.click('tavern-close');
+  h.click('play-2');
+  await turn();
+  h.click('pantheon-sound');
+  assert.equal(h.data.get(GAME_SOUND_KEY), '0');
+  const count = h.log.length;
+  for (const key of foreign) h.win.emit('storage', { key, storageArea: h.win.localStorage });
+  assert.equal(h.log.length, count);
+  for (const key of [COMBAT_PACE_KEY, TRAVELER_PERSONA_KEY, GAME_SOUND_KEY]) {
+    h.win.emit('storage', { key, storageArea: h.win.localStorage });
+  }
+  assert.deepEqual(h.log.slice(count), [COMBAT_PACE_KEY, TRAVELER_PERSONA_KEY, GAME_SOUND_KEY]);
+  host.dispose();
   h.clean();
 });
 
@@ -235,7 +266,7 @@ test('lobby safety, release packages, modal coverage and Camp interception follo
   h.click('play-1');
   assert.equal(host.canLeave(), false);
   await turn();
-  assert.ok(h.data.has(slot));
+  assert.ok(h.data.has(TAVERN_KEY));
   assert.equal(host.canLeave(), true);
   assert.equal(host.safeForUpdate(), false);
   h.click('mg-forfeit');
@@ -290,7 +321,7 @@ test('a cold #table replay shows the revealed round while the new cups remain co
   const h = harness(t);
   const { openCup } = await import('../fixtures/tavern.js');
   const { tavernCodec } = await import('../../src/ui/tavern-storage.js');
-  h.data.set(slot, tavernCodec.encode(openCup({ seed: 0,
+  h.data.set(TAVERN_KEY, tavernCodec.encode(openCup({ seed: 0,
     commands: [['mg-cup-lock'], ['mg-cup-take', '0'], ['mg-cup-lock']] })));
   const host = await h.mount({ route: { mode: 'tavern', hash: '#table', routeKey: 'resume' } });
   const model = h.contexts.at(-1);

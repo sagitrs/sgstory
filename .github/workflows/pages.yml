@@ -1,35 +1,16 @@
 name: Pages release
 
 on:
+  workflow_run:
+    workflows: ['test']
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
-      commit:
-        description: Signed main SHA of the release being staged or selected
+      rollback_build_id:
+        description: Optional retained build ID for compiled rollback (leave blank for normal release)
         type: string
-        required: true
-      phase:
-        description: Stage immutable files or select a retained build
-        type: choice
-        options: [stage, promote]
-        required: true
-      expected_current_build_id:
-        description: Live build ID or initial for the first legacy cutover
-        type: string
-        required: true
-      history_index_sha256:
-        description: Signed retain.json digest or initial
-        type: string
-        required: true
-      target_build_id:
-        description: Exact retained build ID for promotion or rollback
-        type: string
-      history_artifact_run_id:
-        description: Latest successful Pages release run (required after bootstrap)
-        type: string
-      include_legacy_snapshot:
-        description: Preserve the live legacy main runtime on first cutover
-        type: boolean
-        default: false
+        required: false
 
 concurrency:
   group: pages-release-publish
@@ -38,121 +19,211 @@ concurrency:
 permissions: {}
 
 jobs:
-  build:
-    if: github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1
+  resolve:
+    if: >-
+      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1 &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      mode: ${{ steps.resolve.outputs.mode }}
+      target_commit: ${{ steps.resolve.outputs.target_commit }}
+      latest_run_id: ${{ steps.resolve.outputs.latest_run_id }}
+      rollback_build_id: ${{ steps.resolve.outputs.rollback_build_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify target and find the last published archive
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          WR_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          ROLLBACK_ID: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.rollback_build_id || '' }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$ROLLBACK_ID" ]]; then
+            [[ "$ROLLBACK_ID" =~ ^[a-f0-9]{40}-[a-f0-9]{64}$ ]]
+            TARGET_COMMIT="${ROLLBACK_ID:0:40}"
+          elif [[ "$EVENT_NAME" == workflow_run ]]; then
+            TARGET_COMMIT="$WR_HEAD_SHA"
+          else
+            TARGET_COMMIT="$GITHUB_SHA"
+          fi
+          [[ "$TARGET_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          git merge-base --is-ancestor "$TARGET_COMMIT" origin/main
+          api="repos/$GITHUB_REPOSITORY"
+          gh api "$api/commits/$TARGET_COMMIT" | jq -e --arg sha "$TARGET_COMMIT" '
+            .sha == $sha and .commit.verification.verified == true and .commit.verification.reason == "valid"'
+          gh api "$api/actions/workflows/test.yml/runs?branch=main&event=push&head_sha=$TARGET_COMMIT&per_page=1" |
+            jq -e --arg sha "$TARGET_COMMIT" '.workflow_runs[0] | .head_sha == $sha and .conclusion == "success"'
+          # Snapshot both trigger types. A successful no-op has no archive.
+          gh api --paginate "$api/actions/workflows/pages.yml/runs?branch=main&per_page=100" |
+            jq -s --arg self "$GITHUB_RUN_ID" '[.[].workflow_runs[] |
+              select(.id != ($self | tonumber) and .status == "completed")] | sort_by(.id) | reverse' > "$RUNNER_TEMP/runs.json"
+          latest=""
+          successes=$(jq -r '.[] | select(.conclusion == "success") | .id' "$RUNNER_TEMP/runs.json")
+          for run in $successes; do
+            available=$(gh api "$api/actions/runs/$run/artifacts?name=pages-history" |
+              jq -r 'any(.artifacts[]?; .name == "pages-history" and (.expired | not))')
+            if [[ "$available" == true ]]; then
+              latest="$run"
+              break
+            fi
+            deployed=$(gh api "$api/actions/runs/$run/jobs" |
+              jq -r 'any(.jobs[].steps[]?; (.name == "Publish staged Pages artifact" or
+                .name == "Publish verified Pages artifact") and .conclusion == "success")')
+            if [[ "$deployed" != false ]]; then
+              echo "::error::Missing or expired pages-history for deployed run $run"
+              exit 1
+            fi
+          done
+
+          # A failed verification can leave new immutable files online even if the root is unchanged.
+          jq -r --arg last "${latest:-0}" '.[] |
+            select(.id > ($last | tonumber) and .conclusion != "success") | .id' "$RUNNER_TEMP/runs.json" |
+            while read -r run; do
+              gh api "$api/actions/runs/$run/jobs" |
+                jq -e 'all(.jobs[].steps[]?; (.name != "Publish staged Pages artifact" and
+                  .name != "Publish verified Pages artifact") or .conclusion == "skipped")'
+            done
+          if [[ -n "$ROLLBACK_ID" ]]; then
+            [[ -n "$latest" ]]
+            mode=rollback
+          elif [[ -z "$latest" ]]; then
+            mode=initial
+          else
+            mode=release
+          fi
+          {
+            echo "mode=$mode"
+            echo "target_commit=$TARGET_COMMIT"
+            echo "latest_run_id=$latest"
+            echo "rollback_build_id=$ROLLBACK_ID"
+          } >> "$GITHUB_OUTPUT"
+
+  build_stage:
+    needs: resolve
+    if: >-
+      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1 &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')) &&
+      needs.resolve.result == 'success' && (needs.resolve.outputs.mode == 'initial' || needs.resolve.outputs.mode == 'release')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
       actions: read
+    outputs:
+      noop: ${{ steps.plan.outputs.noop }}
+      is_initial: ${{ steps.plan.outputs.is_initial }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: main
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.22.1'
           package-manager-cache: false
-      - name: Require protected main, signed commit, green push CI and latest history
-        env:
-          GH_TOKEN: ${{ github.token }}
-          INPUT_COMMIT: ${{ github.event.inputs.commit }}
-          PHASE: ${{ github.event.inputs.phase }}
-          CURRENT: ${{ github.event.inputs.expected_current_build_id }}
-          DIGEST: ${{ github.event.inputs.history_index_sha256 }}
-          TARGET: ${{ github.event.inputs.target_build_id }}
-          HISTORY: ${{ github.event.inputs.history_artifact_run_id }}
-          LEGACY: ${{ github.event.inputs.include_legacy_snapshot }}
-        run: |
-          set -euo pipefail
-          [[ "$INPUT_COMMIT" =~ ^[a-f0-9]{40}$ ]]
-          [[ "$(git rev-parse origin/main)" == "$GITHUB_SHA" ]]
-          git merge-base --is-ancestor "$INPUT_COMMIT" origin/main
-          node --input-type=module <<'JS'
-          import { validateInputs } from './tools/experience/publish.mjs';
-          const e = process.env;
-          validateInputs({ phase: e.PHASE, commit: e.INPUT_COMMIT, expectedCurrent: e.CURRENT,
-            historyIndexSha256: e.DIGEST, targetBuildId: e.TARGET,
-            historyArtifactRunId: e.HISTORY, legacySnapshot: e.LEGACY === 'true' });
-          JS
-          api="repos/$GITHUB_REPOSITORY"
-          gh api "$api/commits/$INPUT_COMMIT" | jq -e --arg sha "$INPUT_COMMIT" '
-            .sha == $sha and .commit.verification.verified == true and .commit.verification.reason == "valid"'
-          gh api "$api/actions/workflows/test.yml/runs?branch=main&event=push&head_sha=$INPUT_COMMIT&per_page=1" |
-            jq -e --arg sha "$INPUT_COMMIT" '.workflow_runs[0] | .head_sha == $sha and .conclusion == "success"'
-          latest=$(gh api "$api/actions/workflows/pages.yml/runs?branch=main&event=workflow_dispatch&status=success&per_page=1" |
-            jq -er 'if .total_count == 0 then "" else .workflow_runs[0].id | tostring end')
-          [[ "$latest" == "$HISTORY" ]]
-          # A stage may have published new immutable files before live verification failed.
-          # Its root still equals A, so checking only the live root could silently discard B.
-          gh api --paginate "$api/actions/workflows/pages.yml/runs?branch=main&event=workflow_dispatch&per_page=100" |
-            jq -r --arg last "${latest:-0}" '.workflow_runs[] |
-              select(.id > ($last | tonumber) and .status == "completed" and .conclusion != "success") | .id' |
-            while read -r run; do
-              gh api "$api/actions/runs/$run/jobs" |
-                jq -e 'all(.jobs[].steps[]?; .name != "Publish verified Pages artifact" or .conclusion == "skipped")'
-            done
-          git worktree add --detach "$RUNNER_TEMP/source" "$INPUT_COMMIT"
-          cd "$RUNNER_TEMP/source"
-          [[ "$(git rev-parse HEAD)" == "$INPUT_COMMIT" ]]
-          [[ "$(git rev-parse HEAD^{tree})" == "$(git rev-parse "$INPUT_COMMIT^{tree}")" ]]
       - name: Download prior audited archive
-        if: inputs.history_artifact_run_id != ''
+        if: needs.resolve.outputs.mode == 'release'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: pages-history
           path: ${{ runner.temp }}/prior
-          run-id: ${{ inputs.history_artifact_run_id }}
+          run-id: ${{ needs.resolve.outputs.latest_run_id }}
           github-token: ${{ github.token }}
+      - id: plan
+        env:
+          MODE: ${{ needs.resolve.outputs.mode }}
+          TARGET_COMMIT: ${{ needs.resolve.outputs.target_commit }}
+        run: |
+          set -euo pipefail
+          if [[ "$MODE" == initial ]]; then
+            echo "is_initial=true" >> "$GITHUB_OUTPUT"
+            previous_current=initial
+            history_digest=initial
+          else
+            echo "is_initial=false" >> "$GITHUB_OUTPUT"
+            node tools/experience/audit.mjs --root "$RUNNER_TEMP/prior/site" --all --prefix / --prefix /sgstory/ --report "$RUNNER_TEMP/prior.json"
+            previous_current=$(jq -er .current "$RUNNER_TEMP/prior/publish-report.json")
+            history_digest=$(jq -er .retainSha256 "$RUNNER_TEMP/prior/publish-report.json")
+            if [[ "$previous_current" == "$TARGET_COMMIT-"* ]]; then
+              echo "noop: live build already at $previous_current" | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "noop=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          {
+            echo "noop=false"
+            echo "expected_current=$previous_current"
+            echo "history_digest=$history_digest"
+          } >> "$GITHUB_OUTPUT"
       - name: Install locked compiler only for stage
-        if: inputs.phase == 'stage'
+        if: steps.plan.outputs.noop != 'true'
         run: |
           echo 'd3947048416a1e4e56028af21e8d2819a683685487e7572b7053dec247c854c8  tools/experience/package-lock.json' | sha256sum -c -
           npm ci --prefix tools/experience --ignore-scripts
-      - name: Compose and audit both mounts
+      - name: Stage immutable files and audit both mounts
+        if: steps.plan.outputs.noop != 'true'
         env:
-          INPUT_COMMIT: ${{ github.event.inputs.commit }}
-          PHASE: ${{ github.event.inputs.phase }}
-          CURRENT: ${{ github.event.inputs.expected_current_build_id }}
-          DIGEST: ${{ github.event.inputs.history_index_sha256 }}
-          TARGET: ${{ github.event.inputs.target_build_id }}
-          LEGACY: ${{ github.event.inputs.include_legacy_snapshot }}
+          MODE: ${{ needs.resolve.outputs.mode }}
+          TARGET_COMMIT: ${{ needs.resolve.outputs.target_commit }}
+          CURRENT: ${{ steps.plan.outputs.expected_current }}
+          DIGEST: ${{ steps.plan.outputs.history_digest }}
           TMPDIR: ${{ runner.temp }}
         run: |
           set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/source" "$TARGET_COMMIT"
+          [[ "$(git -C "$RUNNER_TEMP/source" rev-parse HEAD)" == "$TARGET_COMMIT" ]]
+          [[ "$(git -C "$RUNNER_TEMP/source" rev-parse HEAD^{tree})" == "$(git rev-parse "$TARGET_COMMIT^{tree}")" ]]
           keep="$RUNNER_TEMP/prior/site"
           archive="$RUNNER_TEMP/archive"
           mkdir "$archive"
-          args=(--commit "$INPUT_COMMIT" --expected-current "$CURRENT" --history-index-sha256 "$DIGEST"
+          args=(--commit "$TARGET_COMMIT" --expected-current "$CURRENT" --history-index-sha256 "$DIGEST"
                 --out "$archive/site" --report "$archive/publish-report.json")
-          if [[ "$LEGACY" == true ]]; then
+          if [[ "$MODE" == initial ]]; then
             mkdir -p "$keep" "$RUNNER_TEMP/legacy"
             git archive 6f556a8e7f7e915f91d8dcd21c3c2da411babde1 src assets | tar -x -C "$RUNNER_TEMP/legacy"
             args+=(--legacy-snapshot "$RUNNER_TEMP/legacy")
           else
-            node tools/experience/audit.mjs --root "$keep" --all --prefix / --prefix /sgstory/ --report "$archive/prior.json"
+            cp "$RUNNER_TEMP/prior.json" "$archive/prior.json"
           fi
-          if [[ "$PHASE" == stage ]]; then
-            args+=(--keep "$keep" --source "$RUNNER_TEMP/source")
-          else
-            args+=(--staged "$keep" --target-build-id "$TARGET")
-          fi
-          node tools/experience/publish.mjs "$PHASE" "${args[@]}"
+          node tools/experience/publish.mjs stage --keep "$keep" --source "$RUNNER_TEMP/source" "${args[@]}"
           node tools/experience/audit.mjs --root "$archive/site" --all --prefix / --prefix /sgstory/ --report "$archive/audit.json"
           jq -c '{phase,buildId,current,siteSha256,retainSha256}' "$archive/publish-report.json" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - if: steps.plan.outputs.noop != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pages-history
+          name: ${{ needs.resolve.outputs.mode == 'initial' && 'pages-history' || 'pages-history-stage' }}
           path: ${{ runner.temp }}/archive
           if-no-files-found: error
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - if: steps.plan.outputs.noop != 'true'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
+          name: ${{ needs.resolve.outputs.mode == 'initial' && 'github-pages' || 'github-pages-stage' }}
           path: ${{ runner.temp }}/archive/site
 
-  deploy:
-    needs: build
-    if: needs.build.result == 'success' && github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1
+  deploy_stage:
+    needs: [resolve, build_stage]
+    if: >-
+      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1 &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')) &&
+      needs.resolve.result == 'success' && needs.build_stage.result == 'success' &&
+      needs.build_stage.outputs.noop != 'true' && (needs.resolve.outputs.mode == 'initial' || needs.resolve.outputs.mode == 'release')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
@@ -165,6 +236,163 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.22.1'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.resolve.outputs.mode == 'initial' && 'pages-history' || 'pages-history-stage' }}
+          path: ${{ runner.temp }}/archive
+      - id: pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - name: Require live current and verify the promotion target before switching
+        env:
+          BASE: ${{ steps.pages.outputs.base_url }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/archive"
+          report="$archive/publish-report.json"
+          if [[ -f "$archive/prior.json" ]]; then
+            previous=$(jq -er .previousCurrent "$report")
+            node tools/experience/publish.mjs verify-live --base-url "$BASE" --expected-current "$previous" \
+              --staged-build-id "$previous" --manifest "$archive/prior.json"
+          else
+            jq -e '.previousCurrent == null' "$report"
+            [[ "$(curl -sS --connect-timeout 10 --max-time 15 -o /dev/null -w '%{http_code}' "${BASE%/}/version.json")" == 404 ]]
+          fi
+      - name: Publish staged Pages artifact
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: ${{ needs.resolve.outputs.mode == 'initial' && 'github-pages' || 'github-pages-stage' }}
+      - name: Record Pages deployment and verify live bytes
+        env:
+          BASE: ${{ steps.deployment.outputs.page_url }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/archive"
+          report="$archive/publish-report.json"
+          gh api "repos/$GITHUB_REPOSITORY/pages/deployments/$GITHUB_SHA" > "$RUNNER_TEMP/status.json" 2>/dev/null || echo '{}' > "$RUNNER_TEMP/status.json"
+          jq -c --arg url "$BASE" --arg run "$GITHUB_RUN_ID" --arg version "$GITHUB_SHA" \
+            --slurpfile status "$RUNNER_TEMP/status.json" \
+            '. + {deploymentUrl:$url, deploymentId:($status[0].id // $version), runId:$run}' "$report" \
+            | tee "$RUNNER_TEMP/deployment.json" >> "$GITHUB_STEP_SUMMARY"
+          unset GH_TOKEN
+          for attempt in 1 2 3 4; do
+            if node tools/experience/publish.mjs verify-live --base-url "$BASE" --expected-current "$(jq -er .current "$report")" \
+              --staged-build-id "$(jq -er .buildId "$report")" --manifest "$archive/audit.json"; then
+              break
+            fi
+            [[ "$attempt" -lt 4 ]] || exit 1
+            sleep 21
+          done
+      - if: always() && steps.deployment.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.resolve.outputs.mode == 'initial' && 'pages-deployment' || 'pages-deployment-stage' }}
+          path: ${{ runner.temp }}/deployment.json
+          if-no-files-found: error
+
+  build_promote:
+    needs: [resolve, build_stage, deploy_stage]
+    if: >-
+      always() && !cancelled() &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1 &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')) &&
+      needs.resolve.result == 'success' &&
+      ((needs.resolve.outputs.mode == 'release' && needs.build_stage.result == 'success' &&
+        needs.build_stage.outputs.noop != 'true' && needs.deploy_stage.result == 'success') ||
+       (needs.resolve.outputs.mode == 'rollback' && needs.build_stage.result == 'skipped' &&
+        needs.deploy_stage.result == 'skipped'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.22.1'
+          package-manager-cache: false
+      - name: Download staged archive
+        if: needs.resolve.outputs.mode == 'release'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pages-history-stage
+          path: ${{ runner.temp }}/prior
+      - name: Download prior audited archive
+        if: needs.resolve.outputs.mode == 'rollback'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pages-history
+          path: ${{ runner.temp }}/prior
+          run-id: ${{ needs.resolve.outputs.latest_run_id }}
+          github-token: ${{ github.token }}
+      - name: Select an audited retained build without rebuilding
+        env:
+          MODE: ${{ needs.resolve.outputs.mode }}
+          ROLLBACK_BUILD_ID: ${{ needs.resolve.outputs.rollback_build_id }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/archive"
+          mkdir "$archive"
+          node tools/experience/audit.mjs --root "$RUNNER_TEMP/prior/site" --all --prefix / --prefix /sgstory/ --report "$archive/prior.json"
+          previous_current=$(jq -er .current "$RUNNER_TEMP/prior/publish-report.json")
+          history_digest=$(jq -er .retainSha256 "$RUNNER_TEMP/prior/publish-report.json")
+          if [[ "$MODE" == release ]]; then
+            target_build_id=$(jq -er .buildId "$RUNNER_TEMP/prior/publish-report.json")
+          else
+            target_build_id="$ROLLBACK_BUILD_ID"
+            [[ "$target_build_id" != "$previous_current" ]] || { echo "::error::Rollback target is already live"; exit 1; }
+          fi
+          node tools/experience/publish.mjs promote --commit "${target_build_id:0:40}" --staged "$RUNNER_TEMP/prior/site" \
+            --expected-current "$previous_current" --history-index-sha256 "$history_digest" \
+            --target-build-id "$target_build_id" --out "$archive/site" --report "$archive/publish-report.json"
+          node tools/experience/audit.mjs --root "$archive/site" --all --prefix / --prefix /sgstory/ --report "$archive/audit.json"
+          jq -c '{phase,buildId,current,siteSha256,retainSha256}' "$archive/publish-report.json" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pages-history
+          path: ${{ runner.temp }}/archive
+          if-no-files-found: error
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/archive/site
+
+  deploy_promote:
+    needs: [resolve, build_promote]
+    if: >-
+      always() && !cancelled() &&
+      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1 &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')) &&
+      needs.resolve.result == 'success' && needs.build_promote.result == 'success' &&
+      (needs.resolve.outputs.mode == 'release' || needs.resolve.outputs.mode == 'rollback')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -183,17 +411,15 @@ jobs:
           set -euo pipefail
           archive="$RUNNER_TEMP/archive"
           report="$archive/publish-report.json"
-          if [[ -f "$archive/prior.json" ]]; then
-            previous=$(jq -er .previousCurrent "$report")
-            target=$(jq -er 'if .phase == "promote" then .buildId else .previousCurrent end' "$report")
-            node tools/experience/publish.mjs verify-live --base-url "$BASE" --expected-current "$previous" \
-              --staged-build-id "$target" --manifest "$archive/prior.json"
-          else
-            [[ "$(curl -sS --connect-timeout 10 --max-time 15 -o /dev/null -w '%{http_code}' "${BASE%/}/version.json")" == 404 ]]
-          fi
+          previous=$(jq -er .previousCurrent "$report")
+          target=$(jq -er .buildId "$report")
+          node tools/experience/publish.mjs verify-live --base-url "$BASE" --expected-current "$previous" \
+            --staged-build-id "$target" --manifest "$archive/prior.json"
       - name: Publish verified Pages artifact
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: github-pages
       - name: Record Pages deployment and verify live bytes
         env:
           BASE: ${{ steps.deployment.outputs.page_url }}
@@ -208,8 +434,14 @@ jobs:
             '. + {deploymentUrl:$url, deploymentId:($status[0].id // $version), runId:$run}' "$report" \
             | tee "$RUNNER_TEMP/deployment.json" >> "$GITHUB_STEP_SUMMARY"
           unset GH_TOKEN
-          node tools/experience/publish.mjs verify-live --base-url "$BASE" --expected-current "$(jq -er .current "$report")" \
-            --staged-build-id "$(jq -er .buildId "$report")" --manifest "$archive/audit.json"
+          for attempt in 1 2 3 4; do
+            if node tools/experience/publish.mjs verify-live --base-url "$BASE" --expected-current "$(jq -er .current "$report")" \
+              --staged-build-id "$(jq -er .buildId "$report")" --manifest "$archive/audit.json"; then
+              break
+            fi
+            [[ "$attempt" -lt 4 ]] || exit 1
+            sleep 21
+          done
       - if: always() && steps.deployment.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

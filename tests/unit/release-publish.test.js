@@ -56,20 +56,39 @@ test('bootstrap requires legacy bytes and an entirely empty history', async t =>
   await assert.rejects(verifyLive({ baseUrl: 'https://example.org/../wrong/', expectedCurrent: id, stagedBuildId: id }));
 });
 
-test('manual protected main only, serialized jobs with exact grants', () => {
-  assert.deepEqual(workflow.split('concurrency:')[0].split('on:\n')[1].split('\n').filter(line => /^  \w/.test(line)), ['  workflow_dispatch:']);
-  assert.match(workflow, /options: \[stage, promote\]/);
+const jobs = Object.fromEntries([...workflow.matchAll(/^  (\w+):\n([\s\S]*?)(?=^  \w+:|(?![\s\S]))/gm)]
+  .filter(m => m.index > workflow.indexOf('\njobs:')).map(([, name, body]) => [name, body]));
+
+test('only green main pushes and optional rollback dispatch can publish', () => {
+  assert.equal(workflow.split('on:\n')[1].split('concurrency:')[0].trimEnd(), `  workflow_run:
+    workflows: ['test']
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      rollback_build_id:
+        description: Optional retained build ID for compiled rollback (leave blank for normal release)
+        type: string
+        required: false`);
   assert.match(workflow, /concurrency:\n  group: pages-release-publish\n  cancel-in-progress: false/);
   assert.match(workflow, /^permissions: \{\}$/m);
-  assert.deepEqual([...workflow.matchAll(/^    permissions:\n((?:      [\w-]+: \w+\n)+)/gm)].map(m => m[1].trim()),
-    ['contents: read\n      actions: read', 'contents: read\n      pages: write\n      id-token: write']);
-  assert.equal(workflow.match(/^    runs-on: ubuntu-latest$/gm).length, 2);
-  const [build, deploy] = workflow.split('\n  deploy:\n');
-  assert.match(build, /^    timeout-minutes: 20$/m);
-  assert.match(deploy, /^    timeout-minutes: 15$/m);
   assert.doesNotMatch(workflow, /self-hosted|ci13600|pull-requests|gh release/);
-  assert.match(workflow, /github.ref == 'refs\/heads\/main' && github.ref_protected/);
-  assert.match(workflow, /deploy:\n    needs: build[\s\S]+name: github-pages/);
+  const limits = { resolve: 5, build_stage: 20, deploy_stage: 15, build_promote: 15, deploy_promote: 15 };
+  assert.deepEqual(Object.keys(jobs), Object.keys(limits));
+  for (const [name, body] of Object.entries(jobs)) {
+    const deploy = name.startsWith('deploy_');
+    const guard = body.split('    if: >-')[1].split('    runs-on:')[0].replace(/\s+/g, ' ');
+    assert(guard.includes("github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1 && " +
+      "(github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && " +
+      "github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && " +
+      "github.event.workflow_run.head_branch == 'main'))"), name);
+    assert(body.includes(`    runs-on: ubuntu-latest\n    timeout-minutes: ${limits[name]}\n`));
+    assert.equal(body.split('    permissions:\n')[1].split(/^    \w/m)[0].trim(),
+      deploy ? 'contents: read\n      pages: write\n      id-token: write' : 'contents: read\n      actions: read');
+    if (deploy) assert(body.includes('environment:\n      name: github-pages\n      url: ${{ steps.deployment.outputs.page_url }}'));
+    assert.match(body, /actions\/checkout@.*\n        with:\n          ref: main\n(          fetch-depth: 0\n)?          persist-credentials: false/);
+    if (name !== 'resolve') assert.match(body, /actions\/setup-node@.*\n        with:\n          node-version: '22.22.1'\n          package-manager-cache: false/);
+  }
 });
 
 test('official action pins, safe checkout and build gates precede site upload', () => {
@@ -89,17 +108,64 @@ test('official action pins, safe checkout and build gates precede site upload', 
     seen.add(name);
   }
   assert.deepEqual(seen, new Set(pins.keys()));
-  assert.equal(workflow.match(/persist-credentials: false/g).length, 2);
-  for (const [, shell] of workflow.matchAll(/run: \|\n((?:          .*\n)+)/g)) assert(!shell.includes('${{'));
-  const gate = workflow.split('uses: actions/upload-pages-artifact')[0];
-  for (const check of ['git merge-base --is-ancestor "$INPUT_COMMIT" origin/main', 'git rev-parse HEAD',
-    '.commit.verification.verified == true', 'test.yml/runs?branch=main&event=push', '22.22.1',
-    sha(readFileSync(join(ROOT, 'tools/experience/package-lock.json'))), 'sha256sum -c -',
-    'npm ci --prefix tools/experience --ignore-scripts', 'publish.mjs "$PHASE"',
-    'audit.mjs --root "$archive/site" --all --prefix / --prefix /sgstory/']) assert(gate.includes(check), check);
-  assert(gate.includes(`git archive ${legacyCommit} src assets |`));
-  assert(workflow.includes(`gh api "repos/$GITHUB_REPOSITORY/pages/deployments/$GITHUB_SHA" > "$RUNNER_TEMP/status.json" 2>/dev/null || echo '{}' > "$RUNNER_TEMP/status.json"`));
-  assert.match(workflow, /deploy-pages@[\s\S]+publish.mjs verify-live/);
+  assert.equal(workflow.match(/actions\/checkout@/g).length, 5);
+  assert.equal(workflow.match(/actions\/setup-node@/g).length, 4);
+  for (const [, shell] of workflow.matchAll(/^        (?:- )?run: (.*\n(?:          .*\n)*)/gm)) assert(!shell.includes('${{'));
+  const install = 'npm ci --prefix tools/experience --ignore-scripts';
+  const hash = sha(readFileSync(join(ROOT, 'tools/experience/package-lock.json')));
+  for (const [name, body] of Object.entries(jobs)) {
+    assert.equal(body.includes('npm ci'), name === 'build_stage');
+    assert.equal(body.includes(hash), name === 'build_stage');
+  }
+  const stage = jobs.build_stage;
+  assert(stage.includes(`echo '${hash}  tools/experience/package-lock.json' | sha256sum -c -\n          ${install}`));
+  assert(stage.includes(`git archive ${legacyCommit} src assets |`));
+  assert(stage.includes('git worktree add --detach "$RUNNER_TEMP/source" "$TARGET_COMMIT"'));
+  assert(stage.includes('[[ "$previous_current" == "$TARGET_COMMIT-"* ]]'));
+  assert(stage.includes('echo "noop=true"'));
+  assert.equal(stage.match(/if: steps.plan.outputs.noop != 'true'/g).length, 4);
+  for (const build of [stage, jobs.build_promote]) {
+    assert(build.split('uses: actions/upload-pages-artifact')[0].includes('audit.mjs --root "$archive/site" --all --prefix / --prefix /sgstory/'));
+  }
+});
+
+test('resolve authenticates the selected commit and skips only undeployed history gaps', () => {
+  const { resolve } = jobs;
+  for (const check of ['TARGET_COMMIT="${ROLLBACK_ID:0:40}"', 'TARGET_COMMIT="$WR_HEAD_SHA"', 'TARGET_COMMIT="$GITHUB_SHA"',
+    'git merge-base --is-ancestor "$TARGET_COMMIT" origin/main', '.commit.verification.verified == true',
+    '.commit.verification.reason == "valid"', 'test.yml/runs?branch=main&event=push&head_sha=$TARGET_COMMIT&per_page=1',
+    '.head_sha == $sha and .conclusion == "success"', '.id != ($self | tonumber)', 'sort_by(.id) | reverse',
+    'any(.artifacts[]?; .name == "pages-history" and (.expired | not))', 'latest="$run"', '[[ "$deployed" != false ]]',
+    '.id > ($last | tonumber) and .conclusion != "success"', 'all(.jobs[].steps[]?', '.conclusion == "skipped"',
+    '[[ -n "$latest" ]]']) assert(resolve.includes(check), check);
+  assert.doesNotMatch(resolve, /pages\.yml\/runs.*event=/);
+  assert.match(resolve, /Missing or expired pages-history.*\n +exit 1/);
+  for (const phase of ['staged', 'verified']) {
+    for (const op of ['==', '!=']) assert(resolve.includes(`.name ${op} "Publish ${phase} Pages artifact"`));
+  }
+});
+
+test('release promotes verified stage bytes and rollback bypasses both stage jobs', () => {
+  const promote = jobs.build_promote.replace(/\s+/g, ' ');
+  assert(promote.includes('always() && !cancelled()'));
+  assert(promote.includes("needs.resolve.outputs.mode == 'release' && needs.build_stage.result == 'success' && " +
+    "needs.build_stage.outputs.noop != 'true' && needs.deploy_stage.result == 'success'"));
+  assert(promote.includes("needs.resolve.outputs.mode == 'rollback' && needs.build_stage.result == 'skipped' && needs.deploy_stage.result == 'skipped'"));
+  assert(promote.includes('[[ "$target_build_id" != "$previous_current" ]]'));
+  assert(promote.includes('publish.mjs promote'));
+  assert.match(jobs.deploy_stage, /needs.build_stage.outputs.noop != 'true'/);
+  assert.match(jobs.deploy_promote, /needs.build_promote.result == 'success'/);
+  for (const phase of ['stage', 'promote']) {
+    const deploy = jobs['deploy_' + phase];
+    const artifact = phase === 'stage' ? "${{ needs.resolve.outputs.mode == 'initial' && 'github-pages' || 'github-pages-stage' }}" : 'github-pages';
+    assert(jobs['build_' + phase].includes('name: ' + artifact));
+    assert(deploy.includes('artifact_name: ' + artifact));
+    const [before, after] = deploy.split('uses: actions/deploy-pages@');
+    assert(before.includes('publish.mjs verify-live'));
+    assert(after.includes(`gh api "repos/$GITHUB_REPOSITORY/pages/deployments/$GITHUB_SHA" > "$RUNNER_TEMP/status.json" 2>/dev/null || echo '{}' > "$RUNNER_TEMP/status.json"`));
+    assert.match(after, /unset GH_TOKEN\s+for attempt in 1 2 3 4; do\s+if node tools\/experience\/publish.mjs verify-live[\s\S]+exit 1\s+sleep 21/);
+    assert(after.includes("always() && steps.deployment.outcome == 'success'"));
+  }
 });
 
 if (existsSync(join(ROOT, 'tools/experience/node_modules/esbuild'))) {

@@ -36,6 +36,10 @@ export async function configure(p, sample) {
   p.network = [];
   watch(p, { audit: p.network });
   const { width, height, mode } = sample;
+  // Chrome 144 can drop wheel input outside the headless window's backing surface.
+  const { windowId } = await p.command('Browser.getWindowForTarget');
+  await p.command('Browser.setWindowBounds', { windowId,
+    bounds: { width: Math.max(width, 1280) + 120, height: Math.max(height, 844) + 120 } });
   await p.command('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 600 });
   if (['safe', 'combined'].includes(mode)) await p.command('Emulation.setSafeAreaInsetsOverride',
     { insets: { top: 20, bottom: 16, left: 0, right: 0 } });

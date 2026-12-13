@@ -1,16 +1,22 @@
 # Pages release runbook
 
-Use one release owner, protected main, a required reviewer and a main-only deployment rule on the github-pages environment. Block other publishers. Dispatch only from main. Require a signed, verified commit on main with a successful push run of test.yml. Use a new dispatch for each step. No GitHub Release is involved.
+Use one release owner, protected main, a required reviewer and a main-only deployment rule on the github-pages environment. Block other publishers. Dispatch only from main. Require a signed, verified commit on main with a successful push run of test.yml. Start a fresh dispatch for a retry. Re-running an existing attempt is blocked. No GitHub Release is involved.
 
 ## Before switching
 
 1. Back up all six live HTML pages, the manifest, worker if present, every legacy runtime resource and all known deployed IDs with hashes. Compare the served bytes against the live Phase A main export below (Pages run 49172596736). Rehearse restoration. Stop on a mismatch, missing permissions, missing archives or a competing publisher.
 2. In an authorized window switch Settings → Pages → Source to GitHub Actions before a merge could overwrite the legacy site. Disable branch publishing. Confirm the old site is still reachable and has no C4 version.json. Legacy source pages have no active update probe.
-3. Dispatch pages.yml with phase stage, commit A, both expected_current_build_id and history_index_sha256 set to initial, include_legacy_snapshot checked and both optional IDs blank. Check the archive before approving deployment. This first stage sets the root to A and retains the live Phase A src and assets, including lazy modules.
-4. For every later run leave the legacy box clear. Supply history_artifact_run_id from the latest successful Pages run and expected_current_build_id and history_index_sha256 from its independently signed current and retainSha256. Compare the summary with your archive before approval. Stage B with its signed commit and no target. The root must stay on A. Verify B online, cold-load A's lazy resources and compare the root, worker and manifest to A.
-5. Dispatch promote with B's commit, target_build_id equal to the complete staged B ID, and the **stage** run's history inputs. This verifies B online again before flipping the aliases. Check B, cold and warm paths, saves, and all prior immutable URLs. Record the Pages deployment ID, URL, workflow run, hashes and results. Inspect the deploy-pages log for the numeric ID when the status lookup fails or omits the ID and the report falls back to the commit SHA.
+3. Confirm the environment rules before enabling automatic releases. Review the archive and compare the summary against your signed records before each deployment approval.
 
-If a deployment occurred but the run failed, freeze further dispatches. Reconcile the actual deployment and its archive before resuming. A failed verification is a release blocker.
+## Automatic releases and one-click dispatch
+
+A successful **test** push run on protected main triggers `pages.yml` via `workflow_run` with no inputs. The workflow checks the tested SHA for main ancestry, a valid signature and a successful latest push run of `test.yml`. For a manual release, choose **Pages release → Run workflow** on main and leave `rollback_build_id` blank. This `workflow_dispatch` selects the main SHA at dispatch time. Environment approvals still apply.
+
+- **First deployment** requires no published history and HTTP 404 for live `version.json`. It archives the Phase A runtime from the commit below and publishes A directly.
+- **Later releases** audit the latest successful published archive across both triggers. If the current build already matches the selected commit, the run reports a successful no-op without installing dependencies or deploying. Future runs skip these archive-free no-ops.
+- **Stage and promote** happen in one run. Staging adds immutable B while A stays current. After verifying live A and B, promotion selects B from the staged archive without rebuilding. Each deployment gets up to four live checks, with 21 seconds between attempts. Check cold and warm loads, saves and older immutable URLs. Record deployment IDs, URLs, workflow run, hashes and results. If the status lookup falls back to the commit SHA, find the numeric ID in the deploy-pages log.
+
+If a deployment may have occurred before failure, disable the Pages workflow and reconcile live bytes with the archive before resuming. The resolver blocks newer partial publishes and missing or expired history from a successful deployment. A fresh dispatch cannot bypass these checks.
 
 ## Local rehearsal
 
@@ -54,11 +60,13 @@ node tools/experience/audit.mjs --root "$D/check" --all --prefix / --prefix /sgs
 
 Audit checks/00.json through checks/63.json against version.json locally. Online, sample only the current pair, starting at twice floor(UTC seconds / 20) modulo 64. Try its neighbor on failure, then retry once next slot within 30 seconds. Require HTTP 200, Date within the request ±2 seconds, Age 0, final X-Cache MISS, no HIT, stale, Warning or redirect. Root alone cannot prove freshness. Test two networks, same-slot contention, warm A during the B switch, next slot, path reuse and no worker. Stop on stale results or unreliable evidence. A failed gate requires requalification before rollout.
 
-For compiled rollback choose promote, the prior compatible signed commit and retained ID, and the latest archive, digest and live current. Verify save compatibility first. Keep B and every earlier closure. For emergency source recovery freeze dispatches and restore Pages Source to Deploy from a branch → main / (root). Verify the zero-install source pages, saves and existing worker clients. Source mode has no compiled updates or offline guarantee.
+**Compiled rollback** requires one input. Check save compatibility and copy the full retained build ID (40 lowercase hex characters, a hyphen and 64 lowercase hex characters) from the latest published archive. Run **Pages release** on main with that ID in `rollback_build_id`. The workflow verifies the retained commit's signature, main ancestry and green push CI even if current main CI is broken. It skips staging, verifies the live target and promotes the retained bytes while preserving later builds. Missing history, an unknown ID or the already-current ID blocks rollback.
+
+**Emergency source recovery** requires stopping automatic releases too. Disable the Pages workflow, stop pending deployments and confirm no deployment is active. Preserve all archives and restore Pages Source to Deploy from a branch → main / (root). Verify the zero-install source pages, saves and existing worker clients. Source mode has no compiled updates or offline guarantee. Reconcile compiled history and live state before re-enabling automation.
 
 ## Archive and pins
 
-Sign and store each pages-history and pages-deployment bundle outside Actions before expiration. Retain the site, sibling site.meta including append-only retain.json and compiler graphs, reports and deployment evidence. Only site goes to Pages. Never silently garbage-collect. Block at 850 MB and plan migration preserving old URLs before the 1 GB hard limit. If an artifact expires, stop and restore from the signed archive or reconstruct and compare every hash and live immutable byte before a reviewed recovery. Never bootstrap over history.
+Sign and store each pages-history and pages-deployment bundle, including the corresponding -stage artifacts, outside Actions before expiration. Retain the site, sibling site.meta including append-only retain.json and compiler graphs, reports and deployment evidence. Only site goes to Pages. Never silently garbage-collect. Block at 850 MB and plan migration preserving old URLs before the 1 GB hard limit. If an artifact expires, stop and restore from the signed archive or reconstruct and compare every hash and live immutable byte before a reviewed recovery. Never bootstrap over history.
 
 | Action | Tag | Commit |
 | --- | --- | --- |

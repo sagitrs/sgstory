@@ -23,7 +23,7 @@
   outline: 2px solid #fff2b8;
   outline-offset: -3px;
 }
-.sandbox-entry :is(.portal-header button, .sandbox-lane button, #custom-printing) {
+.sandbox-entry :is(.portal-header button, .sandbox-lane button, :where(#custom-printing)) {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -62,10 +62,13 @@
 .sandbox-lane [aria-hidden] { grid-row: span 2; align-self: center; font-weight: bold; }
 .sandbox-entry small { font-size: max(12px, .86rem); color: var(--muted); }
 .sandbox-lane .short-example { display: none; }
-.sandbox-lane [data-play-lane] {
-  width: max(52px, 3.2rem);
+.sandbox-entry .sandbox-lane [data-play-lane] {
+  min-width: max(56px, 3.5rem);
+  width: auto;
+  min-height: 44px;
   aspect-ratio: 1;
-  padding: 2px;
+  padding: 6px 8px;
+  white-space: nowrap;
   font-weight: bold;
   color: var(--target);
   border-color: var(--accent);

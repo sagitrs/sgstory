@@ -35,7 +35,9 @@ function makeGraph(ctx) {
   return { ctx, master, compressor, voices: new Set(), lastPulse: -Infinity };
 }
 
-// Frequencies in Hz, lengths and offsets in milliseconds. Lower priorities yield first.
+// Frequencies in Hz, all recipe times in milliseconds. Lower priorities yield first.
+const softEdges = { attack: 2, release: 1 };
+
 function recipe(id, overkill, short, act) {
   const scale = short ? .65 : 1;
   function story(priority, ...parts) {
@@ -60,6 +62,18 @@ function recipe(id, overkill, short, act) {
     }
     case 'shop.pay': return story(2, [1180, 55, .050], [1580, 62, .040, 38]);
     case 'reward.take': return story(2, [[523, 659], 86, .055], [784, 91, .045, 52]);
+    case 'rest.fire': {
+      const fire = { filter: 'bandpass', hz: 760, q: .8, length: short ? 75 : 145,
+        peak: .055, offset: 0, ...softEdges, priority: 2 };
+      return short ? [fire] : [fire,
+        { filter: 'highpass', hz: 1650, length: 36, peak: .025, offset: 42, ...softEdges, priority: 1 }];
+    }
+    case 'legacy.rivet': {
+      const rivet = { wave: 'triangle', hz: [1320, 990], length: short ? 55 : 88,
+        peak: .075, offset: 0, ...softEdges, priority: 3 };
+      return short ? [rivet] : [rivet,
+        { hz: 1980, length: 48, peak: .025, offset: 0, ...softEdges, priority: 2 }];
+    }
     default: return pantheonRecipe(id, overkill, short);
   }
 }
@@ -237,18 +251,23 @@ function schedule(bus, cue, part, pan) {
     const envelope = ctx.createGain();
     nodes.push(envelope);
     gain = envelope.gain;
-    gain.setValueAtTime(floor, start);
-    gain.linearRampToValueAtTime(peak, start + Math.min(.005, length / 4000));
-    gain.exponentialRampToValueAtTime(floor, end);
+    const attack = part.attack ?? Math.min(5, length / 4);
+    const release = (part.release ?? 0) / 1000;
+    // A delayed source can start one sample before its gain automation in Chrome.
+    if (release) gain.value = 0;
+    gain.setValueAtTime(release ? 0 : floor, start);
+    gain.linearRampToValueAtTime(peak, start + attack / 1000);
+    gain.exponentialRampToValueAtTime(floor, end - release);
+    if (release) gain.linearRampToValueAtTime(0, end);
     if (filter) {
       source.buffer = bus.noise ??= makeNoise(ctx);
       const eq = ctx.createBiquadFilter();
       nodes.push(eq);
       eq.type = filter;
-      eq.Q.value = .8;
+      eq.Q.value = part.q ?? .8;
       sweep(eq.frequency, hz, start, end);
     } else {
-      source.type = 'sine';
+      source.type = part.wave ?? 'sine';
       sweep(source.frequency, hz, start, end);
     }
     if (ctx.createStereoPanner) {

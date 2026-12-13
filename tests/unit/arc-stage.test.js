@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { arcPublic, createArc, stepArc, storyCopy } from '../../src/engine/arc-run.js';
+import { campaignCase } from '../fixtures/arc-campaigns.js';
+import { towerTranslator } from '../../src/ui/tower-copy.js';
 import { arcStage, arcStageText, STAGE_TEXT_KEYS } from '../../src/ui/arc-stage.js';
 import { stageCase, fixtureCopy, fixtureItem, STAGE_CASES, STATES, campaignId, revision, seed }
   from '../fixtures/arc-stage.mjs';
@@ -230,8 +233,8 @@ test('R11 shows duel and deliver side by side with separate missing reasons', ()
   const actions = screen.html.match(/data-arc-endpoint-action="[^"]+"/g) ?? [];
   assert.equal(actions.length, 2, 'both endpoint buttons render');
   // Missing stamps and missing material are distinct, visible reasons.
-  assert.match(screen.html, /data-arc-reason="stamps">还缺 1 枚胜印（1\/2）/);
-  assert.match(screen.html, /data-arc-reason="material">缺少材料：炉渣/);
+  assert.match(screen.html, /data-arc-reason="stamps">还缺 1 枚胜印/);
+  assert.match(screen.html, /data-arc-reason="missingMaterial">胜印 1\/2 · 缺炉渣 ×1/);
   assert.match(screen.html, /data-arc-action="endpoint-duel"/);
   assert.ok(!choiceActions(screen).some(action => action.key === 'verb/-/deliver'));
   const deliver = screen.html.match(/<button[^>]*data-arc-endpoint-action="deliver"[^>]*>/)?.[0] ?? '';
@@ -239,11 +242,11 @@ test('R11 shows duel and deliver side by side with separate missing reasons', ()
   assert.doesNotMatch(deliver, /data-arc-action=/);
   // Once both conditions hold, the deliver button becomes a real mapped action.
   const ready = stageCase('endpoint');
-  ready.view.contract = { ...ready.view.contract, stamps: [5, 7], material: true, canDeliver: true };
+  ready.view.contract = { ...ready.view.contract, stamps: [5, 7], buildReady: true, material: true, canDeliver: true };
   ready.view.choices[1] = { ...ready.view.choices[1], enabled: true, reasonKey: null };
   const open = arcStage({ ...ready, copy: fixtureCopy, formatItem: fixtureItem });
-  assert.match(open.html, /data-arc-reason="stamps">胜印已齐（2\/2）/);
-  assert.match(open.html, /data-arc-reason="material">材料已备：炉渣/);
+  assert.match(open.html, /胜印 2\/2 · 炉渣已备/);
+  assert.equal(open.actions['endpoint-deliver'].key, 'verb/-/deliver');
   assert.ok(choiceActions(open).some(action => action.key === 'verb/-/deliver'));
 });
 
@@ -351,7 +354,7 @@ test('CSS stays under [data-arc], reuses the shared tokens and respects reduced 
     if (!selector || selector.startsWith('/*') || selector.startsWith('*') || selector.startsWith('@') ||
         selector.startsWith('}') || /^[a-z-]+\s*:/.test(selector) || selector.startsWith('--')) continue;
     if (!selector.endsWith('{')) continue;
-    assert.ok(selector.includes('[data-arc]'), `Unscoped selector: ${selector}`);
+    assert.ok(selector.includes('[data-arc]') || selector.startsWith('[data-arc-stage-host]'), `Unscoped selector: ${selector}`);
   }
   for (const token of ['--arc-panel', '--arc-accent', '--arc-text', '--arc-line',
     '--arc-radius', '--arc-gap', '--arc-muted']) {
@@ -405,5 +408,186 @@ test('localized floors, clear draft and inline labels read naturally', () => {
     assert.doesNotMatch(draft, />(Event|事件)</);
     assert.match(render('relic', locale).html, en ? /Rules: <\/span>/ : /规则：<\/span>/);
     assert.match(render('deploy', locale).html, en ? /Last step: <\/span>/ : /上一步结果：<\/span>/);
+  }
+});
+
+function replay(name, count) {
+  const { init, commands } = campaignCase(name, { job: 'warrior', seed: 0 });
+  return commands.slice(0, count).reduce((state, command) => stepArc(state, command).state, createArc(init));
+}
+
+function decisionScreen(view, { balance, locale = 'en', expanded = false } = {}) {
+  const screen = arcStage({ view, balance, locale, local: { dialog: expanded ? 'more' : null },
+    copy: storyCopy, formatItem: id => ({ name: towerTranslator(locale)(id) }) });
+  const buttons = [...screen.html.matchAll(/<button[^>]*>/g)].map(match => match[0]);
+  const keys = [];
+  for (const button of buttons) {
+    if (button.includes('aria-disabled="true"')) {
+      assert.doesNotMatch(button, /data-arc-action=/);
+      continue;
+    }
+    const key = button.match(/data-arc-action="([^"]+)"/)?.[1];
+    assert.ok(key && screen.actions[key], button);
+    assert.ok(button.includes(`data-arc-focus-key="${key}"`));
+    keys.push(key);
+    const action = screen.actions[key];
+    if (action.kind === 'choice') {
+      assert.ok(view.choices.some(c => c.key === action.key && c.enabled));
+      assert.ok(button.includes(`data-arc-choice-key="${action.key}"`));
+    }
+  }
+  assert.deepEqual(keys.sort(), Object.keys(screen.actions).sort());
+  assert.equal((screen.html.match(/data-arc="stage"/g) ?? []).length, 1);
+  if (screen.decision === 'endpoint') {
+    for (const verb of ['duel', 'deliver']) {
+      assert.equal(screen.html.split(`data-arc-endpoint-action="${verb}"`).length, 2);
+    }
+    assert.equal(screen.html.match(/data-arc-endpoint-action=/g).length, 2);
+  }
+  return screen;
+}
+
+const arrival = replay('legacy', 50);
+const f0 = arcPublic(arrival);
+const freight = f0.choices.find(c => c.key === 'freight/sealed-forge-core/-');
+const shop = arcPublic(replay('shop'));
+
+test('F0 quotes freight once and F1 keeps delivery as a separate confirmed action', () => {
+  assert.equal(f0.revision, 50);
+  const screen = decisionScreen(f0, { balance: 53 });
+  assert.equal(screen.decision, 'endpoint');
+  assert.match(screen.html, /Escort 2\/2 · Missing Sealed Forge Core/);
+  assert.match(screen.html, /Buy core 30G · 53 → 23G/);
+  assert.match(screen.html, /Duel · Piston Colossus, 78 HP\. Defeat ends the leg\./);
+  assert.match(screen.html, /Deliver · Spend the core to clear without fighting\./);
+  assert.doesNotMatch(screen.html, /60G|attack\/|data-arc-action="endpoint-deliver"/);
+  assert.deepEqual(screen.actions['endpoint-freight'], { kind: 'choice', key: freight.key });
+  assert.equal(screen.actions['endpoint-duel'].key, 'duel/colossus/-');
+  assert.match(screen.html, /endpoint-freight"[^>]*data-arc-confirm="true"/);
+  const zh = decisionScreen(f0, { balance: 53, locale: 'zh' });
+  assert.match(zh.html, /胜印 2\/2 · 缺封印炉芯 ×1/);
+  assert.match(zh.html, /购买炉芯 30G · 53 → 23G/);
+  assert.match(zh.html, /决斗 · 活塞巨像 78 HP，战败结束本程/);
+  assert.match(zh.html, /交付 · 消耗炉芯，免战通层/);
+
+  const { commands } = campaignCase('legacy');
+  const f1 = arcPublic(stepArc(arrival, commands[50]).state);
+  assert.equal(f1.revision, 51);
+  assert.equal(f1.scene, 'endpoint');
+  const ready = decisionScreen(f1, { balance: 23 });
+  assert.match(ready.html, /Sealed Forge Core ready · Balance 23G/);
+  assert.doesNotMatch(ready.html, /endpoint-freight|Buy core/);
+  assert.match(ready.html, /arc-primary" data-arc-action="endpoint-deliver"[^>]*data-arc-confirm="true"/);
+  assert.equal(ready.actions['endpoint-deliver'].key, 'deliver/crown-anvil/-');
+  assert.ok(ready.actions['endpoint-duel']);
+});
+
+test('F−, missing stamps and build restrictions show why delivery remains locked', () => {
+  const denied = decisionScreen(arcPublic(replay('endpoint-denied')));
+  assert.match(denied.html, /Escort 0\/2 · Sealed Forge Core ready/);
+  assert.match(denied.html, /data-arc-reason="contractRequired"/);
+  assert.match(denied.html, /Need 2 more stamps/);
+  assert.ok(denied.actions['endpoint-duel']);
+  assert.doesNotMatch(denied.html, /endpoint-freight|data-arc-action="endpoint-deliver"/);
+  const blocked = decisionScreen({ ...f0, contract: { ...f0.contract, stamps: [5], buildReady: false },
+    choices: f0.choices.map(c => c.key.startsWith('deliver/') ? { ...c, reasonKey: 'contractRequired' } : c) });
+  assert.match(blocked.html, /Escort 1\/2 · Missing Sealed Forge Core/);
+  assert.match(blocked.html, /data-arc-reason="contractRequired">Need 1 more stamp/);
+  assert.match(blocked.html, /data-arc-reason="buildRequired"/);
+  assert.doesNotMatch(blocked.html, /Accept the escort|data-arc-action="endpoint-deliver"/);
+  const unbuilt = decisionScreen({ ...f0, contract: { ...f0.contract, material: true, buildReady: false },
+    choices: f0.choices.filter(c => c !== freight).map(c =>
+      c.key.startsWith('deliver/') ? { ...c, reasonKey: 'buildRequired', cost: { gold: 0 } } : c) });
+  assert.equal(unbuilt.html.match(/data-arc-reason="buildRequired"/g).length, 1);
+  assert.equal(unbuilt.actions['endpoint-deliver'], undefined);
+});
+
+test('missing freight, unknown balance and zero gold never invent a quote or an action', () => {
+  const without = decisionScreen({ ...f0, choices: f0.choices.filter(c => c !== freight) });
+  assert.doesNotMatch(without.html, /30G|endpoint-freight|Balance|→/);
+  assert.match(decisionScreen(f0).html, /Buy core 30G<\/button>/);
+  const poor = decisionScreen({ ...f0, choices: f0.choices.map(c => c === freight ?
+    { ...c, enabled: false, intent: null, args: { shortfall: 30 }, reasonKey: 'notEnoughGold' } : c) }, { balance: 0 });
+  assert.match(poor.html, /Balance 0G/);
+  assert.match(poor.html, /Buy core 30G · 30G short/);
+  assert.match(poor.html, /data-arc-reason="notEnoughGold"/);
+  assert.doesNotMatch(poor.html, /data-arc-action="endpoint-freight"|60G/);
+});
+
+test('F+ only registers available readers, prefers duel to attack and rejects duplicate public keys', () => {
+  const closed = decisionScreen(f0);
+  assert.match(closed.html, /aria-expanded="false"[^>]*>Talk &amp; inspect/);
+  assert.deepEqual(closed.actions.more, { kind: 'local', id: 'more' });
+  assert.doesNotMatch(closed.html, /endpoint-talk|endpoint-observe/);
+  const open = decisionScreen(f0, { expanded: true });
+  assert.match(open.html, /aria-expanded="true"/);
+  assert.equal(open.actions['endpoint-talk'].key, 'talk/colossus/-');
+  assert.equal(open.actions['endpoint-observe'].key, 'observe/crown-anvil/-');
+  const choices = f0.choices.filter(c => !/^(duel|talk)\//.test(c.key)).map(c =>
+    c.key.startsWith('observe/') ? { ...c, enabled: false, intent: null } : c);
+  const alias = decisionScreen({ ...f0, choices }, { expanded: true });
+  assert.equal(alias.actions['endpoint-duel'].key, 'attack/colossus/-');
+  assert.match(alias.html, /If you lose to Piston Colossus, the leg ends/);
+  assert.doesNotMatch(alias.html, /aria-expanded|endpoint-observe|\d+ HP/);
+  assert.throws(() => decisionScreen({ ...f0, choices: [...choices, freight] }), /duplicate choice key/);
+});
+
+test('later floors resolve authored opponents and use the projected material and charge', () => {
+  const screen = decisionScreen({ ...f0, contract: { ...f0.contract, itemId: 'tide-flask', material: true, canDeliver: true },
+    choices: [{ key: 'duel/varna/-', enabled: true, args: { hp: 108 } },
+      { key: 'deliver/weir-intake/-', enabled: true, cost: { gold: 7 } }] });
+  assert.match(screen.html, /Varna of the Weir, 108 HP/);
+  assert.match(screen.html, /Tide Flask \+ 7G/);
+});
+
+test('R11 alone never replaces rewards, drafts, doors, fights or pending choices', () => {
+  for (const name of ['relic', 'clear', 'doors', 'escort', 'deploy']) {
+    const config = stageCase(name);
+    config.view.row = 11;
+    const screen = render(name, 'zh', config);
+    assert.equal(screen.decision, null);
+    assert.doesNotMatch(screen.html, /data-arc-endpoint-action/);
+  }
+  assert.equal(decisionScreen({ ...f0, pending: { kind: 'legacy' } }).decision, null);
+  assert.equal(decisionScreen({ ...f0, scene: 'reward', choices: [] }).decision, null);
+});
+
+test('S0 and S+ pin one pass outside the fold and retain smith selection and payment', () => {
+  assert.equal(shop.revision, 22);
+  for (const expanded of [false, true]) {
+    const { html, actions, decision } = decisionScreen(shop, { expanded, locale: 'zh' });
+    assert.equal(decision, 'shop');
+    assert.equal(actions['choice-1'].key, 'smith/-/-');
+    assert.equal(actions['choice-2'].key, 'buy/good/-');
+    assert.match(html, /smith\/-\/-"[^>]*data-arc-confirm="true" data-arc-picker="card"/);
+    assert.match(html, /buy\/good\/-"[^>]*data-arc-confirm="true"/);
+    assert.match(html, /代价 25G.*代价 30G/s);
+    assert.ok(html.indexOf('data-arc-action="more"') < html.indexOf('data-arc-choice="smith/-/-"'));
+    assert.equal(html.match(/pass\/-\/-/g).length, 1);
+    assert.match(html, /<footer[^>]*><button[^>]*data-arc-action="shop-leave" data-arc-choice-key="pass\/-\/-"/);
+    assert.doesNotMatch(html, /shop-leave"[^>]*data-arc-confirm/);
+    assert.deepEqual(actions['shop-leave'], { kind: 'choice', key: 'pass/-/-' });
+    if (!expanded) {
+      assert.match(html, /更多（5）/);
+      assert.doesNotMatch(html, /notEnoughGold|observe\//);
+    } else {
+      assert.match(html, /收起选项/);
+      assert.equal(html.match(/data-arc-reason="notEnoughGold"/g).length, 4);
+      assert.match(html, /代价 200G.*还差 170G/s);
+      assert.equal(actions['choice-7'].key, 'observe/shop-counter/-');
+    }
+  }
+});
+
+test('no synthetic shop leave and event pass stays in its original fold', () => {
+  const choices = shop.choices.filter(c => c.key !== 'pass/-/-');
+  assert.doesNotMatch(decisionScreen({ ...shop, choices }).html, /shop-leave/);
+  assert.doesNotMatch(decisionScreen({ ...shop, choices: [...choices, { key: 'pass/-/-', enabled: false }] }).html, /shop-leave/);
+  for (const row of [3, 6]) {
+    const event = { ...shop, scene: 'event', row };
+    assert.doesNotMatch(decisionScreen(event).html, /pass\/-\/-|shop-leave/);
+    const open = decisionScreen(event, { expanded: true });
+    assert.equal(open.decision, null);
+    assert.equal(open.actions['choice-3'].key, 'pass/-/-');
   }
 });

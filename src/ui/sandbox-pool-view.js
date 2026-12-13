@@ -12,7 +12,7 @@ import { esc } from './components/primitives.js';
 import { printingBadge } from './floor-pack-view.js';
 import { labTranslator } from './lab-copy.js';
 import { portalTranslator } from './portal-copy.js';
-import { sandboxName, sandboxText, sandboxTranslator } from './sandbox-pool-copy.js';
+import { endpointTargetName, sandboxName, sandboxText, sandboxTranslator } from './sandbox-pool-copy.js';
 import { towerTranslator } from './tower-copy.js';
 import { button } from './worlds-view.js';
 
@@ -158,8 +158,8 @@ export function encounterDetails(printing, locale) {
     ${faces.get(printing.faceId) > 1 ? paragraph(t('shared')) : ''}
     ${def.enemies ? line('formation', def.enemies.map(enemy => `${sandboxName(enemy, locale)} (${enemy.maxHp} HP)`).join(' · ')) : ''}
     ${def.cast?.length ? line('cast', names(def.cast)) : ''}${def.fixtures?.length ? line('fixtures', names(def.fixtures)) : ''}
-    ${endpoint ? `<h3>${esc(t('contract'))}</h3>${line('duel', `${sandboxName(endpoint.targets[0], locale)} · ${endpoint.hp} HP`)}
-      ${line('deliver', sandboxName(endpoint.targets[1], locale))}${line('freight', `${tt(endpoint.itemId)} · ${t('shopPrice')} ${tt('goldShort', endpoint.price)}`)}
+    ${endpoint ? `<h3>${esc(t('contract'))}</h3>${line('duel', `${endpointTargetName(endpoint.targets[0], locale)} · ${endpoint.hp} HP`)}
+      ${line('deliver', endpointTargetName(endpoint.targets[1], locale))}${line('freight', `${tt(endpoint.itemId)} · ${t('shopPrice')} ${tt('goldShort', endpoint.price)}`)}
       ${line('tributeBase', tt('goldShort', endpoint.tribute))}` : ''}`;
 }
 

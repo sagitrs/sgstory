@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { arcPanel, arcText, PANEL_NAMES } from '../../src/ui/arc-panels.js';
+import { arcPanel, arcText, PANEL_NAMES, setRecallIntent } from '../../src/ui/arc-panels.js';
 import { panelCase, campaignId, revision, seed, STATES } from '../fixtures/arc-panels.mjs';
 
 const CSS = readFileSync(new URL('../../src/ui/styles/arc-panels.css', import.meta.url), 'utf8');
@@ -9,8 +9,8 @@ const panel = (name, extra = {}) => arcPanel({ name, ...panelCase('fight'), ...e
 const actionsOf = screen => Object.values(screen.actions);
 const markup = screen => screen.html;
 
-test('exports the seven frozen panel names and rejects anything else', () => {
-  assert.deepEqual([...PANEL_NAMES].sort(), ['advanced', 'legacy', 'letter', 'pause', 'recall', 'refit', 'start']);
+test('exports the eight frozen panel names and rejects anything else', () => {
+  assert.deepEqual([...PANEL_NAMES].sort(), ['advanced', 'journey', 'legacy', 'letter', 'pause', 'recall', 'refit', 'start']);
   for (const name of ['unknown', '', '__proto__', 'Start']) {
     assert.throws(() => arcPanel({ name, ...panelCase('fight') }), /Unknown arc panel/);
   }
@@ -23,7 +23,7 @@ test('only start and advanced allow a missing view on an empty save', () => {
     assert.equal(typeof screen.html, 'string');
     assert.deepEqual(screen.vm, null);
   }
-  for (const name of ['pause', 'legacy', 'refit', 'letter']) {
+  for (const name of ['pause', 'journey', 'legacy', 'refit', 'letter']) {
     assert.throws(() => arcPanel({ name, view: null, local: null, locale: 'zh' }), /requires a view/);
   }
   assert.throws(() => arcPanel({ name: 'recall', view: null, local: null, locale: 'zh' }), /requires a view/);
@@ -46,7 +46,7 @@ test('every root wrapper carries [data-arc] and vm is always null', () => {
 
 test('every interactive control maps to a unique action and local IDs are the frozen set', () => {
   const allowed = new Set(['advanced', 'more', 'pause', 'resume', 'recall', 'cancel', 'camp', 'tavern', 'sandbox',
-    'seed', 'principal', 'select-card', 'select-slot', 'unpair', 'keep']);
+    'seed', 'principal', 'select-card', 'select-slot', 'unpair', 'keep', 'drop', 'journey']);
   for (const { state, panel: name, case: caseName } of STATES) {
     const screen = arcPanel({ name, ...panelCase(caseName, 'en') });
     const keys = new Set();
@@ -122,30 +122,137 @@ test('pause offers resume and camp but emits no settlement command', () => {
 test('recall distinguishes lostGold 0 from non-zero and shows each warning', () => {
   const safe = arcPanel({ name: 'recall', ...panelCase('recall-safe'), locale: 'en' });
   assert.match(safe.html, /data-arc-lost="0"/);
-  assert.match(safe.html, /Nothing is lost on this return\./);
+  assert.match(safe.html, /Gold lost<\/dt><dd>0G/);
   assert.doesNotMatch(safe.html, /data-arc-warning="emergency"/);
 
   const fight = arcPanel({ name: 'recall', ...panelCase('recall-fight'), locale: 'en' });
   assert.match(fight.html, /data-arc-lost="35"/);
-  assert.match(fight.html, /35G will not come back\./);
+  assert.match(fight.html, /Gold lost<\/dt><dd>35G/);
   assert.match(fight.html, /data-arc-warning="emergency"/);
 
   const mine = arcPanel({ name: 'recall', ...panelCase('recall-minigame'), locale: 'en' });
   assert.match(mine.html, /data-arc-warning="minigame"/);
   // Recall surfaces principal, returned gold, keep cap, HP and next stops.
-  for (const token of [/data-arc-principal>40</, /data-arc-returned>60</, /Keep up to 2\./, /HP after first aid/,
+  for (const token of [/data-arc-principal>40</, /data-arc-returned>60</, /Keep cap<\/dt><dd>1\/2/, /HP after first aid/,
     /F22 · Row 1/, /Stored automatically/]) assert.match(safe.html, token);
 });
 
-test('recall per-item keep toggles map to the keep local action', () => {
-  const screen = arcPanel({ name: 'recall', ...panelCase('recall-safe'), locale: 'en' });
-  const spoils = [...screen.html.matchAll(/data-arc-spoil="([^"]+)"/g)].map(match => match[1]);
-  assert.deepEqual(spoils, ['spoil:a', 'spoil:b']);
-  const keepActions = actionsOf(screen).filter(action => action.kind === 'local' && action.id === 'keep');
-  assert.equal(keepActions.length, 4);
-  assert.deepEqual(new Set(keepActions.map(action => action.value)), new Set(['spoil:a', 'spoil:b']));
-  // The fixture keeps spoil:a, so its keep toggle is pressed.
-  assert.match(screen.html, /data-arc-value="spoil:a"[^>]*aria-pressed="true"|aria-pressed="true"[^>]*data-arc-value="spoil:a"/);
+test('recall applies explicit requests in order, including repeated requests at capacity', () => {
+  const eligible = Object.freeze(['a', 'b']);
+  let kept = [];
+  function step(cap, id, desired, expected, reason = null) {
+    const result = setRecallIntent(Object.freeze(kept), eligible, cap, id, desired);
+    assert.notEqual(result.keptIds, kept);
+    assert.deepEqual(result, { keptIds: expected, reason });
+    kept = result.keptIds;
+  }
+  step(1, 'a', 'drop', []);
+  step(1, 'a', 'drop', []);
+  step(1, 'a', 'keep', ['a']);
+  step(1, 'a', 'keep', ['a']);
+  step(1, 'b', 'keep', ['a'], 'full');
+  step(1, 'a', 'drop', []);
+  step(1, 'b', 'keep', ['b']);
+  step(1, 'a', 'drop', ['b']);
+  step(2, 'a', 'keep', ['b', 'a']);
+  step(2, 'b', 'drop', ['a']);
+  step(2, 'x', 'keep', ['a'], 'ineligible');
+  step(2, 'a', 'drop', []);
+  step(0, 'b', 'keep', [], 'full');
+  step(0, 'b', 'drop', []);
+});
+
+test('invalid recall input precedes both capacity and idempotence', () => {
+  for (const [kept, eligible, cap, id = 'a', desired = 'keep'] of [
+    [null, ['a'], 1], [['a'], null, 1], [['a'], ['a', 'a'], 1], [['a', 'a'], ['a'], 2],
+    [['x'], ['a'], 1, 'a', 'drop'], [['a'], ['a'], 0], [['a'], ['a'], 1, 'x'],
+    [['a'], ['a'], 1, 'a', 'toggle'], [[1], ['a'], 1], [[], ['a', 1], 1],
+    [[], ['a', ''], 1], [[], Array(1), 1], [[], ['a'], 0, null, 'drop'],
+    ...[-1, 0.5, '1', NaN, Infinity, Number.MAX_SAFE_INTEGER + 1].map(n => [[], ['a'], n]),
+  ]) {
+    const result = setRecallIntent(Object.freeze(kept), Object.freeze(eligible), cap, id, desired);
+    assert.notEqual(result.keptIds, kept);
+    assert.deepEqual(result, { keptIds: kept ?? [], reason: 'ineligible' });
+  }
+});
+
+test('recall registers explicit keep/drop pairs with keyboard-accessible pressed states', () => {
+  const { html, actions } = arcPanel({ name: 'recall', ...panelCase('recall-safe', 'en') });
+  assert.deepEqual(actions, {
+    'keep-0': { kind: 'local', id: 'keep', value: 'spoil:a' },
+    'discard-0': { kind: 'local', id: 'drop', value: 'spoil:a' },
+    'keep-1': { kind: 'local', id: 'keep', value: 'spoil:b' },
+    'discard-1': { kind: 'local', id: 'drop', value: 'spoil:b' },
+    'cancel-recall': { kind: 'local', id: 'cancel' },
+    'confirm-recall': { kind: 'local', id: 'recall' },
+  });
+  const rows = [...html.matchAll(/data-arc-spoil="([^"]+)"><div [^>]*role="group" aria-label="([^"]+)">([\s\S]*?)<\/div>/g)];
+  assert.deepEqual(rows.map(row => row.slice(1, 3)), [['spoil:a', 'Twin Cut+'], ['spoil:b', 'Grit']]);
+  rows.forEach(([, id, , row], i) => {
+    const buttons = [...row.matchAll(/<button type="button"[^>]*data-arc-action="([^"]+)" data-arc-value="([^"]+)" aria-pressed="(true|false)"/g)];
+    assert.deepEqual(buttons.map(button => button.slice(1)), [
+      [`keep-${i}`, id, String(i === 0)], [`discard-${i}`, id, String(i !== 0)],
+    ]);
+    assert.doesNotMatch(row, /disabled|tabindex/);
+  });
+  assert.match(html, /<h1 [^>]*tabindex="-1"/);
+  assert.match(html, /data-arc-recall-scroll>[\s\S]*data-arc-recall-warning>[\s\S]*<footer[\s\S]*cancel-recall[\s\S]*confirm-recall/);
+  assert.match(html, /F23 · Row 2 · door 2/);
+  assert.match(html, /Keep Twin Cut\+<\/span> · Drop 1/);
+  assert.match(html, /Stored automatically · 1/);
+});
+
+test('recall feedback uses ordered, numbered, once-escaped names in both languages', () => {
+  for (const locale of ['zh-CN', 'en']) {
+    const data = panelCase('recall-safe', locale);
+    const en = locale === 'en';
+    data.local.recallReason = 'full';
+    data.view.recall.keepCap = 1;
+    data.labels.spoils['spoil:a'] = en ? 'Slag Apron' : '炉裙';
+    const render = () => arcPanel({ name: 'recall', ...data, locale }).html;
+    assert.match(render(), en ? /Full\. Drop Slag Apron to swap\./ : /已满，先放弃炉裙才能换一件/);
+    data.view.recall.keepCap = 2;
+    data.local.keptIds = ['spoil:b', 'spoil:a'];
+    data.labels.spoils = { 'spoil:a': '<A&B>', 'spoil:b': '<A&B>' };
+    const html = render();
+    assert.match(html, /&lt;A&amp;B&gt; #2(?:、|, )&lt;A&amp;B&gt; #1/);
+    assert.doesNotMatch(html, /<A&B>|&amp;lt;|&amp;amp;/);
+    assert.match(html, /<details><summary>.*2<\/summary>.*#2.*#1<\/details>/);
+    assert.match(html, /<footer[\s\S]*?2.*#2<\/span> · .*0/);
+    data.local.recallReason = 'ineligible';
+    assert.match(render(), en ? /Selection unavailable/ : /选择已失效/);
+  }
+});
+
+test('zero slots list lost items without controls, and zero gold never obscures emergency loss', () => {
+  const data = panelCase('recall-fight', 'en');
+  Object.assign(data.view.recall, { keepCap: 0, lostGold: 0, next: [] });
+  const { html, actions } = arcPanel({ name: 'recall', ...data });
+  assert.deepEqual(Object.keys(actions), ['cancel-recall', 'confirm-recall']);
+  assert.doesNotMatch(html, /aria-pressed|Nothing is lost|safe|free/i);
+  assert.match(html, /data-arc-recall-warning><p .*Emergency recall/);
+  assert.match(html, /Items lost · 1[\s\S]*Twin Cut\+/);
+  assert.match(html, /Keep 0<\/span> · Drop 1/);
+  assert.match(html, /Next stops<\/strong> · Unknown/);
+  Object.assign(data.view.recall, { eligibleIds: [], next: undefined });
+  const empty = arcPanel({ name: 'recall', ...data, locale: 'zh' }).html;
+  assert.match(empty, /未知/);
+  assert.match(empty, /没有需要取舍/);
+  assert.match(empty, /保留 0<\/span> · 放弃 0 件/);
+});
+
+test('journey previews position, escort, stops and recall loss, with only a back action without a quote', () => {
+  const { actions, html } = arcPanel({ name: 'journey', ...panelCase('recall-safe', 'en') });
+  assert.deepEqual(actions, { recall: { kind: 'local', id: 'recall' }, 'cancel-journey': { kind: 'local', id: 'cancel' } });
+  for (const text of ['F21 · Row 3', 'Escort 1/2', 'F23 · Row 2 · door 2', 'Temporary recall', 'Gold lost 0G',
+    'Review recall', 'Back to run']) assert.ok(html.includes(text), text);
+  const fight = arcPanel({ name: 'journey', ...panelCase('recall-fight') });
+  assert.match(fight.html, /紧急召回 · 失去金币 35G/);
+  assert.match(fight.html, /查看召回代价/);
+  const unavailable = panel('journey');
+  assert.deepEqual(unavailable.actions, { 'cancel-journey': { kind: 'local', id: 'cancel' } });
+  assert.doesNotMatch(unavailable.html, /查看召回代价/);
+  assert.match(unavailable.html, /返回冒险/);
 });
 
 test('legacy shows two columns, caps at two pairs and rejects duplicate ids or slots', () => {
@@ -348,7 +455,7 @@ test('recall tolerates negative lostGold by treating it as zero', () => {
   caseData.view.recall.lostGold = -5;
   const screen = arcPanel({ name: 'recall', ...caseData, locale: 'en' });
   assert.match(screen.html, /data-arc-lost="0"/);
-  assert.match(screen.html, /Nothing is lost on this return\./);
+  assert.match(screen.html, /Gold lost<\/dt><dd>0G/);
 });
 
 test('markup never emits a stamp, a settlement intent or a storage call', async () => {

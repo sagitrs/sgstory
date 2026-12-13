@@ -283,6 +283,7 @@ async function visuals(h) {
         await load(guard, action('escort-guard'));
         await shot('fight-guard');
         await load(await fixture('recall'), end);
+        await click(p, action('journey'));
         await click(p, action('recall'));
         await ready(p, action('confirm-recall'));
         await shot('recall-preview');

@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { capture, click, context, contract, end, key, locales, navigate, options, project, ready,
   report, rootOf, run, selected, sha, sizes, unpack } from './arc-journeys.mjs';
 
+const guardKey = 'sgstory.endTurnGuard.v1';
 const depths = [21, 24, 29];
 const metrics = ['setup', 'cold', 'prime', 'hot', 'afterCAS', 'interactive', 'animation'];
 function stats(values) {
@@ -81,7 +82,8 @@ function instrument(key, selector, real) {
 
 async function sample(h, ctx, p, fixture, depth, index) {
   const t = performance.now();
-  const installed = await ctx.load(p, fixture);
+  const installed = await ctx.load(p, fixture, undefined, ctx.real ?
+    page => page.evaluate(k => localStorage.setItem(k, '0'), guardKey) : undefined);
   await ready(p, end);
   const setup = installed - t;
   const base = rootOf(fixture);
@@ -129,7 +131,8 @@ export async function speed(harness) {
       assert.equal(project(ctx.api, fixture).view.depth, 'tower:' + depth);
       for (let i = 0; i < 35; i++) {
         if (rows.length) await navigate(p, 'assets/icon.svg');
-        rows.push(await sample(h, ctx, p, fixture, depth, i));
+        try { rows.push(await sample(h, ctx, p, fixture, depth, i)); }
+        finally { if (ctx.real) await p.evaluate(k => localStorage.removeItem(k), guardKey); }
       }
       if (depth === 29) for (const locale of locales) for (const size of sizes) {
         const shot = await ctx.page(locale, size, new URL(size === sizes[1] ? 'sgstory/' : './', h.baseURL).href);

@@ -1,5 +1,6 @@
 import { arc } from './arc-link.js';
-import { sameData } from '../engine/types.js';
+import { setRecallIntent } from './arc-panels.js';
+import { COMBAT_PHASES, deepFreeze, sameData } from '../engine/types.js';
 import { STARTING_GOLD } from '../worlds/climb-rules.js';
 import { validWorldSeed } from '../engine/world-expedition.js';
 import { isDigCellAction } from '../engine/dwarven-vein-dig.js';
@@ -38,7 +39,7 @@ import { combatPaceMarkup, mountCombatPace, paintCombatPacePreferences } from '.
 import { appearanceMarkup, paintTravelerPreferences, travelerIdentity, travelerTranslator } from './traveler-copy.js';
 import { jobLockLabel, travelerJobSheet } from './traveler-view.js';
 import { towerTranslator } from './tower-copy.js';
-import { embarkQuote, towerCombatPreview, towerDestinationMarkup, towerForecast, towerLoadoutMarkup, towerMarkup, towerModel,
+import { embarkQuote, endGuardCopy, endRisk, needsEndGuard, towerCombatPreview, towerDestinationMarkup, towerForecast, towerLoadoutMarkup, towerMarkup, towerModel,
   towerOutcome, towerPackMarkup, towerPicker, towerRecallSheet, towerVaultMarkup } from './tower-view.js';
 import { hamletTranslator } from './hamlet-copy.js';
 import { buildingSheet, destinationMarkup, hamletForecast, hamletMarkup, hamletModel, hamletOutcome, hamletPackInfo,
@@ -66,10 +67,10 @@ let storyRaw, storyParts = new Map(), snapshot, slot, recovery, migration;
 let publishedRoot, generation, arcSession, unavailable = false;
 let discovering = false, screen, screenState, view;
 function freshLocal() {
-  return { advanced: false, expanded: false, dialog: null, pairs: [], keptIds: [], dismissed: false,
+  return { advanced: false, expanded: false, dialog: null, pairs: [], keptIds: [], recallReason: null, dismissed: false,
     seed: '', loadout: newLoadout(), selectedId: null };
 }
-let local = freshLocal();
+let local = freshLocal(), recallContext;
 const stagedParts = new Map();
 const writerStorage = storage && {
   getItem(key) {
@@ -225,6 +226,8 @@ function storyPortal() {
 }
 
 function render() {
+  disarmEnd();
+  if (isArc(snapshot) && guardEnabled === undefined) syncGuard();
   if (vm) input.clear();
   arrow.hide();
   climbAim.setAttribute('hidden', '');
@@ -275,15 +278,17 @@ function render() {
     bands.querySelector('[data-arc]')?.insertAdjacentHTML('afterbegin',
       button('suspend-story', locale === 'zh' ? '暂停' : 'Pause', 'class="arc-control"'));
   }
-  if (local.dialog === 'recall') {
-    const panel = bands.querySelector('[data-arc="recall"]');
-    const warn = text => panel?.querySelector('header')?.insertAdjacentHTML('afterend',
-      `<p class="arc-warning" role="alert">${esc(text)}</p>`);
-    if (state.scene.kind === 'minigame') warn(minigameText('loss', locale, state.scene.gameId));
-    if (view.pending || (view.contract?.accepted && state.scene.kind === 'fight')) {
-      warn(locale === 'zh' ? '召回将放弃当前未完成的选择或护送，本战不会获得胜印。' :
-        'Recall abandons the current choice or escort. This fight earns no stamp.');
-    }
+  if (local.dialog === 'recall' && view?.recall) {
+    const warnings = bands.querySelector('[data-arc-recall-warning]');
+    const warn = (kind, text) => {
+      if (!warnings || warnings.querySelector(`[data-arc-warning="${kind}"]`)) return;
+      warnings.insertAdjacentHTML('beforeend', `<p class="arc-warning" data-arc-warning="${kind}" role="alert">${esc(text)}</p>`);
+    };
+    if (view.scene === 'minigame') warn('minigame', minigameText('loss', locale, state.scene.gameId));
+    if (view.pending || view.scene === 'reward') warn('pending', locale === 'zh' ?
+      '召回将放弃当前未完成的选择。' : 'Recall abandons the unfinished choice.');
+    if (view.contract?.accepted && view.scene === 'fight') warn('escort', locale === 'zh' ?
+      '本战不会获得胜印。' : 'This fight earns no escort stamp.');
   }
   mountBattleTiles(bands, vm);
   syncTravelerStandees(bands, appearance.persona);
@@ -301,9 +306,14 @@ function reverify({ force = false, localeChanged = false, turn, raw } = {}) {
   modal.close();
   root.querySelector('.inspector').close();
   offer = opener = null;
-  if (arc && (changed || renderedHash !== location.hash)) local = freshLocal();
+  if (arc && (changed || renderedHash !== location.hash)) {
+    local = freshLocal();
+    recallContext = null;
+  }
   if (changed) {
+    retirePresentation();
     readStory(turn, raw);
+    if (snapshot?.campaignId !== screenState?.campaignId || snapshot?.revision !== screenState?.revision) lastEnd = -Infinity;
     session = baseSession(snapshot);
     state = presented(session);
     failed = !unavailable && storyRaw === undefined;
@@ -318,6 +328,7 @@ function reverify({ force = false, localeChanged = false, turn, raw } = {}) {
 }
 
 function visit(href) {
+  retirePresentation();
   history.pushState(null, '', href);
   void refreshExternal({ force: true });
 }
@@ -337,6 +348,7 @@ function renderNotice() {
 }
 
 function showConflict() {
+  disarmEnd();
   input.clear();
   modal.close();
   conflict.innerHTML = `<header><h2 id="save-conflict-title">${esc(t('saveConflictTitle'))}</h2></header>
@@ -353,7 +365,122 @@ for (const type of ['pointerdown', 'click', 'keydown', 'cancel']) root.addEventL
   event.stopImmediatePropagation();
 }, true);
 
+const guardKey = 'sgstory.endTurnGuard.v1';
+let guardEnabled, pageOnly = false;
+function syncGuard() {
+  if (!isArc(snapshot) || pageOnly) return;
+  guardEnabled = readBytes(guardKey) !== '0';
+  modal.querySelector('[data-control="end-turn-guard"]')?.setAttribute('aria-pressed', String(guardEnabled));
+}
+
+function toggleGuard(node) {
+  if (!isArc(snapshot) || !modal.open || modal.dataset.sheet !== 'preferences' || !modal.contains(node)) return;
+  disarmEnd();
+  guardEnabled = !guardEnabled;
+  node.setAttribute('aria-pressed', String(guardEnabled));
+  try {
+    storage.setItem(guardKey, guardEnabled ? '1' : '0');
+    pageOnly = false;
+  } catch { pageOnly = true; }
+  const failure = locale === 'zh' ? '设置无法保存，仅在本页生效。' : 'Could not save this setting. It applies only on this page.';
+  modal.querySelector('[data-guard-status]').textContent = pageOnly ? failure : '';
+}
+
+let gestureState = idleGesture(), armedEnd, restoreEnd;
+let lastEnd = -Infinity;
+function disarmEnd() {
+  if (!armedEnd) return;
+  restoreEnd();
+  armedEnd = restoreEnd = null;
+}
+
+function liveEnd(node) {
+  const fight = session?.activeLeg?.scene;
+  return screen && screenState === snapshot && view?.campaignId === snapshot.campaignId &&
+    view.revision === snapshot.revision && view.scene === 'fight' && !view.pending && vm.phase === 'combat' &&
+    fight?.kind === 'fight' && fight.combat?.phase === COMBAT_PHASES.PLAYER &&
+    view.choices.some(c => c.enabled && c.intent?.type === 'END_TURN') &&
+    node === control('end-turn') && bands.contains(node) && !node.matches(':disabled, [aria-disabled="true"]') &&
+    gestureState.mode === 'idle' && !blocked() && !invalidated && !(document.hidden && (guardEnabled || armedEnd)) &&
+    !modal.open && !root.querySelector('.inspector').open && renderedHash === location.hash;
+}
+
+// Interaction synthesizes a detail-zero click on matching pointer release and
+// filters compatibility clicks at document capture. Decide before bubble clears the hand.
+root.addEventListener('click', event => {
+  if (!isArc(snapshot)) return;
+  const node = event.target.closest('[data-control]');
+  if (node?.dataset.control !== 'end-turn') return disarmEnd();
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  if (event.detail > 1 || event.repeat) return;
+  if (renderedHash !== location.hash) {
+    retirePresentation();
+    return void refreshExternal();
+  }
+  if (!liveEnd(node)) return disarmEnd();
+  if (storyChanged()) return showConflict();
+  const now = performance.now();
+  if (now - lastEnd < 300) return;
+  const { campaignId, revision } = view;
+  const { legId, scene: fight } = session.activeLeg;
+  const { turn } = fight.combat;
+  const selected = vm.cards.find(card => card.id === gestureState.selectedId && card.playable);
+  const selectedId = selected?.id ?? null;
+  const aimed = Boolean(selected && gestureState.armed && selected.legalTargets.includes(gestureState.activeId));
+  if (armedEnd && (armedEnd.button !== node || armedEnd.campaignId !== campaignId || armedEnd.revision !== revision ||
+      armedEnd.legId !== legId || armedEnd.turn !== turn || armedEnd.sceneIdentity !== fight ||
+      armedEnd.selectedId !== selectedId)) return disarmEnd();
+  if (!armedEnd && needsEndGuard({ fight, selectedId, aimed, enabled: guardEnabled })) {
+    armedEnd = { campaignId, revision, legId, turn, sceneIdentity: fight, selectedId, button: node, armedAt: now };
+    const original = node.textContent, label = node.getAttribute('aria-label');
+    const { text, ariaLabel } = endGuardCopy(endRisk({ fight, hooks: undefined, candidate: null }), locale, fight);
+    restoreEnd = () => {
+      node.textContent = original;
+      if (label === null) node.removeAttribute('aria-label');
+      else node.setAttribute('aria-label', label);
+      delete node.dataset.endArmed;
+      if (storyLive.textContent === ariaLabel) storyLive.textContent = '';
+    };
+    node.textContent = text;
+    node.setAttribute('aria-label', ariaLabel);
+    node.dataset.endArmed = '';
+    storyLive.lang = storyLocale(locale);
+    storyLive.textContent = ariaLabel;
+    node.focus({ preventScroll: true });
+    return;
+  }
+  if (armedEnd && now - armedEnd.armedAt < 300) return;
+  disarmEnd();
+  input.clear();
+  if (!liveEnd(node) || session.activeLeg.scene !== fight || snapshot.revision !== revision) return;
+  // persist holds the shared saving guard until the commit settles.
+  lastEnd = now;
+  commit({ type: 'END_TURN', campaignId, revision });
+}, true);
+
+document.addEventListener('pointerdown', event => {
+  if (armedEnd && (!event.isPrimary || event.target !== armedEnd.button)) disarmEnd();
+}, true);
+document.addEventListener('click', event => {
+  if (armedEnd && !root.contains(event.target)) disarmEnd();
+}, true);
+document.addEventListener('keydown', event => {
+  if (!isArc(snapshot)) return;
+  if (event.repeat && ['Enter', ' '].includes(event.key) && event.target === control('end-turn')) event.preventDefault();
+  if (event.key !== 'Escape') return;
+  disarmEnd();
+  if (!blocked() && !modal.open && !root.querySelector('.inspector').open &&
+      ['journey', 'recall'].includes(local.dialog) && renderedHash === location.hash) {
+    event.preventDefault();
+    changePanel(null);
+  }
+}, true);
+window.addEventListener('blur', disarmEnd);
+
 function writeFailed(replacing) {
+  disarmEnd();
+  if (local.dialog === 'recall') changePanel(null);
   failed = true;
   if (replacing) message = 'resetDenied';
   modal.close();
@@ -400,10 +527,64 @@ async function publish(nextSnapshot, action, init, replacing) {
   return { status, state: slot.run.state };
 }
 
+// Page-local presentation lifetime. Aborting it never cancels a storage operation.
+let presentation;
+const projected = new Set();
+function retirePresentation() {
+  disarmEnd();
+  presentation?.abort();
+  presentation = null;
+}
+
+function beginProjection(action) {
+  retirePresentation();
+  if (!action || !isArc(snapshot) || !view || screenState !== snapshot || recovery ||
+      action.campaignId !== view.campaignId || action.revision !== view.revision) return null;
+  const leg = session.activeLeg;
+  const sceneId = JSON.stringify([view.campaignId, leg?.legId, view.scene, leg?.scene.r ?? view.row, leg?.scene.col]);
+  presentation = new AbortController();
+  return { sceneId, action, beforePublic: view, signal: presentation.signal };
+}
+
+// Only project player-visible fields from settled receipts. Engine event traces
+// (including private draw information) stay on the existing impact path.
+function publicFacts(receipts = []) {
+  const fields = {
+    gold: ['amount'], freight: ['itemId'], 'first-pay': ['amount'],
+    return: ['reason', 'principalReturned', 'earnedReturned', 'earnedLost', 'keptIds', 'lostIds', 'hpAfterAid'],
+  };
+  return receipts.filter(r => r.source === 'tower' && Object.hasOwn(fields, r.kind) && r.data?.kind === r.kind)
+    .map(({ kind, data }) => ({ kind, ...Object.fromEntries(fields[kind].filter(k => Object.hasOwn(data, k)).map(k => [k, data[k]])) }));
+}
+
+function finishProjection(pending, receipts) {
+  if (!pending || pending.signal.aborted || invalidated || document.hidden || !view ||
+      screenState !== snapshot || renderedHash !== location.hash || storyChanged()) return;
+  const { campaignId, revision } = view;
+  if (campaignId !== pending.beforePublic.campaignId || revision !== pending.beforePublic.revision + 1 ||
+      campaignId !== snapshot.campaignId || revision !== snapshot.revision) return;
+  const key = JSON.stringify([campaignId, revision]);
+  if (projected.has(key)) return;
+  projected.add(key);
+  // Freeze the payload separately so AbortController can still update its signal.
+  const { signal, sceneId, action, beforePublic } = pending;
+  const payload = deepFreeze({ sceneId, revision, action, beforePublic, afterPublic: view, facts: publicFacts(receipts) });
+  return onArcCommit(Object.freeze({ ...payload, signal }));
+}
+
+function onArcCommit({ action, beforePublic, afterPublic }) {
+  offer = recallContext = null;
+  if (action.verbId !== 'freight' || beforePublic.scene !== 'endpoint' || afterPublic.scene !== 'endpoint') return;
+  const deliver = bands.querySelector('[data-arc-action="endpoint-deliver"]');
+  return deliver && !deliver.matches(':disabled, [aria-disabled="true"]') &&
+    arc.readArcAction(screen, 'endpoint-deliver') ? deliver : bands.querySelector('[data-arc-focus-key="decision-title"]');
+}
+
 async function persist(nextSnapshot, { replacing = false, action, facts = [], old, init } = {}) {
   if (saving || conflict.open) return;
   if (storyChanged()) return showConflict();
   const before = state;
+  const projection = beginProjection(action);
   saving = true;
   root.setAttribute('data-save-pending', '');
   try {
@@ -447,6 +628,7 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [], ol
         ['hungoverCleared', 'noUnownedRelic', 'eraCurseCleared', 'eraInputLimitRetreat'].includes(fact.key)).map(fact => fact.key) };
     if (action?.verbId !== 'buy') subhand = null;
     dismissed = null;
+    if (action?.type !== 'END_TURN' || leftCombat) lastEnd = -Infinity;
     snapshot = published;
     session = nextSession;
     state = next;
@@ -475,11 +657,12 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [], ol
     }
     if (arc && invalidated) return;
     render();
+    const decisionFocus = finishProjection(projection, result.receipts);
     const same = [...bands.querySelectorAll('[data-control], [data-target-id], [data-card-id]')].find(node =>
       ['control', 'targetId', 'cardId'].some(key => focused?.[key] && focused[key] === node.dataset[key]));
     const miningControl = miningFocus(action?.verbId, action?.entityId, action?.selection?.cell);
     const miningTarget = miningControl && bands.querySelector(`[data-control="${miningControl}"]`);
-    focusHeading(miningTarget || (same?.getAttribute('aria-disabled') === 'true' ? null : same));
+    focusHeading(decisionFocus || miningTarget || (same?.getAttribute('aria-disabled') === 'true' ? null : same));
     announceEcho();
     if (impact) impacts.play(impact, old, t, action.targetId);
   } finally {
@@ -593,10 +776,12 @@ function settings() {
     `lang-${id}`, id === 'zh' ? '中文' : 'English', `lang="${id === 'zh' ? 'zh-CN' : 'en'}" aria-pressed="${locale === id}"`)).join('')}</div></div>
     ${appearanceMarkup(appearance, locale)}
     ${combatPaceMarkup(pace, locale)}
+    ${isArc(snapshot) ? button('end-turn-guard', locale === 'zh' ? '未行动或瞄准时提醒结束' :
+      'Confirm ending an unused or aimed turn', `aria-pressed="${guardEnabled}"`) + '<span data-guard-status role="status"></span>' : ''}
     ${paragraph(state ? t('seedLabel', state.seed) : t('noSeed'))}${floorPackButton(locale)}
     ${state || recovery ? button('new-campaign', esc(t('newCampaign')), failed ? 'disabled' : '') : ''}
     ${entry.kind === 'resume-story' && !hamlet() && ['sceneCombat', 'fight'].includes(state?.scene.kind) ? paragraph(t('allyExtract') + t('carryCap', state.scene.entryHP)) : ''}
-    ${entry.kind === 'resume-story' && hamlet() && session?.activeLeg ? button('hamlet-recall', esc(t(session.activeLeg.scene.kind === 'clear' ? 'finishReturn' : 'recallTitle')), 'aria-haspopup="dialog"') : ''}
+    ${entry.kind === 'resume-story' && hamlet() && session?.activeLeg && (!view || view.recall || view.scene === 'clear') ? button('hamlet-recall', esc(t(session.activeLeg.scene.kind === 'clear' ? 'finishReturn' : 'recallTitle')), 'aria-haspopup="dialog"') : ''}
     ${entry.kind === 'resume-story' && !hamlet() && state && (vm.phase === 'combat' || resolveVerb()(state, 'extract').allowed) ?
       button('extract-combat', esc(portalTranslator(locale)('recallStory')), 'aria-haspopup="dialog"') : ''}
     ${entry.kind === 'resume-story' ? button('suspend-story', esc(portalTranslator(locale)('suspendStory'))) : ''}`, closeButton(), control('settings'));
@@ -658,7 +843,10 @@ function connectEra(verb, entityId, origin, selection, title) {
   const result = resolveModern(verb, entityId, selection);
   if (!result.allowed) return;
   if (verb === 'buy' || (verb === 'draft' && selection != null)) return inspectReward(verb, result, origin, selection);
-  if (result.readOnly) return reader(entityTitle(entityId), eraDiscovery(result, locale), origin);
+  if (result.readOnly) {
+    const heading = entityTitle(entityId) || (view ? title || t(verb) : undefined);
+    return reader(heading, eraDiscovery(view ? result.params : result, locale), origin);
+  }
   if (result.requiresConfirm) {
     offer = { command: result.command };
     const nextStop = result.params.nextStop?.[storyLocale(locale)];
@@ -893,6 +1081,8 @@ function paintRoomForecast(card, entityId, origin) {
 const input = bindInteraction(root, {
   getContext: () => vm, inputBlocked: blocked, cancelOnSecondContact: true,
   onChange(gesture) {
+    if (gesture.mode !== 'idle' || gesture.selectedId !== gestureState.selectedId) disarmEnd();
+    gestureState = gesture;
     if (vm?.phase === 'combat' && gesture.mode === 'dragging' &&
         bands.querySelector('.battle-stage .battlefield:not([data-stage-aiming])')) impacts.clear();
     battlePointer = vm.phase === 'combat' && gesture.mode !== 'idle';
@@ -990,9 +1180,10 @@ function readPrincipal() {
 
 function openRecall(origin, picks = {}) {
   if (view && session.activeLeg?.scene.kind !== 'clear') {
-    if (!view.recall) return;
+    if (!screen || !view.recall) return;
+    const fromSettings = modal.open && modal.dataset.sheet === 'preferences';
     modal.close();
-    return changePanel('recall');
+    return changePanel(view.scene === 'minigame' && !fromSettings ? 'recall' : 'journey');
   }
   const preview = (tower() ? towerRecallSheet : recallSheet)(session, vm, picks);
   offer = { recall: picks, quote: preview.quote };
@@ -1027,12 +1218,14 @@ function startArc(initialJobId, start, value, replacing = false) {
 
 function changePanel(dialog) {
   offer = opener = null;
-  local = { ...local, dialog, keptIds: [] };
+  recallContext = dialog === 'recall' ? { campaignId: view.campaignId, revision: view.revision,
+    legId: view.recall.legId, reason: view.recall.reason } : null;
+  local = { ...local, dialog, keptIds: [], recallReason: null };
   render();
-  focusHeading();
+  focusHeading(dialog ? null : control('arc-journey') ?? control('hamlet-recall'));
 }
 
-function localAction({ id, value }) {
+function localAction({ id, value }, key) {
   const { pending, recall } = view ?? {};
   switch (id) {
     case 'camp':
@@ -1046,19 +1239,33 @@ function localAction({ id, value }) {
     case 'resume': case 'cancel':
       if (!local.dialog) local.dismissed = true;
       return changePanel(null);
+    case 'journey':
+      if (recall && !local.dialog && !['clear', 'minigame'].includes(view.scene)) return changePanel('journey');
+      return;
     case 'recall': {
       if (!recall || !session.activeLeg || recall.legId !== session.activeLeg.legId) return;
-      if (local.dialog !== 'recall') return openRecall();
+      if (key === 'recall' && local.dialog === 'journey') return changePanel('recall');
+      if (key !== 'confirm-recall' || local.dialog !== 'recall' || !recallContext ||
+          recallContext.campaignId !== snapshot.campaignId || recallContext.revision !== snapshot.revision ||
+          recallContext.legId !== recall.legId || recallContext.reason !== recall.reason) return;
       const { keptIds } = local;
-      if (keptIds.length > recall.keepCap || new Set(keptIds).size !== keptIds.length ||
-          !keptIds.every(key => recall.eligibleIds.includes(key))) return;
+      if (!Number.isSafeInteger(recall.keepCap) || keptIds.length > recall.keepCap ||
+          new Set(keptIds).size !== keptIds.length || !keptIds.every(id => recall.eligibleIds.includes(id))) return;
       return commit({ type: 'RETURN', legId: recall.legId, reason: recall.reason, keptIds }, true);
     }
-    case 'keep':
-      if (local.dialog !== 'recall' || !recall?.eligibleIds.includes(value)) return;
-      if (local.keptIds.includes(value)) local.keptIds = local.keptIds.filter(key => key !== value);
-      else if (local.keptIds.length < recall.keepCap) local.keptIds = [...local.keptIds, value];
-      break;
+    case 'keep': case 'drop': {
+      if (local.dialog !== 'recall' || !recall) return;
+      const { keptIds, reason } = setRecallIntent(local.keptIds, recall.eligibleIds, recall.keepCap, value, id);
+      if (reason !== 'ineligible' && sameData(keptIds, local.keptIds) && reason === local.recallReason) return;
+      const top = bands.querySelector('[data-arc-recall-scroll]')?.scrollTop;
+      local = { ...local, keptIds, recallReason: reason };
+      render();
+      const body = bands.querySelector('[data-arc-recall-scroll]');
+      if (body && top != null) body.scrollTop = top;
+      const next = [...bands.querySelectorAll('[data-arc-action]')].find(n =>
+        n.dataset.arcAction === key && arcAction(n)?.value === value);
+      return focusHeading(next);
+    }
     case 'select-card':
       if (!pending?.ids?.includes(value) || local.pairs.some(pair => pair.id === value)) return;
       local.selectedId = value;
@@ -1076,7 +1283,7 @@ function localAction({ id, value }) {
 }
 
 function arcAction(node) {
-  if (!screen || !bands.contains(node) || screenState !== snapshot || blocked() || modal.open ||
+  if (!screen || !bands.contains(node) || screenState !== snapshot || blocked() || modal.open || root.querySelector('.inspector').open ||
       renderedHash !== location.hash || node.matches(':disabled, [aria-disabled="true"]')) return null;
   return arc.readArcAction(screen, node.dataset.arcAction);
 }
@@ -1105,8 +1312,8 @@ function activateArc(node) {
   if (action.kind === 'start' && entry.kind === 'start') return startArc(action.job, 'quick', local.seed);
   if (action.kind === 'local') {
     const current = screen;
-    localAction(action);
-    if (screen !== current && screen && !local.dialog) {
+    localAction(action, node.dataset.arcAction);
+    if (screen !== current && screen && !local.dialog && action.id !== 'cancel') {
       const same = [...bands.querySelectorAll('[data-arc-action]')].find(n => n.dataset.arcAction === node.dataset.arcAction);
       focusHeading(same);
     }
@@ -1296,6 +1503,7 @@ root.addEventListener('click', event => {
   }
   switch (id) {
     case 'settings': settings(); break;
+    case 'end-turn-guard': toggleGuard(clicked); break;
     case 'floor-pack': sheet('floor-pack', floorPackTitle(locale), tower() ? towerPackMarkup(session, locale) :
       floorPackMarkup(locale, hamlet() ? hamletPackInfo(session) : storyPackInfo(state, vm)), closeButton(), clicked); break;
     case 'camp-portal': case 'camp-register': visit(PORTAL_HREFS.chronicle); break;
@@ -1359,7 +1567,7 @@ root.addEventListener('click', event => {
       break;
     case 'extract-combat': connect('extract', null, clicked); break;
     case 'confirm-verb':
-      if (offer?.command && modal.open && modal.dataset.sheet !== 'decrypt') commit({ ...offer.command, confirmed: true }, true);
+      if (offer?.command && modal.open && modal.dataset.sheet !== 'decrypt' && (!view || modal.contains(clicked))) commit({ ...offer.command, confirmed: true }, true);
       break;
     case 'print-strip':
       if (offer?.command && modal.open && modal.dataset.sheet === 'decrypt') commit({ ...offer.command, confirmed: true });
@@ -1374,7 +1582,7 @@ root.addEventListener('click', event => {
       if (root.querySelector('.inspector').open) inspector.refreshLocale();
       else settings();
       break;
-    case 'end-turn': commit({ type: 'END_TURN', campaignId: state.campaignId, revision: state.revision }); break;
+    case 'end-turn': if (!isArc(snapshot)) commit({ type: 'END_TURN', campaignId: state.campaignId, revision: state.revision }); break;
     case 'prev': case 'next': page += id === 'next' ? 1 : -1; render(); break;
   }
 });
@@ -1398,6 +1606,7 @@ let invalidated = false, request = 0;
 async function refreshExternal(options = {}, incoming) {
   if (arc) {
     if (options.invalidate) {
+      retirePresentation();
       invalidated = true;
       arcStore?.invalidate();
     }
@@ -1433,14 +1642,20 @@ async function refreshExternal(options = {}, incoming) {
 }
 
 window.addEventListener('storage', ({ key, newValue }) => {
+  disarmEnd();
+  if (key === guardKey || key === null) syncGuard();
   if (arc && (key === null || key === WORLDS_SAVE_KEY || key?.startsWith(WORLDS_SAVE_KEY + '.'))) {
     void refreshExternal({ invalidate: true }, newValue);
   } else if (key === null || key === WORLDS_SAVE_KEY || key === CUSTOM_SAVE_KEY || key === LOCALE_KEY || storyParts.has(key)) {
     void refreshExternal({ localeChanged: key === LOCALE_KEY || key === null }, newValue);
   }
 });
-window.addEventListener('hashchange', () => void refreshExternal());
+window.addEventListener('hashchange', () => { retirePresentation(); void refreshExternal(); });
+window.addEventListener('pagehide', retirePresentation);
+document.addEventListener('freeze', retirePresentation);
 window.addEventListener('pageshow', ({ persisted }) => {
+  retirePresentation();
+  syncGuard();
   if (arc && !persisted) return;
   void refreshExternal({ persisted, invalidate: persisted, localeChanged: persisted && locale !== loadLocale(storage, navigator) });
 });
@@ -1457,6 +1672,7 @@ function discoverStory() {
 }
 if (arc) {
   document.addEventListener('visibilitychange', () => {
+    retirePresentation();
     if (!document.hidden) void refreshExternal({ invalidate: true });
   });
   void discoverStory();

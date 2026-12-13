@@ -18,7 +18,7 @@ import { artSlot } from './viewmodel.js';
 import { labTranslator } from './lab-copy.js';
 import { labBattleCues, labBattleModel, labConfigText, labDrawer } from './lab-view.js';
 import { encounterPicker, mixPicker, poolFooter, runPoolButton } from './sandbox-pool-view.js';
-import { sandboxText, sandboxTranslator } from './sandbox-pool-copy.js';
+import { endpointTargetName, sandboxText, sandboxTranslator } from './sandbox-pool-copy.js';
 import { endpointLines, endpointPanel, isSandboxRun, sandboxBattle, sandboxFormatting, sandboxPalette } from './sandbox-run-view.js';
 import { towerTranslator } from './tower-copy.js';
 import { choiceSteps, cardPrinter, effectsText, eraBattleModel, eraCardCatalog, eraPickerOptions, itemView } from './worlds-era-view.js';
@@ -109,7 +109,8 @@ export function customModel(state, locale, group) {
   const targets = event ? [...event.cast.map(person => ({ ...person, entityKind: 'character' })),
     ...event.fixtures.map(prop => ({ ...prop, entityKind: 'object' }))] : kind === 'endpoint' ? (sandbox ? endpoint.contract.targets : EXPEDITION_WORLDS[world].endpoint.targets) : [ERA_ROW_FIXTURES[kind]];
   vm.entities = targets.map(entity => ({ ...entity,
-    name: eraText(entity.name, locale) ?? t(({ 'shop-counter': 'shopCounter', 'rest-bench': 'restBench' })[entity.id] ?? entity.id),
+    name: sandbox && kind === 'endpoint' ? endpointTargetName(entity, locale) :
+      eraText(entity.name, locale) ?? t(({ 'shop-counter': 'shopCounter', 'rest-bench': 'restBench' })[entity.id] ?? entity.id),
     ...artSlot(entity.icon ?? (entity.entityKind === 'character' ? 'player' : 'observe'), entity) }));
   vm.title = eraText(event?.title, locale) ?? (sandbox && kind === 'endpoint' ? sandboxText(card.title, locale) : t(kind));
   vm.paragraphs = sandbox && kind === 'endpoint' && ['act2', 'act3'].includes(world) ? [] : eraStory(state, vm);

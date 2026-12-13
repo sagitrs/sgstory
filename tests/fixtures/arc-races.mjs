@@ -8,6 +8,16 @@ export function oneWinner(writes, durable) {
   assert.deepEqual(writes.flat(), [durable], 'expected exactly one winning write');
 }
 
+const guardKey = 'sgstory.endTurnGuard.v1';
+async function guardedEnd(ctx, p) {
+  await click(p, end);
+  if (ctx.real) {
+    await ready(p, end + '[data-end-armed]');
+    await new Promise(resolve => setTimeout(resolve, 330));
+    await click(p, end);
+  }
+}
+
 const stale = '.save-conflict[open],#game[data-result=stale]';
 const preview = action('confirm-recall');
 const recall = action('recall') + ',' + control('hamlet-recall');
@@ -74,12 +84,16 @@ async function restore(ctx, h, p, fixture) {
   });
   await navigate(p, 'tavern.html');
   assert.equal((await h.read(p)).root, fixture.root);
+  // The concurrent writers needed single-tap END. Restore the default before pageshow.
+  if (ctx.real) await p.evaluate(k => localStorage.removeItem(k), guardKey);
   await p.evaluate(() => history.back());
   await p.until(() => window.nativeRestore === true && !window.priorChild.isConnected);
   await ready(p, end);
   await capture(h, p, 'bfcache-restored');
+  // A fast native restore keeps the previous pointer timestamp alive.
+  if (ctx.real) await new Promise(resolve => setTimeout(resolve, 330));
   assert.equal((await h.read(p)).root, fixture.root);
-  await click(p, end);
+  await guardedEnd(ctx, p);
   await ready(p, end);
   assert.equal(project(ctx.api, await h.read(p)).view.revision, rootOf(fixture).revision + 1);
 }
@@ -129,11 +143,12 @@ async function staleConfirmation(ctx, h, p, fixture, newPage) {
   const other = await newPage();
   await navigate(other);
   await ready(other, end);
+  if (ctx.real) await click(p, action('journey'));
   await click(p, recall);
   await ready(p, preview);
   assert.equal((await h.read(p)).root, fixture.root);
   await observeTurns(p, false, key);
-  await click(other, end);
+  await guardedEnd(ctx, other);
   await ready(other, end);
   const after = await h.read(other);
   if (await visible(p, preview)) {
@@ -186,6 +201,7 @@ export async function races(harness) {
   async function scenario(name, task, locale = 'zh-CN', size = sizes[2]) {
     if (!selected(h, index++)) return;
     const pages = [];
+    const storageOnly = ctx.real && ['two-tab', 'aba', 'page-failure', 'root-failure'].includes(name);
     const newPage = async () => {
       const p = await ctx.page(locale, size, new URL(size === sizes[1] ? 'sgstory/' : './', h.baseURL).href);
       pages.push(p);
@@ -203,9 +219,11 @@ export async function races(harness) {
         }
         fixture = deep;
       } else fixture = await h.build(name === 'stale-confirm' ? 'recall' : 'quick', options);
-      await ctx.load(p, fixture);
+      await ctx.load(p, fixture, undefined, storageOnly ?
+        page => page.evaluate(k => localStorage.setItem(k, '0'), guardKey) : undefined);
       await ready(p, fixture.root ? end : action('job-rogue'));
       const baseline = await foreign(p);
+      if (ctx.real && name === 'two-tab') delete baseline[guardKey];
       await task(p, fixture, newPage);
       assert.deepEqual(await foreign(p), baseline, 'cross-slot write');
       const actual = new Map(await p.evaluate(() => Object.entries(localStorage)));
@@ -214,7 +232,10 @@ export async function races(harness) {
     } catch (e) {
       e.message = name + ': ' + e.message;
       throw e;
-    } finally { await Promise.all(pages.map(p => p.closePage())); }
+    } finally {
+      if (storageOnly && pages.length) await pages[0].evaluate(k => localStorage.removeItem(k), guardKey);
+      await Promise.all(pages.map(p => p.closePage()));
+    }
   }
   try {
     for (const locale of locales) for (const size of sizes) {

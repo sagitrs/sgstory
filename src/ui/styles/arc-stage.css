@@ -161,33 +161,75 @@
 [data-arc] .arc-stage-dialog-close {
   display: flex;
 }
-[data-arc] .arc-stage-reasons {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+[data-arc-stage-host] {
+  position: relative;
+  overflow: auto;
 }
-[data-arc] .arc-stage-ok {
-  padding: 2px 8px;
-  border: 1px solid color-mix(in srgb, #7fbf8a 55%, var(--arc-line));
-  border-radius: 999px;
-  color: #b9e4bf;
-  font-size: .75rem;
-  font-weight: 800;
-}
-[data-arc] .arc-stage-endpoint-actions {
+[data-arc-stage-host]:has(> nav[data-arc-decision]) {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--arc-gap);
+  grid-template-rows: auto minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }
-[data-arc] .arc-stage-endpoint-btn {
-  min-height: 56px;
-  flex-direction: column;
-  gap: 4px;
+[data-arc-stage-host]:has(> nav[data-arc-decision]) > [data-arc="stage"] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-height: 0;
+  padding: 0 6px;
+  gap: 0;
+}
+[data-arc-stage-host]:has(> nav[data-arc-decision]) .arc-control {
+  border-radius: 6px;
+}
+[data-arc-stage-host] > nav[data-arc-decision] > .arc-control {
+  flex: 1;
+}
+[data-arc-stage-host] > nav[data-arc-decision] + [data-arc] .arc-head {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px 0;
+}
+[data-arc-stage-host] > nav[data-arc-decision] + [data-arc] .arc-title {
+  font-size: 18px;
+  line-height: 24px;
+}
+[data-arc] .arc-stage-body {
+  min-height: 0;
+  overflow: auto;
   padding: 10px 12px;
+  font-size: 14px;
 }
-[data-arc] .arc-stage-endpoint-btn.is-disabled {
-  opacity: .7;
-  cursor: default;
+[data-arc] .arc-stage-body .arc-stage-choice-body {
+  font-size: 13px;
+  line-height: 18px;
+}
+[data-arc] .arc-stage-endpoint {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--arc-line);
+  border-radius: var(--arc-radius);
+  background: var(--arc-panel);
+}
+[data-arc] .arc-stage-status {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--arc-accent);
+}
+[data-arc] .arc-stage-readers,
+[data-arc] .arc-stage-bar {
+  display: grid;
+  gap: 8px;
+}
+[data-arc] .arc-stage-bar {
+  padding: 8px 6px;
+  border-top: 1px solid var(--arc-line);
+}
+[data-arc] .arc-stage-readers,
+[data-arc] .arc-stage-endpoint-actions {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 [data-arc] .arc-stage-relics {
   display: flex;

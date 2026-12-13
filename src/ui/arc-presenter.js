@@ -22,6 +22,8 @@ export function readArcAction(screen, key) {
     ? screen.actions[key] : null;
 }
 
+const canJourney = view => view.recall && !['minigame', 'clear'].includes(view.scene);
+
 function controls(actions, view, locale, choice, label) {
   const button = (key, label, extra = '') => `<button type="button" class="arc-control arc-secondary"
     data-control="arc-${key}" data-arc-action="${key}" data-arc-focus-key="${key}" ${extra}>${esc(label)}</button>`;
@@ -35,11 +37,14 @@ function controls(actions, view, locale, choice, label) {
     guard = button('escort-guard', `${arcStageText('guard', locale)} · ${choice.cost.energy} ⚡`,
       `data-arc-stage="escort" aria-label="${esc(label)}" ${choice.enabled ? '' : 'disabled'}`);
   }
-  return guard + local('pause') + (view.recall && view.scene !== 'minigame' && view.scene !== 'clear' ? local('recall') : '');
+  return guard + local('pause') + (canJourney(view) ? local('journey') : '');
 }
 
 const scroll = body => `<div style="grid-row:1/-1;min-height:0;overflow:auto">${body}</div>`;
-const nav = body => `<nav class="arc-actions" style="padding:8px 14px 0">${body}</nav>`;
+function nav(body, decision = null) {
+  const attr = ['endpoint', 'shop'].includes(decision) ? ` data-arc-decision="${decision}"` : '';
+  return `<nav class="arc-actions"${attr} style="padding:8px 14px 0">${body}</nav>`;
+}
 
 function panelLabels(name, view, vm, leg) {
   const cardName = card => card && vm.print(card).name;
@@ -65,19 +70,17 @@ function panelScreen(name, view, local, locale, persona, vm, leg) {
   const panel = arcPanel({ name, view, local, locale, persona, labels: panelLabels(name, view, vm, leg) });
   const { actions } = panel;
   // The controller restores focus by matching the key on the next paint.
-  // Keep D's local actions: the controller validates recall and files letters.
-  const close = name === 'pause' ? 'resume' : name === 'recall' ? 'cancel-recall' : null;
-  if (close) {
-    actions[name] = actions[close];
-    delete actions[close];
-    panel.html = panel.html.replace(`data-arc-action="${close}"`, `data-arc-action="${name}"`);
+  if (name === 'pause') {
+    actions.pause = actions.resume;
+    delete actions.resume;
+    panel.html = panel.html.replace('data-arc-action="resume"', 'data-arc-action="pause"');
   }
   if (name === 'legacy' && !actions['legacy-submit'].intent.pairs.length) delete actions['legacy-submit'];
   const pending = ['legacy', 'letter', 'refit'].includes(name);
   const html = pending ? `<section data-arc="pending" style="padding:0">${nav(controls(actions, view, locale))}${panel.html}</section>` : panel.html;
   // Retire combat targets while a replacement panel owns the screen.
   const panelVM = vm && { ...vm, phase: 'panel', band: 'arc-panel', cards: [], entities: [] };
-  return publish({ html: scroll(html), actions, vm: panelVM });
+  return publish({ html: ['journey', 'recall'].includes(name) ? html : scroll(html), actions, vm: panelVM });
 }
 
 // Public9 leaves copy keys empty for native verbs. Resolve only display
@@ -143,35 +146,34 @@ function stageScreen(view, local, vm, copy) {
     if (!choice.bodyKey && body) labels.set(bodyKey, body);
     return { ...choice, titleKey, bodyKey };
   });
-  const render = projection => arcStage({ view: projection, local: local.expanded ? { ...local, dialog: 'more' } : local,
-    locale, copy: (key, lang) => labels.get(key) ?? copy(key, lang), formatItem });
-  // Row 11 can also be a boss reward. Only the endpoint itself owns the
-  // duel/delivery pair. Draft and contract options use I's choice list.
   const deploy = view.pending?.kind === 'deploy';
-  const endpoint = !view.pending && (view.scene === 'endpoint' ||
-    view.row === 11 && view.choices.some(c => c.intent?.verbId === 'deliver'));
   const doors = view.pending ? [] : view.doors;
-  const list = !deploy && !endpoint && !doors.length && view.choices.length;
   const draft = choices.some(choice => choice.key.startsWith('draft/'));
-  const scene = deploy ? 'reward' : list && !draft && !['shop', 'rest', 'district', 'revisit'].includes(view.scene) ? 'event' : view.scene;
-  const duel = choices.find(c => c.intent?.verbId === 'duel');
-  const primary = endpoint && duel ? choices.filter(c => c.intent?.verbId !== 'attack') : choices;
-  const stage = render({ ...view, doors, scene, choices: primary, row: endpoint ? 11 : view.row === 11 ? null : view.row,
-    notice: local.dismissed ? null : view.notice });
-  if (endpoint) {
-    const other = choices.filter(c => ['talk', 'observe', 'freight'].includes(c.key.split('/')[0]));
-    if (other.length) {
-      const more = render({ ...view, scene: 'event', row: null, choices: other, doors: [], relics: [], notice: null });
-      stage.html += more.html;
-      Object.assign(stage.actions, more.actions);
-    }
-  }
-  if (view.notice && !local.dismissed) {
+  const list = !deploy && !doors.length && choices.length && !draft;
+  const scene = deploy ? 'reward' : list && !['shop', 'rest', 'district', 'revisit', 'endpoint'].includes(view.scene)
+    ? 'event' : view.scene;
+  const endpoint = !view.pending && !draft && !doors.length &&
+    (scene === 'endpoint' || view.row === 11 && choices.some(c => c.key.startsWith('deliver/')));
+  const primary = endpoint && choices.some(c => c.intent?.verbId === 'duel')
+    ? choices.filter(c => c.intent?.verbId !== 'attack') : choices;
+  const stage = arcStage({
+    view: { ...view, doors, scene, choices: primary, notice: local.dismissed ? null : view.notice },
+    local, locale, copy: (key, lang) => labels.get(key) ?? copy(key, lang), formatItem, balance: vm.view.gold,
+  });
+  if (!stage.decision && view.notice && !local.dismissed) {
     stage.actions.dismiss = { kind: 'local', id: 'cancel' };
     stage.html += `<button type="button" class="arc-control arc-secondary" data-arc-action="dismiss">${esc(arcText('cancel', locale))}</button>`;
   }
-  if (view.relics.length && !['reward', 'treasure', 'relic'].includes(scene)) {
-    stage.html += render({ ...view, scene: 'reward', row: null, pending: null, choices: [], doors: [], notice: null }).html;
+  if (!stage.decision && !['reward', 'treasure', 'relic'].includes(scene)) {
+    for (const relic of view.relics) {
+      const item = formatItem(relic.id);
+      const lines = [['relicRules', item.rules], ['relicWhen', copy(relic.triggerKey, locale)],
+        ['relicEffect', copy(relic.effectKey, locale)], ['relicSynergy', copy(relic.synergyKey, locale)]];
+      const body = lines.filter(([, text]) => text).map(([label, text]) =>
+        `<p><strong>${esc(arcStageText(label, locale))}</strong> ${esc(text)}</p>`).join('');
+      stage.html += `<section data-arc="relic"><article class="arc-stage-relic" data-arc-relic="${esc(relic.id)}">
+        <h3 class="arc-stage-relic-name">${esc(item.name)}</h3>${body}</article></section>`;
+    }
   }
   for (const [key, action] of Object.entries(stage.actions)) {
     if (action.kind === 'choice' && !view.choices.some(c => c.key === action.key && c.enabled)) delete stage.actions[key];
@@ -184,8 +186,9 @@ export function presentArc({ api, state, local = {}, locale = 'zh', persona, pag
   if (state === null) return panelScreen('start', null, local, locale, persona, null);
   const view = api.arcPublic(state), tower = api.arcTower(state);
   const vm = towerModel(tower, locale, { subhand, dismissed: local.dismissed, arcView: view });
-  const name = local.dialog === 'pause' ? 'pause' : local.dialog === 'recall' && view.recall ? 'recall' : view.pending?.kind;
-  if (['pause', 'recall', 'letter', 'refit', 'legacy'].includes(name)) {
+  const review = view.recall && view.scene !== 'clear' && ['journey', 'recall'].includes(local.dialog);
+  const name = local.dialog === 'pause' || review ? local.dialog : view.pending?.kind;
+  if (['pause', 'journey', 'recall', 'letter', 'refit', 'legacy'].includes(name)) {
     return panelScreen(name, view, local, locale, persona, vm, tower.activeLeg);
   }
   const combat = vm.phase === 'combat';
@@ -199,7 +202,7 @@ export function presentArc({ api, state, local = {}, locale = 'zh', persona, pag
       : arcStageText('escortSpent', locale, stamps.length, required);
   }
   const toolbar = controls(stage.actions, view, locale, guard, narrative);
-  const body = native ? toolbar : nav(toolbar) + stage.html;
+  const body = native ? toolbar : nav(toolbar, stage.decision) + stage.html;
   const arcArt = { depth: view.depth, enemy: arcEnemy, backdrop: arcBackdrop };
   if (!tower.activeLeg || (!native && (combat || vm.phase === 'minigame'))) {
     const html = scroll(`<section data-arc="interlude" style="padding:0">${body}</section>`);

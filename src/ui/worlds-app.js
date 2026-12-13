@@ -439,7 +439,8 @@ function render(projection) {
     renderedHash = location.hash;
   }
   if (replacingRoute === WORLDS_HREF && entry.kind === 'portal' && storyFacts().storyAway) {
-    entry = resolveArcEntry({ hash: '', identity: campIdentity(storyFacts()), pending: Boolean(snapshot.meta.pending) });
+    entry = arc ? resolveArcEntry({ hash: '', identity: campIdentity(storyFacts()), pending: Boolean(snapshot?.meta?.pending) })
+      : resolveWorldsEntry({ hash: '', ...storyFacts() });
   }
   const upstairs = entry.kind === 'resume-story';
   const shellVM = { locale, phase: 'base', palette: 'base', band: entry.kind === 'portal' ? 'portal-entry' : 'hamlet-base', cards: [], entities: [] };
@@ -2350,7 +2351,7 @@ async function refreshExternal(options = {}, incoming) {
     if (saving || conflict.open) return;
     if (invalidated || awaitingPublication || unavailable || storyChanged()) {
       const ticket = ++request, raw = readBytes();
-      const coordinate = navigate || (bootIntent && !entry) || awaitingPublication || unavailable || arcSession ||
+      const coordinate = (bootIntent && !entry) || awaitingPublication || unavailable || arcSession ||
         isArc(snapshot) || arcEnvelope(raw) || (storyRaw !== raw && arcEnvelope(storyRaw)) ||
         (incoming !== raw && arcEnvelope(incoming)) ||
         revealSensitive() || hasMinigameJournal(incoming) || hasMinigameJournal(raw);

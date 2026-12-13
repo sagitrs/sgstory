@@ -11,11 +11,14 @@ import { registerHooks } from 'node:module';
 import { setImmediate as settled } from 'node:timers/promises';
 import { START_HREF, resolveArcEntry, resolveWorldsEntry } from '../../src/ui/portal-routes.js';
 import { createTraveler, travelerTowerView } from '../../src/engine/traveler-run.js';
-import { worldsTowerCodec, WORLDS_SAVE_KEY } from '../../src/ui/tower-storage.js';
+import { serializeTraveler } from '../../src/engine/traveler-serialize.js';
+import { openCoordinatedWorldsTravelerSlot } from '../../src/ui/traveler-storage.js';
+import { memorySlot } from '../fixtures/traveler-policy.js';
+import { towerEnvelopeFor, worldsTowerCodec, WORLDS_SAVE_KEY } from '../../src/ui/tower-storage.js';
 import { GAME_SOUND_KEY } from '../../src/ui/audio-bus.js';
 import { LOCALE_KEY } from '../../src/ui/i18n.js';
 export { WORLDS_SAVE_KEY, travelerCarryKey, worldsTravelerCodec } from '../../src/ui/traveler-storage.js';
-import { start, embark, select } from '../fixtures/tower-policy.js';
+import { start, embark, select, stamp, verb } from '../fixtures/tower-policy.js';
 
 test('only start and empty fragments opt into quick start or pending resume', () => {
   assert.equal(START_HREF, './worlds.html#start');
@@ -1694,6 +1697,32 @@ async function mountRouted(t, hash, save = {}) {
   const p = await mount(t, { ...save, hash, options: { route, navigate } });
   return { ...p, visits, navigate };
 }
+
+test('routed legacy Camp reads worlds/7 and worlds/8 without opening the coordinator', async t => {
+  for (const raw of [worldsTowerCodec().encode(start()), towerEnvelopeFor(serializeTraveler(createTraveler()))]) {
+    const legacyState = memorySlot(raw).codec.decode(raw).run.state;
+    const p = await mountRouted(t, '#camp', { raw, legacy: true, legacyState });
+    assert.equal(p.host.priority.kind, 'idle');
+    assert.equal(p.stats.turns, 0);
+    assert.equal(p.stats.opens, 0);
+    assert.deepEqual(p.stats.legacy, []);
+    assert.deepEqual(p.writes, []);
+  }
+});
+
+test('routed legacy embark renders the saved expedition without Arc metadata', async t => {
+  const legacyState = createTraveler();
+  const raw = towerEnvelopeFor(serializeTraveler(legacyState));
+  const p = await mountRouted(t, '#portal/chronicle', { raw, legacy: true, legacyState });
+  const { exclusive } = memorySlot();
+  openWorldsTravelerSlot = writer => openCoordinatedWorldsTravelerSlot(writer, exclusive);
+  p.host.commit(stamp(legacyState, verb('embark', 'tower:21', { routeKind: 'chronicle', loadout: {} })));
+  await settled();
+  assert.deepEqual(p.visits, ['']);
+  assert.equal(p.host.vm.phase, 'junction');
+  assert.match(p.bands.innerHTML, /data-node-id=/);
+  assert.equal(p.writes.filter(key => key === WORLDS_SAVE_KEY).length, 1);
+});
 
 test('Camp registration closes the building sheet before visiting Chronicle', async t => {
   const p = await mountRouted(t, '#camp');

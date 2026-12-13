@@ -1,6 +1,7 @@
-// G replaces this one declaration in the asset-url.js loader. The private
-// literal is { [entryKey]: { [canonical logical ID]: "o/<sha256>.webp" } }.
-// Only null means source mode. Missing build entries never fall back to source.
+// G replaces both declarations in the asset-url.js loader. The separate
+// boolean lets esbuild remove source-only paths even with a nonempty map.
+// ASSET_MAP[entryOrPackage][canonicalId] is a relative content-addressed URL.
+const ASSET_BUILT = false;
 const ASSET_MAP = null;
 
 // Reviewed source inventory. Keep this independent of the filesystem and of
@@ -38,8 +39,12 @@ const groups = {
 export const ASSET_IDS = Object.freeze(Object.entries(groups).flatMap(([group, names]) =>
   names.trim().split(/\s+/).map(name => `./assets/art/${group}/${name}.webp`)));
 
-const registered = new Set(ASSET_IDS);
-const entries = new Set(['index', 'worlds', 'tavern', 'custom', 'classic', 'kiln']);
+export const STYLE_IDS = Object.freeze([
+  'main', 'worlds', 'battle-stage', 'minigame', 'arc-panels', 'arc-stage', 'arc-art',
+  'tavern', 'kiln', 'lifecycle', 'entry', 'context', 'sandbox-entry',
+].map(name => `./src/ui/styles/${name}.css`));
+
+const registered = new Set([...ASSET_IDS, ...STYLE_IDS]);
 
 function currentEntry() {
   const file = globalThis.location?.pathname?.split('/').at(-1);
@@ -50,19 +55,20 @@ export function assetUrl(logicalId, mode) {
   if (typeof logicalId !== 'string') return null;
   // Legacy custom-pack portal art is source-only (ui-viewmodel). It has no
   // release object and cannot be authorized by a generated entry.
-  if (ASSET_MAP === null && logicalId === 'portal.png') return logicalId;
+  if (!ASSET_BUILT && logicalId === 'portal.png') return logicalId;
   // C3 accepts three spellings. Compare exactly, before any URL normalization.
   const id = logicalId.startsWith('/') ? '.' + logicalId :
-    logicalId.startsWith('assets/') ? './' + logicalId : logicalId;
+    logicalId.startsWith('./') ? logicalId : './' + logicalId;
   if (!registered.has(id)) return null;
-  if (ASSET_MAP === null) return logicalId;
+  if (!ASSET_BUILT) return logicalId;
 
   if (mode === undefined) mode = currentEntry();
-  if (!entries.has(mode) || !Object.hasOwn(ASSET_MAP, mode)) return null;
+  if (typeof mode !== 'string' || !ASSET_MAP || !Object.hasOwn(ASSET_MAP, mode)) return null;
   const table = ASSET_MAP[mode];
   if (!table || !Object.hasOwn(table, id)) return null;
   const url = table[id];
-  return typeof url === 'string' && /^o\/[a-f0-9]{64}\.webp$/.test(url) ? url : null;
+  const pattern = id.endsWith('.css') ? /^o\/[a-f0-9]{64}\.css$/ : /^o\/[a-f0-9]{64}\.webp$/;
+  return typeof url === 'string' && pattern.test(url) ? url : null;
 }
 
 // Pantheon compares Image.src with absolute Resource Timing names. In source
@@ -70,6 +76,6 @@ export function assetUrl(logicalId, mode) {
 export function absoluteArtUrl(logicalId) {
   const url = assetUrl(logicalId);
   if (!url) return null;
-  const base = ASSET_MAP === null ? new URL('../../', import.meta.url) : document.baseURI;
+  const base = ASSET_BUILT ? document.baseURI : new URL('../../', import.meta.url);
   return new URL(url, base).href;
 }

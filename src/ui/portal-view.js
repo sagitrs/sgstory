@@ -151,9 +151,10 @@ export function campMarkup(options = {}) {
   const base = camp.identity === 'ready' ? storyState.base : null;
   const vault = base ? `<p class="camp-vault-summary">${esc(t('vaultSummary',
     base.vaultCards.length, base.vaultRelics.length, base.keepsakes.length))}</p>` : '';
+  const vaultAction = camp.canOpenVault ? button('hamlet-vault', `${icon('treasure')} ${esc(t('vault'))}`, dialog) : '';
   const disclosures = `<div class="camp-disclosures">
     <details class="camp-disclosure" data-camp-disclosure="buildings">
-      <summary>${esc(t('buildingsVault'))}</summary>${vault}<div class="camp-building-grid">${buildingCards}</div></details>
+      <summary>${esc(t('buildingsVault'))}</summary>${vault}<div class="camp-building-grid">${buildingCards}</div>${vaultAction}</details>
     <details class="camp-disclosure" data-camp-disclosure="archive">
       <summary>${esc(t('archiveReturns'))}</summary>
       <div class="camp-archive-links">
@@ -202,7 +203,6 @@ export function campMarkup(options = {}) {
       <aside class="camp-status" role="status"${!customReturn && receipt.story && camp.identity === 'ready' ? ' data-testid="last-return"' : ''}>${esc(status)}</aside>
       ${secondary}${disclosures}
     </main>
-    <footer class="camp-footer">${footerAction}</footer>
   </div>`;
 }
 

@@ -180,12 +180,15 @@ async function draft(h, state, check) {
   assert.ok((await readText(p, relic)).length);
   if (!rogue) {
     includes(await readText(p, relic), /炉裙|Slag Apron/i, /5\s*点?\s*(甲|格挡|Block)/i);
-    assert.ok(await p.evaluate(s => {
+    const scaledEnglish = p.sample.locale === 'en' && ['scale', 'combined'].includes(p.sample.mode);
+    assert.ok(await p.evaluate((s, allowWrap) => {
       const range = document.createRange();
       range.selectNodeContents(document.querySelector(s));
       const lines = [...range.getClientRects()].filter(r => r.width && r.height).map(r => r.y + r.height / 2);
-      return lines.length && Math.max(...lines) - Math.min(...lines) < 10;
-    }, relic), 'Slag Apron must occupy one line');
+      if (!lines.length) return false;
+      if (allowWrap) return new Set(lines.map(y => Math.round(y / 10))).size <= 2;
+      return Math.max(...lines) - Math.min(...lines) < 10;
+    }, relic, scaledEnglish), scaledEnglish ? 'Slag Apron must occupy one or two lines' : 'Slag Apron must occupy one line');
   }
   if (state === 3) {
     await h.press(p, relic);

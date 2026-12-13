@@ -454,6 +454,14 @@
 .worlds[data-tower] .hamlet-combat-nav [data-control="hamlet-recall"] { width: 74px; }
 .worlds[data-tower] .tray-toolbar [data-control="details"] { width: 64px; }
 .worlds[data-tower] .tray-toolbar [data-control="end-turn"] { width: 74px; }
+#game.worlds .battle-actions > [data-control="end-turn"][data-end-armed] {
+  height: 44px;
+  padding: 0 1px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  white-space: pre;
+}
 .worlds[data-tower] .intent { text-wrap: balance; }
 .worlds[data-tower] [data-enemy-count="1"] .enemy { max-width: 260px; }
 .worlds[data-tower] [data-enemy-count="1"] .intent:lang(zh-CN) { word-break: keep-all; }

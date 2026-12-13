@@ -43,7 +43,7 @@
   min-height: 44px;
   max-width: 100%;
   border: 1px solid #89765d;
-  border-radius: 10px;
+  border-radius: 5px;
   background: #302e34;
   color: inherit;
   padding: 7px;
@@ -90,7 +90,7 @@
 .entry .arc-example-action { display: flex; justify-content: center; align-items: center; gap: 4px; }
 .entry .arc-example-icon { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; }
 .entry .arc-example-formula { font-size: 14px; line-height: 18px; font-weight: bold; color: var(--tint); }
-.entry .arc-cta { border-radius: 6px; padding-inline: 4px; font-size: 13px; }
+.entry .arc-cta { padding-inline: 4px; font-size: 13px; }
 .entry .arc-primary, .entry button[aria-pressed=true] {
   background: var(--tint, #ffd498);
   border-color: transparent;

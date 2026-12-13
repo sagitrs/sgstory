@@ -288,11 +288,44 @@ function createReleaseController() {
     beforeSettings = undefined;
     const inputs = () => read(panel);
     let disposed = false;
+    let lastHtml = null;
     function paint() {
       const html = renderReleasePanel(releasePanelModel(inputs()));
       const old = root.querySelector('[data-release-panel]');
-      if (old) old.outerHTML = html;
-      else root.insertAdjacentHTML('beforeend', html);
+      if (old && html === lastHtml) return;
+      if (!old) {
+        root.insertAdjacentHTML('beforeend', html);
+        lastHtml = html;
+        return;
+      }
+
+      const detailsOpen = old.querySelector('details')?.open === true;
+      const active = document.activeElement;
+      let focus;
+      if (old.contains(active)) {
+        const { releaseAction: action, releaseValue: value } = active.dataset;
+        if (action) focus = { kind: 'action', action, value };
+        else if (active.tagName === 'SUMMARY') focus = { kind: 'summary' };
+        else if (active.tagName === 'CODE') focus = { kind: 'code' };
+      }
+
+      old.outerHTML = html;
+      lastHtml = html;
+      const next = root.querySelector('[data-release-panel]');
+      const details = next?.querySelector('details');
+      if (detailsOpen && details) details.open = true;
+      if (!focus || !next) return;
+
+      let target;
+      if (focus.kind === 'action') {
+        const buttons = [...next.querySelectorAll('[data-release-action]')];
+        const matches = button => button.dataset.releaseAction === focus.action;
+        target = buttons.find(button => matches(button) && button.dataset.releaseValue === focus.value)
+          ?? buttons.find(matches);
+      } else {
+        target = next.querySelector(focus.kind);
+      }
+      target?.focus({ preventScroll: true });
     }
     function onAction(action, value) {
       if (action === 'download' && value) {

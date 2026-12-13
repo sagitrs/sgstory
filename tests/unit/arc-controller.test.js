@@ -42,7 +42,7 @@ function campaign(n, name = 'legacy') {
   const { init, commands } = campaignCase(name);
   return commands.slice(0, n).reduce((state, cmd) => engine.stepArc(state, cmd).state, engine.createArc(init));
 }
-async function mount(t, { raw = null, pending = null, enabled = true, coordinator = true, legacy = false,
+async function mount(t, { raw = null, pending = null, recovery = false, enabled = true, coordinator = true, legacy = false,
   real, options = {}, hash = '#start', memories = readKeepsakes, keepsakeMarkup, fresh = false, preference = null, sound = null, unknownRisk = false } = {}) {
   const writes = [], commits = [], quotes = [], reads = [];
   const projections = [], batches = [], sounds = [];
@@ -152,6 +152,7 @@ async function mount(t, { raw = null, pending = null, enabled = true, coordinato
         invalidate() {},
         inspect(bytes) {
           stats.reads++;
+          if (recovery) return { kind: 'recovery', refs: new Map(), state: null };
           const tower = legacy && bytes !== null && bytes !== arcRoot;
           return { kind: tower ? 'legacy' : bytes === null ? 'empty' : 'arc', refs: new Map(),
             state: tower ? start() : bytes === null ? null : real ?? makeState() };
@@ -1589,6 +1590,23 @@ test('rails inspect only current public hand, prioritize selection and omit priv
   assert.equal(p.host.safeForUpdate(), false);
 });
 
+const campDestinations = [
+  { mode: 'tavern', href: './tavern.html' },
+  { mode: 'custom', href: './custom.html#sandbox' },
+];
+
+test('idle Camp allows Tavern and Sandbox visits while away, pending or recovering, but blocks updates', async t => {
+  for (const save of [{ real: campaign(0) }, { pending: { kind: 'letter' } }, { recovery: true }]) {
+    const p = await mount(t, { raw: arcRoot, hash: '#camp', ...save });
+    for (const target of campDestinations) assert.equal(p.host.canLeave(target), true, target.mode);
+    assert.equal(p.host.safeForUpdate(), false);
+    p.click('settings', true);
+    assert.equal(p.elements.get('.worlds-sheet').open, true);
+    for (const target of campDestinations) assert.equal(p.host.canLeave(target), false, target.mode);
+    assert.deepEqual(p.writes, []);
+  }
+});
+
 test('pending and active Camp use verified resume without a new write', async t => {
   for (const pending of [null, { kind: 'refit' }, { kind: 'letter' }, { kind: 'legacy' }, { kind: 'deploy' }, { kind: 'contract' }]) {
     const p = await mount(t, { pending, raw: arcRoot, hash: '#camp' });
@@ -1640,6 +1658,7 @@ test('router retains Story ownership across pause, Camp and resume with the same
   p.click('camp');
   await settled();
   assert.equal(p.host.priority.kind, 'paused');
+  for (const target of campDestinations) assert.equal(p.host.canLeave(target), true, target.mode);
   assert.equal(p.host.safeForUpdate(), false);
   p.click('resume-story', true);
   await settled();

@@ -2464,23 +2464,35 @@ function canLeave(target) {
   const canonicalView = sameHost && replacingRoute && target.hash === (replacingRoute === CAMP_HREF ? '#camp' : '');
   const localView = sameHost && (canonicalView || target.hash === '#camp' ||
     (target.hash === '' && entry?.identity === 'away'));
-  const idle = !signal.aborted && !blocked() && !invalidated && !unavailable && !recovery && !failed &&
+  const idle = !signal.aborted && !blocked() && !invalidated &&
     !loadingReturns && !booting && !away && !frozen && !document.hidden && document.visibilityState !== 'hidden' &&
     !modal.open && !inspectorDialog.open && !offer && !contacts.size && !decisionPress && !armedEnd &&
     gestureState.mode === 'idle' && !gestureState.selectedId && !pendingProjection && !storyChanged();
   if (!idle) return false;
+  const campVisit = entry?.kind === 'camp' && (target?.mode === 'tavern' || target?.mode === 'custom');
+  if (!campVisit && (unavailable || recovery || failed)) return false;
   if (localView) return !local.dialog || local.dialog === 'pause';
-  return (!navigating || sameHost) && !replacingRoute && !local.dialog && !local.draft && !local.legacyDraft &&
-    !paused && !session?.activeLeg && !view?.pending && view?.scene !== 'reward' &&
-    !['fight', 'minigame'].includes(view?.scene) && !['fight', 'reward', 'minigame'].includes(state?.scene?.kind) &&
-    campIdentity(storyFacts()) !== 'away' && vm?.phase !== 'combat' && performance.now() >= impactUntil &&
-    !root.querySelector('.impact-fx > *');
+  if ((navigating && !sameHost) || replacingRoute || local.dialog || local.draft || local.legacyDraft ||
+      performance.now() < impactUntil || root.querySelector('.impact-fx > *')) return false;
+  // A visit from Camp leaves the saved Story intact. Updates never get this exception.
+  return campVisit || storySettled();
 }
+
+function storySettled() {
+  return !paused && !session?.activeLeg && !view?.pending && view?.scene !== 'reward' &&
+    !['fight', 'minigame'].includes(view?.scene) && !['fight', 'reward', 'minigame'].includes(state?.scene?.kind) &&
+    campIdentity(storyFacts()) !== 'away' && vm?.phase !== 'combat';
+}
+
+function safeForUpdate() {
+  return !root.inert && renderedHash === location.hash && canLeave() &&
+    (entry?.kind === 'camp' || view?.scene === 'finished');
+}
+
 return {
   snapshotUI: () => snapshotStoryUI(root, route),
   canLeave,
-  safeForUpdate: () => !root.inert && !replacingRoute && renderedHash === location.hash && canLeave() &&
-    (entry?.kind === 'camp' || view?.scene === 'finished'),
+  safeForUpdate,
   refresh(next, { persisted = false } = {}) {
     route = next;
     const canonicalView = replacingRoute && next.hash === (replacingRoute === CAMP_HREF ? '#camp' : '');

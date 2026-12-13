@@ -257,7 +257,14 @@ function choreography(e, mode, run) {
     assert.ok(track('reach', fast ? 70 : 220));
     eq(has('wardSave'), last.saved);
     eq(has('wardBreak'), last.trialIds.includes('ward') && last.keeperTipsy >= 19);
-    eq(has('salute'), before.round === 9 && after.outcome === 'win' && after.keeperTipsy < 15);
+    const salute = tracks.filter(([kind, delay]) => kind?.startsWith('brew-') && delay === (fast ? 280 : 880));
+    const pointsWin = before.round === 9 && after.outcome === 'win' && after.keeperTipsy < 15;
+    eq(salute.length, Number(pointsWin));
+    if (pointsWin) {
+      const brew = 'brew-' + last.faces[last.mine[0] ?? last.opponent].id;
+      eq([salute[0][0], salute[0][3]], [brew, brew]);
+      assert.match(salute[0][5].at(-1)[0], /-32px\) rotate\(10deg\) scale\(1\.1\)/);
+    }
     eq(has('passout'), after.playerTipsy >= before.playerMaxTipsy);
     eq(has('shield'), last.smashed !== null);
     eq(has('tether'), last.transfer > 0);
@@ -386,8 +393,12 @@ async function motion(p, evidence) {
     eq(await p.evaluate(() => trace.runs.length), i + 1);
   }
   await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await p.command('HeapProfiler.collectGarbage');
   assert.ok(await p.evaluate(() => trace.refs.length >= 30));
+  // Blink can retain the final canceled layer through the first collection.
+  // Let queued animation events drain, then check the same weak references again.
+  await p.command('HeapProfiler.collectGarbage');
+  await sleep(100);
+  await p.command('HeapProfiler.collectGarbage');
   eq(await p.evaluate(() => trace.refs.filter(ref => ref.deref() && !ref.deref().isConnected).length), 0);
   if (dir) await capture(p, evidence);
 }
@@ -704,7 +715,7 @@ async function interrupt(p, gate, how) {
     await gate.evaluate(k => localStorage.setItem(k,'fast'),COMBAT_PACE_KEY);
     await p.until(() => document.querySelector('[data-cinema]')?.dataset.pace === 'fast');
   } else if (how === 'resize') await viewport(p,390,844);
-  else if (how === 'throw') eq(await p.evaluate(() => window.attempted),true);
+  else if (how === 'throw') await p.until(() => window.attempted === true);
   else await p.key(how, how === 'Enter' ? 13 : how === ' ' ? 32 : 27);
   await settled(p,e.next);
   await silence(p);
@@ -759,7 +770,9 @@ function mockAudio() {
       this.sampleRate = 48000;
       this.destination = node();
     }
-    get currentTime() { return performance.now() / 1000; }
+    // Capture the clock reading used to schedule each cue. Sampling again at
+    // start() includes synthesis overhead and makes identical delays diverge.
+    get currentTime() { return this.sample = performance.now() / 1000; }
     async resume() {
       log.resumes++;
       if (log.reject) throw Error('resume denied');
@@ -779,12 +792,12 @@ function mockAudio() {
       log.voices.push(record);
       return {
         frequency:param(), connect() {},
-        start(at) { Object.assign(record, { at, scheduled:ctx.currentTime, hz:this.frequency.value ?? 'noise' }); },
+        start(at) { Object.assign(record, { at, scheduled:ctx.sample, hz:this.frequency.value ?? 'noise' }); },
         stop(end) {
           if (record.end !== undefined) record.cancelled = ctx.currentTime;
           record.end = end;
           clearTimeout(timer);
-          timer = setTimeout(() => this.onended?.(), Math.ceil(1000 * (end - ctx.currentTime)));
+          timer = setTimeout(() => this.onended?.(), Math.ceil(1000 * (end - performance.now() / 1000)));
           const active = log.voices.filter(v => !v.disconnected);
           for (const { at } of active) {
             log.peak = Math.max(log.peak, active.filter(v => v.at <= at && at < v.end).length);
@@ -945,7 +958,7 @@ async function secrecy(p,e) {
   assert.notDeepEqual(selected,covered);
   eq(await read(p),e.next);
   const [tracks, voices, feedback] = await p.evaluate(() => [trace.runs[0].tracks,
-    soundLog.voices.map(v => [v.hz,Math.round((v.at - v.scheduled)*100)]), document.querySelector('.feedback p').textContent]);
+    soundLog.voices.map(v => [v.hz,Math.round((v.at - v.scheduled)*1000)]), document.querySelector('.feedback p').textContent]);
   assert.ok(voices.length > 0);
   return { covered, selected, tracks, voices, feedback, sequence:requests(p).slice(start) };
 }
@@ -1023,6 +1036,8 @@ async function faults(p, mode) {
             ?.checkVisibility({ visibilityProperty:true, opacityProperty:true }));
           eq(await p.evaluate(() => [...document.images].some(img => !img.naturalWidth)),false);
           await settled(p,e.next);
+          // The newly published tray mounts its own batch after a failed decode.
+          await p.until(() => new Set(decoded.slice(14)).size === 14);
         }
       }
     }
@@ -1043,16 +1058,52 @@ async function faults(p, mode) {
   }
 }
 
-async function art(p) {
+// Full Chrome supplies an implicit root favicon for this document at both mounts.
+// Record every request, then replay only the document's own GETs through the
+// shared allowlist. The server log independently includes uncached transfers.
+async function customAudit(p, mount, origin) {
+  const tab = await p.newPage(), events = [], start = origin.requests.length;
+  const path = mount + 'custom.html';
+  tab.on('Network.requestWillBeSent', event => events.push(event));
+  try {
+    await navigate(tab,path);
+    await tab.until(path => location.pathname === path && document.readyState === 'complete' &&
+      !!document.querySelector('.bands[data-phase]'),path);
+    await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  } finally { await tab.closePage(); }
+  eq(tab.errors,[]);
+  const allowed = new Set();
+  watch({ url:p.url, on(name, check) {
+    if (name !== 'Network.requestWillBeSent') return;
+    for (const event of events) {
+      const { url, method } = event.request;
+      eq(method,'GET');
+      assert.ok(!url.includes(artPath),url);
+      if (url !== origin.url + 'favicon.ico') check(event);
+      allowed.add(new URL(url).pathname);
+    }
+  } });
+  assert.ok(allowed.has(path));
+  const transfers = origin.requests.slice(start);
+  assert.ok(transfers.some(r => r.path === path));
+  for (const r of transfers) {
+    eq(r.method,'GET');
+    assert.ok(!r.path.includes(artPath) && (r.path === '/favicon.ico' || allowed.has(r.path)),r.path);
+  }
+  await p.command('Page.bringToFront');
+}
+
+async function art(p, evidence, origin) {
   const { entries } = JSON.parse(await readFile(new URL('../../assets/art/pantheon/ledger.json', import.meta.url)));
   eq(entries.length,14);
   eq(entries.map(e => e.key),Object.keys(PANTHEON_ART));
   for (const mount of ['/','/sgstory/']) {
     const start = requests(p).length;
-    for (const url of ['', 'worlds.html', 'custom.html']) {
+    for (const url of ['', 'worlds.html']) {
       await navigate(p,mount+url);
       await p.until(path => location.pathname === path && document.readyState === 'complete',mount+url);
     }
+    await customAudit(p,mount,origin);
     await go(p,mount+'tavern.html');
     await press(p,control('rules-2'));
     await p.until(() => !!document.querySelector('dialog[open] [data-pantheon]'));
@@ -1094,7 +1145,7 @@ for (const name of selected ? [selected] : Object.keys(cases)) {
     const header = ['HEAD '+baseline[0],'Tree '+baseline[1],'Browser '+browser,'Font '+font];
     console.log(name,...header);
     await instrument(p,name);
-    await cases[name](p,evidence);
+    await cases[name](p,evidence,origin);
     eq(p.errors,[]);
     if (dir) {
       eq(pin(),baseline);

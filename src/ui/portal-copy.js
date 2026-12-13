@@ -65,6 +65,14 @@ const copy = {
   reliquaryPurpose: ['Relic slots', '器物格'],
   depotPurpose: ['Keep spoils', '保留战利品'],
   infirmaryPurpose: ['Rest & first aid', '休息与急救'],
+  buildingsVault: ['Buildings & Vault', '建筑与仓库'],
+  archiveReturns: ['Archive & Returns', '档案与回执'],
+  legacyAdventures: ['Legacy adventures · Separate saves', '旧版冒险 · 各自独立进度'],
+  legacyClassic: ['Classic adventure', '经典冒险'],
+  legacyKiln: ['Kiln adventure', '窑炉冒险'],
+  vaultSummary: [(cards, relics, keepsakes) => `${cards} cards · ${relics} relics · ${keepsakes} keepsakes`,
+    (cards, relics, keepsakes) => `${cards} 牌 · ${relics} 器物 · ${keepsakes} 纪念物`],
+  suggestionFallback: ['Suggested next step', '建议下一步'],
 };
 
 export function portalTranslator(locale) {

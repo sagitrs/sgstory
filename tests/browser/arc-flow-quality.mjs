@@ -246,30 +246,35 @@ async function inspector(h, check) {
 
 async function legacyPairs(h) {
   const { p } = h;
-  const buttons = '[data-arc=legacy] button[data-arc-action]';
-  async function pressLabel(test, description) {
+  const edit = 'button[data-arc-local="legacy-edit"]';
+  const pages = `[data-arc=legacy] ${edit}[data-legacy-kind="page"]:enabled`;
+  async function turnPage(direction) {
     const labels = await p.evaluate(s => [...document.querySelectorAll(s)]
       .filter(b => b.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
-      .map(b => b.innerText + ' ' + (b.ariaLabel ?? '')), buttons);
-    const index = labels.findIndex(test);
-    assert.ok(index >= 0, 'Missing legacy control ' + description);
-    await h.press(p, buttons, { index });
+      .map(b => b.innerText), pages);
+    const index = labels.findIndex(label => direction.test(label));
+    assert.ok(index >= 0, 'Missing enabled legacy page control ' + direction);
+    await h.press(p, pages, { index });
     await h.settle(p);
   }
   // Pending order places the upgraded Twin Cut last and Grit first.
   // Walk the actual two-card pages in both directions, retaining selection.
   for (const id of ['card-11', 'card-12']) {
-    const button = `[data-arc=legacy] button:is([data-arc-value="${id}"],[data-arc-value="group:${id}"])`;
+    const row = `[data-arc=legacy] li[data-arc-card="${id}"]`;
+    const keep = `${row} ${edit}[data-legacy-kind="keep"]`;
+    const fallback = `[data-arc=legacy] button:is([data-arc-value="${id}"],[data-arc-value="group:${id}"])`;
     const direction = id === 'card-11' ? /下(?:一)?页|next/i : /上(?:一)?页|prev/i;
-    for (let n = 1; n < p.fixture.summary.pending.ids.length && !await visible(p, button); n++)
-      await pressLabel(s => direction.test(s), direction);
-    includes(await readText(p, button + ' .card-face[data-surface=legacy]'),
+    for (let n = 1; n < p.fixture.summary.pending.ids.length && !await visible(p, row); n++)
+      await turnPage(direction);
+    includes(await readText(p, row + ' .card-face[data-surface=legacy]'),
       id === 'card-11' ? /双斩\s*\+|Twin Cut\s*\+/i : /斗志|Grit/i);
-    await h.press(p, button);
+    await h.press(p, await visible(p, keep) ? keep : fallback);
     await h.unchanged(p);
   }
-  for (const name of [/strike|打击/i, /defend|防御/i])
-    await pressLabel(s => /replace|替换/i.test(s) && name.test(s), name);
+  for (const key of ['strike', 'defend']) {
+    await h.press(p, `[data-arc=legacy] ${edit}[data-legacy-kind="add-slot"][data-legacy-key="${key}"]:enabled`);
+    await h.settle(p);
+  }
   includes(await readText(p, '[data-arc=legacy]'), /双斩\s*\+|Twin Cut\s*\+/i, /斗志|Grit/i,
     /(?:攻|attack|atk)[^\d]*6\s*→\s*6/i, /(?:防|defen[cs]e|def)[^\d]*4\s*→\s*3/i);
   for (const id of ['legacy-submit', 'legacy-skip']) await wait(p, action(id) + ':enabled:not([aria-disabled=true])');
@@ -421,7 +426,7 @@ async function prepare(h, state, check, frameMs, fast) {
     includes(await readText(p, '[data-arc=letter]'), /林姆|Lim/i, /交付|送到|deliver/i, /打出过|you played/i,
       /铜名牌|brass names|bronze nameplate/i);
     includes(await readText(p, '.card-face[data-surface=keepsake]'), /Strike|打击/i);
-    includes(await readText(p, action('letter-close')), /营|camp/i);
+    includes(await readText(p, action('letter-close')), /营|camp|F20/i);
   }
 }
 

@@ -117,9 +117,9 @@ function setup(root = base) {
       waitUntil(value) { done = value; } });
     return done?.then(() => reply);
   }
-  function get(url, navigation = false, ids = {}) {
+  function get(url, navigation = false, ids = {}, headers) {
     let result;
-    events.fetch({ request: { method: 'GET', url, mode: navigation ? 'navigate' : 'cors' },
+    events.fetch({ request: { method: 'GET', url, headers, mode: navigation ? 'navigate' : 'cors' },
       ...ids, respondWith(promise) { result = promise; } });
     return result;
   }
@@ -236,6 +236,31 @@ test('restart preserves per-client navigation, explicit builds and offline choos
     assert.equal(await nav(b.page, { clientId: 'one' }), 'worldsb');
     assert.match(await nav(alias), /选择版本 .*Choose a build/);
     assert.match(await nav(root + 'tavern.html'), /离线包不可用 .*Offline package unavailable.*[\s\S]*Retry/);
+  }
+});
+
+test('offline missing and build chooser pages match the navigation language and retain bilingual actions', async () => {
+  const { a, b, second, get, send, faults } = setup();
+  for (const [release, client] of [[a, undefined], [b, second]]) {
+    assert.ok((await send('PIN', release, client)).ok);
+    assert.ok((await send('PREPARE', release, client)).ok);
+  }
+  faults.offline = true;
+  for (const lang of ['zh-CN', 'en']) {
+    const headers = new Headers({ 'Accept-Language': lang });
+    for (const [path, status, title] of [
+      ['tavern.html', 503, '离线包不可用 / Offline package unavailable'],
+      ['worlds.html', 200, '选择版本 / Choose a build'],
+    ]) {
+      const result = await get(base + path, true, {}, headers);
+      assert.equal(result.status, status);
+      const page = await result.text();
+      assert.ok(page.startsWith(`<!doctype html><html lang="${lang}"><head>`));
+      assert.ok(page.includes('width=device-width,initial-scale=1,viewport-fit=cover'));
+      for (const text of [title, '可用入口 / Available entries', '首页 / Home', '返回 / Back', '重试 / Retry']) {
+        assert.ok(page.includes(text), text);
+      }
+    }
   }
 });
 

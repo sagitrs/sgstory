@@ -43,16 +43,35 @@ function requireValid(condition) {
   if (!condition) throw new Error('Invalid offline resource');
 }
 
-function unavailable(options = [], choose = false) {
+function unavailable(options = [], choose = false, request = null) {
+  const accept = request?.headers?.get?.('accept-language') || '';
+  const lang = /^en\b/i.test(accept) ? 'en' : /^zh\b/i.test(accept) ? 'zh-CN' : 'zh-CN';
   const links = options.map(({ buildId, entryKey }) =>
     `<li><a href="${base + html(buildId, entryKey)}">${entryKey} · ${buildId}</a></li>`).join('');
   const title = choose ? '选择版本 / Choose a build' : '离线包不可用 / Offline package unavailable';
-  return new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-    <title>${title}</title><style>body{max-width:40rem;margin:8vh auto;padding:1rem;overflow-wrap:anywhere}</style>
-    <h1>${title}</h1><h2>可用入口 / Available entries</h2><ul>${links}</ul>
+  return new Response(`<!doctype html><html lang="${lang}"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    <title>${title}</title><style>
+      *{box-sizing:border-box}
+      body{margin:auto;max-width:42rem;padding:clamp(24px,6vh,64px) 16px;background:#111822;
+        color:#f3f5f8;font:16px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
+      h1{margin:0 0 1.25rem;font-size:clamp(1.4rem,5vw,2rem);line-height:1.3}
+      h2{margin:1.75rem 0 .75rem;color:#c4cfdd;font-size:1rem}
+      nav{display:flex;flex-wrap:wrap;gap:8px}
+      a,button{display:block;min-width:44px;min-height:44px;padding:10px 14px;border:1px solid #54667c;
+        border-radius:8px;background:#202e40;color:#f5f8ff;font:inherit;cursor:pointer;text-decoration:none}
+      nav>*{flex:auto;text-align:center}
+      button:last-child{background:#f6cd85;color:#18202c;border-color:transparent;font-weight:600}
+      a:focus-visible,button:focus-visible{outline:3px solid #8edaff;outline-offset:2px}
+      ul{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+      li{min-width:0;font-size:.875rem}
+      li a{color:#b6defc}
+    </style></head><body>
+    <h1>${title}</h1><nav>
     <a href="${base}">首页 / Home</a>
     <button onclick="history.back()">返回 / Back</button>
-    <button onclick="location.reload()">重试 / Retry</button>`, {
+    <button onclick="location.reload()">重试 / Retry</button></nav>
+    <h2>可用入口 / Available entries</h2><ul>${links}</ul></body></html>`, {
     status: choose ? 200 : 503, headers: { 'Content-Type': 'text/html;charset=utf-8', 'Cache-Control': 'no-store' },
   });
 }
@@ -75,7 +94,7 @@ async function navigation(event, path) {
     return response;
   };
   if (!id || !known) {
-    if (/^(r|o)\//.test(path)) return unavailable();
+    if (/^(r|o)\//.test(path)) return unavailable([], false, event.request);
     try {
       const response = await fetch(event.request);
       if (response.ok) return response;
@@ -104,11 +123,13 @@ async function navigation(event, path) {
       else checkHeaders(response, wanted);
       if (graph) await bind(graph.pin, response).catch(() => null);
       return response;
-    } catch { return unavailable([...options.values()]); }
+    } catch { return unavailable([...options.values()], false, event.request); }
   }
   const choices = [...options.values()].filter(option => option.entryKey === entry);
   if (known && choices.length === 1) return bind(choices[0], choices[0].response);
-  return choices.length > 1 ? unavailable(choices, true) : unavailable([...options.values()]);
+  return choices.length > 1
+    ? unavailable(choices, true, event.request)
+    : unavailable([...options.values()], false, event.request);
 }
 
 const graphs = new Map();
@@ -163,7 +184,7 @@ self.addEventListener('fetch', event => {
   const path = request.url.slice(base.length);
   if (/^(version\.json|checks\/[^/?]+\.json)(?:[?#]|$)/.test(path)) return;
   if (request.mode === 'navigate') {
-    event.respondWith(navigation(event, path.split('#')[0]).catch(() => unavailable()));
+    event.respondWith(navigation(event, path.split('#')[0]).catch(() => unavailable([], false, event.request)));
   } else if (/^(r|o)\//.test(path)) {
     event.respondWith(validPath(path) ? resource(event, path).catch(() => Response.error()) : Response.error());
   }

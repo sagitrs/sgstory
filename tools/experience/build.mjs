@@ -19,6 +19,16 @@ function ownsPackage(entry, pkg) {
   return false
 }
 
+// The worker stores critical assets only. Charge dynamically mounted sheets
+// to the package that needs them, keeping the launcher independent of hosts.
+const hostSheets = {
+  'story-quick': ['entry', 'lifecycle', 'context'],
+  'story-current': ['main', 'worlds', 'battle-stage', 'minigame', 'arc-panels', 'arc-stage', 'arc-art', 'lifecycle', 'context'],
+  'sandbox-editor': ['main', 'worlds', 'battle-stage', 'minigame', 'sandbox-entry', 'lifecycle', 'context'],
+  'tavern-lobby': ['main', 'worlds', 'minigame', 'tavern', 'lifecycle', 'context'],
+  kiln: ['worlds']
+}
+
 const placeholder = '0'.repeat(40) + '-' + '0'.repeat(64)
 const options = {
   bundle: true, minify: true, metafile: true, write: false, target: 'es2022',
@@ -343,9 +353,14 @@ export async function build({ commit, out, source = repo, inventory }) {
   }
   for (const [key, pkg] of Object.entries(packages)) roots[key] = mapped(pkg.script)
   for (const [key, group] of Object.entries(modes)) {
-    // Host styles authorized by the inventory but absent from the HTML
-    // are loaded by prepareHost. Only linked sheets are startup requirements.
     const linked = new Set((entries[key]?.styles ?? []).map(mapped))
+    for (const name of hostSheets[key] ?? []) {
+      const path = 'src/ui/styles/' + name + '.css'
+      if (!stylePaths.has(path)) continue
+      const id = mapped(path)
+      graph.link(roots[key], id, 'required', key)
+      linked.add(id)
+    }
     for (const id of sorted(Object.values(direct[key]))) {
       if (!linked.has(id)) graph.link(roots[key], id, 'optional', key)
     }
@@ -358,6 +373,7 @@ export async function build({ commit, out, source = repo, inventory }) {
       for (const path of group[kind] ?? []) {
         const pkg = Object.hasOwn(packages, path) ? path : null
         const target = pkg ? roots[pkg] : mapped(path)
+        if (kind === 'optional' && linked.has(target)) continue
         graph.link(roots[key], target, kind === 'critical' ? 'required' : 'optional', key, pkg)
       }
     }

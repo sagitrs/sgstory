@@ -432,6 +432,47 @@ if (installed) test('story-current keeps internal split dependencies and defers 
   assert.ok(!entries.classic.optional.includes(sheet))
 })
 
+if (installed) test('offline packages include their host sheets without expanding index startup', async t => {
+  const { dir, source, put, inventory } = fixture(t)
+  const expected = {
+    'story-quick': 'entry lifecycle context',
+    'story-current': 'main worlds battle-stage minigame arc-panels arc-stage arc-art lifecycle context',
+    'sandbox-editor': 'main worlds battle-stage minigame sandbox-entry lifecycle context',
+    'tavern-lobby': 'main worlds minigame tavern lifecycle context',
+    kiln: 'worlds'
+  }
+  for (const pkg of ['story-current', 'tavern-lobby']) {
+    const path = 'src/ui/' + pkg + '.js'
+    put(path, 'export const name = ' + JSON.stringify(pkg))
+    inventory.packages[pkg] = path
+  }
+  inventory.entries.index.optional = Object.keys(inventory.packages)
+  const sheet = name => 'src/ui/styles/' + name + '.css'
+  const names = new Set(Object.values(expected).join(' ').split(' '))
+  for (const name of names) {
+    put(sheet(name), '.' + name + '{display:block}')
+    inventory.styles.push({ path: sheet(name), modes: ['index', 'worlds', 'custom', 'tavern'] })
+  }
+  inventory.entries.kiln.lazyCss.push(sheet('worlds'))
+  inventory.entries.kiln.optional = [sheet('worlds')]
+  const out = join(dir, 'out')
+  const { manifestUrl } = await build({ source, commit, inventory, out })
+  const { entries, assets } = json(join(out, manifestUrl))
+  const { paths } = json(out + '.meta/provenance.json')
+  for (const name of names) {
+    const id = paths[sheet(name)]
+    assert.ok(entries.index.optional.includes(id))
+    assert.ok(!entries.index.critical.includes(id))
+    for (const [key, list] of Object.entries(expected)) {
+      const { entry, critical, optional } = entries[key]
+      const required = list.split(' ').includes(name)
+      assert.equal(critical.includes(id), required, key + ' / ' + name)
+      assert.equal(assets[entry].imports.includes(id), required)
+      if (required) assert.ok(!optional.includes(id))
+    }
+  }
+})
+
 if (installed) test('directory inventory provider and unimported asset-url work without markers', async t => {
   const { dir, source, put, inventory } = fixture(t)
   put('src/ui/boot.js', "globalThis.lazy=()=>import('./lazy.js')")

@@ -439,9 +439,12 @@ async function backForward(h) {
   const { p } = h;
   await p.evaluate(() => addEventListener('pageshow', e => { window.restoredCamp = e.persisted; }));
   const { entries, currentIndex } = await p.command('Page.getNavigationHistory');
+  await p.evaluate(s => { document.querySelector(s).__preBfcache = true; }, open);
   await p.command('Page.navigate', { url: new URL(p.sample.prefix + 'tavern.html', p.url).href });
   await ready(p, '.tavern-lobby');
   await p.command('Page.navigateToHistoryEntry', { entryId: entries[currentIndex].id });
+  // BFCache restores the old opener before journal verification redraws camp.
+  await p.until(s => window.restoredCamp === true && !!document.querySelector(s) && !document.querySelector(s).__preBfcache, open);
   await ready(p, open);
   await h.settle(p);
   assert.equal(await p.evaluate(() => window.restoredCamp), true);

@@ -132,7 +132,14 @@ export function battleStage(vm, { hud, job, persona = activeTravelerPersona(), p
   const override = enemy => arcArt?.enemy?.({ depth: arcArt.depth, id: enemy.definition?.id, uid: enemy.id });
   if (story) {
     hud = storyHud(vm, story);
-    arena = 'F' + vm.floor;
+    const route = story.routeStrip;
+    arena = route?.position || 'F' + vm.floor;
+    if (route) {
+      const progress = [route.seals, route.material].filter(Boolean).join(' · ');
+      const stops = route.landmarks?.join(' → ');
+      meta = `<span class="gold">${esc(translator(locale)('goldShort', vm.view.gold))}</span>
+        <span data-route-strip>${esc(progress)}</span><span data-route-landmarks>${esc(stops ?? '')}</span>`;
+    }
     page ??= 0;
   }
   return `${hud}<header class="battle-header"${story ? ' data-story-combat' : ''}><div class="battle-heading-group"><h1 class="battle-heading"${story ? ' tabindex="-1"' : ''} title="${esc(battle.name)}">${esc(arena ?? battle.name)}</h1>
@@ -283,11 +290,12 @@ export function paintCombatSound(bands, enabled, locale) {
 }
 
 function storyHud(vm, { forecast, soundEnabled = true }) {
-  const { locale, player, view } = vm, t = translator(locale);
+  const { locale, player, relicCount } = vm, t = translator(locale);
+  const relics = `${locale === 'en' ? 'Relics' : '遗物'} ${relicCount}`;
   const name = text => `aria-haspopup="dialog" aria-label="${esc(text)}"`;
   return `<header class="hud" data-testid="hud" data-story-combat-ui>
     <strong data-story-risk>${esc(riskText(forecast, player.hp, locale))}</strong>
-    ${control('items', '◈ ' + view.items.length, name((locale === 'en' ? 'Relics ' : '遗物 ') + view.items.length))}
+    ${control('items', '◈ ' + esc(relics), name(relics))}
     ${control('deck', icon('drawPile'), name(t('deck')))}
     ${control('combat-sound', soundIcon(), `aria-pressed="${Boolean(soundEnabled)}" aria-label="${storyCopy(locale).sound(soundEnabled)}"`)}
     ${control('settings', icon('settings'), name(t('settings')))}</header>`;

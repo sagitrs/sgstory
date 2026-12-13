@@ -280,18 +280,80 @@ if (installed) test('real CLI builds identical site and metadata, including cycl
     assert.deepEqual([...reached].sort(), critical)
     for (const id of optional) assert.ok(!assets[id].imports.length || Object.values(entries).some(e => e.entry === id))
   }
-  const early = html.match(/<script>([^<]+)<\/script>/)[1]
+  assert.doesNotMatch(html, /<base\b/i)
+  const [, inert, activate] = html.match(/<template id="sg-boot">([\s\S]+?)<\/template><script>([\s\S]+?)<\/script>\s*<\/head>/)
+  const tags = inert.matchAll(/<(link|script)\b([^>]*)>(?:([^<]*)<\/script>)?/g)
+  const children = Array.from(tags, ([, tagName, attrs, textContent = '']) => ({
+    tagName: tagName.toUpperCase(), textContent,
+    attributes: Array.from(attrs.matchAll(/(\w+)="([^"]+)"/g), ([, name, value]) => ({ name, value }))
+  }))
   for (const base of ['https://example.org/', 'https://example.org/sgstory/']) {
     for (const path of ['', 'index.html', prefix + 'index.html']) {
-      const document = { createElement: () => ({}), head: { append: el => assert.equal(el.href, base) } }
+      const appended = []
+      const document = {
+        createElement: tagName => ({ tagName, setAttribute(name, value) { this[name] = value } }),
+        head: { append: el => appended.push(el) },
+        getElementById(id) {
+          assert.equal(id, 'sg-boot')
+          assert.equal(appended[0].href, base)
+          assert.equal(context.__SG_RELEASE__.buildId, buildId)
+          return { content: { children }, remove: () => appended.push({ tagName: 'removed' }) }
+        }
+      }
       const context = { URL, document, location: { href: base + path + '?path=/bad#other' } }
-      runInNewContext(early, context)
+      runInNewContext(activate, context)
+      assert.deepEqual(appended.map(el => el.rel ?? el.type ?? el.tagName),
+        ['base', 'manifest', 'icon', 'stylesheet', 'importmap', 'module', 'removed'])
+      assert.deepEqual(JSON.parse(appended[4].textContent), map)
+      assert.equal(appended[5].integrity, map.integrity['./' + appended[5].src])
       assert.equal(context.__SG_RELEASE__.base.href, base)
       assert.equal(context.__SG_RELEASE__.versionUrl, prefix + 'version.json')
       assert.equal(context.__SG_RELEASE__.buildId, buildId)
     }
   }
   await assert.rejects(build({ source, commit, inventory, out: site }), /empty directory/)
+})
+
+if (installed && process.env.CHROMIUM_BIN) test('Chrome loads both entry URLs and enforces deep SRI', { timeout: 30000 }, async t => {
+  const { openChromium } = await import('../browser/chromium.mjs')
+  const { createStaticServer } = await import('../../tools/serve.mjs')
+  const { dir, source, put, inventory } = fixture(t)
+  put('ui/main.css', '@import "./nested.css";html{--boot-test:ready}')
+  const root = join(dir, 'site')
+  const { buildId, manifestUrl } = await build({ source, commit, inventory, out: root })
+  const { entries, assets } = json(join(root, manifestUrl))
+  const deep = entries.classic.critical.find(id => id.startsWith('js/chunk-'))
+  assert.ok(deep)
+  const server = createStaticServer({ root })
+  const misses = []
+  server.on('request', (req, res) => res.on('finish', () => {
+    if (res.statusCode >= 400) misses.push(req.url)
+  }))
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const url = 'http://127.0.0.1:' + server.address().port + '/'
+  const browser = await openChromium(process.env.CHROMIUM_BIN, { url })
+  t.after(() => browser.close())
+  for (const tamper of [false, true]) {
+    if (tamper) writeFileSync(join(root, assets[deep].url), 'globalThis.tampered = true;', { flag: 'a' })
+    for (const prefix of ['', 'r/' + buildId + '/']) {
+      const page = await browser.newPage()
+      await page.command('Network.setCacheDisabled', { cacheDisabled: true })
+      const loaded = new Promise(resolve => page.on('Page.loadEventFired', resolve))
+      await page.command('Page.navigate', { url: url + prefix + 'classic.html' })
+      await loaded
+      assert.deepEqual(misses, [])
+      assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--boot-test')), 'ready')
+      assert.equal(await page.evaluate(() => document.baseURI), url)
+      assert.equal(await page.evaluate(() => document.getElementById('sg-boot') === null), true)
+      assert.equal(await page.evaluate(() => typeof globalThis.lazy === 'function'), !tamper)
+      if (tamper) {
+        assert.equal(await page.evaluate(() => globalThis.tampered === true), false)
+        assert.ok(page.errors.some(({ entry }) => entry?.text.includes(deep) && /integrity/i.test(entry.text)))
+      } else assert.deepEqual(page.errors, [])
+      await page.closePage()
+    }
+  }
 })
 
 if (installed) test('cross-host navigation does not expand entry media permissions', async t => {
@@ -368,6 +430,47 @@ if (installed) test('story-current keeps internal split dependencies and defers 
   }
   assert.equal(lookup.classic['./ui/host.css'], undefined)
   assert.ok(!entries.classic.optional.includes(sheet))
+})
+
+if (installed) test('offline packages include their host sheets without expanding index startup', async t => {
+  const { dir, source, put, inventory } = fixture(t)
+  const expected = {
+    'story-quick': 'entry lifecycle context',
+    'story-current': 'main worlds battle-stage minigame arc-panels arc-stage arc-art lifecycle context',
+    'sandbox-editor': 'main worlds battle-stage minigame sandbox-entry lifecycle context',
+    'tavern-lobby': 'main worlds minigame tavern lifecycle context',
+    kiln: 'worlds'
+  }
+  for (const pkg of ['story-current', 'tavern-lobby']) {
+    const path = 'src/ui/' + pkg + '.js'
+    put(path, 'export const name = ' + JSON.stringify(pkg))
+    inventory.packages[pkg] = path
+  }
+  inventory.entries.index.optional = Object.keys(inventory.packages)
+  const sheet = name => 'src/ui/styles/' + name + '.css'
+  const names = new Set(Object.values(expected).join(' ').split(' '))
+  for (const name of names) {
+    put(sheet(name), '.' + name + '{display:block}')
+    inventory.styles.push({ path: sheet(name), modes: ['index', 'worlds', 'custom', 'tavern'] })
+  }
+  inventory.entries.kiln.lazyCss.push(sheet('worlds'))
+  inventory.entries.kiln.optional = [sheet('worlds')]
+  const out = join(dir, 'out')
+  const { manifestUrl } = await build({ source, commit, inventory, out })
+  const { entries, assets } = json(join(out, manifestUrl))
+  const { paths } = json(out + '.meta/provenance.json')
+  for (const name of names) {
+    const id = paths[sheet(name)]
+    assert.ok(entries.index.optional.includes(id))
+    assert.ok(!entries.index.critical.includes(id))
+    for (const [key, list] of Object.entries(expected)) {
+      const { entry, critical, optional } = entries[key]
+      const required = list.split(' ').includes(name)
+      assert.equal(critical.includes(id), required, key + ' / ' + name)
+      assert.equal(assets[entry].imports.includes(id), required)
+      if (required) assert.ok(!optional.includes(id))
+    }
+  }
 })
 
 if (installed) test('directory inventory provider and unimported asset-url work without markers', async t => {

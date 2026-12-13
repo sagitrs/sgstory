@@ -19,6 +19,16 @@ function ownsPackage(entry, pkg) {
   return false
 }
 
+// The worker stores critical assets only. Charge dynamically mounted sheets
+// to the package that needs them, keeping the launcher independent of hosts.
+const hostSheets = {
+  'story-quick': ['entry', 'lifecycle', 'context'],
+  'story-current': ['main', 'worlds', 'battle-stage', 'minigame', 'arc-panels', 'arc-stage', 'arc-art', 'lifecycle', 'context'],
+  'sandbox-editor': ['main', 'worlds', 'battle-stage', 'minigame', 'sandbox-entry', 'lifecycle', 'context'],
+  'tavern-lobby': ['main', 'worlds', 'minigame', 'tavern', 'lifecycle', 'context'],
+  kiln: ['worlds']
+}
+
 const placeholder = '0'.repeat(40) + '-' + '0'.repeat(64)
 const options = {
   bundle: true, minify: true, metafile: true, write: false, target: 'es2022',
@@ -144,12 +154,23 @@ function bootstrap(buildId, entryKey, versionUrl) {
   element.href = base.href
   document.head.append(element)
   globalThis.__SG_RELEASE__ = Object.freeze({ buildId, entryKey, base, versionUrl })
+
+  // Keep URLs inert until the deployment base is installed. Fresh scripts
+  // activate the integrity map before the module starts loading.
+  const tpl = document.getElementById('sg-boot')
+  for (const el of tpl.content.children) {
+    const live = document.createElement(el.tagName)
+    for (const attr of el.attributes) live.setAttribute(attr.name, attr.value)
+    live.textContent = el.textContent
+    document.head.append(live)
+  }
+  tpl.remove()
 }
 
 function renderPage(template, key, buildId, boot, styles, icons, js) {
   const prefix = 'r/' + buildId + '/'
   const map = Object.fromEntries(js.map(file => ['./' + prefix + file.id, sri(file)]))
-  const early = '<script>(' + bootstrap.toString() + ')("' + buildId + '","' + key + '","' + prefix + 'version.json")</script>'
+  const activate = '<script>(' + bootstrap.toString() + ')("' + buildId + '","' + key + '","' + prefix + 'version.json")</script>'
   const tags = [
     '<link rel="manifest" href="' + prefix + 'manifest.webmanifest">',
     ...icons.map(id => '<link rel="icon" href="' + id + '">'),
@@ -157,8 +178,9 @@ function renderPage(template, key, buildId, boot, styles, icons, js) {
     '<script type="importmap">' + canonical({ integrity: map }) + '</script>',
     '<script type="module" src="' + prefix + boot.id + '" integrity="' + sri(boot) + '"></script>'
   ]
-  return template.replace(/<head\b[^>]*>/i, head => head + '<meta charset="utf-8">' + early)
-    .replace(/<\/head>/i, () => tags.join('\n') + '\n</head>')
+  const inert = '<template id="sg-boot">' + tags.join('\n') + '</template>'
+  return template.replace(/<head\b[^>]*>/i, head => head + '<meta charset="utf-8">')
+    .replace(/<\/head>/i, () => inert + activate + '\n</head>')
 }
 
 export async function build({ commit, out, source = repo, inventory }) {
@@ -331,9 +353,14 @@ export async function build({ commit, out, source = repo, inventory }) {
   }
   for (const [key, pkg] of Object.entries(packages)) roots[key] = mapped(pkg.script)
   for (const [key, group] of Object.entries(modes)) {
-    // Host styles authorized by the inventory but absent from the HTML
-    // are loaded by prepareHost. Only linked sheets are startup requirements.
     const linked = new Set((entries[key]?.styles ?? []).map(mapped))
+    for (const name of hostSheets[key] ?? []) {
+      const path = 'src/ui/styles/' + name + '.css'
+      if (!stylePaths.has(path)) continue
+      const id = mapped(path)
+      graph.link(roots[key], id, 'required', key)
+      linked.add(id)
+    }
     for (const id of sorted(Object.values(direct[key]))) {
       if (!linked.has(id)) graph.link(roots[key], id, 'optional', key)
     }
@@ -346,6 +373,7 @@ export async function build({ commit, out, source = repo, inventory }) {
       for (const path of group[kind] ?? []) {
         const pkg = Object.hasOwn(packages, path) ? path : null
         const target = pkg ? roots[pkg] : mapped(path)
+        if (kind === 'optional' && linked.has(target)) continue
         graph.link(roots[key], target, kind === 'critical' ? 'required' : 'optional', key, pkg)
       }
     }

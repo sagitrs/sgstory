@@ -2,14 +2,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { isDeepStrictEqual } from 'node:util';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { integrated } from './arc-story.mjs';
 import { holdAdmission } from './r3-races.mjs';
 import { action, context, control, empty, end, key, locales, navigate, project, ready, report,
-  rootOf, selected, sha, unpack, verifyPNG, visible } from '../fixtures/arc-journeys.mjs';
+  floorInput, verifyFloorStep, rootOf, selected, sha, unpack, verifyPNG, visible } from '../fixtures/arc-journeys.mjs';
 import { core, fixtures, gold, leg, route, spoils } from '../fixtures/arc-decision-trust.mjs';
 import { CUSTOM_SAVE_KEY as customKey, customCodec } from '../../src/ui/custom-storage.js';
 import { ENCOUNTER_CATALOG } from '../../src/worlds/encounter-catalog.js';
@@ -41,7 +40,7 @@ const settle = p => p.evaluate(async () => {
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 });
 
-// Only secondary list items and the historical benchmark permit explicit
+// Only secondary list items permit explicit
 // scrolling. Physical input never moves a control into view.
 async function reveal(p, s) {
   return p.evaluate(s => {
@@ -111,75 +110,27 @@ async function firstFloor(h, p) {
   const { init, revision } = rootOf(bytes);
   assert.deepEqual([init.seed, init.initialJobId, revision], ['0', 'warrior', 0]);
   assert.equal(await p.evaluate(k => localStorage.getItem(k), guardKey), null);
-  Object.assign(record, { init, seedType: typeof init.seed, setup: p.inputs.splice(0), steps: [], physicalTaps: 0, target: 83 });
+  Object.assign(record, { init, seedType: typeof init.seed, setup: p.inputs.splice(0), steps: [], physicalTaps: 0, target: 77 });
   const { commands } = route();
   assert.equal(commands.length, 47);
   for (const cmd of commands) {
     const { view, state } = project(h.ctx.api, bytes);
-    const op = cmd.op ?? cmd.verbId ?? cmd.type;
-    const step = { index: record.steps.length + 1, row: view.row, scene: view.scene, op,
-      target: cmd.targetId ?? cmd.entityId ?? null, control: [], revisionBefore: view.revision,
-      physicalTaps: 0, more: 0, confirm: 0, scroll: [] };
+    const step = await floorInput(p, view, cmd, s => tap(p, s));
     record.steps.push(step);
-    async function press(s) {
-      step.scroll.push(...await reveal(p, s));
-      const pt = await tap(p, s);
-      step.control.push({ s, ...pt });
-      step.physicalTaps++;
-      record.physicalTaps++;
-      if (s === more) step.more++;
-      if (s === confirm) step.confirm++;
-    }
-    if (cmd.type === 'PLAY_CARD') {
-      await press(card(cmd.cardInstanceId));
-      await press(target(cmd.targetId));
-    } else if (cmd.type === 'END_TURN') {
-      await press(end);
-      if (await visible(p, armed)) {
-        await delay(340);
-        await press(end);
-        step.extraGuard = true;
-      }
-    } else {
-      const c = view.choices.find(c => c.enabled && (c.picker?.verbId === 'smith' && op === 'smith' ||
-        (c.intent?.op ?? c.intent?.verbId) === op && c.intent.accept === cmd.accept &&
-        c.intent.entityId === cmd.entityId && c.intent.selection === cmd.selection));
-      assert.ok(c, op);
-      const s = op === 'guard' ? action('escort-guard') : choice(c.key);
-      if (!await visible(p, s) && await visible(p, more)) await press(more);
-      await press(s);
-      if (op === 'smith') await press(control('arc-card-' + c.picker.ids.indexOf(cmd.id)));
-      if (await visible(p, confirm)) await press(confirm);
-    }
     bytes = await saved(h, p, bytes);
-    step.revisionAfter = rootOf(bytes).revision;
-    step.command = unpack(bytes).at(-1).command;
-    if (op === 'freight') assert.deepEqual([gold(state), gold(project(h.ctx.api, bytes).state)], [50, 20]);
-    step.cumulative = record.physicalTaps;
+    verifyFloorStep(step, bytes, cmd, init.campaignId);
+    record.physicalTaps += step.physicalTaps;
+    assert.equal(step.cumulative, record.physicalTaps);
+    if (step.op === 'freight') assert.deepEqual([gold(state), gold(project(h.ctx.api, bytes).state)], [50, 20]);
   }
   await ready(p, '[data-arc="legacy"]');
   const { view, state } = project(h.ctx.api, bytes);
   assert.deepEqual([state.actor.kilnBranch, view.depth, view.pending.kind, view.revision], ['deliver', 'tower:22', 'legacy', 47]);
-  console.log(p.locale, p.size, '47 commands, measured taps', record.physicalTaps, 'E1 target', record.target);
-  record.more = record.steps.reduce((n,s) => n + s.more, 0);
-  record.confirm = record.steps.reduce((n,s) => n + s.confirm, 0);
-  const expected = commands.map(c => ({ ...c, campaignId: init.campaignId }));
-  record.mismatches = record.steps.flatMap(({ index, command, confirm }) => {
-    const plan = expected[index - 1];
-    const actual = { ...command };
-    if (plan.type === 'PLAY_CARD' && plan.targetId === null) {
-      assert.ok(command.targetId === 'player' || command.targetId === null, 'self target at step ' + index);
-      actual.targetId = null;
-    }
-    // The policy pre-confirms doors and passes even though the UI has no prompt.
-    const singleTap = plan.verbId === 'select-node' || plan.verbId === 'pass';
-    assert.equal(confirm, Number(plan.confirmed === true && !singleTap), 'confirmation at step ' + index);
-    if (confirm) assert.equal(command.confirmed, true);
-    if (singleTap && !Object.hasOwn(command, 'confirmed')) delete plan.confirmed;
-    return isDeepStrictEqual(actual, plan) ? [] : [{ index, command, plan }];
-  });
-  assert.deepEqual([record.physicalTaps, record.more, record.confirm, record.mismatches], [record.target, 4, 10, []]);
-  assert.equal(record.steps.some(s => s.extraGuard), false);
+  console.log(p.locale, p.size, '47 commands, measured taps', record.physicalTaps, 'E3 target', record.target);
+  for (const k of ['more', 'confirm', 'take']) record[k] = record.steps.reduce((n, s) => n + s[k], 0);
+  assert.equal(record.physicalTaps, 77);
+  assert.deepEqual([record.more, record.confirm, record.take], [0, 3, 5]);
+  assert.equal(p.inputs.length, record.physicalTaps);
 }
 
 // Installed before application modules. Count even identical rewrites of a
@@ -720,7 +671,8 @@ async function shopModal(h, p) {
   await stage(p, 'shop');
   await tap(p, smith);
   await ready(p, control('arc-card-0'));
-  await reveal(p, control('arc-card-0'));
+  assert.ok((await rect(p, control('arc-card-0'))).y >= 0);
+  await point(p, close);
   await modal(p, control('arc-card-0'));
   await dismiss(p);
   await modal(p, goods);

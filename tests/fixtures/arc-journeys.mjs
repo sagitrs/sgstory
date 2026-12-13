@@ -345,18 +345,19 @@ export const visible = (p, selector) => p.evaluate(sel => [...document.querySele
 export const ready = (p, selector) => p.until(sel => !document.querySelector('#game[data-save-pending]') &&
   [...document.querySelectorAll(sel)].some(e => e.checkVisibility()), selector);
 
-export async function click(p, selector) {
-  const point = await p.evaluate(sel => {
+export async function click(p, selector, scroll = true) {
+  const point = await p.evaluate((sel, scroll) => {
     const el = [...document.querySelectorAll(sel)].find(e => e.checkVisibility() && !e.matches(':disabled,[aria-disabled=true]'));
     if (!el) throw Error('No visible input ' + sel + ' ' + document.body.innerText.slice(0, 320));
-    el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    if (scroll) el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
     const r = el.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
     if (!el.contains(document.elementFromPoint(x, y))) throw Error('Covered input ' + sel);
     return { x, y };
-  }, selector);
+  }, selector, scroll);
   for (const type of ['mousePressed', 'mouseReleased']) {
     await p.command('Input.dispatchMouseEvent', { type, button: 'left', clickCount: 1, ...point });
   }
+  return point;
 }
 
 export async function run(smoke) {
@@ -375,6 +376,83 @@ export async function run(smoke) {
 
 const choice = key => `[data-arc-choice-key="${key}"]`;
 const enabled = 'button:enabled:not([aria-disabled=true]),a[href]';
+// All three live first-floor suites use the same physical sequence. The
+// policy supplies identities only. No overflow or extra confirmation fallback.
+export async function floorInput(p, view, cmd, tap) {
+  const op = cmd.op ?? cmd.verbId ?? cmd.type;
+  const index = view.revision + 1;
+  const step = { index, row: view.row, scene: view.scene, op,
+    target: cmd.targetId ?? cmd.entityId ?? null, control: [], revisionBefore: view.revision,
+    physicalTaps: 0, more: 0, confirm: 0, take: 0, scroll: [] };
+  async function press(s) {
+    const scroll = await p.evaluate(sel => {
+      const offsets = [];
+      let e = [...document.querySelectorAll(sel)].find(e => e.checkVisibility());
+      if (!e) throw Error('Missing ' + sel);
+      for (; e; e = e.parentElement) {
+        if (e.scrollTop || e.scrollLeft) offsets.push([e.className, e.scrollTop, e.scrollLeft]);
+      }
+      return offsets;
+    }, s);
+    step.scroll.push(...scroll);
+    assert.deepEqual(scroll, [], 'unexpected scroll at step ' + index + ' ' + s);
+    step.control.push({ s, ...await tap(s) });
+    step.physicalTaps++;
+    if (s === action('more')) step.more++;
+    if (s === control('confirm-verb')) step.confirm++;
+    if (s === action('draft-take')) step.take++;
+  }
+  if (op === 'PLAY_CARD') {
+    await press(`.hand [data-card-id="${cmd.cardInstanceId}"]`);
+    await press(`[data-target-id="${cmd.targetId ?? 'player'}"]`);
+  } else if (op === 'END_TURN') {
+    await press(end);
+    assert.equal(await visible(p, end + '[data-end-armed]'), false);
+  } else {
+    const c = view.choices.find(c => c.enabled && (c.picker?.verbId === 'smith' && op === 'smith' ||
+      (c.intent?.op ?? c.intent?.verbId) === op && c.intent.accept === cmd.accept &&
+      c.intent.entityId === cmd.entityId && c.intent.selection === cmd.selection));
+    assert.ok(c, op);
+    const selector = op === 'guard' ? action('escort-guard') :
+      op === 'pass' ? action(view.scene + '-leave') : choice(c.key);
+    if (op === 'rest') assert.equal(c.key, 'rest/-/-');
+    if (op === 'draft' && [14, 28].includes(index)) {
+      assert.equal(await p.evaluate(() => [...document.querySelectorAll('[data-arc-choice-key^="draft/-/"]')]
+        .filter(e => e.dataset.arcChoiceKey !== 'draft/-/-')[2]?.dataset.arcChoiceKey), c.key);
+    }
+    await press(selector);
+    if (op === 'draft') {
+      await ready(p, selector + '[aria-pressed=true]');
+      await press(action('draft-take'));
+    }
+    if (op === 'smith') {
+      assert.equal(c.picker.ids[0], cmd.id);
+      await press(control('arc-card-0'));
+    }
+    if (['smith', 'freight', 'deliver'].includes(op)) await press(control('confirm-verb'));
+  }
+  return step;
+}
+
+const cumulative = [2,4,5,7,9,11,12,14,16,18,19,21,23,25,26,27,28,31,32,33,35,37,38,40,
+  42,43,45,47,48,49,50,51,53,55,56,58,60,61,63,65,67,68,70,72,73,75,77];
+
+export function verifyFloorStep(step, bytes, plan, campaignId) {
+  const { index } = step, command = unpack(bytes).at(-1).command;
+  const revisionAfter = rootOf(bytes).revision;
+  assert.equal(revisionAfter, index);
+  const expected = { ...plan, campaignId };
+  // Policy pre-confirms pass and doors. Tapping self may explicitly name player.
+  if (['pass', 'select-node'].includes(plan.verbId) && !Object.hasOwn(command, 'confirmed')) delete expected.confirmed;
+  if (plan.type === 'PLAY_CARD' && plan.targetId === null && command.targetId === 'player') expected.targetId = 'player';
+  assert.deepEqual(command, expected, 'command at step ' + index);
+  assert.deepEqual([step.more, step.take, step.confirm, step.physicalTaps], [0,
+    Number([6,14,28,37,44].includes(index)), Number([18,46,47].includes(index)),
+    cumulative[index - 1] - (cumulative[index - 2] ?? 0)], 'taps at step ' + index);
+  if (step.take || step.confirm || [38,45].includes(index)) assert.equal(command.confirmed, true);
+  Object.assign(step, { revisionAfter, command, cumulative: cumulative[index - 1] });
+}
+
 async function checkpoint(h, ctx, p, expected) {
   const bytes = await h.read(p);
   const { state, view } = project(ctx.api, bytes);
@@ -414,20 +492,32 @@ async function checkpoint(h, ctx, p, expected) {
 }
 
 async function commit(h, ctx, p, previous, selector, op, picker = false) {
-  if (!await visible(p, selector) && await visible(p, action('more'))) await click(p, action('more'));
-  await click(p, selector);
+  const draft = ctx.real && op === 'draft';
+  const direct = ctx.real && (draft || op === 'rest' && selector === choice('rest/-/-') ||
+    op === 'pass' && ['shop', 'event'].includes(previous.view.scene));
+  if (direct && op === 'pass') selector = action(previous.view.scene + '-leave');
+  if (!direct && !await visible(p, selector) && await visible(p, action('more'))) await click(p, action('more'));
+  await click(p, selector, !direct);
+  const take = draft && selector !== choice('draft/-/-');
+  if (take) {
+    await ready(p, selector + '[aria-pressed=true]');
+    assert.deepEqual(await h.read(p), previous.bytes);
+    await click(p, action('draft-take'), false);
+  }
   if (picker) {
     await ready(p, control('arc-card-0') + ',[data-control^="era-pick-"]');
     await click(p, control('arc-card-0') + ',[data-control^="era-pick-"]');
     if (await visible(p, control('era-pick-done'))) await click(p, control('era-pick-done'));
   }
-  if (await visible(p, control('confirm-verb'))) await click(p, control('confirm-verb'));
+  if (take || direct && !draft) assert.equal(await visible(p, control('confirm-verb')), false);
+  else if (await visible(p, control('confirm-verb'))) await click(p, control('confirm-verb'));
   await p.until((key, raw) => !document.querySelector('[data-save-pending]') && localStorage.getItem(key) !== raw, key, previous.bytes.root);
   const next = await checkpoint(h, ctx, p, { revision: previous.view.revision + 1 });
   const entries = unpack(next.bytes);
   assert.deepEqual(entries.slice(0, -1), unpack(previous.bytes));
   const cmd = entries.at(-1).command;
   assert.equal(cmd.op ?? cmd.verbId ?? cmd.type, op);
+  if (take || direct && op === 'rest') assert.equal(cmd.confirmed, true);
   const result = ctx.api.stepArc(previous.state, cmd);
   assert.deepEqual(ctx.api.arcPublic(result.state), next.view);
   return { ...next, cmd, receipts: result.receipts };
@@ -453,6 +543,34 @@ function pathSelector(current, op, predicate = () => true) {
   assert.ok(c, 'missing choice ' + op);
   return choice(c.key);
 }
+
+// The real panel groups equivalent originals and starter slots in pending
+// order. Check the exact allocated pair on commit, independently of labels.
+async function firstLegacyPair(p, real, id, slotId) {
+  if (!real) {
+    await click(p, action('card-' + id));
+    await click(p, action('slot-' + slotId));
+    return;
+  }
+  const panel = '[data-arc="legacy"] ';
+  await ready(p, panel + action('legacy-skip'));
+  const edit = panel + 'button:is([data-arc-local="legacy-edit"],[data-arc-value]):enabled:not([aria-disabled=true])';
+  const keep = edit + `[data-arc-value="${id}"]`;
+  await click(p, await visible(p, keep) ? keep : edit);
+  const replace = await p.evaluate((sel, slotId) => {
+    const buttons = [...document.querySelectorAll(sel)].filter(e => e.checkVisibility());
+    const first = buttons.find(e => e.dataset.arcValue === slotId ||
+      /add-slot/.test(e.dataset.arcAction) || /替换\s*打击|replace\s*strike/i.test(e.textContent + ' ' + e.ariaLabel));
+    if (!first) return null;
+    return first.dataset.arcAction ? `[data-arc-action="${CSS.escape(first.dataset.arcAction)}"]` :
+      `button[data-arc-value="${CSS.escape(first.dataset.arcValue)}"]`;
+  }, edit, slotId);
+  assert.ok(replace, 'missing first replacement type');
+  await click(p, panel + replace);
+  await ready(p, panel + action('legacy-submit'));
+}
+
+const refitCard = id => action('refit-' + id) + `,[data-arc="refit"] button[data-arc-value="${id}"]`;
 
 export async function journeys(harness) {
   const h = harness, ctx = await context(h, 'journeys'), results = [];
@@ -565,9 +683,9 @@ export async function journeys(harness) {
       assert.equal(real ? next.view.pending.kind : next.view.scene, 'legacy');
       if (real) {
         const { ids, slots } = next.view.pending;
-        await click(p, action('card-' + ids[0]));
-        await click(p, action('slot-' + slots[0]));
+        await firstLegacyPair(p, real, ids[0], slots[0]);
         const camp = await act(next, action('legacy-submit'), 'legacy');
+        assert.deepEqual(camp.cmd.pairs, [{ id: ids[0], slotId: slots[0] }]);
         await click(p, control('camp-portal'));
         const door = '[data-hamlet-destination=chronicle][data-destination="tower:22"]';
         await ready(p, door);
@@ -577,7 +695,7 @@ export async function journeys(harness) {
         assert.equal(entered.view.depth, 'tower:22');
         assert.equal(entered.view.pending.kind, 'refit');
         assert.equal(entered.state.actor.kilnBranch, duel ? 'duel' : 'deliver');
-        await click(p, action('refit-' + ids[0]));
+        await click(p, refitCard(ids[0]));
         const fight = await act(entered, action('refit-accept'), 'refit');
         assert.equal(api.arcTower(fight.state).activeLeg.scene.origin.opening.refitId, ids[0]);
       }
@@ -586,15 +704,14 @@ export async function journeys(harness) {
       const s = await start('legacy');
       const id = real ? s.view.pending.ids[0] : 'card-11';
       const slotId = real ? s.view.pending.slots[0] : 'card-1';
-      await click(p, action('card-' + id));
-      await click(p, action('slot-' + slotId));
+      await firstLegacyPair(p, real, id, slotId);
       const next = await act(s, action('legacy-submit'), 'legacy');
       assert.deepEqual(next.cmd.pairs, [{ id, slotId }]);
     });
     for (const accept of [true, false]) await scenario(accept ? 'bardin-refit' : 'bardin-decline', async (p, start, act) => {
       const s = await start('refit');
       const id = real ? s.view.pending.ids[0] : 'card-11';
-      if (accept) await click(p, action('refit-' + id));
+      if (accept) await click(p, real ? refitCard(id) : action('refit-' + id));
       const next = await act(s, action(accept ? 'refit-accept' : 'refit-decline'), 'refit');
       assert.equal(next.cmd.id, accept ? id : null);
       if (real) assert.equal(api.arcTower(next.state).activeLeg.scene.origin.opening.refitId, next.cmd.id);

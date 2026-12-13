@@ -101,28 +101,34 @@ export function createGraph() {
         if (e.packageKey !== null && roots[e.packageKey] !== e.to) throw new Error('Unknown package')
       }
     }
-    // Dynamic imports are possibilities, not authorization. Only the named
-    // package/leaf edges for this mode can widen its allowed set.
+    const rootIds = new Set(Object.values(roots))
     for (const [mode, entry] of Object.entries(roots)) {
       const critical = new Set(), optional = new Set()
       const visited = new Set()
-      function visit(id, seen, scope) {
+      function visit(id, scope) {
         if (!edges.has(id)) throw new Error('Unknown root: ' + id)
-        const state = JSON.stringify([id, scope, seen === critical])
+        const state = JSON.stringify([id, scope])
         if (visited.has(state)) return
         visited.add(state)
-        seen.add(id)
-        covered.add(id)
+        critical.add(id)
         for (const edge of edges.get(id)) {
           if (edge.mode !== null && edge.mode !== scope) continue
-          if (edge.kind === 'dynamic') continue
-          if (['optional', 'worker', 'manifest'].includes(edge.kind)) {
-            if (seen === critical) visit(edge.to, optional, edge.packageKey ?? scope)
-          } else visit(edge.to, seen, edge.packageKey ?? scope)
+          if (['optional', 'worker', 'dynamic'].includes(edge.kind)) continue
+          visit(edge.to, edge.packageKey ?? scope)
         }
       }
-      visit(entry, critical, mode)
-      for (const id of critical) optional.delete(id)
+      visit(entry, mode)
+      // The wire contains every physical import of shared chunks. Stop at
+      // the first optional target. Each package owns its own closure.
+      for (const id of critical) {
+        covered.add(id)
+        for (const next of imports[id]) {
+          if (critical.has(next)) continue
+          if (!rootIds.has(next) && imports[next].length) throw new Error('Expected optional package or leaf: ' + next)
+          optional.add(next)
+          covered.add(next)
+        }
+      }
       entries[mode] = { entry, critical: [...critical].sort(), optional: [...optional].sort() }
     }
     for (const id of edges.keys()) if (!covered.has(id)) throw new Error('Orphan artifact: ' + id)

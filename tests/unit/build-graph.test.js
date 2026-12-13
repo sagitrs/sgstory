@@ -56,24 +56,29 @@ test('neutral serialization sorts recursively and preserves semantic order', () 
   assert.throws(() => canonical({ path: undefined }))
 })
 
-test('cycles terminate, optional expansion excludes shared critical dependencies and other modes', () => {
+test('cycles terminate, critical manifests expand and optional packages stop at their roots', () => {
   const graph = createGraph()
-  for (const id of ['a', 'b', 'lazy', 'leaf', 'other']) graph.add(id)
+  for (const id of ['a', 'b', 'lazy', 'leaf', 'other', 'second', 'manifest', 'icon']) graph.add(id)
   graph.link('a', 'b', 'static')
   graph.link('b', 'a', 'static')
   graph.link('a', 'lazy', 'dynamic')
   graph.link('a', 'lazy', 'optional', 'one')
   graph.link('lazy', 'leaf', 'media')
   graph.link('lazy', 'b', 'static')
-  graph.link('a', 'other', 'optional', 'two')
+  graph.link('second', 'other', 'optional', 'two')
+  graph.link('second', 'manifest', 'manifest')
+  graph.link('manifest', 'icon', 'media')
   assert.throws(() => graph.link('b', 'missing', 'static'), /Unknown edge/)
   assert.throws(() => graph.link('a', 'b', 'mystery'), /Unknown edge kind/)
-  const { entries, components } = graph.finish({ one: 'a', two: 'a' })
-  assert.deepEqual(entries.one, { entry: 'a', critical: ['a', 'b'], optional: ['lazy', 'leaf'] })
+  const { entries, components } = graph.finish({ one: 'a', two: 'second', pkg: 'lazy' })
+  assert.deepEqual(entries.one, { entry: 'a', critical: ['a', 'b'], optional: ['lazy'] })
+  assert.deepEqual(entries.pkg.critical, ['a', 'b', 'lazy', 'leaf'])
+  assert.deepEqual(entries.two.critical, ['icon', 'manifest', 'second'])
+  assert.throws(() => graph.finish({ one: 'a', two: 'second' }), /optional package or leaf/)
   assert.deepEqual(entries.two.optional, ['other'])
   assert.ok(components.some(group => group.join() === 'a,b,lazy'))
   graph.add('orphan')
-  assert.throws(() => graph.finish({ one: 'a', two: 'a' }), /Orphan/)
+  assert.throws(() => graph.finish({ one: 'a', two: 'second', pkg: 'lazy' }), /Orphan/)
   assert.throws(() => stronglyConnected({ a: ['unknown'] }), /Unknown/)
 })
 
@@ -97,27 +102,50 @@ function fixture(t) {
   }
   const entries = {}
   for (const key of ['index', 'worlds', 'custom', 'tavern', 'classic', 'kiln']) {
-    entries[key] = { script: 'boot.js', styles: ['ui/main.css'], optional: ['story-quick'] }
+    entries[key] = { script: 'src/ui/boot.js', css: ['ui/main.css'] }
     put(key + '.html', '<html><head><link rel="stylesheet" href="./ui/main.css"><link rel="icon" href="./icon.svg">' +
-      '<script type="module" src="./boot.js"></script></head><body><noscript><a href="./worlds.html">Go</a></noscript></body></html>')
+      '<script type="module" src="./src/ui/boot.js"></script></head><body><noscript><a href="./worlds.html">Go</a></noscript></body></html>')
   }
-  put('boot.js', "import {a} from './a.js';console.log(a,globalThis.__SG_ASSET_URLS__);globalThis.lazy=()=>import('./lazy.js')")
-  put('a.js', "import {b} from './b.js';export function a(){return b()}")
-  put('b.js', "import {a} from './a.js';export function b(){return a}")
-  put('lazy.js', "export {a} from './a.js'")
+  entries.kiln.lazyCss = ['ui/kiln.css']
+  entries.worlds.optional = ['story-quick']
+  put('src/ui/asset-url.js', `
+    const ASSET_BUILT = false;
+    const ASSET_MAP = null;
+    export const table = ASSET_BUILT ? ASSET_MAP : new URL('../../', import.meta.url);
+  `)
+  put('src/ui/boot.js', "import {a} from './a.js';import {table} from './asset-url.js';console.log(a,table);globalThis.lazy=()=>import('./lazy.js')")
+  put('src/ui/a.js', "import {b} from './b.js';export function a(){return b()}")
+  put('src/ui/b.js', "import {a} from './a.js';export function b(){return a}")
+  put('src/ui/lazy.js', "export {a} from './a.js'")
+  put('src/ui/other.js', 'export const other = 1')
+  put('ui/kiln.css', '.kiln{color:red}')
+  put('ui/package.css', '.story{color:blue}')
   put('ui/main.css', '@import "./nested.css";.a{filter:url(#blur)}')
   put('ui/nested.css', '.a{background:url(../icon.svg)}')
+  put('card.webp', 'story card')
+  put('other.webp', 'other card')
   put('late.svg', '<svg id="late"/>')
   put('icon.svg', '<svg/>')
   put('alias.svg', '<svg/>')
   put('worker.js', 'self.onmessage=()=>{}')
   put('manifest.webmanifest', '{"icons":[{"src":"./icon.svg"}]}')
   const inventory = {
-    entries, worker: 'worker.js', packages: { 'story-quick': { script: 'lazy.js', critical: ['late.svg'] } },
+    entries, worker: 'worker.js', packages: {
+      'story-quick': { script: 'src/ui/lazy.js', critical: ['late.svg'] }, 'sandbox-editor': 'src/ui/other.js'
+    },
+    phases: { index: ['story-quick'], custom: ['sandbox-editor'] },
+    styles: ['ui/main.css', { path: 'ui/package.css', modes: ['story-quick'] }],
     cssImports: ['ui/nested.css'],
-    assets: [{ path: 'icon.svg', modes: ['index'] }, { path: 'alias.svg' }, { path: 'late.svg', modes: ['story-quick'] }]
+    assets: [{ path: 'icon.svg', modes: ['index'] }, { path: 'alias.svg' }, { path: 'late.svg' },
+      { path: 'card.webp', logicalId: './assets/art/card.webp', modes: ['story-quick'] },
+      { path: 'other.webp', modes: ['sandbox-editor'] }]
   }
-  put('fixture.mjs', 'export const getSourceInventory=()=>(' + JSON.stringify(inventory) + ')')
+  put('fixture.mjs', `
+    export function getSourceInventory({root, source}) {
+      if (!root || root !== source) throw Error('missing inventory directory')
+      return ${JSON.stringify(inventory)}
+    }
+  `)
   return { dir, source, put, inventory }
 }
 
@@ -132,7 +160,7 @@ if (installed) test('real CLI builds identical site and metadata, including cycl
     return readdirSync(path, { recursive: true, withFileTypes: true }).filter(f => f.isFile())
       .map(f => [join(f.parentPath, f.name).slice(path.length), sha256(readFileSync(join(f.parentPath, f.name)))]).sort()
   }
-  for (const suffix of ['', '.metadata']) assert.deepEqual(snapshot(site + suffix), snapshot(other + suffix))
+  for (const suffix of ['', '.meta']) assert.deepEqual(snapshot(site + suffix), snapshot(other + suffix))
   const { buildId, manifestUrl, manifestSha256 } = version
   const prefix = 'r/' + buildId + '/'
   assert.deepEqual(version, { schema: 'release/1', buildId, manifestUrl: prefix + 'assets.' + manifestSha256 + '.json', manifestSha256 })
@@ -141,10 +169,28 @@ if (installed) test('real CLI builds identical site and metadata, including cycl
   const manifest = json(join(site, manifestUrl))
   const { entries, assets } = manifest
   assert.deepEqual(manifest, { schema: 'assets/1', buildId, entries, assets })
-  const { neutral, inputComponents } = json(site + '.metadata/graph.json')
+  const { neutral, inputComponents } = json(site + '.meta/graph.json')
+  const provenance = json(site + '.meta/provenance.json')
+  assert.deepEqual(provenance.toolchain, neutral.recipe)
+  assert.deepEqual(provenance.recipe, neutral.recipe)
+  const { inputs } = json(site + '.meta/metafile.json')
+  assert.ok(inputs['src/ui/asset-url.js'])
+  for (const path of Object.keys(inputs)) assert.match(path, /^src\/ui\/[\w-]+\.js$/)
   assert.equal(buildIdFor(commit, neutral), buildId)
-  assert.ok(inputComponents.some(group => group.join() === 'a.js,b.js'))
-  assert.equal(Object.keys(entries).length, 7)
+  const copy = (alias, target = alias) =>
+    assert.deepEqual(readFileSync(join(site, alias)), readFileSync(join(site, prefix, target)))
+  for (const key of Object.keys(inventory.entries)) {
+    copy(key + '.html')
+    assert.ok(readFileSync(join(site, key + '.html'), 'utf8').includes(prefix + 'version.json'))
+    assert.ok(entries[key].critical.includes('manifest.webmanifest'))
+    assert.ok(entries[key].optional.includes('worker.js'))
+  }
+  copy('sw.js', 'worker.js')
+  copy('version.json')
+  assert.equal(readdirSync(join(site, 'checks')).length, 64)
+  for (let i = 0; i < 64; i++) copy('checks/' + String(i).padStart(2, '0') + '.json', 'version.json')
+  assert.ok(inputComponents.some(group => group.join() === 'src/ui/a.js,src/ui/b.js'))
+  assert.equal(Object.keys(entries).length, 8)
   assert.ok(entries.index.optional.includes(entries['story-quick'].entry))
   assert.equal(entries.index.critical.some(id => entries.index.optional.includes(id)), false)
   const html = readFileSync(join(site, prefix, 'index.html'), 'utf8')
@@ -157,7 +203,7 @@ if (installed) test('real CLI builds identical site and metadata, including cycl
     assert.deepEqual(record, { bytes: bytes.length, sha256: sha256(bytes), imports: record.imports, url: record.url })
     for (const next of record.imports) assert.ok(assets[next])
     if (id.startsWith('js/')) assert.equal(map.integrity['./' + record.url], 'sha256-' + Buffer.from(record.sha256, 'hex').toString('base64'))
-    if (id.endsWith('.css')) {
+    if (id === provenance.paths['ui/main.css']) {
       assert.ok(bytes.toString().includes(sha256('<svg/>') + '.svg'))
       assert.match(bytes.toString(), /url\(#blur\)/)
     }
@@ -166,14 +212,45 @@ if (installed) test('real CLI builds identical site and metadata, including cycl
   const pwa = json(join(site, prefix, 'manifest.webmanifest'))
   assert.deepEqual([pwa.id, pwa.scope, pwa.start_url], ['../../', '../../', '../../'])
   assert.equal(pwa.icons[0].src, '../../o/' + sha256('<svg/>') + '.svg')
-  assert.equal(readdirSync(join(site, 'o')).length, 3)
+  assert.deepEqual(json(join(site, 'manifest.webmanifest')), {
+    id: './', scope: './', start_url: './', icons: [{ src: './o/' + sha256('<svg/>') + '.svg' }]
+  })
+  assert.equal(readdirSync(join(site, 'o')).length, 7)
   const late = 'o/' + sha256('<svg id="late"/>') + '.svg'
-  assert.ok(entries.index.optional.includes(late))
+  assert.ok(!entries.index.optional.includes(late))
   assert.ok(entries['story-quick'].critical.includes(late))
   const boot = entries.index.critical.find(id => id.startsWith('js/boot-'))
-  const script = 'console.log=(fn,table)=>process.stdout.write(JSON.stringify(table));await import(process.argv[1]);await globalThis.lazy()'
+  for (const [id, asset] of Object.entries(assets)) {
+    if (id.startsWith('js/')) assert.doesNotMatch(readFileSync(join(site, asset.url), 'utf8'), /import\.meta|new URL/)
+  }
+  const script = `
+    console.log=(fn,table)=>{
+      if (!Object.isFrozen(table) || !Object.values(table).every(Object.isFrozen)) throw Error('mutable map')
+      process.stdout.write(JSON.stringify(table))
+    }
+    await import(process.argv[1])
+    await globalThis.lazy()
+  `
   const table = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script, join(site, prefix, boot)]))
-  assert.deepEqual(table, { index: { './icon.svg': 'o/' + sha256('<svg/>') + '.svg' }, 'story-quick': { './late.svg': late } })
+  assert.deepEqual(table, provenance.lookup)
+  const story = { './assets/art/card.webp': provenance.paths['card.webp'], './ui/package.css': provenance.paths['ui/package.css'] }
+  assert.deepEqual(table['story-quick'], story)
+  assert.deepEqual(table.index, { ...story, './icon.svg': provenance.paths['icon.svg'], './ui/main.css': provenance.paths['ui/main.css'] })
+  assert.equal(table.worlds['./assets/art/card.webp'], story['./assets/art/card.webp'])
+  assert.equal(table.custom['./other.webp'], provenance.paths['other.webp'])
+  assert.equal(table.custom['./assets/art/card.webp'], undefined)
+  assert.equal(table.kiln['./ui/kiln.css'], provenance.paths['ui/kiln.css'])
+  assert.ok(entries.kiln.optional.includes(provenance.paths['ui/kiln.css']))
+  for (const id of Object.values(story)) {
+    assert.ok(entries['story-quick'].optional.includes(id))
+    assert.ok(!entries.index.optional.includes(id))
+  }
+  for (const { entry, critical, optional } of Object.values(entries)) {
+    const reached = new Set([entry])
+    for (const id of reached) for (const dep of assets[id].imports) if (!optional.includes(dep)) reached.add(dep)
+    assert.deepEqual([...reached].sort(), critical)
+    for (const id of optional) assert.ok(!assets[id].imports.length || Object.values(entries).some(e => e.entry === id))
+  }
   const early = html.match(/<script>([^<]+)<\/script>/)[1]
   for (const base of ['https://example.org/', 'https://example.org/sgstory/']) {
     for (const path of ['', 'index.html', prefix + 'index.html']) {
@@ -188,14 +265,34 @@ if (installed) test('real CLI builds identical site and metadata, including cycl
   await assert.rejects(build({ source, commit, inventory, out: site }), /empty directory/)
 })
 
+if (installed) test('directory inventory provider and unimported asset-url work without markers', async t => {
+  const { dir, source, put, inventory } = fixture(t)
+  put('src/ui/boot.js', "globalThis.lazy=()=>import('./lazy.js')")
+  put('src/ui/asset-url.js', 'throw Error("unused")')
+  put('directory.mjs', `
+    import { join } from 'node:path'
+    export function getSourceInventory(root) {
+      join(root, 'index.html')
+      return ${JSON.stringify(inventory)}
+    }
+  `)
+  const out = join(dir, 'out')
+  await build({ source, commit, inventory: join(source, 'directory.mjs'), out })
+  assert.ok(!json(out + '.meta/metafile.json').inputs['src/ui/asset-url.js'])
+})
+
 if (installed) test('real plugin rejects broken inventory and computed imports', async t => {
   const { dir, source, put, inventory } = fixture(t)
   const run = () => build({ source, commit, inventory, out: join(dir, 'out') })
-  put('boot.js', "import('./' + 'lazy.js')")
+  put('src/ui/asset-url.js', 'const ASSET_MAP = null;')
+  await assert.rejects(run(), /exactly one asset marker: const ASSET_BUILT/)
+  put('src/ui/asset-url.js', 'const ASSET_BUILT = false;const ASSET_MAP = null;const ASSET_MAP = null;')
+  await assert.rejects(run(), /exactly one asset marker: const ASSET_MAP/)
+  put('src/ui/boot.js', "import('./' + 'lazy.js')")
   await assert.rejects(run(), /Computed dynamic/)
-  put('boot.js', "import('./unknown.js')")
+  put('src/ui/boot.js', "import('./unknown.js')")
   await assert.rejects(run(), /Unknown dynamic/)
-  put('boot.js', "import './missing.js'")
+  put('src/ui/boot.js', "import './missing.js'")
   await assert.rejects(run(), /ENOENT/)
   put('ui/main.css', 'a{background:url(../../outside.svg)}')
   await assert.rejects(run(), /Invalid source path/)

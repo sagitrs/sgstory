@@ -16,7 +16,7 @@ const options = {
 }
 const jsOptions = {
   ...options, format: 'esm', splitting: true, outdir: 'js',
-  entryNames: '[name]-[hash]', chunkNames: 'chunk-[hash]', inject: ['sg-assets']
+  entryNames: '[name]-[hash]', chunkNames: 'chunk-[hash]'
 }
 const digest = bytes => ({ sha256: sha256(bytes), bytes: bytes.length })
 const sri = file => 'sha256-' + Buffer.from(file.sha256, 'hex').toString('base64')
@@ -54,19 +54,22 @@ function sourceTree(root, commit, inventory) {
   return { tree, tracked: new Set(git('ls-files', '-z').split('\0')) }
 }
 
+function compileAssetMap(source, lookup) {
+  const built = 'const ASSET_BUILT = false;'
+  const map = 'const ASSET_MAP = null;'
+  for (const marker of [built, map]) {
+    if (source.split(marker).length !== 2) throw new Error('Expected exactly one asset marker: ' + marker)
+  }
+  const rows = Object.keys(lookup).sort().map(key =>
+    JSON.stringify(key) + ':Object.freeze(' + canonical(lookup[key]) + ')')
+  return source.replace(built, 'const ASSET_BUILT = true;')
+    .replace(map, () => 'const ASSET_MAP = Object.freeze({' + rows.join(',') + '});')
+}
+
 async function javascript(esbuild, root, read, scripts, dynamic, lookup) {
   const plugin = {
     name: 'registered-inputs',
     setup(build) {
-      build.onResolve({ filter: /^sg-assets$/ }, args => {
-        if (args.kind !== 'entry-point') throw new Error('Reserved module')
-        return { path: 'sg-assets', namespace: 'inventory' }
-      })
-      build.onLoad({ filter: /.*/, namespace: 'inventory' }, () => ({
-        contents: 'const table=' + canonical(lookup) +
-          'for(const row of Object.values(table))Object.freeze(row);Object.freeze(table);' +
-          'export {table as "globalThis.__SG_ASSET_URLS__"}'
-      }))
       build.onResolve({ filter: /.*/ }, args => {
         const path = args.kind === 'entry-point' ? sourcePath(args.path.replace(/^\.\//, ''))
           : resolveEdge(relative(root, args.importer), args.path)
@@ -76,7 +79,8 @@ async function javascript(esbuild, root, read, scripts, dynamic, lookup) {
       })
       build.onLoad({ filter: /.*/, namespace: 'file' }, args => {
         const path = relative(root, args.path)
-        const contents = read(path).toString()
+        const source = read(path).toString()
+        const contents = path === 'src/ui/asset-url.js' ? compileAssetMap(source, lookup) : source
         checkDynamicImports(contents, path, dynamic)
         return { contents, loader: 'js' }
       })
@@ -116,7 +120,7 @@ async function stylesheet(esbuild, root, read, path, styles, media) {
   return { bytes: result.outputFiles[0].contents, dependencies: sorted(dependencies), inputs: result.metafile.inputs }
 }
 
-function bootstrap(buildId, entryKey) {
+function bootstrap(buildId, entryKey, versionUrl) {
   const current = new URL(location.href)
   const page = entryKey + '.html'
   if (!current.pathname.endsWith('/' + page) && !(entryKey === 'index' && current.pathname.endsWith('/'))) {
@@ -129,13 +133,13 @@ function bootstrap(buildId, entryKey) {
   const element = document.createElement('base')
   element.href = base.href
   document.head.append(element)
-  globalThis.__SG_RELEASE__ = Object.freeze({ buildId, entryKey, base, versionUrl: 'r/' + buildId + '/version.json' })
+  globalThis.__SG_RELEASE__ = Object.freeze({ buildId, entryKey, base, versionUrl })
 }
 
 function renderPage(template, key, buildId, boot, styles, icons, js) {
   const prefix = 'r/' + buildId + '/'
   const map = Object.fromEntries(js.map(file => ['./' + prefix + file.id, sri(file)]))
-  const early = '<script>(' + bootstrap.toString() + ')("' + buildId + '","' + key + '")</script>'
+  const early = '<script>(' + bootstrap.toString() + ')("' + buildId + '","' + key + '","' + prefix + 'version.json")</script>'
   const tags = [
     '<link rel="manifest" href="' + prefix + 'manifest.webmanifest">',
     ...icons.map(id => '<link rel="icon" href="' + id + '">'),
@@ -151,25 +155,37 @@ export async function build({ commit, out, source = repo, inventory }) {
   buildIdFor(commit, {})
   const root = realpathSync(source)
   const site = external(out, [root, repo])
-  const metadata = external(site + '.metadata', [root, repo])
+  const metadata = external(site + '.meta', [root, repo])
   if (!inventory || typeof inventory === 'string') {
     const url = inventory ? pathToFileURL(resolve(inventory)) : new URL('./sources.mjs', import.meta.url)
     const { getSourceInventory } = await import(url)
-    inventory = await getSourceInventory({ root, source: root })
+    try {
+      inventory = await getSourceInventory({ root, source: root })
+    } catch (error) {
+      // The original P provider passes its one directory argument to path.join.
+      if (error.code !== 'ERR_INVALID_ARG_TYPE' || !error.message.startsWith('The "path" argument must be of type string. Received an instance of Object')) throw error
+      inventory = await getSourceInventory(root)
+    }
   }
   const { tree, tracked } = sourceTree(root, commit, inventory)
   const read = reader(root, tracked)
   const esbuild = await import('esbuild')
   if (esbuild.version !== '0.28.2') throw new Error('Unexpected esbuild version')
-  const { entries, packages = {}, assets = [], styles = [], cssImports = [], dynamicImports = [],
+  const { assets = [], styles = inventory.css ?? [], cssImports = [], dynamicImports = [],
     worker = 'tools/experience/worker.js', manifest = 'manifest.webmanifest' } = inventory
+  const entries = Object.fromEntries(Object.entries(inventory.entries).map(([key, entry]) => [key, {
+    ...entry, styles: entry.styles ?? entry.css ?? [], lazyCss: entry.lazyCss ?? [],
+    optional: entry.optional ?? inventory.phases?.[key] ?? []
+  }]))
+  const packages = Object.fromEntries(Object.entries(inventory.packages ?? {}).map(([key, pkg]) =>
+    [key, typeof pkg === 'string' ? { script: pkg } : pkg]))
   if (canonical(Object.keys(entries).sort()) !== canonical([...pages].sort())) throw new Error('Expected six entries')
   for (const key of Object.keys(packages)) {
     if (!/^[a-z][a-z0-9-]*$/.test(key) || pages.includes(key)) throw new Error('Invalid package: ' + key)
   }
   const modes = { ...entries, ...packages }
   const graph = createGraph(), files = new Map(), paths = new Map(), templates = new Map()
-  const lookup = Object.create(null)
+  const lookup = Object.fromEntries(Object.keys(modes).map(key => [key, Object.create(null)]))
   function add(id, contents) {
     const bytes = Buffer.from(contents)
     if (files.has(id) && !files.get(id).bytesData.equals(bytes)) throw new Error('Artifact collision: ' + id)
@@ -189,7 +205,6 @@ export async function build({ commit, out, source = repo, inventory }) {
   function authorize({ path, logicalId = './' + path, modes: authorized = [] }) {
     sourcePath(logicalId.replace(/^\.\//, ''))
     for (const mode of authorized) {
-      if (!Object.hasOwn(lookup, mode)) lookup[mode] = Object.create(null)
       if (!Object.hasOwn(modes, mode)) throw new Error('Unknown asset mode: ' + mode)
       const row = lookup[mode]
       if (row[logicalId] && row[logicalId] !== mapped(path)) throw new Error('Ambiguous logical ID')
@@ -202,7 +217,7 @@ export async function build({ commit, out, source = repo, inventory }) {
     authorize(asset)
   }
   const css = {}
-  const stylePaths = new Set([...styles.map(s => s.path ?? s), ...pages.flatMap(k => entries[k].styles ?? [])])
+  const stylePaths = new Set([...styles.map(s => s.path ?? s), ...pages.flatMap(k => [...entries[k].styles, ...entries[k].lazyCss])])
   const cssAllowed = new Set([...stylePaths, ...cssImports.map(sourcePath)])
   const media = new Map(paths)
   for (const path of sorted(stylePaths)) {
@@ -218,6 +233,21 @@ export async function build({ commit, out, source = repo, inventory }) {
     }
   }
   for (const style of styles) if (style.path) authorize(style)
+  // Keep the graph's direct permissions separate from X's per-entry view.
+  for (const [key, entry] of Object.entries(entries)) {
+    for (const path of [...entry.styles, ...entry.lazyCss]) authorize({ path, modes: [key] })
+  }
+  const direct = structuredClone(lookup)
+  for (const [key, entry] of Object.entries(entries)) {
+    for (const pkg of [...entry.optional, ...(entry.critical ?? [])]) {
+      if (!Object.hasOwn(packages, pkg)) continue
+      for (const [logicalId, id] of Object.entries(direct[pkg])) {
+        const row = lookup[key]
+        if (row[logicalId] && row[logicalId] !== id) throw new Error('Ambiguous logical ID')
+        row[logicalId] = id
+      }
+    }
+  }
   const scripts = sorted(Object.values(modes).map(m => sourcePath(m.script)))
   const dynamic = new Set([...dynamicImports, ...Object.values(packages).map(p => p.script)].map(sourcePath))
   const { outputFiles, metafile } = await javascript(esbuild, root, read, scripts, dynamic, lookup)
@@ -291,6 +321,7 @@ export async function build({ commit, out, source = repo, inventory }) {
   }
   for (const [key, pkg] of Object.entries(packages)) roots[key] = mapped(pkg.script)
   for (const [key, group] of Object.entries(modes)) {
+    for (const id of sorted(Object.values(direct[key]))) graph.link(roots[key], id, 'optional', key)
     for (const kind of ['critical', 'optional']) {
       for (const path of group[kind] ?? []) {
         const pkg = Object.hasOwn(packages, path) ? path : null
@@ -300,14 +331,8 @@ export async function build({ commit, out, source = repo, inventory }) {
     }
   }
   const result = graph.finish(roots)
-  for (const [mode, row] of Object.entries(lookup)) {
-    const { critical, optional } = result.entries[mode]
-    const allowed = new Set([...critical, ...optional])
-    for (const id of Object.values(row)) if (!allowed.has(id)) throw new Error('Unreachable asset for ' + mode + ': ' + id)
-  }
-  // esbuild records injected edges by request, and the input by namespace.
   const inputs = Object.entries(metafile.inputs).map(([path, input]) => [
-    path, input.imports.map(e => e.external && e.path === 'sg-assets' ? 'inventory:sg-assets' : e.path)
+    path, input.imports.map(edge => edge.path)
   ])
   const inputComponents = stronglyConnected(Object.fromEntries(inputs))
   const recipe = {
@@ -351,11 +376,23 @@ export async function build({ commit, out, source = repo, inventory }) {
   const manifestUrl = prefix + 'assets.' + manifestSha256 + '.json'
   const version = { schema: 'release/1', buildId, manifestUrl, manifestSha256 }
   write(site, manifestUrl, manifestBytes)
-  write(site, prefix + 'version.json', canonical(version))
+  const versionBytes = canonical(version)
+  write(site, prefix + 'version.json', versionBytes)
+
+  // Pointers are derived only after sealing the immutable graph.
+  for (const key of pages) write(site, key + '.html', readFileSync(resolve(site, prefix + key + '.html')))
+  write(site, 'sw.js', readFileSync(resolve(site, prefix + 'worker.js')))
+  write(site, 'version.json', versionBytes)
+  for (let i = 0; i < 64; i++) write(site, 'checks/' + String(i).padStart(2, '0') + '.json', versionBytes)
+  write(site, 'manifest.webmanifest', canonical({
+    ...pwa, id: './', scope: './', start_url: './',
+    icons: pwa.icons.map((icon, i) => ({ ...icon, src: './' + icons[i] }))
+  }))
+
   write(metadata, 'graph.json', canonical({ neutral, inputComponents, components: result.components, css }))
   write(metadata, 'metafile.json', canonical(metafile))
   write(metadata, 'provenance.json', canonical({
-    commit, tree, ...version, recipe, files: records, paths: Object.fromEntries(paths), lookup
+    commit, tree, ...version, recipe, toolchain: recipe, files: records, paths: Object.fromEntries(paths), lookup
   }))
   return version
 }

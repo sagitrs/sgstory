@@ -310,7 +310,7 @@ export async function press(p, selector, opts = {}) {
   } finally {
     if (!desktop) await touch(p, cancel ? 'touchCancel' : 'touchEnd');
     else {
-      const end = cancel ? { x: -1, y: -1 } : pt;
+      const end = cancel ? { x: -1, y: p.sample.height + 1 } : pt;
       if (cancel) await mouse(p, 'mouseMoved', end, 1);
       await mouse(p, 'mouseReleased', end, 0);
     }

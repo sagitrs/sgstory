@@ -18,7 +18,8 @@ import { floorPackButton, sourceBadge } from './floor-pack-view.js';
 import { artSlot } from './viewmodel.js';
 import { labTranslator } from './lab-copy.js';
 import { labBattleCues, labBattleModel, labDrawer } from './lab-view.js';
-import { encounterPicker, formatSourceLine, mixPicker, poolFooter, runPoolButton } from './sandbox-pool-view.js';
+import { encounterPicker, mixPicker, poolFooter, runPoolButton } from './sandbox-pool-view.js';
+import { formatSourceLine } from './sandbox-source.js';
 import { endpointTargetName, sandboxText, sandboxTranslator } from './sandbox-pool-copy.js';
 import { endpointLines, endpointPanel, isSandboxRun, sandboxBattle, sandboxFormatting, sandboxPalette } from './sandbox-run-view.js';
 import { towerTranslator } from './tower-copy.js';
@@ -39,6 +40,7 @@ export const customPicker = (state, locale, verb, entity, selection) => eraPicke
 export const separateSave = locale => locale === 'zh' ? '独立存档 · 不推进故事进度' : 'Separate save · No Story progress';
 
 export function customSetup(locale, { draft, practice = draft, panel, state, failed, expertOpen, drawerOpen }) {
+  if (locale === 'zh-CN') locale = 'zh';
   const t = customTranslator(locale), pt = portalTranslator(locale), zh = locale === 'zh';
   const resume = panel === 'resume';
   const lanes = SANDBOX_LANES.map(({ id, title, example, shortExample }) => {
@@ -72,16 +74,17 @@ export function customSetup(locale, { draft, practice = draft, panel, state, fai
 }
 
 export function expertMarkup(locale, { hero, seedText, pool, lab, mix, printingId }, drawerOpen) {
-  const pt = portalTranslator(locale), zh = locale === 'zh';
+  if (locale === 'zh-CN') locale = 'zh';
+  const pt = portalTranslator(locale);
   return `<section class="portal-custom-form"><h2>${esc(pt('configureExpedition'))}</h2>
       <div class="custom-fields"><label>${esc(sandboxTranslator(locale)('startingJob'))}<select id="custom-hero" data-focus-key="hero">
         ${TRAVELER_JOBS.map(({ id, name }) => `<option value="${esc(id)}"${hero === id ? ' selected' : ''}>${esc(sandboxText(name, locale))}</option>`).join('')}
         </select></label><label>${esc(pt('seed'))}<input id="custom-seed" data-focus-key="seed" maxlength="128" value="${esc(seedText)}" autocomplete="off"></label></div>
-      ${printingId ? `<label>${zh ? '练习场次' : 'Practice encounter'}<select id="custom-printing" data-focus-key="practice">
+      ${printingId ? `<label>${locale === 'zh' ? '练习场次' : 'Practice encounter'}<select id="custom-printing" data-focus-key="practice">
         ${MINIGAME_PRINTINGS.map(({ id, title }) => `<option value="${esc(id)}"${printingId === id ? ' selected' : ''}>${esc(sandboxText(title, locale))}</option>`).join('')}
       </select></label>` : ''}
       ${mixPicker(mix, locale)}
-      <p class="sandbox-layers">${zh ? '遭遇池决定遇见谁，试牌设置决定测试哪些牌。' : esc(sandboxTranslator(locale)('layers'))}</p>
+      <p class="sandbox-layers">${esc(sandboxTranslator(locale)('layers'))}</p>
       ${labDrawer(lab, locale, drawerOpen)}
       ${encounterPicker(pool, locale)}
     </section>`;

@@ -314,10 +314,10 @@ function stageScreen(view, local, vm, copy, flow) {
 }
 
 export function presentArc({ api, state, local = {}, locale = 'zh', persona, page = 0, narrative = '', subhand, story,
-  memories = [], routeMotion = null }) {
+  memories = [], routeMotion = null, publicView, towerView }) {
   locale = localeOf(locale);
   if (state === null) return panelScreen('start', null, local, locale, persona, null, null, { memories });
-  const view = api.arcPublic(state), tower = api.arcTower(state);
+  const view = publicView ?? api.arcPublic(state), tower = towerView ?? api.arcTower(state);
   const leg = tower.activeLeg;
   const path = publicRoute(leg, tower, view, locale);
   const route = path && { ...routeStrip(path), ...(routeMotion && { motion: routeMotion }) };
@@ -326,6 +326,15 @@ export function presentArc({ api, state, local = {}, locale = 'zh', persona, pag
   const vm = towerModel(tower, locale, { ...options, storyInspector: true });
   const bindings = {
     legId: leg?.legId,
+    routeText: path ? routeSummary(path) : '',
+    inspectHand(id) {
+      if (vm.phase !== 'combat' || view.pending || local.dialog) return;
+      const card = vm.cards.find(c => c.id === id);
+      if (!card) return;
+      const face = storyFace(card, card);
+      return { public: true, kind: 'card', key: id, name: face.name, cost: face.cost, forge: face.forgeRank,
+        loaned: leg.ownedLoans?.cardIds.includes(id), detail: face.rules, reason: card.playable ? '' : card.disabledReason };
+    },
     story: { key: `${view.campaignId}/${view.revision}/${leg?.legId ?? ''}`,
       renderFace: (stack, { locale, surface }) => cardVisual(storyFace(stack), { locale, surface, rivet: stack.rivet }) },
   };

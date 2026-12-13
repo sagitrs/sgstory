@@ -1,7 +1,7 @@
 import { arc } from './arc-link.js';
 import { setRecallIntent } from './arc-panels.js';
 import { COMBAT_PHASES, deepFreeze, sameData } from '../engine/types.js';
-import { isMasterworkCard } from '../worlds/tower-catalog.js';
+import { isMasterworkCard, TOWER_DEPTHS } from '../worlds/tower-catalog.js';
 import { STARTING_GOLD } from '../worlds/climb-rules.js';
 import { validWorldSeed } from '../engine/world-expedition.js';
 import { isDigCellAction } from '../engine/dwarven-vein-dig.js';
@@ -10,15 +10,11 @@ import { KILN_CUP_DUEL } from '../engine/kiln-cup-duel.js';
 import { waitForSaveTurn } from './storage.js';
 import { handleMinigameControl, hasMinigameJournal, minigameAnnouncement, minigameControl, miningFocus, minigameRules, minigameText } from './minigame-view.js';
 import { rewardDetailCopy, rewardDetailMarkup } from './reward-detail.js';
-import { resolveWorldVerb, worldLore } from '../engine/world-v3.js';
-import { resolveClimbVerb } from '../engine/world-climb.js';
-import { resolveEraVerb } from '../engine/world-era.js';
-import { previewHamletPlay, resolveHamletVerb } from '../engine/hamlet-run.js';
-import { validateEmbarkLoadout } from '../engine/hamlet-base.js';
-import { createTraveler, dispatchTraveler, previewJobSwitch, resolveTravelerVerb, travelerTowerView, TRAVELER_MODE } from '../engine/traveler-run.js';
-import { projectTravelerCarry } from '../engine/traveler-serialize.js';
-import { resolveTowerVerb, towerCupPrize, towerMinigameEntry, towerMinigameUpgrades } from '../engine/tower-run.js';
-import { dispatchWorldsV7Session, projectSafeBridge6 } from '../engine/tower-serialize.js';
+import { HAMLET_BUILDINGS } from '../worlds/hamlet-rules.js';
+import { campPriority } from './camp-priority.js';
+import { quoteUpgradeTrack, validateEmbarkLoadout } from '../engine/hamlet-base.js';
+import { previewJobSwitch, TRAVELER_MODE } from '../engine/traveler-run.js';
+import { towerCupPrize, towerMinigameEntry, towerMinigameUpgrades } from '../engine/tower-run.js';
 import { GAME_SOUND_KEY, mountGameAudio } from './audio-bus.js';
 import { storyCopy } from './battle-stage-copy.js';
 import { deriveCombatImpact, deriveStoryImpact } from './combat-impact.js';
@@ -31,15 +27,13 @@ import { bindInteraction, DRAG_THRESHOLD, dropStates, idleGesture } from './inte
 import { mountTargetingArrow } from './overlay-arrow.js';
 import { describeConnectionPreview } from './viewmodel.js';
 import { worldsTranslator } from './worlds-copy.js';
-import { echo, endpointConfirm, framing, storyText } from './worlds-story.js';
+import { echo, framing, storyText } from './worlds-story.js';
 import { attackDetails, boundCount, button, combatContext, forecast, idleForecast, isCombat,
-  storyLocale, targetName, travelerChoices, worldsMarkup, worldsModel } from './worlds-view.js';
-import { towerPageKey } from './tower-storage.js';
-import { openWorldsTravelerSlot, travelerCarryKey, worldsTravelerCodec, WORLDS_SAVE_KEY } from './traveler-storage.js';
+  storyLocale, targetName, travelerChoices } from './worlds-view.js';
 import { syncTravelerStandees } from './battle-standees.js';
 import { mountTravelerPersona } from './traveler-persona.js';
 import { combatPaceMarkup, mountCombatPace, paintCombatPacePreferences } from './combat-pace.js';
-import { appearanceMarkup, paintTravelerPreferences, travelerIdentity, travelerTranslator } from './traveler-copy.js';
+import { jobName, appearanceMarkup, paintTravelerPreferences, travelerIdentity, travelerTranslator } from './traveler-copy.js';
 import { jobLockLabel, travelerJobSheet } from './traveler-view.js';
 import { towerTranslator } from './tower-copy.js';
 import { embarkQuote, endGuardCopy, endRisk, needsEndGuard, storyForecast, towerCombatPreview, towerDestinationMarkup, towerForecast, towerLoadoutMarkup, towerMarkup, towerModel,
@@ -47,29 +41,55 @@ import { embarkQuote, endGuardCopy, endRisk, needsEndGuard, storyForecast, tower
 import { hamletTranslator } from './hamlet-copy.js';
 import { buildingSheet, destinationMarkup, hamletForecast, hamletMarkup, hamletModel, hamletOutcome, hamletPackInfo,
   hamletPicker, hamletScene, loadoutMarkup, newLoadout, principalMax, recallSheet, toggleLoadout, vaultMarkup } from './hamlet-view.js';
-import { climbForecast, climbMarkup, climbModel, pickerOptions } from './worlds-climb-view.js';
-import { eraCombatPreview, eraForecast, eraMarkup, eraModel, eraPickerOptions, paintDelta } from './worlds-era-view.js';
+import { paintDelta } from './worlds-era-view.js';
 import { eraDiscovery, eraOutcome } from './worlds-era-story.js';
 import { eraTranslator } from './worlds-era-copy.js';
 import { floorPackButton, floorPackMarkup, floorPackTitle, storyPackInfo } from './floor-pack-view.js';
 
-import { CUSTOM_SAVE_KEY, customCodec } from './custom-storage.js';
+import { WORLDS_SAVE_KEY } from './story-envelope.js';
+import { loadStory, prepareStory } from './story-lazy.js';
 import { portalTranslator } from './portal-copy.js';
-import { CAMP_HREF, PORTAL_HREFS, SANDBOX_HREF, TAVERN_HREF, WORLDS_HREF, campIdentity, resolveArcEntry, resolveWorldsEntry } from './portal-routes.js';
-import { campBuildingSheetMarkup, campMarkup, portalMarkup, returnsSheetMarkup } from './portal-view.js';
+import { CAMP_HREF, PORTAL_HREFS, SANDBOX_HREF, TAVERN_HREF, WORLDS_HREF, START_HREF, parsePortalHash, campIdentity, resolveArcEntry, resolveWorldsEntry } from './portal-routes.js';
+import { campBuildingSheetMarkup, campMarkup, portalMarkup, projectCampState, projectReturnsView, returnsSheetMarkup } from './portal-view.js';
 
-const root = document.querySelector('#game');
+import { contextModel } from './context-model.js';
+import { releasePanelModel, renderReleasePanel, bindReleasePanel } from './release-panel.js';
+import { mountStoryHost, snapshotStoryUI, mountCovers, inspectableChoices } from './story-host.js';
+import { mountPresentationLife } from './presentation-life.js';
+export { HOST_MODE, HOST_STYLES, createHostTemplate } from './story-host.js';
+
+// One frozen handoff object can be supplied to only one mounted controller.
+const consumedBoots = new WeakSet();
+
+export async function mountHost(options) {
+  return mountStoryHost(options, mountController);
+}
+
+async function mountController({ root, scope, route, navigate, life, publishContext, contextRails, release, bootIntent }) {
+const { signal } = scope;
+let bootCancelled = false;
+const cancelBoot = () => { bootCancelled = true; };
+const bootCurrent = () => !signal.aborted && !bootCancelled && !document.hidden && document.visibilityState !== 'hidden' &&
+  !bootIntent.signal?.aborted && bootIntent.isCurrent?.() !== false && location.hash === '#start' &&
+  bootIntent.routeToken != null && bootIntent.routeToken === (route?.routeToken ?? route?.routeKey) &&
+  (bootIntent.generation === null || Number.isSafeInteger(bootIntent.generation)) &&
+  (!history.state?.routeKey || history.state.routeKey === route?.routeKey);
+if (bootIntent) {
+  for (const type of ['pagehide', 'popstate', 'hashchange']) scope.listen(window, type, cancelBoot);
+  for (const type of ['freeze', 'visibilitychange']) scope.listen(document, type, cancelBoot);
+}
 // Image errors do not bubble. Capture failures in the board and both drawers.
-root.addEventListener('error', ({ target }) => {
+scope.listen(root, 'error', ({ target }) => {
   if (target?.tagName !== 'IMG') return;
   const frame = target.closest('.art[data-has-art="true"]');
   if (!frame) return;
   frame.dataset.hasArt = 'false';
   target.hidden = true;
-}, true);
+}, { capture: true });
 let storage;
 try { storage = window.localStorage; } catch { /* Report unavailable storage below. */ }
 function readBytes(key = WORLDS_SAVE_KEY) {
+  if (signal.aborted) return undefined;
   try { return storage?.getItem(key); } catch { return undefined; }
 }
 // Track the root and only its referenced ledger pages. Discovery and
@@ -104,9 +124,20 @@ const writerStorage = storage && {
   },
 };
 let entry, renderedHash, customRaw, customReceipt;
-const arcStore = arc && storage && arc.createArcStore(writerStorage, arc.api);
+let arcStore, legacy, returns, loadingReturns = false;
+async function prepareRoot(raw, ticket) {
+  const prepared = raw === undefined ? {} : await prepareStory(raw, arcStore);
+  if (signal.aborted || ticket !== request) return;
+  if (prepared.decodeLegacy || !arc) legacy ??= await import('./story-legacy.js');
+  if (signal.aborted || ticket !== request) return;
+  arcStore = arc && storage && arc.createArcStore(writerStorage, arc.api, { signal, decodeLegacy: prepared.decodeLegacy });
+}
+async function prepareReturns() {
+  if (parsePortalHash(location.hash).requestedReturn) returns ??= await loadStory('returns');
+}
 const isArc = value => arc && value?.schema === 'worlds/9';
 function readStory(turn, raw = readBytes()) {
+  slot?.close?.();
   slot = arcSession = undefined;
   storyRaw = raw;
   storyParts.clear();
@@ -128,7 +159,7 @@ function readStory(turn, raw = readBytes()) {
     finally { discovering = false; }
     return;
   }
-  const { run } = worldsTravelerCodec({ getItem(key) {
+  const { run } = legacy.worldsTravelerCodec({ getItem(key) {
     const bytes = readBytes(key);
     storyParts.set(key, bytes);
     return bytes;
@@ -141,11 +172,11 @@ const isTraveler = value => value?.mode === TRAVELER_MODE;
 // Project safe camps without promoting the root. Unsafe legs and commissions
 // keep their pinned reducer until the action that actually brings them home.
 const projectStory = (value, raw) => !value || isArc(value) || isTraveler(value) ? value :
-  projectTravelerCarry(value, raw) ?? projectSafeBridge6(value);
-if (!arc) readStory();
+  legacy.projectTravelerCarry(value, raw) ?? legacy.projectSafeBridge6(value);
+
 const storyChanged = () => storyRaw !== readBytes() ||
   [...storyParts].some(([key, bytes]) => bytes !== readBytes(key));
-const baseSession = value => isArc(value) ? arc.api.arcTower(value) : isTraveler(value) ? travelerTowerView(value) : value?.mode === 'bridge6' ? value.v6 : value;
+const baseSession = value => isArc(value) ? arc.api.arcTower(value) : isTraveler(value) ? legacy.travelerTowerView(value) : value?.mode === 'bridge6' ? value.v6 : value;
 const hasCamp = value => ['tower', 'hamlet'].includes(value?.mode);
 const presented = value => value?.mode === 'bridge5' ? presented(value.v5) : value?.mode === 'bridge4' ? presented(value.v4) :
   value?.mode === 'bridge' ? value.v3 : hasCamp(value) ? hamletScene(value) : value;
@@ -157,11 +188,11 @@ const native = () => era() || state?.mode === 'climb';
 const resolveModern = (verb, id, selection) => isArc(snapshot) ?
   quote({ type: 'VERB', verbId: verb, entityId: id ?? null, ...(selection !== undefined && { selection }) }) :
   isTraveler(snapshot) ?
-  resolveTravelerVerb(snapshot, verb, id, selection) : hamlet() ?
-    (tower() ? resolveTowerVerb : resolveHamletVerb)(session, verb, id, selection) : resolveEraVerb(state, verb, id, selection);
-const resolveVerb = () => era() ? (_, ...args) => resolveModern(...args) : native() ? resolveClimbVerb : resolveWorldVerb;
+  legacy.resolveTravelerVerb(snapshot, verb, id, selection) : hamlet() ?
+    (tower() ? legacy.resolveTowerVerb : legacy.resolveHamletVerb)(session, verb, id, selection) : legacy.resolveEraVerb(state, verb, id, selection);
+const resolveVerb = () => era() ? (_, ...args) => resolveModern(...args) : native() ? legacy.resolveClimbVerb : legacy.resolveWorldVerb;
 const forecastModern = (verb, result) => hamlet() ?
-  (tower() ? towerForecast : hamletForecast)(session, vm, verb, result) : eraForecast(state, locale, verb, result);
+  (tower() ? towerForecast : hamletForecast)(session, vm, verb, result) : legacy.eraForecast(state, locale, verb, result);
 let subhand, dismissed;
 let locale = loadLocale(storage, navigator);
 let t;
@@ -182,41 +213,38 @@ function forecastFor(cardInstanceId, targetId = null) {
   return forecasts.get(key);
 }
 
-root.innerHTML = `<p class="hamlet-bridge" data-testid="legacy-bridge" hidden></p><div class="bands"></div>
-  <p class="notice" hidden></p>
-  <p class="sr-only" data-testid="story-live" role="status" aria-live="polite" aria-atomic="true"></p>
-  <dialog class="drawer worlds-sheet" aria-labelledby="worlds-sheet-title"></dialog>
-  <dialog class="inspector" aria-labelledby="inspector-title"></dialog>
-  <dialog class="drawer save-conflict" aria-labelledby="save-conflict-title"></dialog>
-  <svg class="targeting-arrow climb-aim" aria-hidden="true" hidden>
-    <defs><marker id="climb-aim-tip" viewBox="0 0 8 8" markerWidth="4" markerHeight="4" refX="7" refY="4" orient="auto">
-      <path class="arrow-tip" d="M0 0 L8 4 L0 8 L2 4 Z"/></marker></defs>
-    <path class="arrow-curve" marker-end="url(#climb-aim-tip)"/>
-  </svg>`;
 const bands = root.querySelector('.bands');
 const notice = root.querySelector('.notice');
 const storyLive = root.querySelector('[data-testid="story-live"]');
 const modal = root.querySelector('.worlds-sheet');
 const conflict = root.querySelector('.save-conflict');
+const inspectorDialog = root.querySelector('.inspector');
 const pace = mountCombatPace(storage, window, () => {
   retirePresentation();
   paintCombatPacePreferences(root, pace, locale);
-});
-const audio = mountGameAudio({ storage, events: window, onChange: paintSound });
+}, { signal });
+const audio = mountGameAudio({ signal, storage, events: window, onChange: paintSound });
+life ??= mountPresentationLife({ root, signal, audio });
+const syncCovers = mountCovers({ scope, life, contextRails, modal, conflict, inspector: inspectorDialog });
 const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-motion.addEventListener('change', retirePresentation);
-window.addEventListener('resize', retirePresentation);
-window.visualViewport?.addEventListener('resize', retirePresentation);
-const impacts = mountCombatImpact(root, { getPace: () => pace.pace, audio });
+scope.listen(motion, 'change', retirePresentation);
+function resize() {
+  if (vm) input.cancelCapture();
+  retirePresentation();
+}
+scope.listen(window, 'resize', resize);
+if (window.visualViewport) scope.listen(window.visualViewport, 'resize', resize);
+const impacts = mountCombatImpact(root, { signal, getPace: () => pace.pace, audio });
 const arrow = mountTargetingArrow(root);
 const climbAim = root.querySelector('.climb-aim');
 const control = id => bands.querySelector(`[data-control="${id}"]`);
+const settingsControl = () => control('open-settings') ?? control('settings');
 let battlePointer = false, deferredPersona = false;
 const appearance = mountTravelerPersona(storage, window, () => {
   paintTravelerPreferences(root, appearance, locale);
   syncTravelerStandees(root, appearance.persona, { deferBattle: battlePointer });
   deferredPersona = battlePointer;
-});
+}, { signal });
 function inspectorModel() {
   if (!screen?.story) return vm;
   return { ...vm, story: screen.story, inspectorZones: screen.inspectorZones?.() ?? vm.inspectorZones };
@@ -238,16 +266,39 @@ const storyFacts = () => ({
 });
 const currentJobId = () => session?.activeLeg?.jobId ?? session?.heroId ?? state?.heroId;
 const jobBadge = () => travelerIdentity(currentJobId(), locale);
-const campOptions = () => ({ ...storyFacts(), storyState: session, locale, jobBadge: jobBadge(),
-  jobId: currentJobId(), persona: appearance.persona });
+let priority, paused = false;
+function campOptions(extra = {}) {
+  const facts = storyFacts(), jobId = currentJobId();
+  const options = { ...facts, storyState: session, locale, jobBadge: jobBadge(), jobId, persona: appearance.persona, ...extra };
+  const camp = projectCampState(options);
+  const tracks = [];
+  if (camp.canUpgrade && hamlet() && (!view || (view.revision === snapshot.revision && view.campaignId === snapshot.campaignId))) {
+    for (const building of HAMLET_BUILDINGS) for (const { id } of building.tracks) {
+      const track = { ...quoteUpgradeTrack(session.base, id) };
+      if (view) track.choice = view.choices.find(c => c.key === 'upgrade-track/' + id + '/-') ?? null;
+      tracks.push(track);
+    }
+  }
+  const leg = session?.activeLeg;
+  const receipt = projectReturnsView(options);
+  const identity = campIdentity(facts);
+  options.priority = campPriority({
+    identity, unavailable, jobLabel: (!view || view.job === jobId) && jobName(jobId, locale),
+    location: { floor: TOWER_DEPTHS[view?.depth ?? leg?.depthId]?.floor, row: view?.row ?? leg?.scene.r },
+    phase: { scene: view?.scene ?? leg?.scene.kind, pending: view?.pending }, paused,
+    receipt: { ...receipt, lastReturn: session?.lastReturn }, treasury: camp.stats?.treasury, tracks, locale,
+    next: { kind: 'goal', label: portalTranslator(locale)('portal') },
+  });
+  return options;
+}
 const switchContext = () => ({ registered: Boolean(snapshot), recovery: recovery || storyRaw === undefined,
   atCamp: entry?.kind === 'camp' && entry.identity === 'ready' && session?.activeLeg === null });
-let awaitingPublication = false;
-const blocked = () => awaitingPublication || saving || conflict.open;
+let awaitingPublication = false, preparing = false;
+const blocked = () => preparing || awaitingPublication || saving || conflict.open;
 function readReturns() {
-  customRaw = readBytes(CUSTOM_SAVE_KEY);
-  customReceipt = customCodec.decode(customRaw).run.state;
-  return { ...campOptions(), requestedReturn: entry?.requestedReturn, customReceipt };
+  customRaw = readBytes(returns?.CUSTOM_SAVE_KEY);
+  customReceipt = returns.customCodec.decode(customRaw).run.state;
+  return campOptions({ requestedReturn: entry?.requestedReturn, customReceipt });
 }
 function storyPortal(memories) {
   const { section, identity } = entry, pt = portalTranslator(locale);
@@ -278,6 +329,7 @@ function memoryBrief(memories) {
 }
 
 function storyCamp(options, memories) {
+  priority = options.priority;
   const html = campMarkup(options);
   if (!memories.length || entry.identity !== 'ready') return html;
   const review = button('memory-open', esc(memoryTitle()), 'data-arc-local="memory-open" aria-haspopup="dialog"');
@@ -294,6 +346,65 @@ function reviewMemories(node) {
   sheet('memory', memoryTitle(), body, button('memory-close', esc(t('close')), 'data-arc-local="memory-close" autofocus'), node);
 }
 
+let runId, offlineRun, hovered, focusedItem, choices, contextFrame;
+let committedLog = [];
+const publicLine = (kind, text) => ({ kind, public: true, text });
+function updateContext() {
+  contextFrame = null;
+  if (!publishContext || signal.aborted || !vm) return;
+  const camp = entry.kind === 'camp' && !unavailable && priority;
+  const revision = view?.revision ?? snapshot?.revision;
+  const selected = screen?.inspectHand?.(gestureState.cardId ?? gestureState.selectedId) ??
+    (screen?.flow?.selectedKey ? choices?.get(choiceNode(screen.flow.selectedKey)) : null);
+  const item = selected ?? focusedItem ?? hovered;
+  let forecast;
+  if (item?.kind === 'card') {
+    const card = vm.cards.find(c => c.id === item.key);
+    const target = gestureState.activeId ?? card?.legalTargets?.[0];
+    const preview = combatPreview(card, target);
+    const name = vm.enemies?.find(e => e.id === target)?.name;
+    forecast = { ...publicLine('forecast', [name, preview?.lineText].filter(Boolean).join(' · ')), key: item.key, revision };
+  }
+  const scene = camp ? camp.title : screen?.routeText || vm.battle?.name || bands.querySelector('h1')?.textContent;
+  const hints = camp ? [camp.suggestion?.detail] : screen && view?.pending ?
+    [...bands.querySelectorAll('[data-arc-reason], [data-arc-cost]')].map(node => node.textContent) : [];
+  publishContext(contextModel({ host: 'worlds', locale, revision,
+    scene: { ...publicLine('scene', scene), runId }, objective: publicLine('objective', camp ? camp.detail : vm.title),
+    publicRoute: publicLine('route', camp?.returnLine), selected, focus: focusedItem, hover: hovered,
+    forecast, committedLog, hints: hints.map(text => publicLine('hint', text)) }));
+}
+function scheduleContext() {
+  if (!publishContext || contextFrame || signal.aborted) return;
+  if (typeof requestAnimationFrame === 'function') contextFrame = scope.raf(updateContext);
+  else updateContext();
+}
+for (const type of ['focusin', 'focusout', 'pointerover', 'pointerout']) scope.listen(bands, type, event => {
+  if (!publishContext || !screen || (event.pointerType && event.pointerType !== 'mouse')) return;
+  const node = event.target.closest('[data-card-id]') ?? event.target.closest('[data-arc-choice-key]');
+  if (!node || (event.relatedTarget && node.contains(event.relatedTarget))) return;
+  const item = type.endsWith('out') ? null : choices?.get(node) ?? screen.inspectHand?.(node.dataset.cardId);
+  if (type.startsWith('focus')) focusedItem = item;
+  else hovered = item;
+  scheduleContext();
+});
+function syncRun() {
+  const id = snapshot && JSON.stringify([snapshot.campaignId, session?.activeLeg?.legId]);
+  if (runId !== id) committedLog = [];
+  runId = id;
+  const key = JSON.stringify([id, view?.act, session?.activeLeg?.depthId, snapshot?.mode]);
+  if (offlineRun !== key) {
+    offlineRun = key;
+    const packages = ['worlds', 'story-quick', 'story-current'];
+    if (snapshot && !view) packages.push('story-legacy');
+    // The three reachable Kiln tables are a conservative Act I closure.
+    const leg = session?.activeLeg;
+    if (leg?.world === 'kiln' && leg.routeKind === 'chronicle' && !leg.peaceful && !leg.transit) {
+      packages.push('table-forge-overheat', 'table-kiln-cup-duel', 'table-dwarven-vein-dig');
+    }
+    release?.offline?.setRun?.(packages);
+  }
+}
+
 function render(projection) {
   if (!saving) retirePresentation();
   firstCampaign = hintCard = comboEcho = undefined;
@@ -308,8 +419,11 @@ function render(projection) {
   entry = arc ? resolveArcEntry({ hash: renderedHash, identity: campIdentity(storyFacts()),
     pending: Boolean(snapshot?.meta?.pending) }) : resolveWorldsEntry({ hash: renderedHash, ...storyFacts() });
   if (arc && renderedHash === '#start' && snapshot) {
-    history.replaceState(null, '', entry.kind === 'resume-story' ? WORLDS_HREF : CAMP_HREF);
+    canonical(entry.kind === 'resume-story' ? WORLDS_HREF : CAMP_HREF);
     renderedHash = location.hash;
+  }
+  if (replacingRoute === WORLDS_HREF && entry.kind === 'portal' && storyFacts().storyAway) {
+    entry = resolveArcEntry({ hash: '', identity: campIdentity(storyFacts()), pending: Boolean(snapshot.meta.pending) });
   }
   const upstairs = entry.kind === 'resume-story';
   const shellVM = { locale, phase: 'base', palette: 'base', band: entry.kind === 'portal' ? 'portal-entry' : 'hamlet-base', cards: [], entities: [] };
@@ -320,13 +434,13 @@ function render(projection) {
   const memories = verifiedMemories();
   const routeMotion = verifiedStep(projection);
   screen = entry.kind === 'start' || (upstairs && view) ? arc.presentArc({
-    api: arc.api, state: snapshot, local, locale, persona: appearance.persona, page, narrative: options.narrative, subhand,
+    api: arc.api, state: snapshot, publicView: view, towerView: session, local, locale, persona: appearance.persona, page, narrative: options.narrative, subhand,
     story: { soundEnabled: audio.enabled }, memories, routeMotion,
   }) : null;
   if (screen?.legacyDraft) local.legacyDraft = screen.legacyDraft;
   vm = screen ? screen.vm ?? shellVM : !upstairs && (entry.identity !== 'ready' || !hamlet()) ? shellVM :
     hamlet() ? (tower() ? towerModel : hamletModel)(session, locale, { subhand, dismissed }) : native() ?
-    (era() ? eraModel : climbModel)(state, locale, { subhand, dismissed }) : worldsModel(state, locale);
+    (era() ? legacy.eraModel : legacy.climbModel)(state, locale, { subhand, dismissed }) : legacy.worldsModel(state, locale);
   root.toggleAttribute('data-era', era());
   root.toggleAttribute('data-hamlet', hamlet());
   const bridge = root.querySelector('.hamlet-bridge');
@@ -347,8 +461,12 @@ function render(projection) {
     screen ? screen.html : entry.kind === 'camp' ? storyCamp(entry.requestedReturn ? readReturns() : campOptions(), memories) :
     entry.kind === 'portal' ? storyPortal(memories) :
     hamlet() ? (tower() ? towerMarkup : hamletMarkup)(session, vm, options) :
-    (era() ? eraMarkup : native() ? climbMarkup : worldsMarkup)(state, vm, options);
-  if (screen && view?.pending && !local.dialog && !control('settings') && !control('suspend-story') &&
+    (era() ? legacy.eraMarkup : native() ? legacy.climbMarkup : legacy.worldsMarkup)(state, vm, options);
+  if (release && (entry.kind === 'start' || unavailable) && !settingsControl()) {
+    (bands.querySelector('.arc-start-extras') ?? bands).insertAdjacentHTML?.('beforeend',
+      button('settings', esc(t('settings')), 'class="arc-control arc-secondary" aria-haspopup="dialog"'));
+  }
+  if (screen && view?.pending && !local.dialog && !settingsControl() && !control('suspend-story') &&
       !Object.values(screen.actions).some(action => action.kind === 'local' && action.id === 'pause')) {
     bands.querySelector('[data-arc]')?.insertAdjacentHTML('afterbegin',
       button('suspend-story', locale === 'zh' ? '暂停' : 'Pause', 'class="arc-control"'));
@@ -377,24 +495,35 @@ function render(projection) {
   syncTravelerStandees(bands, appearance.persona);
   renderNotice();
   if (vm.storyBattle) paintSound();
+  bands.dataset.panelKey = 'story';
+  const stage = bands.querySelector('.camp-stage');
+  if (stage) stage.dataset.panelKey ??= 'camp';
+  syncCovers(local.dialog);
+  syncRun();
+  focusedItem = hovered = null;
+  if (publishContext) choices = inspectableChoices(bands, screen, view);
+  scheduleContext();
 }
 
 function reverify({ force = false, localeChanged = false, turn, raw } = {}) {
   if (blocked()) return;
   const changed = Boolean(turn) || storyChanged();
   const returnsOpen = modal.open && modal.dataset.sheet === 'camp-returns';
-  const receiptChanged = (returnsOpen || entry?.requestedReturn) && customRaw !== readBytes(CUSTOM_SAVE_KEY);
+  const receiptChanged = (returnsOpen || entry?.requestedReturn) && customRaw !== readBytes(returns?.CUSTOM_SAVE_KEY);
   if (!force && !changed && !receiptChanged && !localeChanged && renderedHash === location.hash) return;
   const keepReturns = returnsOpen && renderedHash === location.hash;
   const focused = (modal.open ? opener : document.activeElement)?.dataset;
-  modal.close();
-  root.querySelector('.inspector').close();
+  closeSheet();
+  inspectorDialog.close();
+  syncCovers();
   offer = opener = null;
   if (arc && (changed || renderedHash !== location.hash)) {
+    if (renderedHash !== location.hash) bands.scrollTop = 0;
     local = freshLocal();
     recallContext = null;
   }
   if (changed) {
+    paused = false;
     retirePresentation();
     readStory(turn, raw);
     if (snapshot?.campaignId !== screenState?.campaignId || snapshot?.revision !== screenState?.revision) lastEnd = -Infinity;
@@ -411,13 +540,62 @@ function reverify({ force = false, localeChanged = false, turn, raw } = {}) {
   else focusHeading(arcFocus(focused) ?? control(focused?.control));
 }
 
+let replacingRoute;
+function canonical(href) {
+  if (navigate) {
+    replacingRoute = href;
+    if (!saving) void navigate(href, { replace: true });
+  }
+  else history.replaceState(history.state, '', href);
+}
+let navigating = false;
+async function resumeStory() {
+  if (entry.identity !== 'away' || blocked() || navigating || document.hidden) return;
+  const prior = entry;
+  if (arc) {
+    awaitingPublication = true;
+    const ticket = ++request;
+    const turn = await admittedTurn();
+    if (signal.aborted || ticket !== request) return;
+    awaitingPublication = false;
+    if (prior !== entry || document.hidden || renderedHash !== location.hash) return;
+    if (turn?.status !== 'ready' || (generation !== undefined && generation !== turn.generation) || storyChanged()) {
+      return refreshExternal({ invalidate: true });
+    }
+    generation = turn.generation;
+  }
+  paused = false;
+  return visit(WORLDS_HREF);
+}
 function visit(href) {
+  if (navigating) return;
   retirePresentation();
+  if (navigate) {
+    navigating = true;
+    return Promise.resolve(navigate(href, { returnToCamp: href === CAMP_HREF })).finally(() => { navigating = false; });
+  }
   history.pushState(null, '', href);
   void refreshExternal({ force: true });
 }
 
-function openReturns(origin) {
+async function openReturns(origin) {
+  const previous = entry;
+  if (!returns) {
+    if (loadingReturns) return;
+    loadingReturns = true;
+    bands.setAttribute('aria-busy', 'true');
+    try { returns = await loadStory('returns'); }
+    catch {
+      if (!signal.aborted && previous === entry && !modal.open) sheet('returns-failed', portalTranslator(locale)('camp'),
+        paragraph(locale === 'zh' ? '载入失败，请重试。' : 'Unable to load. Please retry.'), closeButton(), origin);
+      return;
+    }
+    finally {
+      loadingReturns = false;
+      if (!signal.aborted) bands.removeAttribute('aria-busy');
+    }
+    if (signal.aborted || previous !== entry || blocked() || modal.open || document.hidden || storyChanged()) return;
+  }
   const { title, body } = returnsSheetMarkup(readReturns());
   sheet('camp-returns', title, body, closeButton(), origin);
 }
@@ -436,20 +614,21 @@ function showConflict() {
   offer = recallContext = null;
   retirePresentation();
   input.clear();
-  modal.close();
+  closeSheet();
   conflict.innerHTML = `<header><h2 id="save-conflict-title">${esc(t('saveConflictTitle'))}</h2></header>
     <p id="save-conflict-body">${esc(t('saveConflictBody'))}</p><footer>${button('reload-save', esc(t('reloadSave')), 'data-reload-save autofocus')}</footer>`;
   conflict.showModal();
+  syncCovers();
 }
-conflict.addEventListener('cancel', event => event.preventDefault());
-conflict.addEventListener('keydown', event => { if (event.key === 'Escape') event.preventDefault(); });
+scope.listen(conflict, 'cancel', event => event.preventDefault());
+scope.listen(conflict, 'keydown', event => { if (event.key === 'Escape') event.preventDefault(); });
 
 // While awaiting durable publication, do not queue input from an older revision.
-for (const type of ['pointerdown', 'click', 'keydown', 'cancel']) root.addEventListener(type, event => {
-  if (!saving && !(type === 'pointerdown' && !event.isPrimary && modal.open)) return;
+for (const type of ['pointerdown', 'click', 'keydown', 'cancel']) scope.listen(root, type, event => {
+  if (!saving && !navigating && !(type === 'pointerdown' && !event.isPrimary && modal.open)) return;
   event.preventDefault();
   event.stopImmediatePropagation();
-}, true);
+}, { capture: true });
 
 const guardKey = 'sgstory.endTurnGuard.v1';
 let guardEnabled, pageOnly = false;
@@ -493,7 +672,7 @@ function liveEnd(node) {
 
 // Interaction synthesizes a detail-zero click on matching pointer release and
 // filters compatibility clicks at document capture. Decide before bubble clears the hand.
-root.addEventListener('click', event => {
+scope.listen(root, 'click', event => {
   if (!isArc(snapshot)) return;
   const node = event.target.closest('[data-control]');
   if (node?.dataset.control !== 'end-turn') return disarmEnd();
@@ -545,18 +724,23 @@ root.addEventListener('click', event => {
   // persist holds the shared saving guard until the commit settles.
   lastEnd = now;
   commit({ type: 'END_TURN', campaignId, revision });
-}, true);
+}, { capture: true });
 
 // bindInteraction owns activation. Cancel its press if the pointer ever
 // leaves a decision, even if it later returns to the same button.
+const contacts = new Set();
+scope.listen(root, 'pointerdown', event => contacts.add(event.pointerId), { capture: true });
+for (const type of ['pointercancel', 'pointerup', 'lostpointercapture']) {
+  scope.listen(document, type, event => contacts.delete(event.pointerId), { capture: true });
+}
 let decisionPress, cancelledDecision = false;
-document.addEventListener('pointerdown', event => {
+scope.listen(document, 'pointerdown', event => {
   cancelledDecision = false;
   const button = event.target.closest?.('button[data-arc-action], button[data-arc-local], .worlds-sheet button[data-control]');
   decisionPress = view && button && event.isPrimary && event.button === 0 && !blocked() ?
     { button, screen, snapshot, pointerId: event.pointerId, x: event.clientX, y: event.clientY } : null;
-}, true);
-for (const type of ['pointermove', 'pointerup', 'pointercancel']) document.addEventListener(type, event => {
+}, { capture: true });
+for (const type of ['pointermove', 'pointerup', 'pointercancel']) scope.listen(document, type, event => {
   const press = decisionPress;
   if (!press || event.pointerId !== press.pointerId) return;
   const hit = document.elementFromPoint?.(event.clientX, event.clientY) ?? event.target;
@@ -566,15 +750,15 @@ for (const type of ['pointermove', 'pointerup', 'pointercancel']) document.addEv
     decisionPress = null;
     input.clear();
   } else if (type === 'pointerup') decisionPress = null;
-}, true);
+}, { capture: true });
 
-document.addEventListener('pointerdown', event => {
+scope.listen(document, 'pointerdown', event => {
   if (armedEnd && (!event.isPrimary || event.target !== armedEnd.button)) disarmEnd();
-}, true);
-document.addEventListener('click', event => {
+}, { capture: true });
+scope.listen(document, 'click', event => {
   if (armedEnd && !root.contains(event.target)) disarmEnd();
-}, true);
-document.addEventListener('keydown', event => {
+}, { capture: true });
+scope.listen(document, 'keydown', event => {
   if (!isArc(snapshot)) return;
   if (event.repeat && ['Enter', ' '].includes(event.key) && root.contains(event.target)) event.preventDefault();
   if (event.key !== 'Escape') return;
@@ -591,8 +775,9 @@ document.addEventListener('keydown', event => {
     event.preventDefault();
     changePanel(null);
   }
-}, true);
-window.addEventListener('blur', () => {
+}, { capture: true });
+scope.listen(window, 'blur', () => {
+  contacts.clear();
   retirePresentation();
   forecasts.clear();
   previews.clear();
@@ -603,14 +788,14 @@ function writeFailed(replacing) {
   if (local.dialog === 'recall') changePanel(null);
   failed = true;
   if (replacing) message = 'resetDenied';
-  modal.close();
+  closeSheet();
   renderNotice();
 }
 
 async function publish(nextSnapshot, action, init, replacing) {
   if (init || isArc(snapshot)) {
-    const turn = await waitForSaveTurn(WORLDS_SAVE_KEY, { requireCoordinator: true });
-    if (turn.status !== 'ready') {
+    const turn = await admittedTurn();
+    if (signal.aborted || (init && booting && !bootCurrent()) || turn?.status !== 'ready') {
       if (generation === undefined) unavailable = true;
       return { status: 'failed' };
     }
@@ -621,7 +806,7 @@ async function publish(nextSnapshot, action, init, replacing) {
       return { status: 'stale' };
     }
     arcSession ??= await arcStore.open({ raw: storyRaw, generation });
-    if (arcSession.rejected || storyChanged() || invalidated || renderedHash !== location.hash) return { status: 'stale' };
+    if (signal.aborted || (init && booting && !bootCurrent()) || arcSession.rejected || storyChanged() || invalidated || renderedHash !== location.hash) return { status: 'stale' };
     if (arcSession.unavailable) {
       arcSession = undefined;
       return { status: 'failed' };
@@ -633,10 +818,11 @@ async function publish(nextSnapshot, action, init, replacing) {
     return result;
   }
   if (!slot) {
-    slot = await openWorldsTravelerSlot(writerStorage);
+    slot = await legacy.openWorldsTravelerSlot(writerStorage);
+    if (signal.aborted) { slot.close?.(); return { status: 'stale' }; }
     if (arc) generation = slot.generation;
   }
-  if (storyChanged() || (arc && (invalidated || renderedHash !== location.hash))) return { status: 'stale' };
+  if (signal.aborted || storyChanged() || (arc && (invalidated || renderedHash !== location.hash))) return { status: 'stale' };
   stagedParts.clear();
   const status = await slot.commit(nextSnapshot, undefined, undefined, { replace: replacing });
   // The legacy wrapper spreads the slot, freezing its opening generation.
@@ -648,7 +834,7 @@ async function publish(nextSnapshot, action, init, replacing) {
 }
 
 // Page-local presentation lifetime. Aborting it never cancels a storage operation.
-let presentation, pendingProjection;
+let presentation, pendingProjection, impactUntil = 0;
 const projected = new Set(), steps = new Set();
 function verifiedStep(pending) {
   if (!pending || pending !== pendingProjection || invalidated || document.hidden || !view ||
@@ -672,6 +858,7 @@ function retirePresentation() {
   disarmEnd();
   presentation?.abort();
   presentation = pendingProjection = null;
+  impactUntil = 0;
   impacts.clear();
 }
 
@@ -916,12 +1103,20 @@ function onArcCommit(event, pending, receipts, facts) {
     audio.play('rest.fire', { delayMs: 0, pan: 0, signal, reduced, short: pace.pace === 'fast' });
   }
   const plan = deriveStoryImpact({ event, evidence, pace: pace.pace, reduced });
+  if (plan.frames.length || plan.sounds.length) {
+    impactUntil = performance.now() + Math.max(plan.durationMs, ...plan.sounds.map(s => s.ms)) + (pace.pace === 'fast' ? 240 : 460);
+  }
   // A Story plan replaces the legacy impact calculation entirely.
   if (pending.old) impacts.play(null, pending.old, t, action.targetId, { plan, signal });
   else for (const { id, ms, pan, short, act } of plan.sounds) {
     audio.play(id, { delayMs: ms, signal, reduced, pan, short, act });
   }
-  if (plan.summary) lastEcho.combat = plan.summary;
+  if (plan.summary) {
+    lastEcho.combat = plan.summary;
+    committedLog = [...committedLog, { ...publicLine('change', plan.summary), runId, eventId: afterPublic.revision,
+      revision: afterPublic.revision, committed: true, verified: true }].slice(-5);
+    scheduleContext();
+  }
   if (evidence.combo && vm.storyBattle && !shownCombo.has(afterPublic.campaignId)) {
     shownCombo.add(afterPublic.campaignId);
     comboEcho = evidence.combo;
@@ -946,7 +1141,8 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [], ol
   try {
     let result;
     try { result = await publish(nextSnapshot, action, init, replacing); }
-    catch { return writeFailed(replacing); }
+    catch { if (!signal.aborted) return writeFailed(replacing); return; }
+    if (signal.aborted) return;
     if (result.status === 'stale') return showConflict();
     if (result.status !== 'saved') return writeFailed(replacing);
     facts = result.facts ?? facts;
@@ -969,7 +1165,7 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [], ol
     } : combatContext(next), { action, facts });
     const focused = (modal.open ? opener : document.activeElement)?.dataset;
     opener = null;
-    modal.close();
+    closeSheet();
     recovery = false;
     message = null;
     page = 0;
@@ -991,6 +1187,7 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [], ol
     storyRaw = publishedRoot;
     if (isArc(published)) {
       if (init) {
+        slot?.close?.();
         slot = undefined;
         storyParts.clear();
       }
@@ -1001,15 +1198,15 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [], ol
       const remember = key => parts.set(key, stagedParts.get(key) ?? storyParts.get(key) ?? readBytes(key));
       const saved = slot.run.state;
       const head = isTraveler(saved) ? saved.ledgerHead : baseSession(saved)?.ledgerHead;
-      for (let i = 0; i < (head?.pageCount ?? 0); i++) remember(towerPageKey(session.campaignId, i));
+      for (let i = 0; i < (head?.pageCount ?? 0); i++) remember(legacy.towerPageKey(session.campaignId, i));
       if (isTraveler(saved) && saved.origin.kind === 'carry') {
         const { rootDigest, chunkCount } = saved.origin;
-        for (let i = 0; i < chunkCount; i++) remember(travelerCarryKey(rootDigest, i));
+        for (let i = 0; i < chunkCount; i++) remember(legacy.travelerCarryKey(rootDigest, i));
       }
       storyParts = parts;
     }
     if (entry.kind === 'portal' && renderedHash === location.hash && storyFacts().storyAway) {
-      history.replaceState(null, '', WORLDS_HREF);
+      canonical(WORLDS_HREF);
     }
     if (arc && invalidated) return;
     render(projection);
@@ -1031,7 +1228,10 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [], ol
     pendingProjection = null;
     saving = false;
     root.removeAttribute('data-save-pending');
-    void refreshExternal({ localeChanged: locale !== loadLocale(storage, navigator) });
+    if (!signal.aborted) {
+      if (replacingRoute) void navigate(replacingRoute, { replace: true });
+      void refreshExternal({ localeChanged: locale !== loadLocale(storage, navigator) });
+    }
   }
 }
 
@@ -1095,7 +1295,7 @@ function commit(action, confirmed = false, label, origin) {
     if (confirmed && modal.open && offer?.command && offer.screen !== undefined &&
         (screen !== offer.screen || !sameData(offer.params, result.params) ||
          !sameData({ ...offer.command, confirmed: true }, { ...result.command, confirmed: true }))) {
-      modal.close();
+      closeSheet();
       message = 'changed';
       return render();
     }
@@ -1117,8 +1317,8 @@ function commit(action, confirmed = false, label, origin) {
   const combatAction = state && isCombat(state.scene.kind) && ['PLAY_CARD', 'END_TURN'].includes(action.type);
   const old = combatAction ? impacts.capture(action.cardInstanceId) : null;
   try {
-    next = isTraveler(snapshot) ? dispatchTraveler(snapshot, action, record, switchContext()) :
-      dispatchWorldsV7Session(snapshot, action, record);
+    next = isTraveler(snapshot) ? legacy.dispatchTraveler(snapshot, action, record, switchContext()) :
+      legacy.dispatchWorldsV7Session(snapshot, action, record);
   }
   catch { message = 'changed'; renderNotice(); return; }
   void persist(next, { action, facts, old });
@@ -1127,7 +1327,14 @@ function commit(action, confirmed = false, label, origin) {
 const closeButton = (key = 'close') => button('close-sheet', esc(t(key)), 'autofocus');
 const confirmButton = (disabled = false) => button('confirm-verb', esc(t('confirm')), disabled ? 'disabled' : '');
 const paragraph = content => `<p>${esc(content)}</p>`;
+let panelBinding;
+function closeSheet() {
+  modal.close();
+  syncCovers();
+}
 function sheet(id, title, content, footer, origin) {
+  panelBinding?.dispose?.();
+  panelBinding = null;
   retirePresentation();
   firstCampaign = hintCard = comboEcho = undefined;
   if (!modal.open) opener = origin ?? document.activeElement;
@@ -1137,9 +1344,10 @@ function sheet(id, title, content, footer, origin) {
     <div class="drawer-content">${content}</div><footer>${footer}</footer>`;
   if (!modal.open) modal.showModal();
   else modal.querySelector('[autofocus]')?.focus({ preventScroll: true });
+  syncCovers();
   syncTravelerStandees(modal, appearance.persona);
 }
-modal.addEventListener('keydown', event => {
+scope.listen(modal, 'keydown', event => {
   if (modal.dataset.sheet !== 'story-reader' || event.key !== 'Tab') return;
   const first = modal.querySelector('.climb-reader');
   const last = modal.querySelector('[data-control="close-sheet"]');
@@ -1147,11 +1355,15 @@ modal.addEventListener('keydown', event => {
   event.preventDefault();
   (event.shiftKey ? last : first).focus({ preventScroll: true });
 });
-modal.addEventListener('close', () => {
+scope.listen(modal, 'close', () => {
   if (modal.open) return;
   if (!conflict.open) {
     if (opener?.isConnected) opener.focus({ preventScroll: true });
-    else if (opener?.dataset.control) control(opener.dataset.control)?.focus({ preventScroll: true });
+    else if (opener?.dataset.control) {
+      const id = opener.dataset.control;
+      const replacement = id === 'open-settings' || id === 'settings' ? settingsControl() : control(id);
+      replacement?.focus({ preventScroll: true });
+    }
     // The sheet cleared input on entry. A delayed close event must not
     // clear a new selection already made on the board.
   }
@@ -1180,24 +1392,34 @@ function paintSound() {
 function unlockSound(event) {
   if (event.isTrusted && event.isPrimary && event.button === 0 && audio.enabled) audio.unlock(event);
 }
-document.addEventListener('pointerdown', unlockSound, true);
-document.addEventListener('pointerup', unlockSound, true);
-document.addEventListener('pointerup', event => {
+scope.listen(document, 'pointerdown', unlockSound, { capture: true });
+scope.listen(document, 'pointerup', unlockSound, { capture: true });
+scope.listen(document, 'pointerup', event => {
   if (soundControl(event.target.closest?.('[data-control]')?.dataset.control)) unlockSound(event);
 });
-document.addEventListener('keydown', event => {
+scope.listen(document, 'keydown', event => {
   if (!event.isTrusted || event.repeat || !['Enter', ' '].includes(event.key)) return;
   if (soundControl(event.target.dataset?.control) && !blocked()) {
     event.preventDefault();
     event.target.click();
   }
   audio.unlock(event);
-}, true);
+}, { capture: true });
 
+function releaseInputs() {
+  const panel = typeof release.panelModel === 'function' ? release.panelModel({ locale }) : release.panelModel;
+  return { ...panel, locale };
+}
+function releaseMarkup() {
+  if (!release) return '';
+  const model = releaseInputs();
+  return renderReleasePanel(model.actions ? model : releasePanelModel(model));
+}
 function settings() {
   sheet('preferences', t('settings'), `<div><h3>${esc(travelerTranslator(locale)('language'))}</h3>
     <div class="settings-languages">${['zh', 'en'].map(id => button(
     `lang-${id}`, id === 'zh' ? '中文' : 'English', `lang="${id === 'zh' ? 'zh-CN' : 'en'}" aria-pressed="${locale === id}"`)).join('')}</div></div>
+    ${releaseMarkup()}
     ${appearanceMarkup(appearance, locale)}
     ${combatPaceMarkup(pace, locale)}
     ${button('game-sound', storyCopy(locale).sound(audio.enabled), `aria-pressed="${audio.enabled}"`)}
@@ -1210,21 +1432,17 @@ function settings() {
     ${entry.kind === 'resume-story' && hamlet() && session?.activeLeg && (!view || view.recall || view.scene === 'clear') ? button('hamlet-recall', esc(t(session.activeLeg.scene.kind === 'clear' ? 'finishReturn' : 'recallTitle')), 'aria-haspopup="dialog"') : ''}
     ${entry.kind === 'resume-story' && !hamlet() && state && (vm.phase === 'combat' || resolveVerb()(state, 'extract').allowed) ?
       button('extract-combat', esc(portalTranslator(locale)('recallStory')), 'aria-haspopup="dialog"') : ''}
-    ${entry.kind === 'resume-story' ? button('suspend-story', esc(portalTranslator(locale)('suspendStory'))) : ''}`, closeButton(), control('settings'));
+    ${entry.kind === 'resume-story' ? button('suspend-story', esc(portalTranslator(locale)('suspendStory'))) : ''}`, closeButton(), settingsControl());
+  if (release) {
+    const options = { locale, signal, opener, read: releaseInputs, onAction: (action, value) => release.onAction?.(action, value) };
+    panelBinding = release.bindPanel ? release.bindPanel(modal, options) : bindReleasePanel(modal, options);
+  }
 }
 
 const verbNode = id => bands.querySelector(`[data-card-id="${id}"]`);
 const displayedTarget = id => native() ? vm.entities.find(entity => entity.id === id)?.name : targetName(state, id, t, locale);
 const entityTitle = id => !native() && id === 'researcher' ? t('researcherTitle') : displayedTarget(id);
 const forecastTarget = card => card && card.verb !== 'attack' && card.targetIds?.length === 1 ? card.targetIds[0] : null;
-
-function confirmation(verb, entityId, result) {
-  const fight = attackDetails(state, result.params.plan, t, locale);
-  if (fight) return [fight.roster, ...fight.mechanics].map(paragraph).join('');
-  const preface = state.scene.kind === 'endpoint' && storyText(endpointConfirm(state.scene.world, result.params.side), storyLocale(locale));
-  return (preface ? paragraph(preface) : '') + paragraph(forecast(state, verb, entityId, result, t, locale)) +
-    (result.params.plan?.kind === 'duel' ? paragraph(t('noAlly')) : '');
-}
 
 function inspectReward(verb, result, origin, selection) {
   const stock = verb === 'buy' ? result.params.offer : { id: selection, kind: 'card' };
@@ -1234,29 +1452,6 @@ function inspectReward(verb, result, origin, selection) {
   offer = { command: result.command, screen, params: result.params };
   sheet(verb, copy.title, rewardDetailMarkup(view, { kind, locale, price, gold: vm.view?.gold ?? state.gold }),
     closeButton('cancel') + button('confirm-verb', esc(copy.confirm)), origin);
-}
-
-function connectClimb(verb, entityId, origin, selection, title) {
-  const result = resolveClimbVerb(state, verb, entityId, selection);
-  if (!result.allowed) return;
-  if (verb === 'buy' || (verb === 'draft' && selection != null)) return inspectReward(verb, result, origin, selection);
-  const lore = result.lore?.[storyLocale(locale)];
-  if (result.readOnly) {
-    if (lore) sheet('lore', entityTitle(entityId), paragraph(lore), closeButton(), origin);
-  } else if (result.requiresConfirm) {
-    offer = { command: result.command };
-    sheet(verb, title ?? t(verb), climbForecast(state, locale, verb, result).map(paragraph).join(''), closeButton('cancel') + confirmButton(), origin);
-  } else if (result.command) commit(result.command);
-}
-
-function climbPicker(card, origin) {
-  const { verb, entityId } = card.picker;
-  const picks = pickerOptions(state, locale, verb, entityId);
-  if (!picks.options.length) return;
-  offer = { climbPicker: { verb, entityId, title: card.name } };
-  sheet('climb-picker', t(picks.kind === 'relic' ? 'chooseSacrifice' : 'chooseUpgrade'), `<div class="worlds-picks climb-picks">${
-    picks.options.map(({ id, name, detail }, index) => button(`climb-pick-${id}`,
-      `<strong>${esc(name)}</strong><span>${esc(detail)}</span>`, index === 0 ? 'autofocus' : '')).join('')}</div>`, closeButton('cancel'), origin);
 }
 
 function reader(title, lines, origin) {
@@ -1286,7 +1481,7 @@ function connectEra(verb, entityId, origin, selection, title) {
 function eraPicker(picker, origin, selection) {
   const { verb, entityId, title } = picker;
   const picks = hamlet() ? (tower() ? towerPicker : hamletPicker)(session, locale, verb, entityId, selection) :
-    eraPickerOptions(state, locale, verb, entityId, selection);
+    legacy.eraPickerOptions(state, locale, verb, entityId, selection);
   if (picker.ids?.length && !selection) {
     picks.options = picks.options.filter(option => picker.ids.includes(option.id));
     if (!picks.options.length) return;
@@ -1300,63 +1495,21 @@ function eraPicker(picker, origin, selection) {
   button('close-sheet', esc(t('cancel'))) + (picks.canConfirm ? button('era-pick-done', esc(t('finishRemoval'))) : ''), origin);
 }
 
+function legacyActions() {
+  return legacy.legacyActions({ state, vm, locale, modal, t, paragraph, sheet, closeButton, confirmButton,
+    inspectReward, commit, entityTitle, get offer() { return offer; }, set offer(value) { offer = value; } });
+}
 function connect(verb, entityId, origin) {
-  if (native()) return (era() ? connectEra : connectClimb)(verb, entityId, origin, undefined,
+  if (native()) return (era() ? connectEra : legacyActions().connectClimb)(verb, entityId, origin, undefined,
     vm.cards.find(card => card.verb === verb)?.name ?? origin?.textContent.trim());
-  const result = resolveWorldVerb(state, verb, entityId);
-  if (!result.allowed) return;
-  if (result.loreKey) {
-    const lore = worldLore(state, entityId)?.[storyLocale(locale)];
-    if (lore) sheet('lore', entityTitle(entityId), paragraph(lore), closeButton(), origin);
-  } else if (result.requiresConfirm) {
-    offer = { command: result.command };
-    sheet(verb, t(verb), confirmation(verb, entityId, result), closeButton('cancel') + confirmButton(), origin);
-  } else if (result.command) {
-    commit(result.command);
-  } else if (verb === 'decrypt') {
-    offer = { verb, entityId };
-    decryptSheet(origin);
-  } else if (verb === 'upgrade') {
-    offer = { verb, entityId };
-    upgradeSheet(result, origin);
-  } else if (result.params.sides) {
-    // World definitions can offer the same challenge on both sides.
-    offer = { verb, entityId };
-    sheet('faction', t(verb), `<div class="worlds-picks">${result.params.sides.map(side =>
-      button(`faction-${side}`, esc(t(side)))).join('')}</div>`, closeButton('cancel'), origin);
-  }
-}
-
-const stripPatterns = Object.freeze({ 'short-short-long': '··—', 'long-short-short': '—··' });
-function decryptSheet(origin, selection, result) {
-  offer.command = result?.command;
-  const hint = result?.reasonKey;
-  const picks = Object.entries(stripPatterns).map(([pattern, marks]) => button(`pattern-${pattern}`,
-    `<span class="strip-marks" aria-hidden="true">${marks}</span>${esc(t(pattern))}`,
-    `aria-pressed="${selection === pattern}" aria-describedby="strip-prompt${hint && selection === pattern ? ' strip-hint' : ''}"
-    ${(selection ?? 'short-short-long') === pattern ? 'autofocus' : ''}`));
-  const prompt = state.deal?.layout === 'pool' ? 'cipherPrompt' : 'decryptPrompt';
-  sheet('decrypt', t('researcherTitle'), `<p id="strip-prompt">${esc(t(prompt))}</p>
-    <div class="worlds-picks">${picks.join('')}</div>${hint ? `<p id="strip-hint">${esc(t(hint))}</p>` : ''}`,
-  button('close-sheet', esc(t('cancel'))) + button('print-strip', esc(t('printStrip')), offer.command ? '' : 'disabled'), origin);
-}
-
-function upgradeSheet(result, origin, selection) {
-  const { verb, entityId } = offer;
-  const picks = result.params.eligible.map(id => button(`pick-${id}`, esc(vm.print(state.deck.find(card => card.id === id)).name),
-    `aria-pressed="${id === selection}"`));
-  const card = selection && vm.print({ ...state.deck.find(card => card.id === selection), upgraded: true });
-  sheet('upgrade', t(verb), `${paragraph(forecast(state, verb, entityId, result, t, locale))}<div class="worlds-picks">${picks.join('')}</div>
-    ${card ? paragraph(`${card.name} · ${t('energyAmount', card.cost)} · ${card.rules}`) : ''}`,
-  closeButton('cancel') + confirmButton(!selection), origin);
-  if (selection) modal.querySelector(`[data-control="pick-${selection}"]`).focus({ preventScroll: true });
+  return legacyActions().connect(verb, entityId, origin);
 }
 
 function combatPreview(card, targetId) {
   if (!card?.playable || targetId == null) return null;
   const key = `${card.id}:${card.targetMode === 'all-enemies' ? '*' : targetId}`;
-  if (!previews.has(key)) previews.set(key, tower() ? towerCombatPreview(session, vm, card, targetId) : era() ? eraCombatPreview(state, card, targetId, locale,
-    hamlet() ? (_, id, target) => previewHamletPlay(session, id, target) : undefined) :
+  if (!previews.has(key)) previews.set(key, tower() ? towerCombatPreview(session, vm, card, targetId) : era() ? legacy.eraCombatPreview(state, card, targetId, locale,
+    hamlet() ? (_, id, target) => legacy.previewHamletPlay(session, id, target) : undefined) :
     describeConnectionPreview(combatContext(state), card.id, targetId, locale));
   return previews.get(key);
 }
@@ -1475,7 +1628,7 @@ function paintRoomForecast(card, entityId, origin) {
   const fight = climb ? null : attackDetails(state, plan, t, locale);
   const lang = storyLocale(locale);
   const beat = card ? climb ? card.name : storyText(framing(state, card.verb, entityId, result), lang) : echoText(lang);
-  const lines = climb && result ? era() ? forecastModern(card.verb, result) : climbForecast(state, locale, card.verb, result) : null;
+  const lines = climb && result ? era() ? forecastModern(card.verb, result) : legacy.climbForecast(state, locale, card.verb, result) : null;
   const narrative = fight?.roster ?? (plan && lines ? lines[0] : plan?.kind === 'duel' ? `${beat} · ${t('noAlly')}` : beat);
   const mechanics = lines ? lines.slice(plan ? 1 : 0).join(' · ') : fight ? fight.mechanics.join('\n') :
     result ? forecast(state, card.verb, entityId, result, t, locale) : card ?
@@ -1512,7 +1665,7 @@ function combatInfo(id, origin) {
   sheet('combat-info', storyCopy(locale).info, combatInfoMarkup(vm, id), closeButton(), origin);
 }
 
-const input = bindInteraction(root, {
+const input = bindInteraction(root, { signal,
   ...(arc && {
     getQuickTarget: card => vm.phase === 'combat' && vm.storyBattle && !modal.open && !invalidated &&
       quickTarget(card, { story: vm.storyBattle, gesture: gestureState }),
@@ -1539,6 +1692,7 @@ const input = bindInteraction(root, {
       syncTravelerStandees(bands, appearance.persona);
     }
     paint(gesture);
+    scheduleContext();
   },
   onAction(action) {
     if (vm.phase === 'combat') commit({ ...action, campaignId: state.campaignId, revision: state.revision });
@@ -1566,7 +1720,7 @@ const input = bindInteraction(root, {
 });
 
 // Hover and keyboard focus preview room actions without selecting or committing them.
-for (const type of ['pointerover', 'pointerout', 'focusin', 'focusout']) bands.addEventListener(type, event => {
+for (const type of ['pointerover', 'pointerout', 'focusin', 'focusout']) scope.listen(bands, type, event => {
   if (!vm?.entities.length || blocked() || modal.open || (event.pointerType && event.pointerType !== 'mouse') || event.buttons) return;
   const node = event.target.closest(era() ? '[data-card-id], [data-target-id], .worlds-hand [data-control]' : '[data-card-id], [data-target-id]');
   if (!node || node.contains(event.relatedTarget)) return;
@@ -1631,7 +1785,7 @@ function openRecall(origin, picks = {}) {
   if (view && session.activeLeg?.scene.kind !== 'clear') {
     if (!screen || !view.recall) return;
     const fromSettings = modal.open && modal.dataset.sheet === 'preferences';
-    modal.close();
+    closeSheet();
     return changePanel(view.scene === 'minigame' && !fromSettings ? 'recall' : 'journey');
   }
   const preview = (tower() ? towerRecallSheet : recallSheet)(session, vm, picks);
@@ -1655,14 +1809,14 @@ function refreshHamletSheet(redraw, field) {
 function startArc(initialJobId, start, value, replacing = false) {
   if (unavailable || (!replacing && storyRaw !== null) || !['warrior', 'rogue'].includes(initialJobId)) return;
   const loadout = start === 'quick' ? local.loadout : newLoadout();
-  if (!validWorldSeed(value.trim()) || !Number.isInteger(loadout.principal) ||
+  if (!validWorldSeed(typeof value === 'string' ? value.trim() : value) || !Number.isInteger(loadout.principal) ||
       loadout.principal < 0 || loadout.principal > Math.min(200, STARTING_GOLD)) {
     message = 'invalidSelection';
     return renderNotice();
   }
   const init = { initialJobId, start, loadout, campaignId: crypto.getRandomValues(new Uint32Array(4)).join('-'),
-    seed: value.trim() || crypto.getRandomValues(new Uint32Array(1))[0] };
-  void persist(null, { init, replacing });
+    seed: typeof value === 'number' ? value : value.trim() || crypto.getRandomValues(new Uint32Array(1))[0] };
+  return persist(null, { init, replacing });
 }
 
 function changePanel(dialog) {
@@ -1731,9 +1885,10 @@ function localAction({ id, value, key: entity }, key, node) {
     case 'legacy-edit': return editLegacy(value ?? mountedActions.get(node)?.edit, node);
     case 'camp':
       if (pending?.kind === 'letter' && !local.dialog) return commit({ type: 'ARC', op: 'letter', act: pending.act });
+      paused = local.dialog === 'pause';
       return visit(CAMP_HREF);
-    case 'sandbox': return location.assign(SANDBOX_HREF);
-    case 'tavern': return location.assign(TAVERN_HREF);
+    case 'sandbox': return navigate ? navigate(SANDBOX_HREF) : location.assign(SANDBOX_HREF);
+    case 'tavern': return navigate ? navigate(TAVERN_HREF) : location.assign(TAVERN_HREF);
     case 'advanced': local.advanced = !local.advanced; break;
     case 'more': local.expanded = !local.expanded; break;
     case 'pause': return changePanel('pause');
@@ -1861,7 +2016,7 @@ function activateArc(node) {
   commit(intent, false, title, node);
 }
 
-bands.addEventListener('input', ({ target }) => {
+scope.listen(bands, 'input', ({ target }) => {
   if (!target.dataset.arcAction) return;
   const action = arcAction(target);
   if (action?.kind !== 'local') return;
@@ -1871,8 +2026,8 @@ bands.addEventListener('input', ({ target }) => {
     local.loadout = { ...local.loadout, principal };
   }
 });
-root.addEventListener('input', event => { if (event.target.id === 'worlds-seed') seed = event.target.value; });
-modal.addEventListener('change', event => {
+scope.listen(root, 'input', event => { if (event.target.id === 'worlds-seed') seed = event.target.value; });
+scope.listen(modal, 'change', event => {
   if (!hamlet() || saving) return;
   const field = event.target;
   const { name, value } = field;
@@ -1891,8 +2046,9 @@ modal.addEventListener('change', event => {
     refreshHamletSheet(() => openRecall(null, picks), field);
   }
 });
-root.addEventListener('click', event => {
+scope.listen(root, 'click', event => {
   const node = screen && (event.target.closest('[data-arc-action]') ?? event.target.closest('[data-arc-local]'));
+  if (node?.matches('a[href]') && (navigate || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)) return;
   if (node && !node.matches('input')) {
     event.preventDefault();
     if (cancelledDecision && event.isTrusted && event.detail === 1 && node.matches('button')) {
@@ -1906,6 +2062,7 @@ root.addEventListener('click', event => {
   const id = clicked?.dataset.control;
   if (!id) return;
   if (id === 'reload-save') return location.reload();
+  if (unavailable && !['open-settings', 'settings', 'close-sheet', 'game-sound', 'lang-en', 'lang-zh'].includes(id)) return;
   if (blocked() || (view && (event.detail > 1 || event.repeat || invalidated ||
       clicked.matches(':disabled, [aria-disabled="true"]')))) return;
   if (view && (id === 'confirm-verb' || id.startsWith('arc-card-') || id.startsWith('era-pick-')) &&
@@ -1914,7 +2071,7 @@ root.addEventListener('click', event => {
     if (document.hidden || screenState !== snapshot || renderedHash !== location.hash || storyChanged() ||
         root.querySelector('.inspector').open) return;
     if (id === 'memory-open') return reviewMemories(clicked);
-    if (modal.open && modal.dataset.sheet === 'memory' && modal.contains(clicked)) modal.close();
+    if (modal.open && modal.dataset.sheet === 'memory' && modal.contains(clicked)) closeSheet();
     return;
   }
   if (view && modal.open && modal.dataset.sheet === 'memory') return;
@@ -1960,7 +2117,13 @@ root.addEventListener('click', event => {
       sheet: (key, title, content, foot, origin) => sheet(key, title, content, closeButton() + foot, origin) })) return;
   }
   const ready = entry.identity === 'ready' && hamlet();
+  if (clicked.dataset.worldFixed === 'upgrade-track' && (!ready || !modal.open || modal.dataset.sheet !== 'hamlet-building' ||
+      !modal.contains(clicked) || (view && !view.choices.some(c => c.key === 'upgrade-track/' + clicked.dataset.eraEntity + '/-' && c.enabled)))) return;
   if (clicked.dataset.worldFixed) return connect(clicked.dataset.worldFixed, clicked.dataset.eraEntity ?? null, clicked);
+  if (id === 'start-story') {
+    if (entry.kind === 'camp' && entry.identity === 'no-traveler' && !modal.open) visit(START_HREF);
+    return;
+  }
   if (id.startsWith('start-') || id.startsWith('replace-')) {
     const [kind, heroId] = id.split('-');
     const replacing = kind === 'replace';
@@ -1968,22 +2131,32 @@ root.addEventListener('click', event => {
     const chosenSeed = replacing ? modal.querySelector('#replacement-seed').value : seed;
     if (arc) return startArc(heroId, 'camp', chosenSeed, replacing);
     const campaignId = crypto.getRandomValues(new Uint32Array(4)).join('-');
-    void persist(createTraveler({ initialJobId: heroId, seed: chosenSeed.trim() || crypto.getRandomValues(new Uint32Array(1))[0], campaignId }),
+    void persist(legacy.createTraveler({ initialJobId: heroId, seed: chosenSeed.trim() || crypto.getRandomValues(new Uint32Array(1))[0], campaignId }),
       { replacing: replacing && (!!state || recovery) });
     return;
   }
   if (ready && entry.kind === 'portal' && clicked.dataset.hamletDestination && !modal.open) {
     return openLoadout({ kind: clicked.dataset.hamletDestination, id: clicked.dataset.destination, loadout: newLoadout() }, false, clicked);
   }
-  if (entry.kind === 'camp' && !modal.open && id.startsWith('hamlet-building-')) {
-    const buildingId = id.slice('hamlet-building-'.length);
+  const suggested = id === 'camp-suggestion-upgrade';
+  if (entry.kind === 'camp' && !modal.open && (suggested || id.startsWith('hamlet-building-'))) {
+    const buildingId = suggested ? clicked.dataset.buildingId : id.slice('hamlet-building-'.length);
+    const trackId = clicked.dataset.trackId;
+    if (suggested) {
+      const live = campOptions().priority.suggestion;
+      if (!ready || live?.kind !== 'upgrade' || live.buildingId !== buildingId || live.trackId !== trackId ||
+          !sameData(live, priority?.suggestion) || document.hidden) return;
+    }
     const building = campBuildingSheetMarkup({ ...campOptions(), buildingId,
       upgrades: ready ? buildingSheet(session, locale, buildingId)?.body : '' });
-    if (building) return sheet('hamlet-building', building.title, building.body, closeButton(), clicked);
+    if (!building) return;
+    sheet('hamlet-building', building.title, building.body, closeButton(), clicked);
+    if (suggested) modal.querySelector(`[data-control="hamlet-upgrade-${trackId}"]`)?.focus();
+    return;
   }
   if (entry.kind === 'resume-story' && native() && modal.open && offer?.climbPicker && id.startsWith('climb-pick-')) {
     const { verb, entityId, title } = offer.climbPicker;
-    return connectClimb(verb, entityId, clicked, id.slice('climb-pick-'.length), title);
+    return legacyActions().connectClimb(verb, entityId, clicked, id.slice('climb-pick-'.length), title);
   }
   if (era() && modal.open && offer?.eraPicker && id.startsWith('era-pick-')) {
     const { eraPicker: picker, options, selection } = offer;
@@ -1992,7 +2165,7 @@ root.addEventListener('click', event => {
     if (chosen) return eraPicker(picker, clicked, chosen.selection);
   }
   if (entry.kind === 'resume-story' && native() && !modal.open) {
-    const connectNative = era() ? connectEra : connectClimb;
+    const connectNative = era() ? connectEra : legacyActions().connectClimb;
     const direct = vm.cards.find(card => card.direct && card.id === id);
     if (direct) {
       if (!direct.playable) {
@@ -2007,7 +2180,7 @@ root.addEventListener('click', event => {
         const openerId = { parts: 'offer-parts', choices: 'event-choices' }[previous] ?? previous;
         return focusHeading(control(subhand ? 'back' : openerId));
       }
-      if (direct.picker) return era() ? eraPicker({ ...direct.picker, title: direct.name }, clicked) : climbPicker(direct, clicked);
+      if (direct.picker) return era() ? eraPicker({ ...direct.picker, title: direct.name }, clicked) : legacyActions().climbPicker(direct, clicked);
       const { verb, entityId, selection } = direct.command;
       return connectNative(verb, entityId, clicked, selection, direct.name);
     }
@@ -2024,35 +2197,16 @@ root.addEventListener('click', event => {
       return reader(title, [...vm.paragraphs, ...vm.quotes], clicked);
     }
   }
-  if (modal.open && modal.dataset.sheet === 'decrypt' && offer?.verb === 'decrypt' && id.startsWith('pattern-')) {
-    const selection = id.slice('pattern-'.length);
-    if (Object.hasOwn(stripPatterns, selection)) {
-      decryptSheet(null, selection, resolveWorldVerb(state, offer.verb, offer.entityId, selection));
-    }
-    return;
-  }
-  if (modal.open && offer && (id.startsWith('pick-') || id.startsWith('faction-'))) {
-    const { verb, entityId } = offer;
-    const selection = id.slice(id.indexOf('-') + 1);
-    const result = resolveWorldVerb(state, verb, entityId, selection);
-    if (result.allowed && result.command) {
-      offer.command = result.command;
-      if (verb === 'upgrade') upgradeSheet(result, null, selection);
-      else sheet(verb, t(verb), confirmation(verb, entityId, result), closeButton('cancel') + confirmButton());
-    } else {
-      sheet(verb, t(verb), paragraph(t(result.reasonKey)), closeButton());
-    }
-    return;
-  }
+  if (legacy && !view && modal.open && offer && /^(pattern|pick|faction)-/.test(id)) return legacyActions().pick(id);
   switch (id) {
-    case 'settings': settings(); break;
+    case 'open-settings': case 'settings': settings(); break;
     case 'end-turn-guard': toggleGuard(clicked); break;
     case 'floor-pack': sheet('floor-pack', floorPackTitle(locale), tower() ? towerPackMarkup(session, locale) :
       floorPackMarkup(locale, hamlet() ? hamletPackInfo(session) : storyPackInfo(state, vm)), closeButton(), clicked); break;
     case 'camp-portal': case 'camp-register': visit(PORTAL_HREFS.chronicle); break;
-    case 'resume-story': if (entry.identity === 'away') visit(WORLDS_HREF); break;
-    case 'suspend-story': if (view) { modal.close(); changePanel('pause'); } else visit(CAMP_HREF); break;
-    case 'camp-returns': openReturns(clicked); break;
+    case 'resume-story': void resumeStory(); break;
+    case 'suspend-story': if (view) { closeSheet(); changePanel('pause'); } else visit(CAMP_HREF); break;
+    case 'camp-returns': if (entry.kind === 'camp' && !modal.open) void openReturns(clicked); break;
     case 'camp-outfitter':
       if (entry.kind === 'camp' && !modal.open) openJobSheet(clicked);
       break;
@@ -2093,7 +2247,7 @@ root.addEventListener('click', event => {
     }
     case 'hamlet-recall': if (session.activeLeg) openRecall(clicked); break;
     case 'hamlet-pick-first': {
-      modal.close();
+      closeSheet();
       bands.querySelector('.worlds-hand button')?.focus({ preventScroll: true });
       opener = null;
       break;
@@ -2103,7 +2257,7 @@ root.addEventListener('click', event => {
         campaignId: session.campaignId, revision: session.revision, legId: offer.quote.legId,
         reason: offer.quote.reason, ...offer.recall, confirmed: true }, true);
       break;
-    case 'close-sheet': modal.close(); break;
+    case 'close-sheet': closeSheet(); break;
     case 'camp-recovery': case 'new-campaign':
       if (!failed) sheet('new-campaign', t('newCampaign'), paragraph(t(recovery ? 'recoverReplace' : 'replace')) +
         travelerChoices(t, locale, { replacing: true, persona: appearance.persona }), closeButton('cancel'), clicked);
@@ -2116,7 +2270,7 @@ root.addEventListener('click', event => {
       if (offer?.command && modal.open && modal.dataset.sheet === 'decrypt') commit({ ...offer.command, confirmed: true });
       break;
     case 'deck': case 'items': case 'drawPile': case 'discardPile': case 'exhaustPile':
-      input.clear(); inspector.open(id); break;
+      input.clear(); inspector.open(id); syncCovers(); break;
     case 'details': details(); break;
     case 'lang-zh': case 'lang-en': case 'locale':
       locale = id === 'locale' ? (locale === 'zh' ? 'en' : 'zh') : id.slice(5);
@@ -2137,6 +2291,14 @@ function arcEnvelope(raw) {
   catch { return false; } // Let inspect classify malformed saves.
 }
 
+async function admittedTurn() {
+  try {
+    const turn = await waitForSaveTurn(WORLDS_SAVE_KEY, { requireCoordinator: true });
+    if (turn?.status === 'ready' && (turn.generation === null || Number.isSafeInteger(turn.generation))) return turn;
+  } catch { /* An unavailable coordinator cannot authorize a start. */ }
+  return { status: 'failed' };
+}
+
 function passiveTurn() {
   let available = false;
   try { available = Boolean(window.indexedDB); } catch { /* Storage denied. */ }
@@ -2145,8 +2307,13 @@ function passiveTurn() {
 
 const revealSensitive = () => session?.activeLeg?.scene.kind === 'minigame' || Boolean(session?.lastReturn?.minigameReceipt) ||
   (tower() && Boolean(towerOutcome(session)?.minigame));
-let invalidated = false, request = 0;
+let invalidated = false, request = 0, booting = false;
 async function refreshExternal(options = {}, incoming) {
+  if (signal.aborted) return;
+  if (!returns && parsePortalHash(location.hash).requestedReturn) {
+    await prepareReturns();
+    if (signal.aborted) return;
+  }
   if (arc) {
     if (options.invalidate) {
       retirePresentation();
@@ -2160,21 +2327,28 @@ async function refreshExternal(options = {}, incoming) {
     if (saving || conflict.open) return;
     if (invalidated || awaitingPublication || unavailable || storyChanged()) {
       const ticket = ++request, raw = readBytes();
-      const coordinate = awaitingPublication || unavailable || arcSession ||
+      const coordinate = navigate || (bootIntent && !entry) || awaitingPublication || unavailable || arcSession ||
         isArc(snapshot) || arcEnvelope(raw) || (storyRaw !== raw && arcEnvelope(storyRaw)) ||
         (incoming !== raw && arcEnvelope(incoming)) ||
         revealSensitive() || hasMinigameJournal(incoming) || hasMinigameJournal(raw);
       let turn;
       if (coordinate) {
         awaitingPublication = true;
-        turn = await waitForSaveTurn(WORLDS_SAVE_KEY, { requireCoordinator: true });
+        turn = await admittedTurn();
         if (ticket !== request) return;
         if (raw !== readBytes()) return refreshExternal(options);
       } else if (!options.persisted || storyChanged()) {
         // An unchanged legacy restore keeps the current sheet and its focus.
         turn = passiveTurn();
       }
-      awaitingPublication = invalidated = false;
+      if (turn?.status === 'ready') {
+        preparing = true;
+        try { await prepareRoot(raw, ticket); }
+        catch { turn = { status: 'failed' }; }
+        if (signal.aborted || ticket !== request) return;
+        if (raw !== readBytes()) return refreshExternal(options);
+      }
+      preparing = awaitingPublication = invalidated = false;
       reverify({ ...options, turn, raw, localeChanged: locale !== loadLocale(storage, navigator) });
     } else reverify(options);
     return;
@@ -2183,34 +2357,49 @@ async function refreshExternal(options = {}, incoming) {
   const next = readBytes();
   if (storyChanged() && (revealSensitive() || hasMinigameJournal(incoming) || hasMinigameJournal(next))) {
     await waitForSaveTurn(WORLDS_SAVE_KEY);
+    if (signal.aborted) return;
     if (next !== readBytes()) return refreshExternal(options);
   }
   reverify(options);
 }
 
-window.addEventListener('storage', ({ key, newValue }) => {
+scope.listen(window, 'storage', ({ key, newValue }) => {
   if (key === GAME_SOUND_KEY) return;
   disarmEnd();
   if (key === guardKey || key === null) syncGuard();
   if (arc && (key === null || key === WORLDS_SAVE_KEY || key?.startsWith(WORLDS_SAVE_KEY + '.'))) {
     void refreshExternal({ invalidate: true }, newValue);
-  } else if (key === null || key === WORLDS_SAVE_KEY || key === CUSTOM_SAVE_KEY || key === LOCALE_KEY || storyParts.has(key)) {
+  } else if (key === null || key === WORLDS_SAVE_KEY || key === returns?.CUSTOM_SAVE_KEY || key === LOCALE_KEY || storyParts.has(key)) {
     void refreshExternal({ localeChanged: key === LOCALE_KEY || key === null }, newValue);
   }
 });
-window.addEventListener('hashchange', () => { retirePresentation(); void refreshExternal(); });
-window.addEventListener('pagehide', retirePresentation);
-document.addEventListener('freeze', retirePresentation);
-window.addEventListener('pageshow', ({ persisted }) => {
+if (!navigate) scope.listen(window, 'hashchange', () => { retirePresentation(); void refreshExternal(); });
+let away = false, frozen = false;
+function suspend() {
+  contacts.clear();
+  if (vm) input.clear();
+  retirePresentation();
+}
+scope.listen(window, 'pagehide', () => { away = true; suspend(); });
+scope.listen(document, 'freeze', () => { frozen = true; suspend(); });
+scope.listen(document, 'resume', () => { frozen = false; });
+scope.listen(window, 'pageshow', ({ persisted }) => {
+  away = false;
   retirePresentation();
   syncGuard();
-  if (arc && !persisted) return;
+  if (navigate || (arc && !persisted)) return;
   void refreshExternal({ persisted, invalidate: persisted, localeChanged: persisted && locale !== loadLocale(storage, navigator) });
 });
 
-function discoverStory() {
+async function discoverStory() {
   const raw = readBytes();
-  if (arcEnvelope(raw)) return refreshExternal({ invalidate: true });
+  if (navigate || bootIntent || arcEnvelope(raw)) return refreshExternal({ invalidate: true });
+  const ticket = ++request;
+  awaitingPublication = true;
+  await prepareRoot(raw, ticket);
+  if (signal.aborted || ticket !== request) return;
+  if (raw !== readBytes()) return refreshExternal({ invalidate: true });
+  awaitingPublication = false;
   readStory(passiveTurn(), raw);
   session = baseSession(snapshot);
   state = presented(session);
@@ -2218,17 +2407,90 @@ function discoverStory() {
   if (revealSensitive()) return refreshExternal({ invalidate: true });
   render();
 }
+scope.own(() => {
+  ++request;
+  invalidated = true;
+  arcStore?.invalidate();
+  slot?.close?.();
+  retirePresentation();
+  arrow.hide();
+  climbAim.setAttribute('hidden', '');
+  for (const node of root.querySelectorAll(':scope > .targeting-arrow:not(.climb-aim), :scope > [data-line-preview]')) node.remove();
+  for (const dialog of [inspectorDialog, modal, conflict]) if (dialog.open) dialog.close();
+  panelBinding?.dispose?.();
+  life.dispose?.();
+});
+
+await prepareReturns();
+signal.throwIfAborted();
+if (!arc) {
+  await prepareRoot(readBytes(), request);
+  readStory();
+  session = baseSession(snapshot);
+  state = presented(session);
+  failed = storyRaw === undefined;
+}
 if (arc) {
-  document.addEventListener('visibilitychange', () => {
+  scope.listen(document, 'visibilitychange', () => {
     retirePresentation();
-    if (!document.hidden) void refreshExternal({ invalidate: true });
+    if (document.hidden) contacts.clear();
+    else if (!away && !frozen) void refreshExternal({ invalidate: true });
   });
-  void discoverStory();
+  await discoverStory();
+  signal.throwIfAborted();
+  if (bootIntent && !consumedBoots.has(bootIntent) && bootCurrent() && entry?.kind === 'start' &&
+      !blocked() && !unavailable && storyRaw === null && generation === bootIntent.generation && !storyChanged()) {
+    consumedBoots.add(bootIntent);
+    local.loadout = structuredClone(bootIntent.loadout ?? newLoadout());
+    local.advanced = Boolean(bootIntent.advanced);
+    booting = true;
+    try { await startArc(bootIntent.job, 'quick', bootIntent.value ?? bootIntent.seed ?? ''); }
+    finally { booting = false; }
+  }
 } else if (revealSensitive()) {
   awaitingPublication = true;
-  void waitForSaveTurn(WORLDS_SAVE_KEY).then(() => {
+  await waitForSaveTurn(WORLDS_SAVE_KEY).then(() => {
+    if (signal.aborted) return;
     awaitingPublication = false;
     if (storyChanged()) void refreshExternal();
     else render();
   });
 } else render();
+
+function canLeave(target) {
+  // The router asks this same guard for in-place Camp/Story view changes.
+  // Those preserve the live session and never authorize a host handoff.
+  const sameHost = target?.mode === 'worlds';
+  const canonicalView = sameHost && replacingRoute && target.hash === (replacingRoute === CAMP_HREF ? '#camp' : '');
+  const localView = sameHost && (canonicalView || target.hash === '#camp' ||
+    (target.hash === '' && entry?.identity === 'away'));
+  const idle = !signal.aborted && !blocked() && !invalidated && !unavailable && !recovery && !failed &&
+    !loadingReturns && !booting && !away && !frozen && !document.hidden && document.visibilityState !== 'hidden' &&
+    !modal.open && !inspectorDialog.open && !offer && !contacts.size && !decisionPress && !armedEnd &&
+    gestureState.mode === 'idle' && !gestureState.selectedId && !pendingProjection && !storyChanged();
+  if (!idle) return false;
+  if (localView) return !local.dialog || local.dialog === 'pause';
+  return (!navigating || sameHost) && !replacingRoute && !local.dialog && !local.draft && !local.legacyDraft &&
+    !paused && !session?.activeLeg && !view?.pending && view?.scene !== 'reward' &&
+    !['fight', 'minigame'].includes(view?.scene) && !['fight', 'reward', 'minigame'].includes(state?.scene?.kind) &&
+    campIdentity(storyFacts()) !== 'away' && vm?.phase !== 'combat' && performance.now() >= impactUntil &&
+    !root.querySelector('.impact-fx > *');
+}
+return {
+  snapshotUI: () => snapshotStoryUI(root, route),
+  canLeave,
+  safeForUpdate: () => !root.inert && !replacingRoute && renderedHash === location.hash && canLeave() &&
+    (entry?.kind === 'camp' || view?.scene === 'finished'),
+  refresh(next, { persisted = false } = {}) {
+    route = next;
+    const canonicalView = replacingRoute && next.hash === (replacingRoute === CAMP_HREF ? '#camp' : '');
+    replacingRoute = null;
+    if (!persisted && canonicalView && !signal.aborted && !storyChanged() && !invalidated) {
+      renderedHash = next.hash;
+      return;
+    }
+    return refreshExternal({ force: true, persisted, invalidate: persisted });
+  },
+  dispose: scope.abort,
+};
+}

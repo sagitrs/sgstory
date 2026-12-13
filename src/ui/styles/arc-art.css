@@ -65,6 +65,16 @@
   white-space: nowrap;
 }
 
+/* F24 silhouette separation, scoped to the two redesigned foes only. The
+   shield rim and the courier's staff edge / lantern cage keep a constant
+   screen-space stroke at the smallest dual-enemy frame instead of thinning
+   with the 120x144 viewBox. No other enemy or backdrop rule is touched. */
+[data-arc] .arc-art-svg[data-arc-foe="root-patrol"] .arc-root-shield-rim,
+[data-arc] .arc-art-svg[data-arc-foe="wake-courier"] .arc-courier-staff-edge,
+[data-arc] .arc-art-svg[data-arc-foe="wake-courier"] .arc-courier-lantern {
+  vector-effect: non-scaling-stroke;
+}
+
 @media (prefers-reduced-motion: reduce) {
   [data-arc] .arc-art-svg,
   [data-arc] .arc-art-svg *,

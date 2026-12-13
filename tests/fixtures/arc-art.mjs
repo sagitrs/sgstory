@@ -1,9 +1,10 @@
 // CHROMIUM_BIN=... node tests/fixtures/arc-art.mjs [--out /external/dir]
 //
-// Browser smoke for Story 0.3.0 Node E (enemy silhouettes + F27/F28
-// backdrops). The fixture composes the same 120×144 standee box, percentage
-// aim anchor and clickable actor shell used by battle-standees.js, then checks
-// every inline SVG id/reference across multi-enemy screens.
+// Browser smoke for Story 0.3.0 Node D (F24 silhouettes + F27/F28 backdrops).
+// The fixture composes the same 120×144 standee box, percentage aim anchor and
+// clickable actor shell used by battle-standees.js, checks every inline SVG
+// id/reference across multi-enemy screens, and measures the F24 art box through
+// getBBox()/getScreenCTM() at the real 50% breath extreme.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
@@ -50,16 +51,21 @@ const hp = {
 const foe = (id, boss = false) => ({ id, boss });
 export const states = [
   { name: 'f24-duo', depth: 'tower:24', backdrop: null, enemies: [foe('root-patrol'), foe('wake-courier')] },
+  // Mirrors the real 360-wide dual-enemy frame: a 43x51 standee per foe.
+  { name: 'f24-tight', depth: 'tower:24', backdrop: null, tight: true, enemies: [foe('root-patrol'), foe('wake-courier')] },
   { name: 'f24-varna', depth: 'tower:24', backdrop: null, enemies: [foe('varna', true)] },
   { name: 'f27-gate', depth: 'tower:27', backdrop: 'tower:27', enemies: [foe('stitch-watch'), foe('horn-vigil')] },
   { name: 'f27-capstan', depth: 'tower:27', backdrop: 'tower:27', enemies: [foe('dawn-capstan', true)] },
   { name: 'f28-court', depth: 'tower:28', backdrop: 'tower:28', enemies: [foe('courtyard-frame'), foe('takeover-sentinel', true)] },
   { name: 'f29-arbiter', depth: 'tower:29', backdrop: null, enemies: [foe('bell-arbiter', true)] },
 ];
+const ACT3_IDS = ['stitch-watch', 'horn-vigil', 'counting-frame', 'dawn-capstan',
+  'courtyard-frame', 'takeover-sentinel', 'bell-arbiter'];
+// Exactly the 25 supported depth/id mappings: four F24 foes plus seven enemies
+// supported on each of the three Act III depths.
 export const sheet = [
   ['tower:24', 'root-patrol'], ['tower:24', 'wake-courier'], ['tower:24', 'sluice-warden'], ['tower:24', 'varna'],
-  ...['stitch-watch', 'horn-vigil', 'counting-frame', 'dawn-capstan', 'courtyard-frame', 'takeover-sentinel', 'bell-arbiter']
-    .map(id => ['tower:27', id]),
+  ...['tower:27', 'tower:28', 'tower:29'].flatMap(depth => ACT3_IDS.map(id => [depth, id])),
 ];
 
 const label = (id, locale) => names[id][locale === 'zh-CN' ? 1 : 0];
@@ -110,10 +116,10 @@ function drawPage(config) {
     game.className = 'worlds';
     game.innerHTML = `<main class="stage arc-sheet-stage" style="height:100%;overflow:auto;padding:8px">
       <h1 style="font:700 15px/20px Georgia,serif;margin:0 0 6px">${zh ? '敌人剪影一览' : 'Enemy silhouette sheet'}</h1>
-      <div class="arc-art-sheet" data-testid="arc-sheet">${config.sheet.map(([depth, id], index) => {
+      <div class="arc-art-sheet" data-testid="arc-sheet" style="grid-template-columns:repeat(5,minmax(0,1fr))">${config.sheet.map(([depth, id], index) => {
         const art = arcEnemy({ depth, id, uid: `sheet-${index}-${id}` });
-        return `<figure data-sheet-id="${id}"><span class="arc-art-cell">${art.svg}</span>
-          <figcaption>${nameOf(id)}</figcaption></figure>`;
+        return `<figure data-sheet-id="${id}" data-sheet-depth="${depth}"><span class="arc-art-cell">${art.svg}</span>
+          <figcaption title="${nameOf(id)} · ${depth}">${nameOf(id)}</figcaption></figure>`;
       }).join('')}</div></main>`;
     return true;
   }
@@ -123,6 +129,9 @@ function drawPage(config) {
   }));
   const backdrop = config.backdrop ? arcBackdrop(config.backdrop, `${config.state}-backdrop`) : '';
   const layout = (enemy, index) => {
+    if (config.tight) return index === 0
+      ? '--x:36%;--y:55%;--w:52px;--h:120px'
+      : '--x:72%;--y:55%;--w:52px;--h:120px';
     if (art.length === 1) return enemy.boss
       ? '--x:63%;--y:56%;--w:58%;--h:min(300px,88%)'
       : '--x:63%;--y:58%;--w:46%;--h:min(230px,80%)';
@@ -130,6 +139,7 @@ function drawPage(config) {
     return index === 0 ? '--x:35%;--y:60%;--w:38%;--h:min(210px,76%)' : '--x:70%;--y:60%;--w:38%;--h:min(210px,76%)';
   };
   game.className = 'worlds';
+  game.dataset.arcState = config.state;
   game.innerHTML = `<main class="stage battle-stage" data-testid="arc-stage" style="height:100%">
     <div class="stage-content"><div class="battlefield" data-enemy-count="${art.length}">
       ${backdrop ? `<span class="art battle-art" aria-hidden="true">${backdrop}</span>` : ''}
@@ -138,11 +148,26 @@ function drawPage(config) {
         <span class="actor-overhead"><span class="intent" data-intent="attack">⚔ <span>${intentOf(enemy.id)}</span></span>
           <span class="actor-identity"><strong class="actor-name">${nameOf(enemy.id)}</strong></span></span>
         <span class="actor-face"><span class="standee" data-standee="${enemy.id}" data-facing="left"
-          style="--art-ratio:120/144">${enemy.svg}<span data-stage-aim style="left:55%;top:48%"></span></span></span>
+          style="--art-ratio:120/144${config.tight ? ';width:42px;height:51px' : ''}">${enemy.svg}<span data-stage-aim style="left:55%;top:48%"></span></span></span>
         <span class="actor-footplate"><span class="vitals"><span>♥ ${config.hp[enemy.id]}/${config.hp[enemy.id]}</span>
           <span class="shield">⬡ 0</span></span><span class="hp-bar" style="--hp:100%"></span></span></button>`).join('')}
     </div></div></main>`;
   return true;
+}
+
+// Runs in the page. Pin every enemy standee at the 50% breath keyframe so the
+// measured getBBox()/getScreenCTM() box is the worst case the CSS can produce.
+function pauseBreathExtreme() {
+  let paused = 0;
+  for (const svg of document.querySelectorAll('.standee > svg')) {
+    for (const animation of svg.getAnimations()) {
+      if (animation.animationName !== 'stage-breathe-enemy') continue;
+      animation.pause();
+      animation.currentTime = (animation.effect.getTiming().duration ?? 3100) / 2;
+      paused++;
+    }
+  }
+  return paused;
 }
 
 // Runs in the page.
@@ -182,7 +207,68 @@ function measurePage() {
     const box = svg.getBBox();
     return { x: box.x, y: box.y, w: box.width, h: box.height };
   };
+  const screenBox = svg => {
+    const box = svg.getBBox();
+    const ctm = svg.getScreenCTM();
+    const corners = [
+      [box.x, box.y], [box.x + box.width, box.y],
+      [box.x, box.y + box.height], [box.x + box.width, box.y + box.height],
+    ].map(([x, y]) => ({ x: ctm.a * x + ctm.c * y + ctm.e, y: ctm.b * x + ctm.d * y + ctm.f }));
+    return { left: Math.min(...corners.map(point => point.x)), top: Math.min(...corners.map(point => point.y)),
+      right: Math.max(...corners.map(point => point.x)), bottom: Math.max(...corners.map(point => point.y)) };
+  };
+  const field = document.querySelector('.battlefield')?.getBoundingClientRect() ?? null;
+  const foes = [...document.querySelectorAll('.actor[data-arc-id]')].map(actor => {
+    const svg = actor.querySelector('svg');
+    const box = svg.getBBox();
+    const standee = actor.querySelector('.standee').getBoundingClientRect();
+    const actorRect = actor.getBoundingClientRect();
+    const art = screenBox(svg);
+    const aim = { x: standee.x + standee.width * 0.55, y: standee.y + standee.height * 0.48 };
+    const hit = document.elementFromPoint(aim.x, aim.y);
+    const parts = {};
+    for (const node of svg.querySelectorAll('[data-arc-part]')) {
+      const name = node.getAttribute('data-arc-part');
+      if (name === 'shadow' || name === 'glow') continue;
+      const part = node.getBBox();
+      parts[name] = { x: part.x, y: part.y, w: part.width, h: part.height };
+    }
+    return {
+      id: actor.getAttribute('data-arc-id'),
+      bbox: { x: box.x, y: box.y, w: box.width, h: box.height },
+      standee: { x: standee.x, y: standee.y, w: standee.width, h: standee.height },
+      art,
+      margins: {
+        actor: { left: art.left - actorRect.left, top: art.top - actorRect.top,
+          right: actorRect.right - art.right, bottom: actorRect.bottom - art.bottom },
+        field: field && { left: art.left - field.left, top: art.top - field.top,
+          right: field.right - art.right, bottom: field.bottom - art.bottom },
+      },
+      // The real stage keeps every actor child pointer-events: none
+      // (main.css:211), so a tap at the aim anchor must resolve to the actor
+      // button; the aim must also sit on the enemy's painted geometry.
+      aim: { x: aim.x, y: aim.y, hit: Boolean(hit) && hit.closest?.('.actor') === actor,
+        hitTag: hit ? `${hit.tagName}.${hit.getAttribute('class') ?? ''}` : null,
+        inArt: aim.x >= art.left && aim.x <= art.right && aim.y >= art.top && aim.y <= art.bottom,
+        inBBox: 66 >= box.x && 66 <= box.x + box.width && 69.12 >= box.y && 69.12 <= box.y + box.height },
+      parts,
+    };
+  });
+  const breath = [...document.querySelectorAll('.standee > svg')].flatMap(svg => {
+    const style = getComputedStyle(svg);
+    return svg.getAnimations()
+      .filter(animation => animation.animationName === 'stage-breathe-enemy')
+      .map(animation => ({ name: animation.animationName, time: animation.currentTime,
+        duration: animation.effect.getTiming().duration, scale: style.scale, translate: style.translate }));
+  });
+  const sheetCells = [...document.querySelectorAll('[data-sheet-depth]')].map(figure => {
+    const svg = figure.querySelector('svg');
+    const cell = svg.getBBox();
+    return { depth: figure.getAttribute('data-sheet-depth'), id: figure.getAttribute('data-sheet-id'),
+      viewBox: svg.getAttribute('viewBox'), bbox: { x: cell.x, y: cell.y, w: cell.width, h: cell.height } };
+  });
   return {
+    state: root.dataset.arcState ?? null,
     svgs: svgs.length,
     ids: ids.length,
     refs: refs.length,
@@ -192,6 +278,9 @@ function measurePage() {
     overflow,
     boxes,
     standees,
+    foes,
+    breath,
+    sheetCells,
     viewport: [innerWidth, innerHeight],
     bossBox: bbox('.actor[data-boss="true"] svg'),
     normalBox: bbox('.actor[data-boss="false"] svg'),
@@ -211,38 +300,110 @@ function measureReducedMotion() {
   };
 }
 
-function assertMetrics(metrics, state) {
-  assert.deepEqual(metrics.duplicates, [], `${state}: duplicate SVG ids`);
-  assert.deepEqual(metrics.dangling, [], `${state}: dangling url(#...) references`);
-  assert.equal(metrics.external, false, `${state}: external URL, raster, filter or font`);
+function assertMetrics(metrics, stateLabel, stateName) {
+  assert.deepEqual(metrics.duplicates, [], `${stateLabel}: duplicate SVG ids`);
+  assert.deepEqual(metrics.dangling, [], `${stateLabel}: dangling url(#...) references`);
+  assert.equal(metrics.external, false, `${stateLabel}: external URL, raster, filter or font`);
   for (const field of metrics.overflow) {
-    assert.ok(field.x <= 0 && field.y <= 0, `${state}: overflow ${JSON.stringify(field)}`);
+    assert.ok(field.x <= 0 && field.y <= 0, `${stateLabel}: overflow ${JSON.stringify(field)}`);
   }
-  assert.ok(metrics.svgs > 0, `${state}: no SVG rendered`);
-  assert.ok(metrics.layers > 0, `${state}: no attack focal layer`);
+  assert.ok(metrics.svgs > 0, `${stateLabel}: no SVG rendered`);
+  assert.ok(metrics.layers > 0, `${stateLabel}: no attack focal layer`);
   if (metrics.bossBox) {
     assert.ok(metrics.bossBox.h >= 138 && metrics.bossBox.w >= 100,
-      `${state}: boss silhouette is not commanding: ${JSON.stringify(metrics.bossBox)}`);
+      `${stateLabel}: boss silhouette is not commanding: ${JSON.stringify(metrics.bossBox)}`);
     if (metrics.normalBox) {
       assert.ok(metrics.bossBox.h >= metrics.normalBox.h * 1.15,
-        `${state}: boss is not clearly larger than a normal foe: ${JSON.stringify([metrics.bossBox, metrics.normalBox])}`);
+        `${stateLabel}: boss is not clearly larger than a normal foe: ${JSON.stringify([metrics.bossBox, metrics.normalBox])}`);
     }
   }
   for (const box of metrics.boxes) {
-    if (!box.aim) assert.ok(box.w > 0 && box.h > 0, `${state}: zero-size ${box.kind}`);
+    if (!box.aim) assert.ok(box.w > 0 && box.h > 0, `${stateLabel}: zero-size ${box.kind}`);
     assert.ok(box.x >= -0.5 && box.y >= -0.5 && box.right <= metrics.viewport[0] + 0.5 &&
-      box.bottom <= metrics.viewport[1] + 0.5, `${state}: ${box.kind || 'aim'} outside the viewport: ${JSON.stringify(box)}`);
+      box.bottom <= metrics.viewport[1] + 0.5, `${stateLabel}: ${box.kind || 'aim'} outside the viewport: ${JSON.stringify(box)}`);
   }
   for (const standee of metrics.standees) {
-    assert.ok(Math.abs(standee.ratio - 120 / 144) < 0.02, `${state}: standee box changed: ${standee.ratio}`);
-    assert.ok(Math.abs(standee.svgFill[0] - 1) < 0.01 && Math.abs(standee.svgFill[1] - 1) < 0.01,
-      `${state}: art does not fill the standee box`);
-    assert.ok(standee.shadowY > 0.9 && standee.shadowY < 0.95, `${state}: feet baseline moved: ${standee.shadowY}`);
-    assert.deepEqual(standee.aim, [55, 48], `${state}: aim anchor moved`);
+    assert.ok(Math.abs(standee.ratio - 120 / 144) < 0.02, `${stateLabel}: standee box changed: ${standee.ratio}`);
+    // The 50% breath keyframe scales the svg by 1.012 x .988, so the element
+    // rect is allowed to differ from the standee box by that much.
+    assert.ok(Math.abs(standee.svgFill[0] - 1) < 0.02 && Math.abs(standee.svgFill[1] - 1) < 0.02,
+      `${stateLabel}: art does not fill the standee box: ${JSON.stringify(standee.svgFill)}`);
+    assert.ok(standee.shadowY > 0.9 && standee.shadowY < 0.95, `${stateLabel}: feet baseline moved: ${standee.shadowY}`);
+    assert.deepEqual(standee.aim, [55, 48], `${stateLabel}: aim anchor moved`);
   }
   for (const name of metrics.files) {
     assert.ok(!/\.(png|webp|jpg|jpeg|gif)(\?|$)/i.test(name) || name.startsWith('data:'),
-      `${state}: raster request ${name}`);
+      `${stateLabel}: raster request ${name}`);
+  }
+
+  // Every foe is measured through getBBox() -> getScreenCTM() with the standee
+  // pinned at the 50% breath keyframe, i.e. the widest/tallest CSS frame.
+  assert.equal(metrics.breath.length, metrics.foes.length,
+    `${stateLabel}: expected ${metrics.foes.length} pinned enemy breaths, saw ${metrics.breath.length}`);
+  for (const breath of metrics.breath) {
+    assert.equal(breath.name, 'stage-breathe-enemy');
+    assert.ok(Math.abs(Number(breath.duration) - 3100) < 1, `${stateLabel}: enemy breath duration changed`);
+    const [scaleX, scaleY] = String(breath.scale).split(/\s+/).map(Number);
+    assert.ok(Math.abs(scaleX - 1.012) < 0.002 && Math.abs(scaleY - 0.988) < 0.002,
+      `${stateLabel}: standee not pinned at the breath extreme: ${breath.scale}`);
+  }
+  for (const foe of metrics.foes) {
+    assert.ok(foe.standee.w > 0 && foe.standee.h > 0, `${stateLabel}: ${foe.id} has a zero standee box`);
+    if (foe.id === 'root-patrol' || foe.id === 'wake-courier') {
+      assert.ok(foe.bbox.x >= 0 && foe.bbox.y >= 0 &&
+        foe.bbox.x + foe.bbox.w <= 120 && foe.bbox.y + foe.bbox.h <= 144,
+        `${stateLabel}: ${foe.id} geometry leaves the 120x144 box: ${JSON.stringify(foe.bbox)}`);
+    }
+    for (const [edge, margin] of Object.entries(foe.margins.field ?? {})) {
+      assert.ok(margin >= 0.5,
+        `${stateLabel}: ${foe.id} art crosses the battlefield ${edge} edge at the breath extreme: ${margin}px`);
+    }
+    for (const [edge, margin] of Object.entries(foe.margins.actor)) {
+      assert.ok(margin >= 0,
+        `${stateLabel}: ${foe.id} art crosses its actor ${edge} edge at the breath extreme: ${margin}px`);
+    }
+    assert.ok(foe.aim.hit,
+      `${stateLabel}: aim point misses ${foe.id} (hit ${foe.aim.hitTag} at ${foe.aim.x},${foe.aim.y})`);
+    assert.ok(foe.aim.inArt, `${stateLabel}: aim point is outside the ${foe.id} screen box`);
+    assert.ok(foe.aim.inBBox, `${stateLabel}: aim point is outside the ${foe.id} viewBox box`);
+  }
+
+  if (stateName === 'f24-duo' || stateName === 'f24-tight') {
+    const root = metrics.foes.find(foe => foe.id === 'root-patrol');
+    const courier = metrics.foes.find(foe => foe.id === 'wake-courier');
+    assert.ok(root && courier, `${stateLabel}: the F24 pair did not render`);
+    const part = (foe, name) => {
+      assert.ok(foe.parts[name], `${stateLabel}: ${foe.id} lacks ${name}`);
+      return foe.parts[name];
+    };
+    const rootBody = part(root, 'root-body');
+    const courierBody = part(courier, 'courier-body');
+    const rootStance = part(root, 'root-stance');
+    const courierStance = part(courier, 'courier-stance');
+    const shield = part(root, 'root-shield');
+    const staff = part(courier, 'courier-staff');
+    const ribbon = part(courier, 'courier-ribbon');
+    assert.ok(shield.w >= 60 && shield.h >= 40 && shield.w > shield.h,
+      `${stateLabel}: root shield is not a wide fan: ${JSON.stringify(shield)}`);
+    assert.ok(staff.w >= 45 && staff.h >= 60 && staff.x <= 22 && staff.y <= 32,
+      `${stateLabel}: courier staff is not a raised diagonal: ${JSON.stringify(staff)}`);
+    assert.ok(ribbon.w >= 28 && ribbon.x < courierBody.x + courierBody.w &&
+      ribbon.x + ribbon.w >= courierBody.x + courierBody.w + 28,
+      `${stateLabel}: courier sash does not trail behind: ${JSON.stringify(ribbon)}`);
+    assert.ok(rootStance.w >= 80 && courierStance.w <= 24,
+      `${stateLabel}: stance footprints converged: ${JSON.stringify([rootStance, courierStance])}`);
+    assert.ok(rootBody.w / rootBody.h >= 1.1 && courierBody.w / courierBody.h <= 0.5,
+      `${stateLabel}: body proportions converged: ${JSON.stringify([rootBody, courierBody])}`);
+    assert.equal(root.parts['courier-staff'], undefined, `${stateLabel}: root patrol grew a staff`);
+    assert.equal(courier.parts['root-shield'], undefined, `${stateLabel}: wake courier grew a fan shield`);
+    assert.ok(courier.bbox.h > root.bbox.h,
+      `${stateLabel}: courier must read taller than the root patrol: ${JSON.stringify([root.bbox, courier.bbox])}`);
+  }
+  if (stateName === 'f24-tight') {
+    for (const foe of metrics.foes) {
+      assert.ok(Math.abs(foe.standee.w - 42) < 0.6 && Math.abs(foe.standee.h - 51) < 0.6,
+        `${stateLabel}: ${foe.id} is not at the 42x51 dual-enemy frame: ${foe.standee.w}x${foe.standee.h}`);
+    }
   }
 }
 
@@ -281,15 +442,19 @@ export async function smoke({ browser, baseURL, outDir = null } = {}) {
         const key = `${locale}/${size[0]}x${size[1]}`;
         report.sizes.push(key);
         for (const state of states) {
-          const config = { state: state.name, locale, depth: state.depth, backdrop: state.backdrop,
+          const config = { state: state.name, locale, depth: state.depth, backdrop: state.backdrop, tight: Boolean(state.tight),
             enemies: state.enemies.map(enemy => ({ ...enemy })), names, intents: intent, hp };
           await media(page, false);
           await page.evaluate(drawPage, config);
+          const paused = await page.evaluate(pauseBreathExtreme);
+          assert.equal(paused, state.enemies.length, `${key}/${state.name}: breath animations missing`);
           await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
           const metrics = await page.evaluate(measurePage);
-          assertMetrics(metrics, `${key}/${state.name}`);
+          assertMetrics(metrics, `${key}/${state.name}`, state.name);
           report.details.push({ key, state: state.name, svgs: metrics.svgs, ids: metrics.ids, refs: metrics.refs,
-            boss: metrics.bossBox, normal: metrics.normalBox });
+            boss: metrics.bossBox, normal: metrics.normalBox,
+            foes: metrics.foes.map(foe => ({ id: foe.id, bbox: foe.bbox, standee: foe.standee,
+              margins: foe.margins, aim: foe.aim })) });
           report.checks++;
           const file = await capture(page, outDir, locale, size, state.name);
           if (file) report.shots.push(file);
@@ -298,10 +463,18 @@ export async function smoke({ browser, baseURL, outDir = null } = {}) {
         await page.evaluate(drawPage, sheetConfig);
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         const sheetMetrics = await page.evaluate(measurePage);
-        assertMetrics(sheetMetrics, `${key}/silhouette-sheet`);
-        assert.equal(sheetMetrics.svgs, 11, `${key}: silhouette sheet must show all 11 enemies`);
-        assert.equal(sheetMetrics.ids, 55, `${key}: silhouette sheet must keep 55 unique defs ids`);
-        report.details.push({ key, state: 'silhouette-sheet', svgs: sheetMetrics.svgs, ids: sheetMetrics.ids, refs: sheetMetrics.refs });
+        assertMetrics(sheetMetrics, `${key}/silhouette-sheet`, 'silhouette-sheet');
+        assert.equal(sheetMetrics.svgs, 25, `${key}: silhouette sheet must show all 25 depth/id mappings`);
+        assert.equal(sheetMetrics.ids, 125, `${key}: silhouette sheet must keep 125 unique defs ids`);
+        assert.equal(sheetMetrics.sheetCells.length, 25, `${key}: mapping cells missing`);
+        assert.equal(new Set(sheetMetrics.sheetCells.map(cell => `${cell.depth}/${cell.id}`)).size, 25,
+          `${key}: mapping cells are not unique`);
+        for (const cell of sheetMetrics.sheetCells) {
+          assert.equal(cell.viewBox, '0 0 120 144', `${key}: ${cell.depth}/${cell.id} changed the standee box`);
+          assert.ok(cell.bbox.w > 0 && cell.bbox.h > 0, `${key}: ${cell.depth}/${cell.id} is empty`);
+        }
+        report.details.push({ key, state: 'silhouette-sheet', svgs: sheetMetrics.svgs, ids: sheetMetrics.ids,
+          refs: sheetMetrics.refs, sheetCells: sheetMetrics.sheetCells });
         report.checks++;
         const sheetFile = await capture(page, outDir, locale, size, 'silhouette-sheet');
         if (sheetFile) report.shots.push(sheetFile);

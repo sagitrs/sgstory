@@ -87,75 +87,110 @@ const IRON = Object.freeze({
 
 function rootPatrol(u) {
   const c = TIDE;
+  // TIDE-only studs; the shared rivet helper uses two off-palette colours.
+  const stud = (x, y, r = 1.1) =>
+    `<circle cx="${x}" cy="${y}" r="${r}" fill="${c.ember}" stroke="${c.bronzeDark}" stroke-width="0.45"/>`;
+  // F24 tank read: low, broad mass planted on splayed root feet, with a wide
+  // fan shield covering the chest. The shield is the bright metal value and
+  // the body stays dark verdigris, so the silhouette survives grayscale.
   return `${defs(u, c)}
-  <g data-arc-layer="ground">${shadow(u, 62, 133, 33, 6.2)}
-    ${stroke('M4 128q10-4 20 0t20 0t20 0t20 0t20 0t12 0', c.water, 1.4, 'stroke-opacity=".45"')}</g>
+  <g data-arc-layer="ground">${shadow(u, 60, 133, 37, 6.6)}
+    ${stroke('M8 128q11-4 22 0t22 0t22 0t22 0t16 0', c.water, 1.4, 'stroke-opacity=".45"')}</g>
   <g data-arc-layer="back">
-    ${fill('M62 62 54 30 66 43 71 18 79 42 88 31 89 61 76 72Z', c.ink, 'stroke="#0a1214" stroke-width="1.2"')}
-    ${stroke('M55 32q6 14 3 28m13-30q3 15-1 27m14-17q-2 12-4 21', c.dark, 1.8)}
-    ${fill('M30 76 8 70 14 82 36 88Z', c.deep)}
+    ${fill('M60 46 50 36 55 40 52 30 60 38 66 28 70 38 78 34 76 46 84 42 70 54Z', c.ink,
+      'stroke="#0e1a1d" stroke-width="1.2" stroke-linejoin="round"')}
+    ${stroke('M54 36q5 9 3 17m13-17q-2 8-1 16m11-11q-3 7-4 12', c.dark, 1.8)}
+    ${fill('M34 64 12 76 14 88 36 82Z', c.deep, 'stroke="#0e1a1d" stroke-width="1.1"')}
+    ${fill('M86 64 108 76 106 88 84 82Z', c.deep, 'stroke="#0e1a1d" stroke-width="1.1"')}
   </g>
   <g data-arc-layer="body">
-    ${bodyPath(u, 'M58 50 76 55 84 76 77 96 86 116 66 122 60 100 44 113 27 106 35 84 24 71 41 55Z',
-      'stroke="#0a1214" stroke-width="1.6" stroke-linejoin="round"')}
-    ${fill('M42 58 24 61 17 71 31 79 48 74 50 64Z', c.dark, 'stroke="#0a1214" stroke-width="1.3"')}
-    ${fill('M43 63 30 66 25 71 33 75 44 71Z', c.pale, 'opacity=".22"')}
-    <circle cx="32" cy="69" r="2.2" fill="${c.glow}" stroke="#0a1214" stroke-width="0.8"/>
-    ${fill('M55 112 48 133 37 134 44 110Z', c.deep, 'stroke="#0a1214" stroke-width="1.2"')}
-    ${fill('M69 112 75 133 86 134 79 109Z', c.deep, 'stroke="#0a1214" stroke-width="1.2"')}
+    <path data-arc-part="root-body" d="M42 52 60 46 78 52 90 68 86 88 72 96 60 92 48 96 34 88 30 68Z"
+      fill="url(#${u}-body)" stroke="#0e1a1d" stroke-width="1.6" stroke-linejoin="round"/>
+    ${fill('M52 32q8-6 16 0l2 12-8 8-10-5-2-10Z', c.mid, 'stroke="#0e1a1d" stroke-width="1.3"')}
+    ${fill('M55 36 66 36 65 41 55 41Z', c.pale, 'opacity=".3"')}
+    <circle cx="56" cy="38" r="1.7" fill="${c.glow}"/><circle cx="65" cy="38" r="1.7" fill="${c.glow}"/>
+    <path data-arc-part="root-shoulders" d="M44 50 18 56 14 70 26 78 46 70Z M76 50 102 56 106 70 94 78 74 70Z"
+      fill="url(#${u}-metal)" stroke="#0e1a1d" stroke-width="1.2" stroke-linejoin="round"/>
+    ${fill('M48 92 40 116 30 126 42 130 52 108 56 94Z', c.dark, 'stroke="#0e1a1d" stroke-width="1.2"')}
+    ${fill('M72 92 80 116 90 126 78 130 68 108 64 94Z', c.dark, 'stroke="#0e1a1d" stroke-width="1.2"')}
+    <path data-arc-part="root-stance" d="M12 128 40 123 46 131 40 137 16 137Z M108 128 80 123 74 131 80 137 104 137Z"
+      fill="${c.deep}" stroke="#0e1a1d" stroke-width="1.2" stroke-linejoin="round"/>
   </g>
   <g data-arc-layer="detail">
-    ${metalPath(u, 'M47 66 10 57 15 65 47 73Z', 'stroke="#20180f" stroke-width="1.1"')}
-    ${metalPath(u, 'M45 75 15 77 21 85 48 82Z', 'stroke="#20180f" stroke-width="1.1"')}
-    <circle cx="46" cy="74" r="4" fill="${c.bronzeDark}" stroke="${c.bronzeLight}" stroke-width="1.4"/>
-    <circle cx="46" cy="74" r="1.4" fill="${c.glow}"/>
-    ${stroke('M40 86q10 4 20 0m-18 10q8 3 16 0', c.ink, 1.4)}
-    ${stroke('M52 58q6 14 4 32m12-28q3 12 0 24', c.dark, 1.6)}
-    ${metalPath(u, 'M58 92 76 94 75 100 58 98Z')}
-    ${rivet(60, 95, 1.1)}${rivet(70, 96, 1.1)}
-    ${stroke('M40 109 36 124m30-14 4 14', c.bronze, 1.6)}
-    ${stitches('M57 59q8 6 12 17', c.pale, 0.8, '1.6 2.2')}
+    <path data-arc-part="root-shield" d="M60 52 86 64 98 90 96 102 82 96 74 108 60 100 46 108 38 96 24 102 22 90 34 64Z"
+      fill="url(#${u}-metal)" stroke="#0e1a1d" stroke-width="1.4" stroke-linejoin="round"/>
+    ${fill('M60 58 80 68 88 88 84 94 72 90 60 97 48 90 36 94 32 88 40 68Z', c.dark,
+      'stroke="#0e1a1d" stroke-width="1"')}
+    ${stroke('M60 60 36 70m24-10 24 10M60 60 27 88m33-28 33 28M60 60 43 100m17-40 17 40M60 60v38', c.bronzeDark, 1.2,
+      'stroke-opacity=".85"')}
+    <path class="arc-root-shield-rim" d="M60 52 86 64 98 90 96 102 82 96 74 108 60 100 46 108 38 96 24 102 22 90 34 64Z"
+      fill="none" stroke="${c.bronzeLight}" stroke-width="1.1" stroke-linejoin="round" stroke-opacity=".9"/>
+    <circle cx="60" cy="60" r="5.6" fill="${c.bronzeDark}" stroke="${c.bronzeLight}" stroke-width="1.4"/>
+    <circle cx="60" cy="60" r="2" fill="${c.glow}"/>
+    ${stud(34, 66)}${stud(24, 91)}${stud(39, 98)}${stud(60, 103)}${stud(81, 98)}${stud(96, 91)}${stud(86, 66)}
+    ${stroke('M40 84q10 4 20 0m20 0q10-4 20 0', c.ink, 1.3, 'stroke-opacity=".7"')}
+    ${metalPath(u, 'M50 88 70 88 72 95 52 95Z', 'stroke="#0e1a1d" stroke-width="1"')}
+    ${stud(56, 91, 1)}${stud(66, 91, 1)}
+    ${stitches('M46 74q8 5 14 1', c.pale, 0.8, '1.6 2.2')}
+    ${stroke('M28 84 24 94m8-8-3 8m44-8 3 8m-8-8 4 8', c.bronze, 1.2, 'stroke-opacity=".8"')}
   </g>
   <g data-arc-layer="focus">
-    ${glow(u, 66, 69, 15, 0.75)}
+    ${glow(u, 66, 69, 15, 0.72)}
     <circle cx="66" cy="69" r="4.6" fill="${c.deep}" stroke="${c.glow}" stroke-width="1.6"/>
     <circle cx="66" cy="69" r="1.8" fill="${c.glow}"/>
-    ${stroke('M66 69 44 73m22-4 8 16', c.glow, 1.1, 'stroke-opacity=".72"')}
+    ${stroke('M66 69 46 64m20 5 6 15', c.glow, 1.1, 'stroke-opacity=".72"')}
   </g>`;
 }
 
 function wakeCourier(u) {
   const c = TIDE;
+  // F24 agile read: a tall forward lean on narrow feet, a raised tide staff
+  // crossing the body on the diagonal and a wind-swept sash trailing behind.
+  // The small bright lantern plus the thin bronze shaft contrast with the
+  // root patrol's broad bright shield at every frame size and in grayscale.
   return `${defs(u, c)}
-  <g data-arc-layer="ground">${shadow(u, 60, 134, 28, 5.8)}
-    ${stroke('M6 130q9-4 18 0t18 0t18 0t18 0t18 0t16 0', c.water, 1.3, 'stroke-opacity=".5"')}</g>
+  <g data-arc-layer="ground">${shadow(u, 62, 134, 26, 5.6)}
+    ${stroke('M10 131q9-4 18 0t18 0t18 0t18 0t18 0t10 0', c.water, 1.3, 'stroke-opacity=".5"')}</g>
   <g data-arc-layer="back">
-    ${fill('M68 55q25-8 40 6-18 2-30 10 15 1 25 10-20 3-37-3Z', c.ink, 'stroke="#0a1214" stroke-width="1.2"')}
-    ${fill('M66 70q20-4 32 7-14 3-24 10 12 1 19 8-18 2-29-4Z', c.deep, 'stroke="#0a1214" stroke-width="1.1"')}
-    ${stroke('M73 61q12 1 22 6m-20 9q9 1 15 5', c.mid, 1.4)}
-    ${fill('M52 30 74 20 68 34 54 42Z', c.deep, 'stroke="#0a1214" stroke-width="1.2"')}
+    <path data-arc-part="courier-ribbon" d="M70 46 92 54 108 48 104 64 112 76 96 78 102 92 84 86 78 68Z"
+      fill="${c.ink}" stroke="#0e1a1d" stroke-width="1.2" stroke-linejoin="round"/>
+    ${fill('M76 80 94 88 104 104 96 108 86 94 78 88Z', c.ink, 'stroke="#0e1a1d" stroke-width="1.1"')}
+    ${fill('M72 58 90 64 100 60 97 72 103 81 92 82 88 90 78 80Z', c.deep, 'stroke="#0e1a1d" stroke-width="1"')}
+    ${stroke('M78 51q9 3 16 1m-12 12q7 2 12 6m-10 6q5 2 9 6', c.mid, 1.3)}
+    ${stroke('M108 48 104 64m8 12-16 2m6 14-8-18', c.light, 1, 'stroke-opacity=".7"')}
+    ${stroke('M94 88 104 104m-8 4-10-14', c.mid, 0.9, 'stroke-opacity=".75"')}
+    ${fill('M58 30 70 22 76 31 66 40Z', c.deep, 'stroke="#0e1a1d" stroke-width="1.1"')}
   </g>
   <g data-arc-layer="body">
-    ${bodyPath(u, 'M58 43 72 46 78 62 72 82 79 100 65 107 56 92 44 101 45 84 38 72 48 57Z',
-      'stroke="#0a1214" stroke-width="1.5" stroke-linejoin="round"')}
-    ${fill('M47 27q10-7 18 2l2 11-9 8-13-5-2-10Z', c.mid, 'stroke="#0a1214" stroke-width="1.3"')}
-    ${fill('M55 31 67 33 66 38 55 37Z', c.pale, 'opacity=".28"')}
-    ${fill('M57 104 47 126 37 136 49 137 61 117Z', c.deep, 'stroke="#0a1214" stroke-width="1.2"')}
-    ${fill('M65 104 79 123 92 131 85 137 71 116Z', c.deep, 'stroke="#0a1214" stroke-width="1.2"')}
-    ${fill('M6 132 18 125 22 134 10 138Z', c.ink)}
-    ${fill('M86 131 98 125 101 134 89 138Z', c.ink)}
+    <path data-arc-part="courier-body" d="M54 36 68 40 76 60 70 80 78 102 64 110 54 94 48 74 50 52Z"
+      fill="url(#${u}-body)" stroke="#0e1a1d" stroke-width="1.5" stroke-linejoin="round"/>
+    ${fill('M49 24q9-7 17 1l2 11-8 8-12-4Z', c.mid, 'stroke="#0e1a1d" stroke-width="1.3"')}
+    ${fill('M52 28 63 29 62 34 52 34Z', c.pale, 'opacity=".3"')}
+    <circle cx="55" cy="31" r="1.5" fill="${c.glow}"/>
+    ${fill('M56 106 50 124 44 132 54 135 60 116Z', c.dark, 'stroke="#0e1a1d" stroke-width="1.1"')}
+    ${fill('M70 106 76 124 82 132 72 135 66 116Z', c.dark, 'stroke="#0e1a1d" stroke-width="1.1"')}
+    <path data-arc-part="courier-stance" d="M52 126 60 121 68 126 67 136 60 138 53 136Z"
+      fill="${c.deep}" stroke="#0e1a1d" stroke-width="1.2" stroke-linejoin="round"/>
   </g>
   <g data-arc-layer="detail">
-    ${stroke('M44 62 15 45', c.bronze, 2.6)}
-    ${stroke('M44 62 15 45', c.bronzeLight, 1)}
-    ${metalPath(u, 'M8 36 20 40 18 52 6 48Z', 'stroke="#20180f" stroke-width="1.1"')}
-    <circle cx="13" cy="44" r="5.2" fill="${c.bronzeDark}" stroke="${c.bronzeLight}" stroke-width="1.2"/>
-    <circle cx="13" cy="44" r="2.4" fill="${c.glow}"/>
-    ${stroke('M9 35 6 28m8 8 1-8', c.bronze, 1.2)}
-    ${fill('M50 84 63 82 66 96 54 99Z', c.dark, 'stroke="#0a1214" stroke-width="1"')}
-    ${stroke('M52 88h10m-10 4h8', c.thread, 1.1)}
-    ${stitches('M59 48q8 8 9 18', c.pale, 0.8, '1.5 2.1')}
-    ${stroke('M70 47q4 10 0 20', c.light, 1.2)}
+    <path data-arc-part="courier-staff" d="M74 103 70 106 16 29 20 27Z"
+      fill="url(#${u}-metal)" stroke="#0e1a1d" stroke-width="1.1" stroke-linejoin="round"/>
+    <path class="arc-courier-staff-edge" d="M73 102 70 104 18 29 21 28Z" fill="none"
+      stroke="${c.bronzeLight}" stroke-width="1" stroke-linejoin="round" stroke-opacity=".9"/>
+    <circle cx="53" cy="77" r="3.2" fill="${c.bronzeDark}" stroke="${c.bronzeLight}" stroke-width="1.1"/>
+    ${stroke('M51 73 47 68m8 14 5 5', c.bronze, 1.2)}
+    ${glow(u, 18, 28, 11, 0.9)}
+    <circle class="arc-courier-lantern" cx="18" cy="28" r="5.4" fill="${c.bronzeDark}"
+      stroke="${c.bronzeLight}" stroke-width="1.3"/>
+    <circle cx="18" cy="28" r="2.5" fill="${c.glow}"/>
+    ${stroke('M13 22 10 18m13 6 4-3m-15 12-5 2m18-1 4 3', c.bronze, 1.1, 'stroke-opacity=".85"')}
+    ${fill('M58 44 68 46 72 58 62 61Z', c.dark, 'stroke="#0e1a1d" stroke-width="1"')}
+    ${stroke('M59 48 69 50m-9 5 9 2', c.thread, 1)}
+    ${stitches('M56 62q7 6 8 16', c.pale, 0.8, '1.5 2.1')}
+    ${stroke('M52 40q-4 12-2 24m18-22q3 10 1 20', c.light, 1.2)}
+    ${stroke('M50 54 48 76 54 96', c.pale, 1.1, 'stroke-opacity=".5"')}
+    ${fill('M64 96 72 98 74 106 66 108Z', c.dark, 'stroke="#0e1a1d" stroke-width="1"')}
+    ${stroke('M66 100h6m-6 4h5', c.thread, 1)}
   </g>
   <g data-arc-layer="focus">
     ${glow(u, 66, 69, 14, 0.7)}

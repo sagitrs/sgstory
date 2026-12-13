@@ -5,10 +5,11 @@ import { releasePanelModel } from '../../src/ui/release-panel.js';
 import { GAME_SOUND_KEY } from '../../src/ui/audio-bus.js';
 import { COMBAT_PACE_KEY } from '../../src/ui/combat-pace.js';
 import { LOCALE_KEY } from '../../src/ui/i18n.js';
+import { PANTHEON_SOUND_KEY } from '../../src/ui/pantheon-audio.js';
 import { TAVERN_KEY } from '../../src/ui/tavern-storage.js';
 import { TRAVELER_PERSONA_KEY } from '../../src/ui/traveler-persona.js';
 
-const allowed = new Set([TAVERN_KEY, LOCALE_KEY, GAME_SOUND_KEY, TRAVELER_PERSONA_KEY, COMBAT_PACE_KEY]);
+const allowed = new Set([TAVERN_KEY, LOCALE_KEY, GAME_SOUND_KEY, PANTHEON_SOUND_KEY, TRAVELER_PERSONA_KEY, COMBAT_PACE_KEY]);
 const foreign = ['worlds', 'custom', 'run', 'kiln', 'worlds.shard'].map(name => `sgstory.${name}.v1`);
 const turn = () => new Promise(resolve => setImmediate(resolve));
 
@@ -73,13 +74,13 @@ function coordinator(log, onRead) {
 }
 
 function harness(t) {
-  const log = [], timers = new Set(), data = new Map(), contexts = [], audio = [];
+  const log = [], writes = [], timers = new Set(), data = new Map(), contexts = [], audio = [];
   const win = new Element(), doc = new Element(), motion = new Element();
   const root = new Element(), page = new Element(), modal = new Element(), main = new Element(), live = new Element();
   const targets = [win, doc, motion, root, modal];
   const storage = {
     getItem(key) { log.push(key); return data.get(key) ?? null; },
-    setItem(key, value) { log.push(key); data.set(key, value); },
+    setItem(key, value) { log.push(key); writes.push(key); data.set(key, value); },
   };
   Object.assign(win, { localStorage: storage, document: doc, matchMedia: () => motion });
   Object.assign(doc, { documentElement: {}, defaultView: win,
@@ -127,6 +128,7 @@ function harness(t) {
   function clean() {
     for (const target of targets) assert.equal(target.count, 0);
     assert.equal(timers.size, 0);
+    assert.ok(!writes.includes(PANTHEON_SOUND_KEY));
     assert.deepEqual(log.filter(key => !allowed.has(key)), []);
   }
   const nextRequest = () => new Promise(resolve => { readStarted = resolve; });
@@ -167,6 +169,28 @@ test('Tavern shares canonical preferences and ignores other games’ storage eve
     h.win.emit('storage', { key, storageArea: h.win.localStorage });
   }
   assert.deepEqual(h.log.slice(count), [COMBAT_PACE_KEY, TRAVELER_PERSONA_KEY, GAME_SOUND_KEY]);
+  host.dispose();
+  h.clean();
+});
+
+test('Pantheon honors legacy mute until the player sets the shared sound preference', async t => {
+  const h = harness(t);
+  h.data.set(PANTHEON_SOUND_KEY, '0');
+  const host = await h.mount();
+  h.click('play-2');
+  await turn();
+  assert.match(h.page.innerHTML, /data-control="pantheon-sound"[^>]*aria-pressed="false"/);
+  assert.equal(h.data.has(GAME_SOUND_KEY), false);
+  const notify = () => h.win.emit('storage', { key: PANTHEON_SOUND_KEY, storageArea: h.win.localStorage });
+  let count = h.log.length;
+  notify();
+  assert.deepEqual(h.log.slice(count), [GAME_SOUND_KEY, PANTHEON_SOUND_KEY]);
+  h.click('pantheon-sound');
+  assert.equal(h.data.get(GAME_SOUND_KEY), '1');
+  assert.equal(h.data.get(PANTHEON_SOUND_KEY), '0');
+  count = h.log.length;
+  notify();
+  assert.deepEqual(h.log.slice(count), [GAME_SOUND_KEY]);
   host.dispose();
   h.clean();
 });

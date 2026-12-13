@@ -9,7 +9,7 @@ import { LOCALE_KEY, loadLocale, saveLocale } from './i18n.js';
 import { MINIGAME_VIEWS, handleMinigameControl, minigameAnnouncement, minigameControl,
   minigameMarkup, minigameText, miningFocus, minigameReceiptText, minigameRules } from './minigame-view.js';
 import { mountPantheonArt, paintPantheonArt } from './pantheon-art.js';
-import { mountPantheonAudio } from './pantheon-audio.js';
+import { mountPantheonAudio, PANTHEON_SOUND_KEY } from './pantheon-audio.js';
 import { capturePantheon, playPantheon } from './pantheon-fx.js';
 import { CAMP_HREF, TAVERN_HREF } from './portal-routes.js';
 import { tavernText } from './tavern-copy.js';
@@ -31,18 +31,19 @@ export function createHostTemplate() {
     <p class="tavern-live" aria-live="polite"></p>`;
 }
 
-// Keep shared preference names intact while excluding legacy fallbacks and game slots.
+// The legacy Pantheon mute preference is a read-only fallback for the shared sound key.
 function preferences(storage, scope) {
-  const keys = new Set([TRAVELER_PERSONA_KEY, COMBAT_PACE_KEY, GAME_SOUND_KEY]);
+  const writable = new Set([TRAVELER_PERSONA_KEY, COMBAT_PACE_KEY, GAME_SOUND_KEY]);
+  const readable = new Set([...writable, PANTHEON_SOUND_KEY]);
   const listeners = new Set();
   const prefs = storage && {
-    getItem: key => keys.has(key) ? storage.getItem(key) : null,
-    setItem(key, value) { if (keys.has(key)) storage.setItem(key, value); },
+    getItem: key => readable.has(key) ? storage.getItem(key) : null,
+    setItem(key, value) { if (writable.has(key)) storage.setItem(key, value); },
   };
   scope.listen(window, 'storage', event => {
     if (event.storageArea && event.storageArea !== storage) return;
     const { key } = event;
-    if (key !== null && !keys.has(key)) return;
+    if (key !== null && !readable.has(key)) return;
     for (const notify of listeners) notify({ key, storageArea: prefs });
   });
   const events = {

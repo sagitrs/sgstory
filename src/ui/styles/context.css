@@ -1,0 +1,120 @@
+/*
+ * E4.3 desktop context rails.
+ * The rails are fixed-position siblings of #game: they stay out of the page
+ * flow, so #game keeps its exact original size, coordinates and scaling.
+ * Read-only copy only; no controls, no live regions, no transitions.
+ */
+.context-rail {
+  --context-bg: #22221e;
+  --context-panel: #2b2822;
+  --context-surface: #38352b;
+  --context-line: #4c4636;
+  --context-accent: #e7bc77;
+  --context-text: #fff2dd;
+  --context-muted: #cfc3aa;
+  --context-focus: #fff2b8;
+  position: fixed;
+  z-index: 1;
+  display: none;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--context-line);
+  border-radius: 12px;
+  background: linear-gradient(180deg, var(--context-surface), var(--context-bg) 42%);
+  color: var(--context-text);
+  font: 14px/1.4 system-ui, sans-serif;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--context-line) transparent;
+}
+
+.context-rail[hidden] { display: none !important; }
+
+@media (min-width: 960px) and (min-height: 600px) {
+  .context-rail {
+    display: block;
+    inset-block: 12px;
+    margin-block: auto;
+    height: fit-content;
+    max-height: min(844px, calc(100dvh - 24px));
+  }
+  /* 219px clear of the centre line on both sides; the width leaves a 24px
+     gap to the 390px stage and caps at 292px from 1280px upward. */
+  .context-rail-left {
+    right: calc(50% + 219px);
+    width: min(292px, calc(50vw - 239px));
+  }
+  .context-rail-right {
+    left: calc(50% + 219px);
+    width: min(292px, calc(50vw - 239px));
+  }
+}
+
+.context-rail-title {
+  margin: 0 0 8px;
+  font: 700 15px/1.25 Georgia, serif;
+  color: var(--context-accent);
+  overflow-wrap: anywhere;
+}
+
+.context-rail-source {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.3;
+  font-weight: 750;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--context-muted);
+}
+
+.context-rail-lines,
+.context-rail-log-lines {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.context-rail-lines > li {
+  padding: 6px 8px;
+  border: 1px solid var(--context-line);
+  border-radius: 7px;
+  background: var(--context-panel);
+  font-size: 14px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.context-rail-log {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--context-line);
+}
+
+.context-rail-log-title {
+  margin: 0 0 6px;
+  font-size: 12px;
+  line-height: 1.3;
+  font-weight: 750;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--context-muted);
+}
+
+.context-rail-log-lines > li {
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--context-text);
+  overflow-wrap: anywhere;
+}
+
+/* Only overflowed rails receive tabindex=0 from the view. */
+.context-rail[tabindex="0"]:focus-visible {
+  outline: 2px solid var(--context-focus);
+  outline-offset: 2px;
+}

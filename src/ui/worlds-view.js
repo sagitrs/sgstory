@@ -319,13 +319,16 @@ function actionMarkup(state, vm, t, { seed, recovery, narrative, persona }) {
 }
 
 export function worldsHud(state, vm, t, identity = '') {
-  return `<header class="hud" data-testid="hud">
+  const relics = vm.story && `${vm.locale === 'zh' ? '遗物' : 'Relics'} ${vm.relicCount}`;
+  return `<header class="hud" data-testid="hud"${relics ? ' data-story-hud' : ''}>
     <div class="hud-stats"${identity ? ' data-traveler-hud' : ''}><strong class="floor-chip">${esc(t('floorChip', vm.floor))}</strong>
       ${identity ? `<span class="traveler-identity" data-testid="traveler-identity">${esc(identity)}</span>` : ''}
       ${state ? `<span class="health" aria-label="${esc(t('healthLabel', vm.player?.hp ?? state.hp, vm.player?.maxHp ?? vm.maxHp))}">♥ ${vm.player?.hp ?? state.hp}/${vm.player?.maxHp ?? vm.maxHp}</span>
         <span class="gold">${esc(t('goldShort', state.gold))}</span>` : esc(t('campaign'))}</div>
-    <nav aria-label="${esc(t('inspectRun'))}">${state ? button('items', `◈ ${state.items.length}`,
-      `aria-haspopup="dialog" aria-label="${esc(t('inspectItems', state.items.length))}"`) +
+    <nav aria-label="${esc(t('inspectRun'))}">${state ? (relics ?
+      button('items', `◈ ${esc(relics)}`, `aria-haspopup="dialog" aria-label="${esc(relics)}"`) :
+      button('items', `◈ ${state.items.length}`,
+      `aria-haspopup="dialog" aria-label="${esc(t('inspectItems', state.items.length))}"`)) +
       button('deck', esc(t('deck')), 'aria-haspopup="dialog"') : ''}
       ${button('settings', icon('settings'), `aria-haspopup="dialog" aria-label="${esc(t('settings'))}"`)}</nav>
     </header>`;

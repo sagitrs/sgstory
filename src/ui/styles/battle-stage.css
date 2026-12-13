@@ -345,3 +345,28 @@
   & .battle-actions :is(button, .hand-count, .pager, .pager span) { font-size: 12px; line-height: 15px; }
   & .battle-actions [data-control="end-turn"] { width: 90px; height: 44px; padding: 0 1px; white-space: pre; }
 }
+
+/* Share the existing 44px combat header with the next two public stops. */
+#game.worlds .bands:has(> [data-story-combat]) {
+  & .hud { grid-template-columns: minmax(0, 1fr) 64px repeat(3, 44px); }
+  & .hud [data-control="items"] { white-space: normal; color: var(--target); font: 700 13px/16px system-ui; }
+  & .battle-header:has([data-route-strip]) {
+    gap: 2px;
+    & button { min-width: 44px; padding-inline: 2px; }
+    & [data-arc-action="escort-guard"] { width: 54px; white-space: normal; text-wrap: balance; }
+    & .gold { font-size: 14px; white-space: nowrap; }
+    & .battle-heading-group {
+      display: grid; grid-template-columns: auto auto auto; gap: 0 4px;
+      justify-content: start; align-content: center; font: 12px/14px system-ui;
+    }
+    & .battle-heading-group > div { display: contents; }
+    & .battle-heading, & .battle-turn { font: 700 12px/14px system-ui; white-space: nowrap; }
+    & [data-route-strip], & [data-route-landmarks] { grid-column: 1 / -1; white-space: nowrap; }
+    & [data-route-landmarks] { color: var(--target); }
+  }
+  & .hand .card-visual { position: relative; }
+  & .hand [data-rivet] .card-head { flex-direction: column; }
+  /* The hand button's accessible name already includes the rivet state. */
+  & .hand .rivet-label { display: none; }
+  & .hand .rivet-dot { width: 10px; height: 10px; }
+}

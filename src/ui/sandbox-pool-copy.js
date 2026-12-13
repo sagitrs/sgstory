@@ -19,7 +19,7 @@ const copy = {
   needBoss: ['Select at least one Boss.', '至少选择一张首领牌。'],
   quiet: ['Event stops become Quiet passage.', '事件站将是平静路段。'],
   move: ['Quiet passage', '平静路段'],
-  layers: ['Encounter Pool: who you meet. Card Lab: what cards you test.', '遭遇池决定遇见谁；Card Lab 决定试什么牌。'],
+  layers: ['Encounter Pool: who you meet. Card Lab: what cards you test.', '遭遇池决定遇见谁，试牌设置决定测试哪些牌'],
   readOnly: ['Selected printings only. This list does not show the deal or reveal doors.', '仅列所选印次，不显示发牌或门后内容。'],
   empty: ['None selected', '未选择'],
   mixStop: [n => `Mix · Stop ${n}/11`, n => `混池 · 第 ${n}/11 站`],
@@ -69,6 +69,9 @@ export function endpointTargetName(target, locale) {
   }
   return fallback;
 }
+
+// Single import point for origin labels; implementation lives in sandbox-source.
+export { formatSourceLine, sourceLabel } from './sandbox-source.js';
 
 export const sandboxText = (value, locale) => value?.[sandboxLanguage(locale)];
 export const sandboxName = (def, locale) => sandboxText(def?.name, locale) ??

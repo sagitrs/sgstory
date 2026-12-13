@@ -2203,9 +2203,16 @@ scope.listen(root, 'click', event => {
     case 'end-turn-guard': toggleGuard(clicked); break;
     case 'floor-pack': sheet('floor-pack', floorPackTitle(locale), tower() ? towerPackMarkup(session, locale) :
       floorPackMarkup(locale, hamlet() ? hamletPackInfo(session) : storyPackInfo(state, vm)), closeButton(), clicked); break;
-    case 'camp-portal': case 'camp-register': visit(PORTAL_HREFS.chronicle); break;
+    case 'camp-portal': case 'camp-register':
+      closeSheet();
+      visit(PORTAL_HREFS.chronicle);
+      break;
     case 'resume-story': void resumeStory(); break;
-    case 'suspend-story': if (view) { closeSheet(); changePanel('pause'); } else visit(CAMP_HREF); break;
+    case 'suspend-story':
+      closeSheet();
+      if (view) changePanel('pause');
+      else visit(CAMP_HREF);
+      break;
     case 'camp-returns': if (entry.kind === 'camp' && !modal.open) void openReturns(clicked); break;
     case 'camp-outfitter':
       if (entry.kind === 'camp' && !modal.open) openJobSheet(clicked);
@@ -2462,7 +2469,9 @@ function canLeave(target) {
   // Those preserve the live session and never authorize a host handoff.
   const sameHost = target?.mode === 'worlds';
   const canonicalView = sameHost && replacingRoute && target.hash === (replacingRoute === CAMP_HREF ? '#camp' : '');
-  const localView = sameHost && (canonicalView || target.hash === '#camp' ||
+  const campLocal = sameHost && entry?.kind === 'camp' &&
+    (target.hash === '#start' || ['portal', 'camp'].includes(parsePortalHash(target.hash).kind));
+  const localView = sameHost && (canonicalView || campLocal || target.hash === '#camp' ||
     (target.hash === '' && entry?.identity === 'away'));
   const idle = !signal.aborted && !blocked() && !invalidated &&
     !loadingReturns && !booting && !away && !frozen && !document.hidden && document.visibilityState !== 'hidden' &&

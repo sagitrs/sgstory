@@ -43,7 +43,7 @@ function campaign(n, name = 'legacy') {
   return commands.slice(0, n).reduce((state, cmd) => engine.stepArc(state, cmd).state, engine.createArc(init));
 }
 async function mount(t, { raw = null, pending = null, recovery = false, enabled = true, coordinator = true, legacy = false,
-  real, options = {}, hash = '#start', memories = readKeepsakes, keepsakeMarkup, fresh = false, preference = null, sound = null, unknownRisk = false } = {}) {
+  real, legacyState, options = {}, hash = '#start', memories = readKeepsakes, keepsakeMarkup, fresh = false, preference = null, sound = null, unknownRisk = false } = {}) {
   const writes = [], commits = [], quotes = [], reads = [];
   const projections = [], batches = [], sounds = [];
   observeCommit = event => projections.push(event);
@@ -155,7 +155,7 @@ async function mount(t, { raw = null, pending = null, recovery = false, enabled 
           if (recovery) return { kind: 'recovery', refs: new Map(), state: null };
           const tower = legacy && bytes !== null && bytes !== arcRoot;
           return { kind: tower ? 'legacy' : bytes === null ? 'empty' : 'arc', refs: new Map(),
-            state: tower ? start() : bytes === null ? null : real ?? makeState() };
+            state: tower ? legacyState ?? start() : bytes === null ? null : real ?? makeState() };
         },
         async open(admission) {
           stats.opens++;
@@ -1638,19 +1638,64 @@ test('ordinary Camp and malformed return links never touch Custom storage', asyn
   }
 });
 
-test('router retains Story ownership across pause, Camp and resume with the same public hand', async t => {
-  const route = { mode: 'worlds', routeKey: 'a', hash: '' };
+async function mountRouted(t, hash, save = {}) {
+  const route = { mode: 'worlds', routeKey: 'a', hash };
   const visits = [];
-  const p = await mount(t, { real: campaign(0), hash: '', options: { route,
-    async navigate(href) {
-      const next = { ...route, hash: new URL(href, 'https://example.org').hash };
-      if (!p.host.canLeave(next)) return false;
-      visits.push(next.hash);
-      p.location.hash = next.hash;
-      await p.host.refresh(next);
-      return true;
-    },
-  } });
+  async function navigate(href) {
+    const next = { ...route, hash: new URL(href, 'https://example.org').hash };
+    if (!p.host.canLeave(next)) return false;
+    visits.push(next.hash);
+    p.location.hash = next.hash;
+    await p.host.refresh(next);
+    return true;
+  }
+  const p = await mount(t, { ...save, hash, options: { route, navigate } });
+  return { ...p, visits, navigate };
+}
+
+test('Camp registration closes the building sheet before visiting Chronicle', async t => {
+  const p = await mountRouted(t, '#camp');
+  const sheet = p.elements.get('.worlds-sheet');
+  p.click('hamlet-building-hearth-infirmary', true);
+  assert.equal(sheet.open, true);
+  assert.match(sheet.innerHTML, /data-control="camp-register"/);
+  p.click('camp-register', true);
+  await settled();
+  assert.deepEqual(p.visits, ['#portal/chronicle']);
+  assert.equal(sheet.open, false);
+  assert.deepEqual(p.writes, []);
+});
+
+test('worlds/7 suspend closes Settings before returning to Camp', async t => {
+  const legacyState = select(embark(start()));
+  const p = await mountRouted(t, '', { raw: worldsTowerCodec().encode(legacyState), legacy: true, legacyState });
+  const sheet = p.elements.get('.worlds-sheet');
+  p.click('settings', true);
+  assert.equal(sheet.open, true);
+  assert.match(sheet.innerHTML, /data-control="suspend-story"/);
+  p.click('suspend-story', true);
+  await settled();
+  assert.deepEqual(p.visits, ['#camp']);
+  assert.equal(sheet.open, false);
+  assert.equal(p.host.safeForUpdate(), false);
+  assert.deepEqual(p.writes, []);
+});
+
+test('away Camp allows Story archive and return views without authorizing an update', async t => {
+  const p = await mountRouted(t, '#camp', { real: campaign(0) });
+  for (const hash of ['#portal/echo', '#portal/chronicle', '#start', '#camp/return/demo/1']) {
+    assert.equal(p.host.canLeave({ mode: 'worlds', hash }), true, hash);
+  }
+  assert.equal(p.host.safeForUpdate(), false);
+  await p.navigate('./worlds.html#portal/echo');
+  assert.deepEqual(p.visits, ['#portal/echo']);
+  assert.equal(p.host.safeForUpdate(), false);
+  assert.deepEqual(p.writes, []);
+});
+
+test('router retains Story ownership across pause, Camp and resume with the same public hand', async t => {
+  const p = await mountRouted(t, '', { real: campaign(0) });
+  const { visits } = p;
   const hand = () => p.host.vm.cards.map(c => c.id);
   const before = hand();
   p.click('pause');

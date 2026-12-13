@@ -181,14 +181,17 @@ function pillNode({ kind, amount }, t) {
   return pill;
 }
 
-export function mountCombatImpact(root, { getPace = () => 'standard', audio } = {}) {
+export function mountCombatImpact(root, { getPace = () => 'standard', audio, signal: mountSignal } = {}) {
+  let disposed = !!mountSignal?.aborted;
+  const api = { capture, clear, play, dispose };
+  let active, story;
+  if (disposed) return api;
+  const doc = document;
   const host = document.createElement('div');
   host.className = 'impact-fx';
   host.setAttribute('aria-hidden', 'true');
   root.append(host);
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-  let active;
-  let story;
 
   function clear() {
     story?.dispose();
@@ -201,10 +204,21 @@ export function mountCombatImpact(root, { getPace = () => 'standard', audio } = 
       node?.remove();
     }
   }
-  document.addEventListener('visibilitychange', clear);
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    mountSignal?.removeEventListener('abort', dispose);
+    doc.removeEventListener('visibilitychange', clear);
+    motion.removeEventListener('change', clear);
+    clear();
+    host.remove();
+  }
+  mountSignal?.addEventListener('abort', dispose, { once: true });
+  doc.addEventListener('visibilitychange', clear);
   motion.addEventListener('change', clear);
 
   function capture(cardInstanceId = null) {
+    if (disposed) return null;
     const battlefield = root.querySelector('.battlefield');
     if (!battlefield) return null;
     const game = root.getBoundingClientRect();
@@ -261,6 +275,7 @@ export function mountCombatImpact(root, { getPace = () => 'standard', audio } = 
   }
 
   function play(impact, old, t, targetId, { plan, signal } = {}) {
+    if (disposed) return;
     clear();
     if (plan) {
       if (document.hidden || signal?.aborted) return;
@@ -468,7 +483,7 @@ export function mountCombatImpact(root, { getPace = () => 'standard', audio } = 
     });
     if (!batch.size) active = null;
   }
-  return { capture, clear, play };
+  return api;
 }
 
 // Change only visible text nodes. The committed accessible name, shield icon,
@@ -560,7 +575,10 @@ function storyBatch({ root, host, audio, signal, plan, old, targetId, done }) {
     observer?.disconnect();
     if (raf != null) window.cancelAnimationFrame(raf);
     snap();
-    for (const handle of handles) handle.cancel();
+    for (const handle of handles) {
+      handle.onfinish = null;
+      handle.cancel();
+    }
     host.replaceChildren();
     host.style.clipPath = '';
     if (cancel) {
@@ -574,6 +592,7 @@ function storyBatch({ root, host, audio, signal, plan, old, targetId, done }) {
     handle.startTime = epoch;
   }
   function start(live, pace, reduced) {
+    if (finished) return;
     const { sounds, durationMs } = plan;
     const fast = pace === 'fast';
     const zh = document.documentElement?.lang?.startsWith('zh');

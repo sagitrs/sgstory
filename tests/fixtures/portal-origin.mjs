@@ -1,21 +1,24 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createStaticServer } from '../../tools/serve.mjs';
+import { releaseOrigin } from './release-origin.mjs';
 
 const prefixOf = path => path.startsWith('/sgstory/') ? '/sgstory' : '';
 const relativePath = path => path.slice(prefixOf(path).length);
 
 // Reuse the production static request handler; only the mount point differs.
-export async function portalOrigin({ cacheControl } = {}) {
-  const server = createStaticServer();
+export async function portalOrigin({ cacheControl, root, release } = {}) {
+  if (release) return releaseOrigin({ root, cacheControl, ...release });
+  const server = createStaticServer({ root });
   const [serve] = server.listeners('request');
   const requests = [];
   server.removeListener('request', serve);
   server.on('request', (req, res) => {
     requests.push({ path: req.url, method: req.method, referer: req.headers.referer });
     req.url = relativePath(req.url);
+    if (req.url === '/favicon.ico' && (cacheControl || (req.headers['sec-fetch-dest'] === 'image' &&
+      /\/custom\.html$/.test(req.headers.referer)))) req.url = '/assets/icon.svg';
     if (cacheControl) {
-      if (req.url === '/favicon.ico') req.url = '/assets/icon.svg';
       const setHeader = res.setHeader.bind(res);
       res.setHeader = (name, value) => setHeader(name, name.toLowerCase() === 'cache-control' ? cacheControl : value);
     }
@@ -71,20 +74,25 @@ const storyModules = [
       era-event-copy era-events-kiln era-events-marsh era-factions era-items era-rules floor-card-packs`),
     ...js('ui', `worlds-app worlds-view worlds-copy worlds-storage worlds-story worlds-climb-view worlds-climb-story
       worlds-era-storage worlds-era-view worlds-era-story worlds-era-copy floor-pack-view portal-copy portal-routes portal-view custom-copy custom-storage relic-format reward-detail`)];
-const launcher = ['/src/ui/mode-launcher.js', '/assets/icon.svg', '/manifest.webmanifest'];
+const launcher = ['/assets/icon.svg', '/manifest.webmanifest', '/src/ui/styles/lifecycle.css', '/src/ui/styles/context.css',
+  ...js('ui', `mode-launcher host-router mount-scope portal-routes asset-url presentation-life context-model context-view
+    release-panel release-client release-schema version-probe offline-run cache-protocol`)];
+const storyEntry = ['/src/ui/styles/entry.css',
+  ...js('ui', 'story-lazy story-envelope arc-store-core camp-priority entry-shell story-host story-legacy')];
 const storyOnly = new Set([...arcModules, ...js('ui', 'worlds-app worlds-storage worlds-climb-view worlds-climb-story worlds-era-storage hamlet-view hamlet-storage tower-storage tower-view'),
   ...js('engine', 'world-expedition-serialize world-pool-serialize world-v3-serialize world-climb-serialize world-era-serialize')]);
 const travelerStandees = images('standees',
   'traveler-male-warrior traveler-male-rogue traveler-female-warrior traveler-female-rogue');
 const paths = {
-  '/': new Set(['/', ...launcher]),
-  '/index.html': new Set(['/index.html', ...launcher]),
-  '/worlds.html': new Set(['/worlds.html', '/src/ui/arc-link.js', '/src/ui/traveler-persona.js', '/src/ui/combat-pace.js', ...storyModules, ...travelerModules, ...travelerStandees,
+  '/classic.html': new Set(['/classic.html', ...common,
+    ...js('ui', 'app drawer outcome-view session components/details components/settings legacy-shell')]),
+  '/worlds.html': new Set([...storyEntry, '/worlds.html', '/src/ui/arc-link.js', '/src/ui/traveler-persona.js', '/src/ui/combat-pace.js', ...storyModules, ...travelerModules, ...travelerStandees,
     ...js('ui', 'audio-bus story-forecast components/card-visual'),
     ...images('cards', 'comet-pulse first-spark greed-debt meteor-ray mirror-prism orbit-guard'),
     ...images('enemies', 'celestial-arbiter far-parallax near-parallax orrery-hound void-sentinel'),
     ...images('relics', 'brass-ephemeris falling-pin morning-lens')]),
-  '/custom.html': new Set(['/custom.html', '/src/ui/traveler-persona.js', '/src/ui/combat-pace.js', '/src/ui/traveler-copy.js', ...storyModules.filter(path => !storyOnly.has(path)), ...travelerStandees,
+  '/custom.html': new Set(['/src/ui/styles/sandbox-entry.css', ...js('ui', 'sandbox-lanes sandbox-source'),
+    '/custom.html', '/src/ui/traveler-persona.js', '/src/ui/combat-pace.js', '/src/ui/traveler-copy.js', ...storyModules.filter(path => !storyOnly.has(path)), ...travelerStandees,
     ...js('ui', 'custom-app custom-view custom-copy custom-storage lab-view lab-copy sandbox-pool-view sandbox-pool-copy sandbox-run-view'), ...js('engine', 'custom-run custom-serialize')]),
   '/tavern.html': new Set(['/tavern.html', '/assets/icon.svg', '/src/ui/styles/main.css', '/src/ui/styles/worlds.css', '/src/ui/styles/minigame.css',
     '/src/ui/styles/tavern.css', ...js('ui/components', 'primitives'),
@@ -104,23 +112,101 @@ const paths = {
     ...js('ui', `combat-pace feedback hamlet-copy i18n pantheon-cup-view kiln-cup-view dwarven-dig-view minigame-view portal-routes relic-format reward-detail storage
       tavern-app tavern-copy tavern-storage tower-copy traveler-copy traveler-persona viewmodel worlds-copy worlds-era-copy`)]),
   '/kiln.html': new Set([...common, '/kiln.html', '/src/ui/styles/kiln.css', '/src/ui/styles/worlds.css', ...js('engine', 'kiln-contract kiln-serialize'),
-    ...js('worlds', 'kiln-contract-data'), ...js('ui', 'kiln-app kiln-view kiln-copy kiln-storage')]),
+    ...js('worlds', 'kiln-contract-data'), ...js('ui', 'legacy-shell kiln-app kiln-view kiln-copy kiln-storage')]),
 };
 
-// The CDP document loader owns subresources (including module imports and
-// lazy art). Unlike Referer, it also identifies replace() navigations and
-// cached/preloaded requests. Track the actual mount independently of the URL.
-export function watch(p, { audit = [] } = {}) {
+for (const allowed of Object.values(paths)) for (const path of launcher) allowed.add(path);
+for (const entry of ['/', '/index.html']) {
+  paths[entry] = new Set(paths['/worlds.html']);
+  paths[entry].delete('/worlds.html');
+  paths[entry].add(entry);
+}
+
+// The caller supplies the currently committed route and a phase-specific Set of
+// deployment-relative URLs (or Map to expected digests). Resolve at request time,
+// including worker sessions, so a later route change cannot reclassify a response.
+function releaseWatch(p, audit, release) {
+  const pending = new Map(), pins = new Map(), operations = new Map();
+  let count = 0;
+  p.on('Network.requestWillBeSent', event => {
+    const { request, requestId, loaderId, initiator, type, timestamp, wallTime } = event;
+    const { prefix, buildId, mode, phase, routeToken, workerTarget = null, operationId = null,
+      allow, tab = null } = typeof release === 'function' ? release(event) : release;
+    const url = new URL(request.url);
+    const path = url.pathname.slice(prefix.length);
+    const row = { requestId, loaderId, initiator, type, timestamp, wallTime, url: request.url,
+      path: url.pathname, prefix, buildId, mode, phase, routeToken, workerTarget, operationId, tab,
+      expectedSha256: allow?.get?.(path), requestHeaders: request.headers };
+    audit.push(row);
+    const version = /^r\/([^/]+)\//.exec(path);
+    assert.ok((loaderId || workerTarget) && routeToken != null && buildId && mode && phase &&
+      ['/', '/sgstory/'].includes(prefix) && url.pathname.startsWith(prefix) &&
+      !path.startsWith('/') && !path.startsWith('sgstory/') && !path.startsWith('src/') && !/[%\\]|\/\//.test(path) &&
+      request.method === 'GET' && request.url === new URL(p.url).origin + url.pathname &&
+      (!version || version[1] === buildId) && (allow instanceof Set || allow instanceof Map) && allow.has(path),
+    `Unexpected ${mode}/${phase} request: ${request.url}`);
+    const operation = ['prepare', 'check', 'offline'].includes(phase);
+    assert.equal(!!operationId, operation, 'operationId required only for prepare/check/offline');
+    if (operation) {
+      const scope = [prefix, phase, mode, routeToken, loaderId, workerTarget];
+      if (!operations.has(operationId)) operations.set(operationId, scope);
+      assert.deepEqual(operations.get(operationId), scope, 'operation scope changed');
+    } else {
+      const target = loaderId || workerTarget;
+      const pin = prefix + buildId;
+      if (!pins.has(target)) pins.set(target, pin);
+      assert.equal(pins.get(target), pin, 'document pin changed');
+    }
+    pending.set(requestId, row);
+    count++;
+  });
+  p.on('Network.requestServedFromCache', ({ requestId }) => {
+    if (pending.has(requestId)) pending.get(requestId).cached = true;
+  });
+  p.on('Network.responseReceived', ({ requestId, response, timestamp }) => {
+    const row = pending.get(requestId);
+    if (row) Object.assign(row, { status: response.status, mimeType: response.mimeType, responseHeaders: response.headers,
+      responseAt: timestamp, cached: !!(row.cached || response.fromDiskCache || response.fromPrefetchCache),
+      worker: response.fromServiceWorker, timing: response.timing });
+  });
+  p.on('Network.dataReceived', ({ requestId, dataLength }) => {
+    const row = pending.get(requestId);
+    if (row) row.decodedDataLength = (row.decodedDataLength ?? 0) + dataLength;
+  });
+  for (const name of ['loadingFinished', 'loadingFailed']) p.on('Network.' + name, event => {
+    const row = pending.get(event.requestId);
+    if (row) Object.assign(row, { endedAt: event.timestamp, encodedDataLength: event.encodedDataLength,
+      error: event.errorText });
+    pending.delete(event.requestId);
+  });
+  return () => count;
+}
+
+// Source mode retains the original loader and audit format. A same-document
+// host switch may select its own allowlist explicitly after route commit.
+export function watch(p, { audit = [], release, route } = {}) {
+  if (release) return releaseWatch(p, audit, release);
   const documents = new Map();
   let requests = 0;
-  p.on('Network.requestWillBeSent', ({ loaderId, request, type, documentURL }) => {
+  p.on('Network.requestWillBeSent', event => {
+    const { loaderId, request, type, documentURL } = event;
     const url = new URL(request.url);
     if (type === 'Document') documents.set(loaderId, url.pathname);
     const from = documents.get(loaderId) ?? new URL(documentURL).pathname;
     const prefix = prefixOf(from);
+    // K Custom has no icon link. Chrome requests its implicit favicon at the
+    // origin root even on the nested mount (also tracked by arc-combat-feel).
+    if (type === 'Other' && event.initiator?.type === 'other' && request.method === 'GET' &&
+        request.url === new URL('/favicon.ico', p.url).href && relativePath(from) === '/custom.html' &&
+        new URL(documentURL).pathname === from) {
+      audit.push({ from, prefix: '/', path: url.pathname });
+      requests++;
+      return;
+    }
+    const mode = type !== 'Document' && route ? route(event) : relativePath(from);
     assert.ok(url.origin === new URL(p.url).origin && !url.search && !url.hash &&
       request.method === 'GET' && prefix === prefixOf(url.pathname) &&
-      paths[relativePath(from)]?.has(relativePath(url.pathname)),
+      paths[mode]?.has(relativePath(url.pathname)),
     `Unexpected ${from} request: ${request.method} ${request.url}`);
     audit.push({ from, prefix: prefix || '/', path: url.pathname });
     requests++;

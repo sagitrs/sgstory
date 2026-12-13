@@ -1,4 +1,4 @@
-import { sealLedgerPages, sha256Hex } from '../engine/hamlet-serialize.js';
+import { sealLedgerPages } from '../engine/hamlet-serialize.js';
 import { decodeWorldsV7Snapshot, encodeTowerSnapshot, projectSafeBridge6, sealTowerLedgerPages, serializeWorldsV7Session } from '../engine/tower-serialize.js';
 import { dispatchTower } from '../engine/tower-run.js';
 import { sameData } from '../engine/types.js';
@@ -6,16 +6,16 @@ import { HAMLET_MODE, HAMLET_SCHEMA } from '../worlds/hamlet-rules.js';
 import { TOWER_MODE, TOWER_SCHEMA } from '../worlds/tower-catalog.js';
 import { hamletPageKey, WORLDS_SAVE_KEY } from './hamlet-storage.js';
 import { openKeyedCoordinatedSlot, openKeyedSlot } from './storage.js';
+import { nonce, towerEnvelopeFor } from './story-envelope.js';
 
-export { WORLDS_SAVE_KEY };
+export { WORLDS_SAVE_KEY, towerEnvelopeFor };
+export { arcPageKey, HAMLET_SNAPSHOT_LIMIT, sha256Hex } from './story-envelope.js';
 // Both schemas occupy one monotonic chain, including the inherited keys.
 export const towerPageKey = hamletPageKey;
 const BUNDLE_SCHEMA = 'worlds/7-bundle';
 const need = (ok, why) => { if (!ok) throw new TypeError(`tower storage: ${why}`); };
-const nonce = snapshot => sha256Hex(snapshot).slice(0, 32).match(/.{8}/g).map(word => parseInt(word, 16)).join('-');
 const validNonce = value => typeof value === 'string' && /^\d{1,10}(-\d{1,10}){3}$/.test(value) &&
   value.split('-').every(part => Number(part) <= 0xffffffff);
-export const towerEnvelopeFor = snapshot => JSON.stringify({ revision: nonce(snapshot), snapshot });
 export function decodeTowerRoot(raw, options) {
   need(typeof raw === 'string', 'missing root');
   const envelope = JSON.parse(raw);

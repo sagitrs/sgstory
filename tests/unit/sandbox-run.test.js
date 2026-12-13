@@ -70,6 +70,12 @@ for (const [label, lab] of [['off', null], ['Verdict + stress', verdict], ['Verd
     assert.equal(resolveCustomOp(bought, ['buy', 'good']).allowed, false);
     const last = endpoint(bought);
     assert.equal(last.gold >= 159, true);
+    // The endpoint contract always names the duel character first and the
+    // delivery object second; the boss title never replaces either slot.
+    assert.deepEqual(customMap(last).contract.targets.map(target => [target.id, target.entityKind]),
+      [['bell-arbiter', 'character'], ['final-bell-seat', 'object']]);
+    const quotes = customQuotes(last);
+    assert.deepEqual([quotes.duel.championId, quotes.deliver.facilityId], ['bell-arbiter', 'final-bell-seat']);
     assert.ok(resolveCustomDiscovery(last, 'talk', 'bell-arbiter').allowed);
     assert.ok(resolveCustomDiscovery(last, 'observe', 'final-bell-seat').allowed);
     assert.equal(resolveCustomOp(last, ['attack', 'final-bell-seat']).allowed, false);
@@ -261,6 +267,10 @@ test('200-seed economy and both endpoint witness paths (set SANDBOX_SIM_SEEDS=20
       const last = endpoint(supply);
       preEndpoint = Math.min(preEndpoint, last.gold);
       assert.equal(customMap(last).boss.id, printing.id);
+      const targets = customMap(last).contract.targets;
+      assert.deepEqual(targets.map(target => target.entityKind), ['character', 'object'], printing.id);
+      assert.equal(targets[0].id, customQuotes(last).duel.championId, printing.id);
+      assert.equal(targets[1].id, customQuotes(last).deliver.facilityId, printing.id);
       assert.ok(resolveCustomOp(last, ['deliver']).allowed, `${printing.id} seed=${seed} insolvent`);
       const delivered = step(last, ['deliver']);
       assert.equal(delivered.scene.result, 'victory-deliver');

@@ -11,7 +11,7 @@ import { towerCardDefinition, towerRelicDefinition } from '../worlds/tower-catal
 import { TOWER_CURSES, TOWER_STATUSES, masterworkRank } from '../worlds/tower-keywords.js';
 import { esc } from './components/primitives.js';
 import { labBattleCues, labBattleModel, labCombatPreview, labFormatting } from './lab-view.js';
-import { sandboxName, sandboxText, sandboxTranslator } from './sandbox-pool-copy.js';
+import { endpointTargetName, sandboxName, sandboxText, sandboxTranslator } from './sandbox-pool-copy.js';
 import { modernRelicView } from './relic-format.js';
 import { towerTranslator } from './tower-copy.js';
 import { artSlot, enemyIntentView, formatCardRules } from './viewmodel.js';
@@ -35,8 +35,8 @@ export function endpointLines(boss, { duel, deliver }, locale) {
   const t = sandboxTranslator(locale), tt = towerTranslator(locale);
   const { targets } = encounterEndpoint(boss);
   const gold = n => locale === 'zh' ? `${n}\u00a0金币` : `${n}G`;
-  return [`${t('duel')} · ${sandboxName(targets[0], locale)} · ${duel.hp} HP`,
-    `${t('deliver')} · ${sandboxName(targets[1], locale)} · ${tt(deliver.itemId)} (${gold(deliver.price)}) + ${gold(deliver.gold)}\u00a0${t('tribute')}`];
+  return [`${t('duel')} · ${endpointTargetName(targets[0], locale)} · ${duel.hp} HP`,
+    `${t('deliver')} · ${endpointTargetName(targets[1], locale)} · ${tt(deliver.itemId)} (${gold(deliver.price)}) + ${gold(deliver.gold)}\u00a0${t('tribute')}`];
 }
 export const endpointPanel = lines => `<div class="sandbox-quote" data-testid="endpoint-quotes">${lines.map(line => `<p>${esc(line)}</p>`).join('')}</div>`;
 

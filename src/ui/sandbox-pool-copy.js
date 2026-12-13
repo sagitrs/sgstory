@@ -1,3 +1,5 @@
+import { worldsTranslator } from './worlds-copy.js';
+
 const copy = {
   pool: ['Encounter Pool', '遭遇池'], runPool: ['Run Encounter Pool', '本局遭遇池'],
   presets: ['Quick floor presets', '楼层预设'], edit: ['Edit encounter pool', '自选遭遇'],
@@ -30,6 +32,44 @@ const copy = {
   stop: [n => `Sandbox · Stop ${n}/11`, n => `沙盘 · 第 ${n}/11 站`],
 };
 export const sandboxLanguage = locale => locale === 'zh' ? 'zh-CN' : 'en';
+// Only these kind/id pairs use worlds-copy instead of an authored name.
+const endpointKinds = {
+  colossus: 'character', sovereign: 'character', 'crown-anvil': 'object', 'prism-socket': 'object',
+};
+const endpointFallback = {
+  character: ['Guardian', '守关者'], object: ['Delivery point', '交付处'], destination: ['Destination', '目的地'],
+};
+
+function endpointText(value, lang, id) {
+  if (typeof value !== 'string') return null;
+  const text = value.trim();
+  if (!text || text === id || /^(null|undefined|\[object .+\])$/i.test(text)) return null;
+  if (/^[a-z][a-zA-Z0-9]*(?:[-_.:/][a-zA-Z0-9]+)*$/.test(text)) return null;
+  const chinese = /\p{Script=Han}/u.test(text);
+  if (lang === 'zh' ? !chinese : chinese || !/\p{Script=Latin}/u.test(text)) return null;
+  return text;
+}
+
+export function endpointTargetName(target, locale) {
+  const zh = locale === 'zh' || locale === 'zh-CN', lang = zh ? 'zh' : 'en';
+  const { entityKind: kind, id, name } = target ?? {};
+  const role = kind === 'character' || kind === 'object' ? kind : 'destination';
+  const fallback = endpointFallback[role][zh ? 1 : 0];
+  if (role === 'destination') return fallback;
+  if (typeof id === 'string' && Object.hasOwn(endpointKinds, id)) {
+    if (endpointKinds[id] !== kind) return fallback;
+    const translated = endpointText(worldsTranslator(lang)(id), lang, id);
+    if (translated) return translated;
+  }
+  const candidates = zh ? [name?.['zh-CN'], name?.zh, target.nameZh, target['zh-CN'], name] :
+    [name?.en, target.nameEn, target.en, name];
+  for (const candidate of candidates) {
+    const text = endpointText(candidate, lang, id);
+    if (text) return text;
+  }
+  return fallback;
+}
+
 export const sandboxText = (value, locale) => value?.[sandboxLanguage(locale)];
 export const sandboxName = (def, locale) => sandboxText(def?.name, locale) ??
   (locale === 'zh' ? def?.nameZh ?? def?.['zh-CN'] : null) ?? def?.name;

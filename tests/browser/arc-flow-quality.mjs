@@ -533,25 +533,37 @@ async function lifecycle(h) {
   assert.ok(starts > 0);
   await p.command('Page.bringToFront');
   await p.until(() => !document.hidden);
+  const { windowId } = await p.command('Browser.getWindowForTarget');
+  const setWindowState = windowState => p.command('Browser.setWindowBounds', { windowId, bounds: { windowState } });
   const other = await h.peer();
-  await monitor(other);
-  await h.load(other, p.fixture, { peer: true });
-  await other.command('Page.bringToFront');
-  await p.until(() => document.hidden && quality.hidden > 0);
-  await h.press(other, sound);
-  await enabled(other, false);
-  await enabled(p, false);
-  await p.command('Page.bringToFront');
-  await p.until(() => !document.hidden);
-  await h.unchanged(p);
-  const resumed = await evidence(p);
-  assert.equal(resumed.voices.length, starts);
-  const now = await p.evaluate(() => quality.contexts[0].currentTime);
-  assert.ok(resumed.voices.every(v => v.ended || v.end <= now));
-  await h.unchanged(other);
-  await evidence(other);
-  await other.closePage();
-  await p.command('Page.bringToFront');
+  try {
+    const { windowId: otherWindowId } = await other.command('Browser.getWindowForTarget');
+    await monitor(other);
+    await h.load(other, p.fixture, { peer: true });
+    await other.command('Page.bringToFront');
+    // Chrome 144 may open the peer in a separate window, leaving both pages visible.
+    try {
+      if (otherWindowId !== windowId) await setWindowState('minimized');
+      await p.until(() => document.hidden && quality.hidden > 0);
+      await h.press(other, sound);
+      await enabled(other, false);
+      await enabled(p, false);
+    } finally {
+      if (otherWindowId !== windowId) await setWindowState('normal');
+    }
+    await p.command('Page.bringToFront');
+    await p.until(() => !document.hidden);
+    await h.unchanged(p);
+    const resumed = await evidence(p);
+    assert.equal(resumed.voices.length, starts);
+    const now = await p.evaluate(() => quality.contexts[0].currentTime);
+    assert.ok(resumed.voices.every(v => v.ended || v.end <= now));
+    await h.unchanged(other);
+    await evidence(other);
+  } finally {
+    try { await other.closePage(); }
+    finally { await p.command('Page.bringToFront'); }
+  }
 
   const { entries, currentIndex } = await p.command('Page.getNavigationHistory');
   await p.evaluate(() => { quality.original = true; });

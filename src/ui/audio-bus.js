@@ -214,7 +214,8 @@ function reserve(voices, start, end, priority) {
 
 function schedule(bus, cue, part, pan) {
   const { ctx, master, voices } = bus;
-  const { filter, hz, peak, length, offset, priority } = part;
+  const { filter, hz, peak, length, offset } = part;
+  const priority = cue.ambient ? -1 : part.priority;
   const start = cue.batch.base + (cue.delayMs + offset) / 1000;
   const end = cue.batch.base + (cue.delayMs + offset + length) / 1000;
   if (!reserve(voices, start, end, priority)) return;
@@ -307,7 +308,8 @@ function makePage(doc, events, storage) {
   const owners = new Set();
   let graph, generation = 0, unlocked = false, localChoice = false;
   let enabled = true, pageOnly = !storage;
-  const hidden = () => doc.hidden || doc.visibilityState === 'hidden';
+  let frozen = false, away = false;
+  const hidden = () => frozen || away || doc.hidden || doc.visibilityState === 'hidden';
 
   function clear() {
     for (const owner of owners) owner.clear(true);
@@ -374,8 +376,10 @@ function makePage(doc, events, storage) {
   refresh();
   const listeners = [
     [events, 'storage', sync],
-    [events, 'pageshow', event => { if (event?.persisted !== false) refresh(false, true); }],
-    [events, 'pagehide', hide], [events, 'blur', clear],
+    [events, 'pageshow', event => { away = false; if (event?.persisted !== false) refresh(false, true); }],
+    [events, 'pagehide', () => { away = true; hide(); }], [events, 'blur', clear],
+    [doc, 'freeze', () => { frozen = true; hide(); }],
+    [doc, 'resume', () => { frozen = false; }],
     [doc, 'visibilitychange', () => { if (hidden()) hide(); }],
   ];
   for (const [target, name, listener] of listeners) target.addEventListener?.(name, listener);
@@ -410,7 +414,7 @@ function makeBatch(ctx, now, signal) {
 }
 
 export function mountGameAudio({
-  storage, events = globalThis, onChange, createContext: open = createContext, now = Date.now,
+  storage, events = globalThis, onChange, signal: lifetime, createContext: open = createContext, now = Date.now,
 } = {}) {
   const doc = events.document ?? events;
   let page = pages.get(doc);
@@ -418,24 +422,31 @@ export function mountGameAudio({
     page = makePage(doc, events, storage);
     pages.set(doc, page);
   }
-  let disposed = false;
-  const { batches } = page;
+  let disposed = false, ambientSuspended = false;
+  let ambientBatches = new WeakMap();
   const owner = { onChange, clear };
   page.owners.add(owner);
 
-  function clear(immediate) {
+  function clear(immediate, ambientOnly = false) {
+    ambientBatches = new WeakMap();
     for (const voice of page.graph?.voices ?? []) {
-      if (voice.cue.owner === owner) quietly(() => voice.cancel(immediate));
+      if (voice.cue.owner === owner && (!ambientOnly || voice.cue.ambient)) quietly(() => voice.cancel(immediate));
     }
   }
+  function setAmbientSuspended(value) {
+    if (disposed || ambientSuspended === Boolean(value)) return;
+    ambientSuspended = Boolean(value);
+    if (ambientSuspended) clear(true, true);
+  }
   function play(id, {
-    delayMs = 0, pan = 0, signal, reduced = false, overkill = false, short = false, act = 1,
+    ambient = false, delayMs = 0, pan = 0, signal, reduced = false, overkill = false, short = false, act = 1,
   } = {}) {
-    if (disposed || !page.audible || signal?.aborted) return;
+    if (disposed || !page.audible || signal?.aborted || (ambient && ambientSuspended)) return;
     if (id === 'bell-overkill') { id = 'bell'; overkill = true; }
     let parts = recipe(id, overkill, short, act);
     if (!parts.length) return;
     const bus = page.graph;
+    const batches = ambient ? ambientBatches : page.batches;
     const batch = batches.get(signal) ?? makeBatch(bus.ctx, now, signal);
     // Pantheon already sends its single paper tap as a plain deal.
     if (reduced) {
@@ -446,13 +457,13 @@ export function mountGameAudio({
     const start = batch.base + delayMs / 1000;
     const end = batch.base + (delayMs + Math.max(...parts.map(p => p.offset + p.length))) / 1000;
     const time = batch.time + delayMs;
-    if (id === 'pulse' && time - bus.lastPulse < 2400) return;
+    if (!ambient && id === 'pulse' && time - bus.lastPulse < 2400) return;
     for (const { cue } of bus.voices) {
-      if (cue.start >= end || start >= cue.end) continue;
+      if (ambient || cue.ambient || cue.start >= end || start >= cue.end) continue;
       if (id === 'pulse' && foreground.has(cue.id)) return;
       if (cue.id === 'pulse' && foreground.has(id)) cue.abort();
     }
-    const cue = { id, owner, start, end, batch, delayMs, parts: new Set() };
+    const cue = { id, owner, ambient, start, end, batch, delayMs, parts: new Set() };
     cue.abort = () => {
       for (const voice of cue.parts) quietly(() => voice.cancel());
     };
@@ -461,17 +472,26 @@ export function mountGameAudio({
       if (!cue.parts.size) return;
       if (signal) batches.set(signal, batch);
       if (reduced) batch.confirmed = true;
-      if (id === 'pulse') bus.lastPulse = time;
+      if (!ambient && id === 'pulse') bus.lastPulse = time;
     }, cue.abort);
   }
 
   function dispose() {
     if (disposed) return;
     disposed = true;
+    lifetime?.removeEventListener('abort', dispose);
     clear(true);
     page.remove(owner);
   }
+  if (lifetime?.aborted) dispose();
+  else lifetime?.addEventListener('abort', dispose);
   return {
+    setAmbientSuspended,
+    get ambientSources() {
+      let count = 0;
+      for (const { cue } of page.graph?.voices ?? []) if (cue.owner === owner && cue.ambient) count++;
+      return count;
+    },
     get enabled() { return page.enabled; },
     get pageOnly() { return page.pageOnly; },
     unlock(event) { if (!disposed) page.unlock(event, open); },

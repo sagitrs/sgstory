@@ -1,0 +1,43 @@
+/* Only the infinite decorations. Leave aiming, feedback and resolution clocks alone. */
+:is([data-life-visual="idle"], [data-life-visual="covered"], [data-life-visual="hidden"], [data-life-visual="disposed"]) {
+  & .battle-stage :is(.hero, .enemy) .standee > :is(img, svg),
+  & .battle-stage :is(.hero, .enemy) .standee-shadow,
+  & .map-node[data-node-state="reachable"],
+  & :is(.arrow-tip, .arrow-lock),
+  & [data-pantheon][data-cinema]:is([data-keeper-pose="calm"], [data-keeper-pose="reeling"]) .pantheon-keeper-art,
+  & [data-pantheon][data-cinema] .pantheon-bg::before,
+  & [data-pantheon][data-cinema] .pantheon-bg::after,
+  & [data-pantheon][data-cinema][data-drunk-tier="3"] [data-meter="player"],
+  & [data-pantheon][data-cinema]:is([data-drunk-tier="2"], [data-drunk-tier="3"]) .tarot [data-playable="high"] {
+    animation-play-state: paused !important;
+  }
+}
+
+/* The media query also covers first paint before mount or a preference change event. */
+[data-life-reduced="true"] {
+  & .battle-stage :is(.hero, .enemy) .standee > :is(img, svg),
+  & .battle-stage :is(.hero, .enemy) .standee-shadow,
+  & .map-node[data-node-state="reachable"],
+  & :is(.arrow-tip, .arrow-lock),
+  & [data-pantheon][data-cinema] .pantheon-keeper-art,
+  & [data-pantheon][data-cinema] .pantheon-bg::before,
+  & [data-pantheon][data-cinema] .pantheon-bg::after,
+  & [data-pantheon][data-cinema][data-drunk-tier="3"] [data-meter="player"],
+  & [data-pantheon][data-cinema] .tarot [data-playable="high"] {
+    animation: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .battle-stage :is(.hero, .enemy) .standee > :is(img, svg),
+  .battle-stage :is(.hero, .enemy) .standee-shadow,
+  .map-node[data-node-state="reachable"],
+  .arrow-tip, .arrow-lock,
+  [data-pantheon][data-cinema] .pantheon-keeper-art,
+  [data-pantheon][data-cinema] .pantheon-bg::before,
+  [data-pantheon][data-cinema] .pantheon-bg::after,
+  [data-pantheon][data-cinema][data-drunk-tier="3"] [data-meter="player"],
+  [data-pantheon][data-cinema] .tarot [data-playable="high"] {
+    animation: none !important;
+  }
+}

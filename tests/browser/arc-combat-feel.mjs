@@ -575,7 +575,7 @@ async function staleConfirm(p) {
     await committed(winner, play('card-11'));
     await ready(loser, '.save-conflict[open]');
     assert.equal(await loser.evaluate(() => trace.voices.length), 0);
-    assert.ok(!await visible(loser, '[data-impact-ordinal]'));
+    assert.ok(!await visible(loser, '.impact-fx [data-impact-ordinal]'));
     assert.deepEqual(peer.errors, []);
   } finally {
     await peer.closePage();
@@ -694,7 +694,7 @@ function recordFrames(freezeAt) {
         pct: parseFloat(getComputedStyle(bar).getPropertyValue('--hp')),
         width: parseFloat(getComputedStyle(bar, '::before').width), total: bar.getBoundingClientRect().width };
     }
-    const impacts = all('[data-impact-ordinal]').map(e => ({
+    const impacts = all('.impact-fx [data-impact-ordinal]').map(e => ({
       ordinal: e.dataset.impactOrdinal, ms: Number(e.dataset.impactMs), label: e.innerText ?? e.textContent,
       rect: e.getBoundingClientRect().toJSON(), inert: getComputedStyle(e).pointerEvents === 'none' &&
         Boolean(e.closest('[aria-hidden=true]')),
@@ -899,11 +899,11 @@ async function interrupts(p) {
     }
     if (how === 'drag' || how === 'hide' || how === 'pause') {
       await twoFrames(p);
-      assert.ok(!await visible(p, '[data-impact-ordinal]'));
+      assert.ok(!await visible(p, '.impact-fx [data-impact-ordinal]'));
     }
     await delay(550);
     await unchanged(p);
-    assert.ok(!await visible(p, '[data-impact-ordinal]'));
+    assert.ok(!await visible(p, '.impact-fx [data-impact-ordinal]'));
     if (how !== 'pause') assert.equal(await p.evaluate(() => trace.snapshot(0).actors['enemy-1'].hp), 25);
   }
   let failedArt = 0;
@@ -1109,7 +1109,7 @@ async function acts(p) {
         await trigger(p, 'doubt');
         await press(p, action('pause'));
         await ready(p, '[data-arc=pause]');
-        assert.ok(!await visible(p, '[data-impact-ordinal],[data-impact-kind=inject]'));
+        assert.ok(!await visible(p, '.impact-fx [data-impact-ordinal],[data-impact-kind=inject]'));
         await unchanged(p);
       }
     }

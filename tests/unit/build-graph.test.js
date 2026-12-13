@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
+import { createCustomRun } from '../../src/engine/custom-run.js'
 import { build } from '../../tools/experience/build.mjs'
 import { buildIdFor, canonical, checkDynamicImports, createGraph, resolveEdge, sha256, stronglyConnected } from '../../tools/experience/graph.mjs'
 
@@ -12,6 +13,15 @@ const tools = resolve(import.meta.dirname, '../../tools/experience')
 const installed = existsSync(join(tools, 'node_modules/esbuild/package.json'))
 const json = file => JSON.parse(readFileSync(file))
 const commit = 'abcde'.repeat(8)
+
+test('custom runs normalize negative zero and preserve other numeric and string seeds', () => {
+  const state = createCustomRun({ seed: -0 })
+  assert.equal(Object.is(state.seed, 0), true)
+  assert.equal(Object.is(state.seed, -0), false)
+  for (const seed of [0, -1, 42, '0', '-0']) {
+    assert.equal(createCustomRun({ seed }).seed, seed)
+  }
+})
 
 test('isolated compiler lock pins MIT packages and only esbuild has an install hook', () => {
   const pkg = json(join(tools, 'package.json'))

@@ -554,19 +554,17 @@ async function firstLegacyPair(p, real, id, slotId) {
   }
   const panel = '[data-arc="legacy"] ';
   await ready(p, panel + action('legacy-skip'));
-  const edit = panel + 'button:is([data-arc-local="legacy-edit"],[data-arc-value]):enabled:not([aria-disabled=true])';
-  const keep = edit + `[data-arc-value="${id}"]`;
-  await click(p, await visible(p, keep) ? keep : edit);
-  const replace = await p.evaluate((sel, slotId) => {
-    const buttons = [...document.querySelectorAll(sel)].filter(e => e.checkVisibility());
-    const first = buttons.find(e => e.dataset.arcValue === slotId ||
-      /add-slot/.test(e.dataset.arcAction) || /替换\s*打击|replace\s*strike/i.test(e.textContent + ' ' + e.ariaLabel));
-    if (!first) return null;
-    return first.dataset.arcAction ? `[data-arc-action="${CSS.escape(first.dataset.arcAction)}"]` :
-      `button[data-arc-value="${CSS.escape(first.dataset.arcValue)}"]`;
-  }, edit, slotId);
-  assert.ok(replace, 'missing first replacement type');
-  await click(p, panel + replace);
+  const enabled = ':enabled:not([aria-disabled=true])';
+  const keep = 'button[data-legacy-kind="keep"]' + enabled;
+  const card = panel + `li[data-arc-card="${id}"] ` + keep;
+  const legacyCard = panel + `button[data-arc-value="${id}"]` + enabled;
+  if (await visible(p, card)) await click(p, card);
+  else if (await visible(p, legacyCard)) await click(p, legacyCard);
+  else await click(p, panel + keep);
+
+  const add = panel + 'button[data-legacy-kind="add-slot"]' + enabled;
+  const preferred = add + `:is([data-legacy-key="strike"],[data-legacy-key="${slotId}"])`;
+  await click(p, await visible(p, preferred) ? preferred : add);
   await ready(p, panel + action('legacy-submit'));
 }
 

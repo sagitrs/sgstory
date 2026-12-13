@@ -38,6 +38,26 @@ const towerStatusNames = {
   energized: ['Energized', '储能'],
   overload: ['Overload', '过载'],
   'morning-rite': ['Morning Rite', '晨仪'],
+  'temper-plate': ['Temper Plate', '淬层'],
+  'blood-cost': ['Blood Cost', '血契'],
+};
+// Trigger shorthand for one-line first-gain summaries. Chinese reads as a
+// prefix, English as a suffix; special/trigger relics stay verbatim.
+const shortTiming = {
+  onCombatStart: ['每战开局', 'at battle start'],
+  onTurnStart: ['每回合', 'each turn'],
+  onTurnEnd: ['回合结束', 'at turn end'],
+  pickup: ['获得时', 'on pickup'],
+};
+const genericEffect = text => typeof text !== 'string' || !text.trim() ||
+  /^(free( cost)?|costs? nothing|no effect|无效果|免费(代价)?|代价免费|undefined|null)$/i.test(text.trim());
+const uniqueEffects = effects => {
+  const seen = new Set();
+  return (effects ?? []).filter(text => {
+    if (genericEffect(text) || seen.has(text)) return false;
+    seen.add(text);
+    return true;
+  });
 };
 
 export function mechanicHelp(id, locale) {
@@ -88,16 +108,42 @@ export function relicHooks(def, locale, definitions = []) {
 
 export function formatRelicRules(item, locale) {
   const zh = locale === 'zh';
-  return (item.hooks ?? []).map(({ id, label, effects }) => {
-    const body = effects.join(zh ? '、' : ', ');
-    return ['trigger', 'special'].includes(id) ? body : `${label}${zh ? '：' : ': '}${body}`;
-  }).join(zh ? '；' : '; ') || item.description || '';
+  const lines = [];
+  for (const { id, label, effects } of item.hooks ?? []) {
+    const kept = uniqueEffects(effects);
+    if (!kept.length) continue;
+    const body = kept.join(zh ? '、' : ', ');
+    const line = ['trigger', 'special'].includes(id) ? body : `${label}${zh ? '：' : ': '}${body}`;
+    if (!lines.includes(line)) lines.push(line);
+  }
+  return lines.join(zh ? '；' : '; ') || item.description || '';
 }
 
 export function formatRelicMarkup(item) {
   if (!item.hooks?.length) return item.description ? `<p>${esc(item.description)}</p>` : '';
-  return (item.hooks ?? []).map(({ label, effects }) => `<section class="inspector-hook">
-    <h3>${esc(label)}</h3><ul>${effects.map(effect => `<li>${esc(effect)}</li>`).join('')}</ul></section>`).join('');
+  return (item.hooks ?? []).map(({ label, effects }) => {
+    const kept = uniqueEffects(effects);
+    return kept.length ? `<section class="inspector-hook">
+    <h3>${esc(label)}</h3><ul>${kept.map(effect => `<li>${esc(effect)}</li>`).join('')}</ul></section>` : '';
+  }).join('');
+}
+
+// Concise first-gain banner and list line: name plus the trigger it opens with,
+// plus a localized stored marker so a vaulted relic never looks equipped.
+export function relicLine({ id, item, stored, locale } = {}) {
+  const zh = locale === 'zh';
+  const face = item ?? {};
+  const name = face.name ?? face['zh-CN'] ?? id ?? '';
+  if (!name) return '';
+  const hooks = face.hooks?.length ? face.hooks : [];
+  const hook = hooks.find(entry => !['trigger', 'special'].includes(entry.id) && uniqueEffects(entry.effects).length) ??
+    hooks.find(entry => uniqueEffects(entry.effects).length);
+  const effects = hook ? uniqueEffects(hook.effects) : [];
+  const timing = hook && shortTiming[hook.id];
+  const body = effects.join(zh ? '、' : ', ');
+  const summary = body && timing ? zh ? `${timing[0]}${body}` : `${body} ${timing[1]}` : body;
+  const line = summary ? `${name} · ${summary}` : name;
+  return stored === true ? `${line} · ${zh ? '已归仓' : 'Stored'}` : line;
 }
 
 export function modernRelicView(def, locale, { floor, faction, origin, definitions }) {

@@ -1,5 +1,6 @@
 import { assetUrl } from './asset-url.js';
 import { contextModel } from './context-model.js';
+import { mountContextRails } from './context-view.js';
 import { createMountScope } from './mount-scope.js';
 import { createOfflineRun } from './offline-run.js';
 import { mountPresentationLife } from './presentation-life.js';
@@ -29,7 +30,8 @@ export function mountLegacyShell({ root, bands, host, settings, closeSettings, r
     const href = assetUrl('./src/ui/styles/' + name + '.css', host);
     if (!href) return false;
     const url = new URL(href, document.baseURI).href;
-    if ([...document.styleSheets].some(sheet => sheet.href === url)) return true;
+    // A link in the entry document may still be loading.
+    if ([...document.head.querySelectorAll('link[rel~="stylesheet"]')].some(link => link.href === url)) return true;
     const link = document.createElement('link');
     link.rel = 'stylesheet';
     link.href = href;
@@ -91,10 +93,8 @@ export function mountLegacyShell({ root, bands, host, settings, closeSettings, r
   async function loadContext() {
     if (!desktop.matches || loading) return;
     loading = true;
-    // The optional desktop renderer is delivered independently of the hosts.
-    const module = await import('./context-view.js').catch(() => null);
-    if (!module || signal.aborted || !await stylesheet('context') || signal.aborted) return;
-    view = module.mountContextRails({ gameRoot: root, window, signal });
+    if (!await stylesheet('context') || signal.aborted) return;
+    view = mountContextRails({ gameRoot: root, window, signal });
     view.setModal(!!root.querySelector('dialog[open]'));
     publish();
   }

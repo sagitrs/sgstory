@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
+import { registerHooks } from 'node:module';
+import { arcStage as renderStage } from '../../src/ui/arc-stage.js';
+export { arcStageText } from '../../src/ui/arc-stage.js';
 import { currentTowerEvent, previewTowerPlay, resolveTowerVerb } from '../../src/engine/tower-run.js';
 import { travelerTowerView } from '../../src/engine/traveler-run.js';
 import { FORGE_OVERHEAT } from '../../src/engine/forge-overheat.js';
@@ -22,12 +25,12 @@ function render({ view, local, locale, tower = base }, extras) {
   const api = { arcTower: s => s, arcPublic: () => view, storyCopy: fixtureCopy };
   return presentArc({ state: view ? tower : null, api, locale, local, ...extras });
 }
-function check(screen, view) {
+function check(screen, view, read = readArcAction) {
   const keys = [...screen.html.matchAll(/data-arc-action="([^"]+)"/g)].map(m => m[1]);
   assert.equal(new Set(keys).size, keys.length);
   for (const [key, action] of Object.entries(screen.actions)) {
     assert.ok(keys.includes(key), key);
-    assert.deepEqual(readArcAction(screen, key), action);
+    assert.deepEqual(read(screen, key), action);
     if (action.kind === 'choice') {
       const choice = view.choices.find(c => c.key === action.key);
       assert.ok(choice.enabled && (choice.intent || choice.picker));
@@ -178,6 +181,7 @@ test('native forge remains interactive with pause and a single recall', () => {
   const tower = travelerTowerView(gameAction(crownDoor().door, 'mg-start', FORGE_OVERHEAT));
   const screen = render({ ...panelCase('recall-minigame'), tower });
   assert.match(screen.html, /data-control="mg-coal"/);
+  assert.equal(readArcAction(screen, 'journey'), null);
   assert.equal(screen.html.match(/data-control="hamlet-recall"/g).length, 1);
   assert.equal(readArcAction(screen, 'pause').id, 'pause');
 });
@@ -213,6 +217,74 @@ test('real Story campaigns resolve instance, spoil and legacy labels in both loc
       if (name === 'recall') assert.match(text, en ? /Slag Apron.*Grit #1.*Grit #2.*Twin Cut\+/ : /炉裙.*斗志 #1.*斗志 #2.*双斩\+/);
       if (name === 'clear-draft') assert.match(text, en ? /Clear Draft.*Rules: / : /通层选牌.*规则：/);
       if (name === 'dig-choice') assert.match(text, en ? /F22 · Row 7.*Last step: / : /22层 · 第 7 行.*上一步结果：/);
+    }
+  }
+});
+
+test('journey and preview retire the old registry, with separate cancel, review and confirm keys', () => {
+  const state = api.createArc(campaignCase('quick').init);
+  const show = dialog => presentArc({ api, state, local: { dialog } });
+  const run = show(null);
+  assert.match(run.html, /data-control="arc-pause"/);
+  assert.equal(readArcAction(run, 'journey').id, 'journey');
+  assert.equal(readArcAction(run, 'recall'), null);
+  const journey = show('journey');
+  assert.equal(readArcAction(run, 'journey'), null);
+  assert.deepEqual(journey.vm.cards, []);
+  assert.equal(readArcAction(journey, 'cancel-journey').id, 'cancel');
+  assert.equal(readArcAction(journey, 'recall').id, 'recall');
+  assert.equal(readArcAction(journey, 'confirm-recall'), null);
+  const preview = show('recall');
+  assert.equal(readArcAction(journey, 'recall'), null);
+  assert.equal(readArcAction(preview, 'recall'), null);
+  assert.equal(readArcAction(preview, 'cancel-recall').id, 'cancel');
+  assert.equal(readArcAction(preview, 'confirm-recall').id, 'recall');
+  assert.match(preview.html, /<h1[^>]*tabindex="-1"/);
+  const pause = show('pause');
+  assert.equal(readArcAction(preview, 'confirm-recall'), null);
+  assert.equal(readArcAction(pause, 'confirm-recall'), null);
+  for (const dialog of [null, 'recall', 'journey']) {
+    const screen = render({ tower: api.arcTower(state), view: { ...api.arcPublic(state), recall: null }, local: { dialog } });
+    assert.doesNotMatch(screen.html, /data-arc-action="(journey|recall|confirm-recall)"/);
+  }
+});
+
+let stageCalls = 0;
+export function arcStage(options) {
+  stageCalls++;
+  return renderStage(options);
+}
+
+test('real endpoint and shop use one decision frame and a single current registry', async () => {
+  const hook = registerHooks({ resolve(specifier, context, next) {
+    if (context.parentURL?.endsWith('arc-presenter.js?count') && specifier === './arc-stage.js') {
+      return { url: import.meta.url, shortCircuit: true };
+    }
+    return next(specifier, context);
+  } });
+  const { presentArc, readArcAction } = await import('../../src/ui/arc-presenter.js?count').finally(() => hook.deregister());
+  for (const [name, count, decision] of [['legacy', 50, 'endpoint'], ['legacy', 51, 'endpoint'], ['shop', 22, 'shop']]) {
+    const { init, commands } = campaignCase(name);
+    const state = commands.slice(0, count).reduce((s, cmd) => api.stepArc(s, cmd).state, api.createArc(init));
+    const view = api.arcPublic(state);
+    for (const expanded of [false, true]) {
+      stageCalls = 0;
+      const screen = presentArc({ state, api, locale: 'en', local: { expanded } });
+      assert.equal(stageCalls, 1);
+      check(screen, view, readArcAction);
+      assert.equal(screen.html.match(/data-arc="stage"/g).length, 1);
+      assert.match(screen.html, new RegExp(`<nav[^>]+data-arc-decision="${decision}"`));
+      assert.doesNotMatch(screen.html, /data-arc-action="dismiss"|data-arc-relic=/);
+      if (decision === 'shop') {
+        assert.equal(readArcAction(screen, 'shop-leave').key, 'pass/-/-');
+      } else {
+        assert.equal(screen.html.match(/data-arc-endpoint-action=/g).length, 2);
+        assert.equal(Boolean(readArcAction(screen, 'endpoint-talk')), expanded);
+        assert.equal(Boolean(readArcAction(screen, 'endpoint-observe')), expanded);
+        assert.equal(Boolean(readArcAction(screen, 'endpoint-deliver')), count === 51);
+        assert.equal(Boolean(readArcAction(screen, 'endpoint-freight')), count === 50);
+        if (count === 50) assert.match(screen.html, /53 → 23G/);
+      }
     }
   }
 });

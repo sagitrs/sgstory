@@ -6,12 +6,10 @@ import { minigameControl, minigameRules, minigameText } from './minigame-view.js
 import { sandboxPoolFromPreset } from '../engine/sandbox-deal.js';
 import { sandboxLabWarning } from '../engine/sandbox-policy.js';
 import { ENCOUNTER_CATALOG, ENCOUNTER_KINDS, encounterEndpoint, encounterPrinting, resolveEncounterPrinting } from '../worlds/encounter-catalog.js';
-import { DEFAULT_ENCOUNTER_PRESET_ID, FLOOR_PRESETS, FLOOR_PRESET_GROUPS, encounterPreset } from '../worlds/encounter-presets.js';
+import { DEFAULT_ENCOUNTER_PRESET_ID, FLOOR_PRESETS, FLOOR_PRESET_GROUPS } from '../worlds/encounter-presets.js';
 import { getTravelerJob, TRAVELER_JOBS } from '../worlds/traveler-jobs.js';
 import { esc } from './components/primitives.js';
-import { printingBadge } from './floor-pack-view.js';
-import { labTranslator } from './lab-copy.js';
-import { portalTranslator } from './portal-copy.js';
+import { formatSourceLine, sourceLabel } from './sandbox-source.js';
 import { endpointTargetName, sandboxName, sandboxText, sandboxTranslator } from './sandbox-pool-copy.js';
 import { towerTranslator } from './tower-copy.js';
 import { button } from './worlds-view.js';
@@ -21,13 +19,24 @@ const faces = new Map();
 for (const { faceId } of catalog) faces.set(faceId, (faces.get(faceId) ?? 0) + 1);
 const sourceId = ({ source }) => source.routeId ?? source.sourcePackId;
 const presetTitle = (preset, locale) => {
-  const badge = printingBadge(preset.printingIds.map(encounterPrinting).find(printing => sourceId(printing) === preset.id));
-  return ['original', 'marsh'].includes(preset.group) ? sandboxText(preset.title, locale) : `${badge} · ${sandboxText(preset.title, locale)}`;
+  const printing = preset.printingIds.map(encounterPrinting).find(p => sourceId(p) === preset.id);
+  const { floor } = sourceLabel(printing, locale);
+  return (floor ? `${floor} · ` : '') + sandboxText(preset.title, locale);
 };
-const sourceTitle = (printing, locale) => printing.sourceTitle ? sandboxText(printing.sourceTitle, locale) : presetTitle(encounterPreset(sourceId(printing)), locale);
+
+// Expert rows put the pack numbers on their own line below the origin.
+function sourceLines(printing, locale, expert) {
+  const lines = [formatSourceLine(printing, locale)];
+  if (expert) {
+    const { packCodes } = sourceLabel(printing, locale);
+    const label = locale === 'zh' || locale === 'zh-CN' ? '来源包编号' : 'Source packs';
+    if (packCodes.length) lines.push(`${label} ${packCodes.join(' / ')}`);
+  }
+  return lines;
+}
 const paragraph = (text, attrs = '') => `<p ${attrs}>${esc(text)}</p>`;
 const counts = pool => Object.fromEntries(ENCOUNTER_KINDS.map(kind => [kind, new Set(pool[kind].map(id => encounterPrinting(id).faceId)).size]));
-function summary(pool, locale) {
+export function poolSummary(pool, locale) {
   const t = sandboxTranslator(locale), n = counts(pool);
   return { n, line: ENCOUNTER_KINDS.map(kind => `${t(kind === 'normal' ? 'normalShort' : kind)} ${n[kind]}`).join(' · '),
     refusal: n.normal && n.boss ? '' : t(n.normal ? 'needBoss' : n.boss ? 'needNormal' : 'needBoth'), quiet: n.event ? '' : t('quiet') };
@@ -39,10 +48,10 @@ export function applyPreset(pool, id, union = false) {
   return union ? Object.fromEntries(ENCOUNTER_KINDS.map(kind => [kind, [...new Set([...pool[kind], ...next[kind]])]])) : next;
 }
 
-function printingMeta(printing, locale) {
+function printingMeta(printing, locale, expert = true) {
   const t = sandboxTranslator(locale);
-  if (printing.gameId) return `<small>${esc(sourceTitle(printing, locale))} · ${esc(t('peaceful'))}</small>`;
-  return `<small>${esc(`${printingBadge(printing)} · ${t(printing.variant)}${printing.site === 'peaceful' ? ` · ${t('peaceful')}` : ''}`)}</small>
+  return `${sourceLines(printing, locale, expert).map(line => `<small>${esc(line)}</small>`).join('')}
+    <small>${esc([printing.gameId ? '' : t(printing.variant), printing.site === 'peaceful' ? t('peaceful') : ''].filter(Boolean).join(' · '))}</small>
     ${faces.get(printing.faceId) > 1 ? `<small class="sandbox-shared">${esc(t('shared'))}</small>` : ''}`;
 }
 function printingRow(printing, locale, checked) {
@@ -78,7 +87,7 @@ export function encounterPicker(pool, locale) {
         </div></li>`).join('')}</ul></details>`).join('')}</div>
     <h3>${esc(t('edit'))}</h3><div class="sandbox-folds">${ENCOUNTER_KINDS.map(kind => {
       const rows = catalog.filter(p => p.kind === kind);
-      const sources = new Map(rows.map(p => [sourceId(p), sourceTitle(p, locale)]));
+      const sources = new Map(rows.map(p => [sourceId(p), formatSourceLine(p, locale, { expert: true })]));
       return `<details data-pool-kind="${kind}"><summary><span>${esc(t(kind))}</span><strong data-face-count="${kind}">${n[kind]}</strong></summary>
         <div class="sandbox-tools"><label>${esc(t('source'))}<select data-source-filter="${kind}">
           <option value="">${esc(t('all'))}</option>${[...sources].map(([id, title]) => `<option value="${esc(id)}">${esc(title)}</option>`).join('')}
@@ -102,43 +111,52 @@ export function mixPicker(mix, locale) {
     </fieldset></section>`;
 }
 
-export function poolFooter(locale) {
-  const t = sandboxTranslator(locale);
+export function poolFooter() {
   return `<div class="portal-custom-summary sandbox-footer" data-testid="setup-footer">
-    <strong data-testid="available-counts" aria-live="polite"></strong>
-    <div id="sandbox-setup-notes" aria-live="polite"><p id="setup-refusal" data-testid="setup-refusal" role="status" hidden></p>
+    <strong data-testid="available-counts"></strong>
+    <div id="sandbox-setup-notes"><p id="setup-refusal" data-testid="setup-refusal" role="status" aria-live="polite"></p>
       <p data-pool-quiet hidden></p><p data-pool-warning hidden></p></div>
-    ${paragraph(t('layers'), 'class="sandbox-layers"')}
     ${button('start-custom', '', 'aria-describedby="sandbox-setup-notes"')}</div>`;
 }
 
-export function syncPool(scope, pool, lab, locale, failed, mix) {
-  const { n, line, refusal, quiet } = summary(pool, locale);
+export function syncPool(scope, draft, locale, projection, title, failed) {
+  if (locale === 'zh-CN') locale = 'zh';
+  const { pool, lab, mix } = draft;
+  const { n, line, quiet } = poolSummary(pool, locale);
   const write = (selector, value) => {
     const node = scope.querySelector(selector);
+    if (!node) return;
     if (node.textContent !== value) node.textContent = value;
     node.hidden = !value;
   };
+  const practice = projection.instantPlaytest;
+  write('[data-testid="available-counts"]', practice ? sandboxText(MINIGAME_PRINTINGS.find(p => p.id === draft.printingId)?.title, locale) : line);
+  write('[data-testid="setup-refusal"]', sandboxText(projection.disabledReason, locale) ?? '');
+  write('[data-pool-quiet]', practice ? '' : quiet);
+  const warning = practice ? '' : sandboxText(sandboxLabWarning(pool, lab), locale) ?? '';
+  write('[data-pool-warning]', locale === 'zh' ? warning.replace(/ *Card Lab/g, '试牌设置') : warning);
+  const start = scope.querySelector('[data-control="start-custom"]');
+  if (start) {
+    start.disabled = !projection.canStart;
+    start.textContent = (locale === 'zh' ? '开玩：' : 'Play: ') + title;
+  }
+  if (scope.querySelector('.sandbox-picker')) syncExpert(scope, pool, mix, locale, n, write, failed);
+}
+
+function syncExpert(scope, pool, mix, locale, n, write, failed) {
   // An exact preset match is a label, not another piece of draft state.
   const ids = new Set(Object.values(pool).flat());
   const match = FLOOR_PRESETS.find(p => p.printingIds.length === ids.size && p.printingIds.every(id => ids.has(id)));
   write('[data-current-preset]', match ? presetTitle(match, locale) : '');
   for (const kind of ENCOUNTER_KINDS) write(`[data-face-count="${kind}"]`, String(n[kind]));
-  write('[data-testid="available-counts"]', line);
-  const mixRefusal = canStartMix(mix) ? '' : sandboxTranslator(locale)('needJob');
-  write('[data-testid="setup-refusal"]', [refusal, mixRefusal].filter(Boolean).join(' '));
-  scope.querySelector('#sandbox-mix-options').hidden = !mix.enabled;
+  const options = scope.querySelector('#sandbox-mix-options');
+  if (options) options.hidden = !mix.enabled;
   for (const toggle of scope.querySelectorAll('[data-mix-setting]')) {
     const key = toggle.dataset.mixSetting;
     toggle.setAttribute('aria-pressed', String(Object.hasOwn(mix, key) ? mix[key] : mix.jobIds.includes(key)));
   }
-  write('[data-pool-quiet]', quiet);
-  write('[data-pool-warning]', sandboxText(sandboxLabWarning(pool, lab), locale) ?? '');
   for (const input of scope.querySelectorAll('[data-printing]')) input.checked = ids.has(input.dataset.printing);
-  const start = scope.querySelector('[data-control="start-custom"]');
-  for (const play of scope.querySelectorAll('[data-play-printing]')) play.disabled = failed || Boolean(mixRefusal);
-  start.disabled = failed || Boolean(refusal || mixRefusal);
-  start.textContent = lab.mechanicIds.length ? labTranslator(locale)('start') : portalTranslator(locale)('startExpedition');
+  for (const play of scope.querySelectorAll('[data-play-printing]')) play.disabled = failed || !canStartMix(mix);
 }
 
 export function filterPool(select) {
@@ -148,12 +166,13 @@ export function filterPool(select) {
 }
 
 export function encounterDetails(printing, locale) {
-  if (printing.gameId) return paragraph(sourceTitle(printing, locale)) + paragraph(trialNotice(locale)) + minigameRules(printing.gameId, locale);
+  const provenance = sourceLines(printing, locale, true).map(line => paragraph(line)).join('') + paragraph(printing.id);
+  if (printing.gameId) return provenance + paragraph(trialNotice(locale)) + minigameRules(printing.gameId, locale);
   const t = sandboxTranslator(locale), tt = towerTranslator(locale);
   const def = resolveEncounterPrinting(printing), endpoint = encounterEndpoint(printing);
   const names = list => list.map(person => sandboxName(person, locale)).join(locale === 'zh' ? '、' : ', ');
   const line = (key, text) => paragraph(`${t(key)}: ${text}`);
-  return `${line('source', sourceTitle(printing, locale))}${line('variant', t(printing.variant))}
+  return `${provenance}${line('variant', t(printing.variant))}
     ${printing.site === 'peaceful' ? paragraph(t('peaceful')) : ''}
     ${faces.get(printing.faceId) > 1 ? paragraph(t('shared')) : ''}
     ${def.enemies ? line('formation', def.enemies.map(enemy => `${sandboxName(enemy, locale)} (${enemy.maxHp} HP)`).join(' · ')) : ''}
@@ -165,12 +184,12 @@ export function encounterDetails(printing, locale) {
 
 export const runPoolButton = locale => button('run-encounter-pool', esc(sandboxTranslator(locale)('runPool')), 'aria-haspopup="dialog"');
 export function runPoolMarkup(pool, locale, loot) {
-  const t = sandboxTranslator(locale), { n, line } = summary(pool, locale);
+  const t = sandboxTranslator(locale), { n, line } = poolSummary(pool, locale);
   // Only the saved selections are passed in; never use even the public map here.
   const mix = loot ? `<section class="sandbox-mix-summary"><h3>${esc(t('mix'))}</h3>
     ${paragraph(`${t('lootJobs')}: ${loot.jobIds.map(id => sandboxText(getTravelerJob(id).name, locale)).join(' / ')}`)}
     ${paragraph(`${t('includeLocal')}: ${t(loot.includeLocal ? 'on' : 'off')}`)}</section>` : '';
   return `${paragraph(line)}${paragraph(t('readOnly'))}${mix}<div class="sandbox-folds sandbox-run-list">${ENCOUNTER_KINDS.map(kind =>
     `<details><summary><span>${esc(t(kind))}</span><strong>${n[kind]}</strong></summary>${pool[kind].length ?
-      `<ul>${pool[kind].map(encounterPrinting).map(printing => `<li><strong>${esc(sandboxText(printing.title, locale))}</strong>${printingMeta(printing, locale)}</li>`).join('')}</ul>` : paragraph(t('empty'))}</details>`).join('')}</div>`;
+      `<ul>${pool[kind].map(encounterPrinting).map(printing => `<li><strong>${esc(sandboxText(printing.title, locale))}</strong>${printingMeta(printing, locale, false)}</li>`).join('')}</ul>` : paragraph(t('empty'))}</details>`).join('')}</div>`;
 }

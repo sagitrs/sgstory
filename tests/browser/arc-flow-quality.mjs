@@ -183,7 +183,8 @@ async function draft(h, state, check) {
     const scaledEnglish = p.sample.locale === 'en' && ['scale', 'combined'].includes(p.sample.mode);
     assert.ok(await p.evaluate((s, allowWrap) => {
       const range = document.createRange();
-      range.selectNodeContents(document.querySelector(s));
+      const node = document.querySelector(s);
+      range.selectNodeContents(node.querySelector('span') ?? node);
       const lines = [...range.getClientRects()].filter(r => r.width && r.height).map(r => r.y + r.height / 2);
       if (!lines.length) return false;
       if (allowWrap) return new Set(lines.map(y => Math.round(y / 10))).size <= 2;

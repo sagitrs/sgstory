@@ -623,7 +623,7 @@ function storyBatch({ root, host, audio, signal, plan, old, targetId, done }) {
     function badge(kind, point, f, text) {
       const node = fx(kind, point, f, 'impact-pill');
       node.textContent = text;
-      node.style.fontSize = text.length > 6 ? '14px' : '17px';
+      node.style.fontSize = text.length > 6 ? '14px' : '16px';
       const w = node.offsetWidth / 2;
       place(node, clamp(point[0], bounds.left + w, bounds.right - w),
         clamp(point[1], bounds.top + 15, bounds.bottom - 15));

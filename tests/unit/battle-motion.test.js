@@ -143,6 +143,7 @@ for (const pace of ['standard', 'fast']) test(pace + ' one clock steps HP, two t
   assert.deepEqual(live.bar.dataset, { impactMs: String(two), impactOrdinal: '1' });
   const floats = fx.host.children.filter(n => n.dataset.impactKind === 'attack');
   assert.deepEqual(floats.map(n => n.textContent), ['−4', '−4']);
+  for (const pill of floats) assert.match(pill.style.fontSize, /^1[4-6]px$/);
   assert.notEqual(floats[0].style.top, floats[1].style.top);
   assert.ok(fx.host.children.every(n => n['aria-hidden'] === 'true' && n.style.pointerEvents === 'none'));
   assert.ok(fx.animations.every(a => a.startTime === 1000 && a.node !== live.button &&

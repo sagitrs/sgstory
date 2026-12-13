@@ -685,7 +685,11 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
       if (modal.open && modal.dataset.sheet === 'preferences') closingToSettings = id;
       return sheet(id, sandboxTranslator(locale)('runPool'), runPoolMarkup(state.pool, locale, state.loot), '', clicked);
     }
-    if (id === 'close-sheet') { modal.close(); return coverage(); }
+    if (id === 'close-sheet') {
+      confirm = picker = null;
+      modal.close();
+      return coverage();
+    }
     if (id === 'confirm-custom' && modal.open) return confirm?.();
     if (id === 'pick-done' && modal.open && picker) return propose(picker.op, picker.spec.title, clicked);
     if (id.startsWith('pick-') && modal.open && picker) {
@@ -866,7 +870,9 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
     };
   }
   function idle({ allowPreferences = false } = {}) {
-    return !signal.aborted && !saving && !awaitingPublication && !gestureActive && !confirm && !picker &&
+    // Native close clears dialog.open before the queued close event clears the callbacks.
+    return !signal.aborted && !saving && !awaitingPublication && !gestureActive &&
+      !(modal.open && (confirm || picker)) &&
       !dialogs.some(dialog => dialog.open &&
         !(allowPreferences && dialog === modal && dialog.dataset.sheet === 'preferences'));
   }

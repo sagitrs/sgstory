@@ -14,9 +14,10 @@ export const TABLES = {
 };
 export const PACKAGES = {
   'story-quick': 'src/ui/worlds-app.js',
-  'story-current': 'src/ui/arc-presenter.js',
+  'story-current': 'src/ui/worlds-app.js',
   'story-legacy': 'src/ui/worlds-view.js',
-  'sandbox-editor': 'src/ui/custom-view.js',
+  'story-returns': 'src/ui/custom-storage.js',
+  'sandbox-editor': 'src/ui/custom-app.js',
   'tavern-lobby': 'src/ui/tavern-app.js',
   'table-forge-overheat': 'src/engine/forge-overheat.js',
   'table-kiln-cup-duel': 'src/engine/pantheon-cup-duel.js',
@@ -75,9 +76,10 @@ for (const [group, names] of Object.entries(DRAW_SOURCES)) {
 }
 export const CARD_SURFACES = words('hand draft shop inspector legacy keepsake');
 export const PHASES = {
-  index: ['story-quick', 'story-current', 'story-legacy'],
-  worlds: ['story-quick', 'story-current', 'story-legacy'],
-  custom: ['sandbox-editor'], tavern: ['tavern-lobby', ...Object.keys(TABLES)],
+  index: ['story-quick', 'story-current', 'story-legacy', 'story-returns', 'tavern-lobby', 'sandbox-editor'],
+  worlds: ['story-quick', 'story-current', 'story-legacy', 'story-returns', 'tavern-lobby', 'sandbox-editor'],
+  custom: ['sandbox-editor', 'story-quick', 'story-current', 'tavern-lobby'],
+  tavern: ['tavern-lobby', ...Object.keys(TABLES), 'story-quick', 'story-current', 'sandbox-editor'],
   classic: [], kiln: [],
 };
 const story = ['story-quick', 'story-current', 'story-legacy'];
@@ -126,7 +128,16 @@ export function projectTavernTableCount(repoRoot = ROOT) {
 const dynamicTargets = ui(`arc-panels arc-link traveler-storage custom-storage pantheon-cup-view pantheon-art
   pantheon-audio pantheon-fx tower-view arc-art story-envelope story-legacy story-host entry-shell
   worlds-app tavern-app custom-app context-view release-panel release-client offline-run`);
-const routerEntries = new Set(['index', 'worlds', 'tavern', 'custom']);
+const routerEntries = ['index', 'worlds', 'tavern', 'custom'];
+const HOST_STYLES = {
+  index: styles('entry lifecycle context'),
+  worlds: styles('main worlds battle-stage minigame arc-panels arc-stage arc-art lifecycle context'),
+  custom: styles('main worlds battle-stage minigame sandbox-entry lifecycle context'),
+  tavern: styles('main worlds minigame tavern lifecycle context'),
+  kiln: styles('main kiln worlds lifecycle context'),
+  classic: styles('main lifecycle context'),
+};
+const routerStyles = new Set(routerEntries.flatMap(key => HOST_STYLES[key]));
 
 function linkedStyles(html, allowed) {
   const result = [];
@@ -157,8 +168,10 @@ export function getSourceInventory(options = ROOT) {
     assert.deepEqual(tracked.split('\0').filter(Boolean).sort(), expected, 'untracked or orphan art');
   }
   const entries = structuredClone(ENTRYPOINTS);
-  const extra = styles('entry lifecycle context sandbox-entry').filter(path => existsSync(join(repoRoot, path)));
-  const css = [...new Set(Object.values(entries).flatMap(e => [...e.css, ...e.lazyCss])), ...extra];
+  const packages = { ...PACKAGES };
+  if (existsSync(join(repoRoot, 'src/ui/entry-shell.js'))) packages['story-quick'] = 'src/ui/entry-shell.js';
+  if (existsSync(join(repoRoot, 'src/ui/story-legacy.js'))) packages['story-legacy'] = 'src/ui/story-legacy.js';
+  const css = [...new Set(Object.values(HOST_STYLES).flat())].filter(path => existsSync(join(repoRoot, path)));
   for (const [key, entry] of Object.entries(entries)) {
     const html = read(entry.html);
     const markup = html.replace(/<!--[\s\S]*?-->/g, '');
@@ -180,7 +193,7 @@ export function getSourceInventory(options = ROOT) {
   // prepareHost can switch among all four router entries without a new document.
   const styleRecords = css.map(path => ({
     path, modes: ENTRIES.filter(key => entries[key].css.includes(path) || entries[key].lazyCss.includes(path) ||
-      (routerEntries.has(key) && path !== 'src/ui/styles/kiln.css')),
+      HOST_STYLES[key].includes(path) || (routerEntries.includes(key) && routerStyles.has(path))),
   }));
   const dynamicImports = dynamicTargets.filter(path => existsSync(join(repoRoot, path)));
   for (const path of css) {
@@ -188,11 +201,11 @@ export function getSourceInventory(options = ROOT) {
     assert(!/@import\b|url\(\s*["']?(?!["'#])/i.test(text), 'unregistered CSS dependency ' + path);
   }
   for (const path of [...boot, ...css, ...MEDIA.map(a => a.path), ...DICTIONARIES, ...INLINE_STYLES,
-    ...Object.values(PACKAGES), 'manifest.webmanifest']) {
+    ...Object.values(packages), 'manifest.webmanifest']) {
     const stat = lstatSync(join(repoRoot, path));
     assert(stat.isFile() && stat.size, 'missing source ' + path);
   }
-  return structuredClone({ entries, packages: PACKAGES, modes: MODES, phases: PHASES, css, inlineStyles: INLINE_STYLES,
+  return structuredClone({ entries, packages, modes: MODES, phases: PHASES, css, inlineStyles: INLINE_STYLES,
     styles: styleRecords, cssImports: [], dynamicImports,
     worker: 'tools/experience/worker.js', manifest: 'manifest.webmanifest',
     drawSources: DRAW_SOURCES, cardSurfaces: CARD_SURFACES,

@@ -126,14 +126,42 @@ test('build inventory follows actual HTML and limits dynamic imports and index m
   for (const name of ['assets', 'src', 'manifest.webmanifest', ...ENTRIES.map(key => key + '.html')]) {
     cpSync(join(ROOT, name), path(name), { recursive: true });
   }
-  put(path('src/ui/styles/entry.css'), 'body{}');
-  put(path('src/ui/story-host.js'), 'export {}');
+  for (const file of ['entry-shell', 'story-legacy']) rmSync(path('src/ui/' + file + '.js'), { force: true });
+  const fallback = getSourceInventory(path());
+  assert.equal(fallback.packages['story-quick'], 'src/ui/worlds-app.js');
+  assert.equal(fallback.packages['story-legacy'], 'src/ui/worlds-view.js');
+  for (const file of ['entry', 'lifecycle', 'context', 'sandbox-entry']) {
+    put(path('src/ui/styles/' + file + '.css'), 'body{}');
+  }
+  for (const file of ['entry-shell', 'story-host', 'story-legacy']) put(path('src/ui/' + file + '.js'), 'export {}');
   const page = '<link href="./src/ui/styles/entry.css" rel="stylesheet">' +
     '<link rel="stylesheet" href="./src/ui/styles/main.css"><script src="./src/ui/mode-launcher.js"></script>';
   put(path('index.html'), page);
   const next = getSourceInventory({ source: path() });
   assert.deepEqual(next.entries.index.styles, ['src/ui/styles/entry.css', 'src/ui/styles/main.css']);
   assert(next.dynamicImports.includes('src/ui/story-host.js'));
+  assert.equal(next.packages['story-quick'], 'src/ui/entry-shell.js');
+  assert.equal(next.packages['story-current'], 'src/ui/worlds-app.js');
+  assert.equal(next.packages['story-legacy'], 'src/ui/story-legacy.js');
+  assert.equal(next.packages['story-returns'], 'src/ui/custom-storage.js');
+  assert.equal(next.packages['sandbox-editor'], 'src/ui/custom-app.js');
+  assert.equal(next.packages['tavern-lobby'], 'src/ui/tavern-app.js');
+  const story = ['story-quick', 'story-current', 'story-legacy', 'story-returns', 'tavern-lobby', 'sandbox-editor'];
+  assert.deepEqual(next.entries.index.optional, story);
+  assert.deepEqual(next.entries.worlds.optional, story);
+  assert.deepEqual(next.entries.custom.optional, ['sandbox-editor', 'story-quick', 'story-current', 'tavern-lobby']);
+  assert.deepEqual(next.entries.tavern.optional,
+    ['tavern-lobby', ...Object.keys(TABLES), 'story-quick', 'story-current', 'sandbox-editor']);
+  assert.deepEqual(next.entries.classic.optional, []);
+  assert.deepEqual(next.entries.kiln.optional, ['src/ui/styles/worlds.css']);
+  assert.equal(next.styles.length, 13);
+  for (const style of next.styles) {
+    const name = style.path.split('/').at(-1);
+    const expected = ['main.css', 'lifecycle.css', 'context.css'].includes(name) ? ENTRIES :
+      name === 'kiln.css' ? ['kiln'] : ENTRIES.filter(key => key !== 'classic' && (key !== 'kiln' || name === 'worlds.css'));
+    assert.deepEqual(style.modes, expected, name);
+  }
+  assert.throws(() => sourceAsset('./assets/art/pantheon/tarot-back.webp', 'index'), /unknown asset/);
   put(path('index.html'), page.replace('entry.css', 'unregistered.css'));
   assert.throws(() => getSourceInventory({ root: path(), source: path() }), /unknown stylesheet/);
 });
@@ -271,6 +299,7 @@ test('rehashed graphs still fail independent schema, prefix, closure, module and
   const path = workspace(t);
   const cases = [
     [g => { g.extra = true; }, /schema fields/],
+    [g => { delete g.entries['story-returns']; }, /schema fields/],
     [g => { g.assets.style.url = '../x'; }, /asset URL/],
     [g => { g.assets.style.url = 'o/%252e'; }, /asset URL/],
     [g => { g.entries.index.optional.push('shared'); }, /overlap/],

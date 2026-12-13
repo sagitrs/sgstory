@@ -281,7 +281,7 @@ export function bindInteraction(root, { getContext, onChange, onAction, onReject
       if (target) {
         if (!target.disabled) tapTarget(target);
       } else if (!event.target.closest('dialog, .sold') &&
-        !['locale', 'details', 'settings', 'prev', 'next'].includes(event.target.closest('[data-control]')?.dataset.control)) clear();
+        !['locale', 'details', 'settings', 'prev', 'next', 'combat-sound', 'combat-info'].includes(event.target.closest('[data-control]')?.dataset.control)) clear();
     }
   });
   function clear() {

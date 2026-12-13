@@ -584,3 +584,18 @@ test('a new presentation during click capture cannot inherit the validated point
   f.button.click();
   assert.deepEqual(f.actions, [command('strike', 'enemy-1')]);
 });
+
+for (const control of ['combat-sound', 'combat-info']) {
+  test(`tapping ${control} preserves the selected card and leaves confirmation available`, () => {
+    const f = interactionFixture();
+    const selection = f.gesture;
+    f.hit = f.element({ control });
+    f.press({}, f.hit);
+    f.up({}, f.hit);
+    assert.deepEqual(f.clicks, [control]);
+    assert.strictEqual(f.gesture, selection);
+    assert.deepEqual(f.actions, []);
+    f.button.click();
+    assert.deepEqual(f.actions, [command('strike', 'enemy-1')]);
+  });
+}

@@ -33,8 +33,10 @@ function fixture(root, id = A, change = () => {}) {
     put(join(root, url), text);
     assets[key] = { url, imports, bytes: Buffer.byteLength(text), sha256: sha(text) };
   }
-  const js = 'import "./shared-123.js";export const next=()=>import("./lazy-123.js")';
-  const shared = 'import "./main-123.js";export const origin=x=>new URL(x,"https://sgstory.invalid")', lazy = 'export default "桌' + id[0] + '"';
+  const js = 'import "./shared-123.js";export const next=()=>import("./lazy-123.js");' +
+    'export const origin=x=>new URL(x,"https://sgstory.invalid")';
+  const shared = 'export * from "./main-123.js";'.padEnd(2049);
+  const lazy = 'export default "桌' + id[0] + '"';
   const css = 'body{color:red}';
   asset('main', dir + 'js/main-123.js', js, ['shared', 'lazy']);
   asset('shared', dir + 'js/shared-123.js', shared, ['main']);
@@ -271,6 +273,39 @@ test('artifact perimeter rejects foreign files, symlinks, remote URLs and inject
     put(path('bad/runtime.js'), text);
     assert.throws(() => inventory(path('bad')), /external|runtime/);
   }
+});
+
+test('split outputs allow internal wrappers and one tiny helper while requiring registered sources', t => {
+  const path = workspace(t);
+  const root = path('site');
+  const { main, shared, lazy } = fixture(root);
+  const meta = path('site.meta/metafile.json');
+  const graph = JSON.parse(readFileSync(meta));
+  const entry = graph.outputs[main.url], wrapper = graph.outputs[shared.url], helper = graph.outputs[lazy.url];
+  entry.imports = [{ path: shared.url }, { path: lazy.url }];
+  wrapper.inputs = {};
+  wrapper.imports = [{ path: main.url }];
+  helper.inputs = {};
+  helper.imports = [];
+  function check() {
+    put(meta, JSON.stringify(graph));
+    return audit({ root, all: true });
+  }
+  assert.equal(check().current, A);
+  wrapper.inputs['src/ui/unknown.js'] = {};
+  assert.throws(check, /unregistered bundled input/);
+  wrapper.inputs = {};
+  wrapper.imports = [{ path: main.url, external: true }];
+  assert.throws(check, /unresolved output import/);
+  wrapper.imports = [{ path: 'missing.js' }];
+  assert.throws(check, /unresolved output import/);
+  wrapper.imports = [];
+  assert.throws(check, /unexpected runtime helper/);
+  wrapper.imports = [{ path: main.url }];
+  entry.inputs = {};
+  assert.throws(check, /no JS output with registered inputs/);
+  entry.imports = [];
+  assert.throws(check, /unexpected runtime helper/);
 });
 
 test('bundled vendor input is rejected even when the output has no package markers', t => {

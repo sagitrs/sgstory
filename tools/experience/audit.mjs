@@ -308,13 +308,24 @@ function checkInputs(root, id, files) {
     }
   }
   const pending = new Set([...files.keys()].filter(key => key.startsWith('r/' + id + '/js/')));
+  let hasSources = false, hasHelper = false;
   for (const [name, output] of Object.entries(outputs)) {
+    const imports = output.imports ?? [];
+    assert(Array.isArray(imports) && imports.every(edge => !edge.external && Object.hasOwn(outputs, edge.path)),
+      'unresolved output import ' + name);
     if (!name.endsWith('.js')) continue;
     const target = 'r/' + id + '/js/' + basename(name);
     assert(pending.delete(target) && output.bytes === files.get(target).bytes, 'unmatched output ' + name);
     const sources = Object.keys(output.inputs);
-    assert(sources.length && sources.every(key => Object.hasOwn(inputs, key)), 'unregistered bundled input');
+    assert(sources.every(key => Object.hasOwn(inputs, key)), 'unregistered bundled input');
+    if (sources.length) hasSources = true;
+    // Splitting can emit internal re-export wrappers and one small standalone runtime.
+    else if (!imports.length) {
+      assert(!hasHelper && output.bytes <= 2048, 'unexpected runtime helper ' + name);
+      hasHelper = true;
+    }
   }
+  assert(hasSources, 'no JS output with registered inputs');
   assert.equal(pending.size, 0, 'missing JS output provenance');
   return sha(raw);
 }

@@ -54,6 +54,7 @@ async function mount(t, { raw = null, pending = null, enabled = true, coordinato
       querySelector: key => elements.get(key) ?? null, querySelectorAll: () => [], contains: () => true,
       matches: () => false, closest(selector) {
         if (selector === '[data-card-id]' && this.dataset.cardId) return this;
+        if (selector === '[data-target-id]' && this.dataset.targetId) return this;
         if (selector === '[data-arc-action]' && this.dataset.arcAction) return this;
         if (selector === '[data-control]' && this.dataset.control) return this;
         return null;
@@ -621,4 +622,45 @@ test('shop leave commits the current pass without a confirmation in either fold'
     assert.deepEqual(p.commits.map(c => c.verbId), ['pass']);
     assert.equal(p.projections[0].revision, 23);
   }
+});
+
+test('rapid End Turn repeats are suppressed only until another command commits', async t => {
+  const p = await mount(t, { real: campaign(0), preference: '0' });
+  let now = 100;
+  t.mock.method(performance, 'now', () => now);
+  p.click('end-turn', true, 0);
+  await settled();
+  now += 100;
+  p.click('end-turn', true, 0);
+  await settled();
+  assert.deepEqual(p.commits.map(c => c.type), ['END_TURN']);
+  p.card('card-3');
+  const enemy = p.element();
+  enemy.dataset.targetId = 'enemy-1';
+  p.click('', false, 0, enemy);
+  await settled();
+  now += 170;
+  p.click('end-turn', true, 0);
+  await settled();
+  assert.deepEqual(p.commits.map(c => c.type), ['END_TURN', 'PLAY_CARD', 'END_TURN']);
+  assert.equal(p.writes.length, 3);
+});
+
+test('hiding disarms End Turn and allows only unguarded direct commits', async t => {
+  const p = await mount(t, { real: campaign(0) });
+  p.click('end-turn', true);
+  assert.equal(p.end.dataset.endArmed, '');
+  document.hidden = true;
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(p.end.dataset.endArmed, undefined);
+  assert.equal(p.end.textContent, 'End turn');
+  p.click('end-turn', true);
+  assert.equal(p.end.dataset.endArmed, undefined);
+  assert.deepEqual(p.quotes, []);
+  p.sync('0');
+  p.click('end-turn', true);
+  await settled();
+  assert.deepEqual(p.commits.map(c => c.type), ['END_TURN']);
+  assert.deepEqual(p.writes, [WORLDS_SAVE_KEY]);
+  assert.deepEqual(p.projections, []);
 });

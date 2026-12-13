@@ -313,6 +313,7 @@ function reverify({ force = false, localeChanged = false, turn, raw } = {}) {
   if (changed) {
     retirePresentation();
     readStory(turn, raw);
+    if (snapshot?.campaignId !== screenState?.campaignId || snapshot?.revision !== screenState?.revision) lastEnd = -Infinity;
     session = baseSession(snapshot);
     state = presented(session);
     failed = !unavailable && storyRaw === undefined;
@@ -400,7 +401,7 @@ function liveEnd(node) {
     fight?.kind === 'fight' && fight.combat?.phase === COMBAT_PHASES.PLAYER &&
     view.choices.some(c => c.enabled && c.intent?.type === 'END_TURN') &&
     node === control('end-turn') && bands.contains(node) && !node.matches(':disabled, [aria-disabled="true"]') &&
-    gestureState.mode === 'idle' && !blocked() && !invalidated && !document.hidden &&
+    gestureState.mode === 'idle' && !blocked() && !invalidated && !(document.hidden && (guardEnabled || armedEnd)) &&
     !modal.open && !root.querySelector('.inspector').open && renderedHash === location.hash;
 }
 
@@ -627,6 +628,7 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [], ol
         ['hungoverCleared', 'noUnownedRelic', 'eraCurseCleared', 'eraInputLimitRetreat'].includes(fact.key)).map(fact => fact.key) };
     if (action?.verbId !== 'buy') subhand = null;
     dismissed = null;
+    if (action?.type !== 'END_TURN' || leftCombat) lastEnd = -Infinity;
     snapshot = published;
     session = nextSession;
     state = next;

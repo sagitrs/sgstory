@@ -129,11 +129,6 @@ export function inspectorMarkup(model, locale, panel = 'grid', stackKey, story =
 // A rebuilt grid owns its own decode callbacks. Ignore retired grids and
 // leave the user's newer scroll position alone if decoding finishes late.
 function restoreGrid(grid, scroll) {
-  for (const art of grid.querySelectorAll('.inspector-tile .art')) {
-    const height = art.closest('[data-card-category="relic"]') ? '62px' : '105px';
-    art.style.flex = `0 0 ${height}`;
-    art.style.height = height;
-  }
   const clamp = () => Math.max(0, Math.min(scroll, grid.scrollHeight - grid.clientHeight));
   grid.scrollTop = clamp();
   if (!scroll) return;

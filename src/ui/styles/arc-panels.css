@@ -49,7 +49,9 @@
   min-width: var(--arc-control-min);
   min-height: var(--arc-control-min);
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  border: 1px solid var(--arc-line); border-radius: var(--arc-radius);
+  /* Spec §6.4: interactive corners are 5px, not the 12px card aesthetic.
+     A 12px radius pushes a 3px-inset corner point outside the hit box. */
+  border: 1px solid var(--arc-line); border-radius: 5px;
   padding: 8px 12px; background: var(--arc-panel); color: inherit;
   font: 700 .9375rem/1.2 system-ui, sans-serif; text-decoration: none;
   touch-action: manipulation;

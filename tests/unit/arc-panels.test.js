@@ -451,6 +451,16 @@ test('CSS is strictly scoped under [data-arc] and exposes custom properties', ()
   assert.match(CSS, /@media \(prefers-reduced-motion: reduce\)/);
 });
 
+test('interactive controls keep the Spec §6.4 5px hit corner radius', () => {
+  // A 12px corner pushes the 3px-inset diagonal point (distance 12.73px) outside
+  // the control, so every clickable button/link must use the 5px hit radius.
+  const rule = CSS.match(/\[data-arc\] \.arc-control \{[^}]*\}/)?.[0] ?? '';
+  assert.match(rule, /border-radius: 5px;/, 'arc-control must use a 5px corner radius');
+  assert.doesNotMatch(rule, /border-radius: var\(--arc-radius\)/, 'arc-control must not inherit the 12px card radius');
+  // The 12px card aesthetic survives for non-interactive frames.
+  assert.match(CSS, /--arc-radius: 12px;/);
+});
+
 test('buttons use safe semantics and focusable controls are labelled', () => {
   for (const { panel: name, case: caseName } of STATES) {
     const screen = arcPanel({ name, ...panelCase(caseName, 'en') });

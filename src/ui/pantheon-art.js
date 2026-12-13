@@ -1,7 +1,9 @@
+import { absoluteArtUrl } from './asset-url.js';
+
 // Normalized landmarks are shared with the effects layer. No runtime ledger read.
 function asset(key, w, h, aim, contact) {
   return [key, Object.freeze({
-    src: new URL('../../assets/art/pantheon/' + key + '.webp', import.meta.url).href,
+    src: absoluteArtUrl(`./assets/art/pantheon/${key}.webp`),
     w, h, aim: Object.freeze(aim), contact: Object.freeze(contact),
   })];
 }
@@ -314,6 +316,7 @@ function pump() {
 }
 
 function request(key, current) {
+  if (!PANTHEON_ART[key]?.src) return Promise.resolve();
   if (ready.has(key)) return Promise.resolve(ready.get(key));
   let job = pending.get(key);
   if (!job) {

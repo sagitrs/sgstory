@@ -1079,11 +1079,8 @@ function stage(layer, shot, after, plan, animate, signal, paintArt, fast) {
 // With no-store, Chrome can transfer the same WebP again even for cloneNode().
 // If the stage already saw repeated transfers, paint the batch off-document:
 // B1 then supplies its complete SVGs without attempting connected image clones.
-const artURLs = new Set([
-  ...Object.values(PANTHEON_ART).map(entry => entry.src),
-  ...[...Object.keys(pairs), 'back'].map(id =>
-    new URL('../../assets/art/pantheon/tarot-' + id + '.webp', import.meta.url).href),
-]);
+// The same catalog drives decode and timing, including both sides of the tarot.
+const artURLs = new Set(Object.values(PANTHEON_ART).map(entry => entry.src).filter(Boolean));
 function repeatedArtTransfers(doc) {
   const timing = doc.defaultView?.performance;
   return !!timing?.getEntriesByName && [...artURLs].some(src =>

@@ -487,7 +487,7 @@
     object-position: bottom;
   }
   &[data-keeper-pose="calm"] .pantheon-keeper-art { animation: pantheon-breathe 5.4s ease-in-out infinite; }
-  &[data-keeper-pose="reeling"] .pantheon-keeper-art { animation: pantheon-reel 3.4s ease-in-out infinite; }
+  &[data-keeper-pose="reeling"] .pantheon-keeper-art { inset-inline: 7px; animation: pantheon-reel 3.4s ease-in-out infinite; }
   & [data-wax] {
     position: absolute;
     inset: 12% 13% auto auto;
@@ -501,7 +501,31 @@
   & :is([data-tolerance], .feedback, .menu) { background: #201414ed; border-radius: 4px; }
   & [data-trial], & .menu { font: 12px/18px system-ui, sans-serif; }
   & .menu { grid-template-columns: 40% 60%; }
-  & .feedback p { font: 12px/15px system-ui, sans-serif; }
+  & .feedback p {
+    font: 13px/15px system-ui, sans-serif;
+    min-width: 0;
+    height: 100%;
+    max-height: 45px;
+    align-content: center;
+  }
+  & .feedback .mini {
+    order: -1;
+    flex: 0 0 24px;
+    height: 36px;
+    position: relative;
+    visibility: hidden;
+    pointer-events: none;
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  & .mini > [data-mini-slot] { position: absolute; inset: 0; visibility: hidden; }
+  & .mini:is([data-preview-slot="0"], [data-preview-slot="1"], [data-preview-slot="2"],
+    [data-preview-slot="3"], [data-preview-slot="4"]),
+  & .mini[data-preview-slot="0"] > [data-mini-slot="0"],
+  & .mini[data-preview-slot="1"] > [data-mini-slot="1"],
+  & .mini[data-preview-slot="2"] > [data-mini-slot="2"],
+  & .mini[data-preview-slot="3"] > [data-mini-slot="3"],
+  & .mini[data-preview-slot="4"] > [data-mini-slot="4"] { visibility: visible; }
 
   /* One grid cell per slot. Art and transparent controls share its containing block. */
   & .cups > section { display: block; position: relative; min-width: 0; }
@@ -548,26 +572,53 @@
     --face: #38232a;
     position: relative;
     isolation: isolate;
-    gap: 1px;
-    padding: 0 1px;
-    font: 12px/15px system-ui, sans-serif;
+    display: block;
+    min-width: 0;
+    border: 1px solid #97714f;
+    padding: 0;
   }
-  & .tarot [data-locked="true"] { --face: #292326; filter: none; color: #dfd3cb; }
-  & .tarot [data-locked="true"] svg { color: #c6b3a5; }
-  & .tarot span { color: #ffdc95; }
   & .back {
     position: absolute;
+    inset: 1px;
     z-index: -1;
     pointer-events: none;
-    inset: 3px 4px 5px;
-    border: 1px solid #b88a56;
-    border-radius: 5px;
-    box-shadow: inset 0 0 8px #c787452b;
+    overflow: hidden;
+    background: #1d1211;
+    border-radius: 6px;
   }
-  & .tarot :nth-child(1) > .back { transform: translateY(3px) rotate(-4deg); }
-  & .tarot :nth-child(2) > .back { transform: translateY(1px) rotate(-2deg); }
-  & .tarot :nth-child(4) > .back { transform: translateY(1px) rotate(2deg); }
-  & .tarot :nth-child(5) > .back { transform: translateY(3px) rotate(4deg); }
+  & .back > :is(canvas, img, svg),
+  & [data-mini-slot] > :is(canvas, img, svg) {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    pointer-events: none;
+  }
+  & .tarot button > span {
+    position: absolute;
+    inset: 2px auto auto 2px;
+    padding-inline: 3px;
+    border-radius: 5px 1px;
+    background: #241510;
+    color: #ffdc95;
+    font: bold 13px/17px system-ui, sans-serif;
+  }
+  & .tarot button > b {
+    position: absolute;
+    inset: auto 1px 1px;
+    height: 28px;
+    border-radius: 0 0 6px 6px;
+    background: #271712;
+    color: #fff3db;
+    font: bold 11px/14px system-ui, sans-serif;
+    letter-spacing: -.2px;
+  }
+  & .tarot em { display: block; font-style: normal; font-weight: normal; }
+  & .tarot [data-locked="true"] { filter: none; }
+  & .tarot [data-locked="true"] .back { filter: saturate(.35) brightness(.65); }
+  & .tarot [data-playable] { border-color: #edb958; }
+  & .tarot [aria-pressed="true"] { outline: 2px solid #ffed89; outline-offset: -2px; }
+  & .tarot [aria-pressed="true"] > b { background: #751829; }
   & .clasp {
     position: absolute;
     top: 8px;
@@ -588,14 +639,11 @@
     background: radial-gradient(ellipse 3px 4px, transparent 40%, #cabcab 50% 80%, transparent 90%) 0 0 / 6px 6px;
     pointer-events: none;
   }
-  @container (max-width: 355px) {
-    & .tarot button { font-size: 11px; letter-spacing: -.2px; padding-inline: 0; }
-  }
 
   &[data-drunk-tier="0"] { --edge: rgb(23 16 16 / 14%); }
-  &[data-drunk-tier="1"] { --edge: rgb(228 126 30 / 22%); --tilt: .35deg; --period: 5.8s; }
-  &[data-drunk-tier="2"] { --edge: rgb(157 27 18 / 33%); --tilt: .8deg; --period: 4.6s; }
-  &[data-drunk-tier="3"] { --edge: rgb(192 12 22 / 42%); --tilt: 1.2deg; --period: 4s; }
+  &[data-drunk-tier="1"] { --edge: rgb(228 126 30 / 22%); --period: 5.8s; }
+  &[data-drunk-tier="2"] { --edge: rgb(157 27 18 / 33%); --period: 4.6s; }
+  &[data-drunk-tier="3"] { --edge: rgb(192 12 22 / 42%); --period: 4s; }
   & .pantheon-bg {
     position: absolute;
     z-index: -1;
@@ -605,7 +653,6 @@
     background: radial-gradient(ellipse at 50% 26%, #ffa54377, transparent 50%);
     isolation: isolate;
   }
-  & .pantheon-bg::before { box-shadow: inset 0 0 38px 12px var(--edge); border-radius: 12%; }
   & .pantheon-bg > :is(img, svg) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -1; }
   & .pantheon-bg::before, & .pantheon-bg::after {
     content: "";
@@ -613,6 +660,11 @@
     inset: 2% 3%;
     background: radial-gradient(ellipse at 6% 22%, #ffb34e70, transparent 10%),
       radial-gradient(ellipse at 94% 24%, #ff932970, transparent 10%);
+  }
+  & .pantheon-bg::before {
+    inset: 0;
+    border-radius: 0;
+    box-shadow: inset 0 0 38px 12px var(--edge);
   }
   &:not([data-drunk-tier="0"]) .pantheon-bg::before { animation: pantheon-sway var(--period) ease-in-out infinite; }
   & .pantheon-bg::after {
@@ -624,8 +676,7 @@
   &:is([data-drunk-tier="2"], [data-drunk-tier="3"]) .pantheon-bg::after { display: block; }
   &[data-drunk-tier="3"] .pantheon-bg::after { animation: pantheon-pulse 1.15s ease-out infinite; }
   &[data-drunk-tier="3"] [data-meter="player"] { animation: pantheon-heart 1.15s ease-out infinite; }
-  &[data-drunk-tier="2"] [data-playable="high"] .back,
-  &[data-drunk-tier="3"] [data-playable] .back {
+  &:is([data-drunk-tier="2"], [data-drunk-tier="3"]) .tarot [data-playable="high"] {
     border-color: #ffdc74;
     box-shadow: 0 0 5px #ffb33b;
     animation: pantheon-gold 2.6s ease-in-out infinite;
@@ -644,10 +695,7 @@
   0%, 100% { transform: translateX(-2px) rotate(-1.1deg); }
   50% { transform: translateX(2px) rotate(1.1deg); }
 }
-@keyframes pantheon-sway {
-  0%, 100% { transform: translateY(-1px) rotate(calc(-1 * var(--tilt))); }
-  50% { transform: translateY(1px) rotate(var(--tilt)); }
-}
+@keyframes pantheon-sway { 50% { opacity: .85; } }
 @keyframes pantheon-pulse { 0%, 24%, 100% { opacity: .04; } 12%, 35% { opacity: .12; } }
 @keyframes pantheon-heart {
   12%, 35% { box-shadow: inset 0 0 8px #e74420, 0 0 12px #ff492d; }

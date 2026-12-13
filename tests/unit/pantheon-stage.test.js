@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { PANTHEON_PAIRS } from '../../src/engine/pantheon-cup-duel.js';
-import { pantheonMarkup } from '../../src/ui/pantheon-cup-view.js';
-import { claim, cupReplay, double, trial } from '../fixtures/pantheon-cup.js';
+import { handlePantheonControl, pantheonMarkup } from '../../src/ui/pantheon-cup-view.js';
+import { claim, cupCommands, cupReplay, double, trial } from '../fixtures/pantheon-cup.js';
 
 const views = [{ seed: 1 }, trial, double, claim].map(options => cupReplay(options).scene.view);
 const [tray, play, pick, win] = views;
@@ -141,4 +141,74 @@ test('high threshold highlight requires an unlocked play with a legal target', (
   assert.doesNotMatch(render({ phase: 'tray' }), /data-playable/);
   assert.doesNotMatch(render({ phase: 'pick' }), /data-playable/);
   assert.doesNotMatch(render({ hand: [{ ...hand[0], locked: true, why: 'seal' }] }), /data-playable/);
+});
+
+test('cinema reserves five upright art slots and keeps the preview outside the rail', () => {
+  const full = seed => cupReplay({ seed, xpStart: 100, commands: cupCommands('A A A A L') }).scene.view;
+  for (const view of [tray, play, full(20), full(0)]) {
+    const html = pantheonMarkup(view, 'en', { host });
+    assert.match(html, /class="feedback"><p aria-live="polite">[^<]+<\/p>(?:<button [^>]*data-control="pantheon-recap"[^>]*>Recap<\/button>)?<i class="mini" aria-hidden="true"><\/i><\/div>/);
+    assert.doesNotMatch(html, /data-preview-slot|<img|\.webp|assets\//);
+    const rail = html.split('<div class="tarot" data-rail>')[1].split('</div>')[0];
+    const buttons = rail.match(/<button [^>]+>.*?<\/button>/g);
+    assert.equal(buttons.length, view.hand.length);
+    assert.equal(rail, buttons.join('') + '<span aria-hidden="true"></span>'.repeat(5 - buttons.length));
+    for (const { slot, id, min, why } of view.hand) {
+      const button = buttons[slot];
+      const [, attrs, inner] = button.match(/^<button ([^>]+)>(.*)<\/button>$/);
+      assert.ok(attrs.includes(`data-control="pantheon-tarot-${slot}"`));
+      assert.ok(attrs.includes(`data-tarot-slot="${slot}" data-locked="${!!why}"`));
+      assert.equal(attrs.includes('data-sealed'), why === 'seal');
+      assert.match(attrs, /aria-pressed="false" aria-label="([^"]+)" title="\1"/);
+      const [short, micro] = {
+        hermes: ['Judge', 'Peek'], zeus: ['World', 'Sort'], heracles: ['Strength', '×2'],
+        ares: ['Chariot', 'Smash'], hecate: ['Moon', 'Cool'], cupid: ['Lovers', 'Send'], dionysus: ['Fool', 'Take 2'],
+      }[id];
+      const lock = why ? '<i class="clasp" aria-hidden="true"></i>' : '';
+      assert.equal(inner, `<i class="back" data-tarot-art-slot="${slot}" aria-hidden="true"></i><b>${short}<em>${micro}</em></b><span>≥${min}</span>${lock}`);
+    }
+  }
+});
+
+test('cinema preview follows the playable slot through aim, cancellation, focus and submission', () => {
+  const mini = { dataset: {} }, sheets = [], actions = [];
+  const root = {
+    contains: node => node === cup,
+    addEventListener(event, fn) { this[event] = fn; },
+    querySelector: selector => selector === '.feedback .mini' ? mini : { setAttribute() {} },
+    querySelectorAll: selector => selector === '[data-tarot-slot]' ? [card, locked] : [cup],
+  };
+  const control = (id, slots) => ({
+    closest: () => root, dataset: { control: 'pantheon-' + id, ...slots },
+    setAttribute(key, value) { this[key] = value; },
+  });
+  const card = control('tarot-0', { tarotSlot: '0' }), locked = control('tarot-2', { tarotSlot: '2' });
+  const cup = control('cup-2', { cupSlot: '2' });
+  const options = { view: cupReplay(trial).scene.view, locale: 'en', host, modal: { open: false },
+    sheet: id => sheets.push(id), submit: (...args) => actions.push(args) };
+  const click = node => handlePantheonControl(node, options);
+  click(locked);
+  assert.deepEqual(sheets, ['pantheon-tarot-2']);
+  assert.deepEqual(mini.dataset, {});
+  for (const clear of [() => click(card), () => click(control('cancel')),
+    () => root.focusout({ currentTarget: root, relatedTarget: null }), () => click(control('confirm'))]) {
+    click(card);
+    assert.equal(mini.dataset.previewSlot, '0');
+    root.focusout({ currentTarget: root, relatedTarget: cup });
+    click(cup);
+    assert.equal(mini.dataset.previewSlot, '0');
+    assert.equal(card['aria-pressed'], 'true');
+    clear();
+    assert.deepEqual(mini.dataset, {});
+    assert.equal(card['aria-pressed'], 'false');
+  }
+  assert.deepEqual(actions, [['mg-cup-card', '0-2']]);
+});
+
+test('cinema keeps art upright and extends the vignette to all four edges', () => {
+  const css = readFileSync(new URL('../../src/ui/styles/minigame.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(css, /:nth-child\([^)]*\)\s*>\s*\.back/);
+  assert.match(css, /& \.back \{[^}]*position: absolute;\s*inset: 1px;/);
+  assert.match(css, /& \.pantheon-bg::before, & \.pantheon-bg::after \{[^}]*\}\s*& \.pantheon-bg::before \{\s*inset: 0;\s*border-radius: 0;/);
+  for (let i = 0; i < 5; i++) assert.ok(css.includes(`[data-preview-slot="${i}"] > [data-mini-slot="${i}"]`));
 });

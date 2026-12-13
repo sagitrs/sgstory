@@ -240,6 +240,7 @@ export function mountCombatImpact(root, { getPace = () => 'standard', audio } = 
         const values = health?.textContent.match(/(\d+)\s*\/\s*(\d+)/);
         const intent = button.querySelector('.intent');
         Object.assign(tile, { button, health, shield, bar,
+          shieldRect: shield && relative(shield.getBoundingClientRect()),
           hp: values ? Number(values[1]) : null, maxHp: values ? Number(values[2]) : null,
           block: Number(shield?.textContent.match(/\d+/)?.[0] ?? 0),
           barWidth: bar?.style.getPropertyValue('--hp'), intent: intent?.textContent.trim(),
@@ -249,7 +250,9 @@ export function mountCombatImpact(root, { getPace = () => 'standard', audio } = 
     }));
     const card = modern && cardInstanceId !== null &&
       [...root.querySelectorAll('.battle-tray [data-card-id]')].find(node => node.dataset.cardId === cardInstanceId);
+    const rivet = card && card.querySelector('.rivet-dot');
     const playedCard = card && { rect: relative(card.getBoundingClientRect()), type: card.dataset.cardType,
+      rivet: rivet && relative(rivet.getBoundingClientRect()),
       targetMode: card.dataset.cardTarget };
     const discard = modern && root.querySelector('[data-control="discardPile"]');
     const discardPile = discard && relative(discard.getBoundingClientRect());
@@ -620,13 +623,13 @@ function storyBatch({ root, host, audio, signal, plan, old, targetId, done }) {
       host.append(node);
       return node;
     }
-    function badge(kind, point, f, text) {
+    function badge(kind, point, f, text, area = bounds) {
       const node = fx(kind, point, f, 'impact-pill');
       node.textContent = text;
       node.style.fontSize = text.length > 6 ? '14px' : '16px';
       const w = node.offsetWidth / 2;
-      place(node, clamp(point[0], bounds.left + w, bounds.right - w),
-        clamp(point[1], bounds.top + 15, bounds.bottom - 15));
+      place(node, clamp(point[0], area.left + w, area.right - w),
+        clamp(point[1], area.top + 15, area.bottom - 15));
       return node;
     }
     for (const [id, tile] of old.actors) {
@@ -766,7 +769,35 @@ function storyBatch({ root, host, audio, signal, plan, old, targetId, done }) {
       }
       animate(node, [{ opacity: 1 }, { opacity: .95, offset: .45 }, { opacity: 0 }], duration, f.ms);
     }
+    function rivet(f) {
+      // The hand lies outside the battlefield. After a screen change keep
+      // both cues inside the unobstructed former battlefield instead.
+      const card = live && old.playedCard;
+      const tile = actor(f.targetId);
+      if (!card && !tile) return;
+      const area = card ? { left: 0, top: 0, right: game.width, bottom: game.height } : bounds;
+      const dot = card ? card.rivet : tile.shieldRect;
+      const point = dot && shown(dot) ? center(dot) : card
+        ? [card.rect.right - 10, card.rect.top + 10] : center(tile.rect);
+      const x = clamp(point[0], area.left + 12, area.right - 12);
+      const y = clamp(point[1], area.top + 12, area.bottom - 12);
+      const flash = fx('rivet', [x, y], f);
+      flash.dataset.rivetFlash = '';
+      size(flash, 18, 18);
+      Object.assign(flash.style, { borderRadius: '50%', border: '2px solid #fff3b0',
+        background: 'radial-gradient(circle at 35% 30%,white 10%,#ffdc73 35%,#864517 65%,#ffcf58)',
+        boxShadow: '0 0 4px 2px white, 0 0 15px 6px #ffae22', zIndex: '1' });
+      if (!quiet && !f.static) {
+        flash.style.opacity = '0';
+        animate(flash, [{ opacity: 1, scale: .75 }, { opacity: 1, scale: 1.25, offset: .5 },
+          { opacity: 0, scale: 1 }], f.durationMs, f.ms);
+      }
+      const pill = badge('rivet', [x, y + (y - area.top >= 50 ? -35 : 35)], f, label(f), area);
+      pill.dataset.impactTrack = '2';
+      Object.assign(pill.style, { color: '#ffe49b', borderColor: '#edba54', zIndex: '1' });
+    }
     function show(f, elapsed) {
+      if (f.kind === 'rivet') return rivet(f);
       if (f.kind === 'play') return fly(f);
       if (f.kind === 'windup') return;
       if (f.kind === 'inject' || f.kind === 'land') return inject(f, elapsed);

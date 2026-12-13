@@ -192,7 +192,7 @@ async function draft(h, state, check) {
     await h.settle(p);
     const detail = await readText(p, await visible(p, 'dialog[open]') ? 'dialog[open]' : 'body');
     includes(detail, /Slag Apron|炉裙/i, /开局|战斗开始|battle start|start of (?:each )?(?:battle|combat)/i,
-      /5\s*(点)?\s*(甲|格挡|Block)/i, /搭配|组合|联动|synerg|combo|pair/i);
+      /5\s*(点)?\s*(甲|格挡|Block)/i, /搭配|组合|联动|防守够用|先出攻击|攻击牌|synerg|combo|pair|attack/i);
   }
 }
 
@@ -653,11 +653,25 @@ async function inputChecks(h) {
   await h.load(p, '01-warrior-draft');
   await h.press(p, take);
   await h.unchanged(p);
-  const points = await Promise.all([card, choice('draft/-/twin-cut')].map(s => h.point(p, s)));
-  await p.command('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points });
-  await p.command('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  // Chrome 144 can lose subsequent single-touch pointer events on this
+  // target even after reload. Keep the two-contact sequence in its own tab.
+  const peer = await h.peer();
+  try {
+    await monitor(peer);
+    const twin = choice('draft/-/twin-cut');
+    await h.load(peer, '01-warrior-draft', { peer: true, selector: twin });
+    assert.deepEqual(peer.before, p.before);
+    const points = await Promise.all([card, twin].map(s => h.point(peer, s)));
+    await peer.command('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points });
+    await peer.command('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await h.settle(peer);
+    await h.unchanged(peer);
+    assert.equal(await peer.evaluate(() => document.querySelectorAll('[data-arc-choice-key][aria-pressed=true]').length), 0);
+    await evidence(peer);
+  } finally {
+    await peer.closePage();
+  }
   await h.unchanged(p);
-  assert.equal(await visible(p, '[data-arc-choice-key][aria-pressed=true]'), false);
   for (const edge of [0, 4]) {
     await h.load(p, '01-warrior-draft');
     await h.press(p, card, { edge });

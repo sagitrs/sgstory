@@ -28,6 +28,9 @@ if (out) {
 }
 
 const shared = ['/assets/icon.svg', '/src/ui/styles/main.css',
+  '/src/ui/styles/lifecycle.css', '/src/ui/styles/context.css',
+  ...'asset-url legacy-shell context-model context-view mount-scope offline-run cache-protocol presentation-life release-client release-schema version-probe release-panel'
+    .split(' ').map(name => '/src/ui/' + name + '.js'),
   ...[
     ['engine', 'combat effects rng run serialize topology types'],
     ['worlds', 'affliction-cards builders floor20-base floor21-kiln floor22-marsh floor23-spire hero-rogue hero-warrior heroes index starter'],
@@ -37,7 +40,7 @@ const shared = ['/assets/icon.svg', '/src/ui/styles/main.css',
   ...['worlds/f20-base', 'worlds/f21-kiln', 'heroes/warrior', 'heroes/rogue', 'cards/strike', 'cards/defend',
     'cards/breaching-blow', 'cards/neutralize', 'cards/smoke-step'].map(name => `/assets/art/${name}.webp`),
 ];
-const kilnPaths = new Set([...shared, '/kiln.html', '/src/ui/styles/kiln.css', '/src/ui/styles/worlds.css', '/src/engine/kiln-contract.js',
+const kilnPaths = new Set([...shared, '/kiln.html', '/manifest.webmanifest', '/src/ui/styles/kiln.css', '/src/ui/styles/worlds.css', '/src/engine/kiln-contract.js',
   '/src/engine/kiln-serialize.js', '/src/worlds/kiln-contract-data.js', '/src/ui/overlay-arrow.js',
   ...['app', 'view', 'copy', 'storage'].map(name => `/src/ui/kiln-${name}.js`),
   ...['enemies/slag-runner', 'enemies/valve-keeper', 'enemies/piston-colossus',
@@ -187,6 +190,7 @@ const arrowHidden = p => p.until(() =>
   document.querySelector('[data-line-preview]').hidden);
 
 async function assertDragging(p, id, dest, { entity, line, tone, delta } = {}) {
+  await p.until(() => getComputedStyle(document.querySelector('svg.targeting-arrow')).visibility === 'visible');
   const visual = await p.evaluate((cardSel, targetSel, { x, y }) => {
     const svg = document.querySelector('svg.targeting-arrow');
     const lock = svg.querySelector('.arrow-lock');
@@ -587,6 +591,7 @@ async function race(kind, width, height, locale, heroId) {
   try {
     for (const p of pages) {
       watchNetwork(p);
+      await p.command('Emulation.setFocusEmulationEnabled', { enabled: true });
       await p.command('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
       await go(p, '/kiln.html');
       await p.until(() => document.querySelector('.bands'));

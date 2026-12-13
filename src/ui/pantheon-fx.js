@@ -1,27 +1,35 @@
-import { keeperPose, paintPantheonArt, PANTHEON_ART } from './pantheon-art.js';
+import { PANTHEON_PAIRS } from '../engine/pantheon-cup-duel.js';
+import { drunkTier, keeperPose, paintPantheonArt, PANTHEON_ART } from './pantheon-art.js';
 
 // Presentation only. The host retains ownership of publication, masking and focus restoration.
 const slots = [0, 1, 2];
 const cardTimes = {
-  ares: [180, 70], dionysus: [170, 60], hermes: [330, 110], heracles: [250, 85],
-  zeus: [460, 145], cupid: [180, 68], hecate: [300, 100],
+  hermes: [1000, 340], hecate: [950, 330], dionysus: [900, 300], ares: [850, 300],
+  heracles: [950, 330], zeus: [1200, 410], cupid: [900, 310],
 };
 const lock = 'mg-cup-lock', reroll = 'mg-cup-reroll', card = 'mg-cup-card', take = 'mg-cup-take';
 
+const validId = id => typeof id === 'string' && Object.hasOwn(cardTimes, id);
+const validTrials = ids => Array.isArray(ids) && [...ids].every(id => typeof id === 'string' && Object.hasOwn(trialNames, id));
+const validTray = tray => Array.isArray(tray) && tray.length === 3 && slots.every(i => validId(tray[i]));
+const validCups = cups => Array.isArray(cups) && cups.length === 3 && slots.every(i => {
+  const c = cups[i];
+  return c && (c.id === null ? c.value === null : validId(c.id) && Number.isInteger(c.value));
+});
+
 function valid(view, act) {
-  if (!view || !Array.isArray(act) || !Number.isInteger(view.round) || view.round < 1 ||
-      ![view.playerTipsy, view.keeperTipsy, view.playerMaxTipsy].every(Number.isFinite) ||
-      ![view.cups, view.hand, view.trialIds, view.tray].every(Array.isArray) ||
-      view.tray.length !== 3 || !view.tray.every(id => typeof id === 'string' && Object.hasOwn(cardTimes, id)) ||
-      !Number.isInteger(view.handCap) || view.handCap < view.hand.length || view.handCap > 5 || view.hand.length > 5 || !view.hand.every(c => c && Object.hasOwn(cardTimes, c.id))) return false;
+  if (!view || !Array.isArray(act) || !Number.isInteger(view.round) || view.round < 1 || view.round > 9 ||
+      ![view.playerTipsy, view.keeperTipsy, view.playerMaxTipsy].every(n => Number.isInteger(n) && n >= 0) ||
+      !Array.isArray(view.cups) || !Array.isArray(view.hand) || !validTrials(view.trialIds) || !validTray(view.tray) ||
+      !Number.isInteger(view.handCap) || view.handCap < view.hand.length || view.handCap > 5 ||
+      ![...view.hand].every(c => validId(c?.id) && Number.isInteger(c.min))) return false;
   const [verb, arg] = act;
   if (verb === lock || verb === reroll)
     return act.length === 1 && view.phase === 'tray' && (verb === lock || !view.rerolled);
-  if (act.length !== 2 || typeof arg !== 'string' || view.cups.length !== 3 ||
-      !view.cups.every(c => c && (c.id === null ? c.value === null : Object.hasOwn(cardTimes, c.id)))) return false;
+  if (act.length !== 2 || typeof arg !== 'string' || !validCups(view.cups)) return false;
   if (verb === take) return ['play', 'pick'].includes(view.phase) && /^[012]$/.test(arg);
   return verb === card && view.phase === 'play' && /^[0-4]-[012x]$/.test(arg) &&
-    view.choices?.[card]?.includes(arg) && !!view.hand[arg[0]];
+    Array.isArray(view.choices?.[card]) && view.choices[card].includes(arg) && !!view.hand[arg[0]];
 }
 
 // Project nested records too. Neither copying the whole scene nor enumerating extra keys is safe.
@@ -46,8 +54,7 @@ export function capturePantheon(root, before, command, locale) {
     const board = find('[data-cinema]') ?? root;
     const cups = slots.map(i => find(`[data-art-box="${i}"]`) ?? find(`[data-cup-slot="${i}"]`));
     const places = board.querySelectorAll?.('.tarot > *') ?? [];
-    const hand = Array.from({ length: Math.max(before.handCap, places.length) },
-      (_, i) => find(`[data-tarot-slot="${i}"]`) ?? places[i]);
+    const hand = Array.from({ length: 5 }, (_, i) => places[i] ?? find(`[data-tarot-slot="${i}"]`));
     const keeper = find('.pantheon-keeper-art') ?? find('[data-stage]');
     const player = find('[data-meter="player"]'), rival = find('[data-meter="keeper"]'), rail = find('[data-rail]');
     const origin = root.getBoundingClientRect();
@@ -67,17 +74,17 @@ export function capturePantheon(root, before, command, locale) {
 }
 
 function shuffle({ cue, sound, time, fast, duration }) {
-  const drop = time(110, 35), start = time(155, 50);
+  const drop = time(190, 66), start = time(300, 100);
   for (const slot of slots) {
-    const delay = slot * time(12, 4);
-    cue('drop', delay, drop, { slot });
+    const delay = slot * time(20, 7);
+    cue('drop', delay, drop + delay, { slot });
     cue('squash', drop + delay, start, { slot });
-    cue('dust', drop + delay, start + time(30, 10), { slot });
+    cue('dust', drop + delay, start, { slot });
   }
   sound('slam', drop);
   cue('settle', drop, start);
-  cue('smoke', drop, start + time(75, 24));
-  const beats = fast ? [50, 122, 185, 240] : [155, 335, 500, 650, 760];
+  cue('smoke', drop, time(460, 155));
+  const beats = fast ? [100, 235, 355, 455] : [300, 610, 900, 1150, 1350];
   for (let i = 1; i < beats.length; i++) {
     const left = (i - 1) % 2;
     cue('hop', beats[i - 1], beats[i], { slots: [left, left + 1] });
@@ -87,14 +94,24 @@ function shuffle({ cue, sound, time, fast, duration }) {
 }
 
 function cast({ cue, sound, time, duration, before, after, arg }) {
-  const id = before.hand[arg[0]].id, slot = Number(arg[2]);
-  const start = before.trialIds.includes('toll') ? time(36, 12) : 0;
-  const beat = fraction => Math.max(start, Math.round(duration * fraction));
-  if (start) {
-    cue('toll', 0, beat(.48), { value: 1 });
+  const source = Number(arg[0]), id = before.hand[source].id;
+  const slot = arg[2] === 'x' ? undefined : Number(arg[2]);
+  const rise = before.trialIds.includes('toll') ? time(90, 30) : 0;
+  const hero = time(250, 88), start = time(490, 166);
+  const beat = fraction => start + Math.round((duration - start) * fraction);
+  if (rise) {
+    cue('toll', 0, rise, { value: after.playerTipsy - before.playerTipsy });
     sound('seal', 0);
+    if (drunkTier(before.playerTipsy, before.playerMaxTipsy) < 3 &&
+        drunkTier(after.playerTipsy, before.playerMaxTipsy) === 3) sound('throb', rise);
   }
-  cue('cast', start, beat(.52), { slot: Number(arg[0]), face: id });
+  const data = { slot: source, face: id };
+  cue('cast', rise, hero, data);
+  sound('flip', rise);
+  cue('hero', hero, start, data);
+  cue('release', start, beat(.25), data);
+  for (let i = source + 1; i < before.hand.length; i++)
+    cue('shift', start, duration, { slots: [i, i - 1] });
   if (id === 'hermes') {
     cue('eye', start, beat(.65), { slot });
     cue('peek', start, beat(.8), { slot });
@@ -103,7 +120,7 @@ function cast({ cue, sound, time, duration, before, after, arg }) {
       if (!before.cups[i].id && c.id)
         cue('reveal', beat(i === slot ? .45 : .68), duration, { slot: i, face: c.id, value: c.value });
     });
-    cue('inspect', beat(.72), duration, { slot });
+    cue('inspect', beat(.8), duration, { slot });
   } else if (id === 'zeus') {
     cue('astrolabe', start, duration);
     sound('orbit', start);
@@ -124,103 +141,207 @@ function cast({ cue, sound, time, duration, before, after, arg }) {
     sound(ice ? 'frost' : 'crack', beat(.6), (slot - 1) * .28);
   } else {
     cue({ ares: 'hoop', dionysus: 'twins', cupid: 'rings' }[id], start, duration);
-    sound('deal', start);
   }
 }
 
-function toast({ before, after, cue, sound, time, duration }) {
-  const { mine, opponent, smashed, faces, transfer, trialIds, saved, received, discarded,
-    playerTipsy, keeperTipsy } = after.last;
-  const meet = time(380, 120), clink = time(415, 132), deal = time(670, 214), impact = time(880, 280);
-  const lift = time(220, 70), sip = time(440, 140);
-  function open(slot, at) {
-    const known = before.cups[slot].id;
-    cue(known ? 'glint' : 'lid', at, at + time(100, 32), { slot });
-    cue('brew', known ? 0 : at, meet, { slot, face: faces[slot].id, value: faces[slot].value });
+const pan = i => (i - 1) * .28;
+
+function validTake(before, after, choice) {
+  const l = after.last;
+  if (!l || l.round !== before.round || !validTrials(l.trialIds) ||
+      ![l.mine, l.faces, l.received, l.discarded].every(Array.isArray) ||
+      ![l.playerTipsy, l.keeperTipsy, l.transfer].every(n => Number.isInteger(n) && n >= 0) ||
+      typeof l.saved !== 'boolean' || (l.saved && l.keeperTipsy !== 12)) return false;
+  const { mine, faces, opponent, smashed, received, discarded } = l;
+  const n = mine.length, d = discarded.length, count = before.hand.length - d;
+  if (n > 2 || received.length !== n || faces.length !== 3 ||
+      !slots.every(i => validId(faces[i]?.id) && Number.isInteger(faces[i].value)) ||
+      !slots.includes(opponent) || (n ? smashed !== null : !slots.includes(smashed) || smashed === opponent) ||
+      (n === 2 ? opponent : n ? mine[0] : smashed) !== choice ||
+      new Set([opponent, ...mine]).size !== n + 1 ||
+      ![...mine].every((i, j) => slots.includes(i) && received[j] === faces[i].id) ||
+      count < 0 || ![...discarded].every((id, i) => id === before.hand[i].id)) return false;
+  if (after.outcome) return ['win', 'draw', 'points-loss', 'passout'].includes(after.outcome) &&
+    [undefined, 'claim', 'terminal'].includes(after.phase) &&
+    (after.round === undefined || after.round === before.round);
+  if (l.playerTipsy >= before.playerMaxTipsy || l.keeperTipsy >= 15 ||
+      after.phase !== 'tray' || after.round !== before.round + 1 || !validTrials(after.trialIds) ||
+      !Array.isArray(after.hand) || after.hand.length !== count + n || after.hand.length > before.handCap) return false;
+  return received.every((id, i) => {
+    const target = count + i, h = after.hand[target];
+    return h?.id === id && h.slot === target && Number.isInteger(h.min);
+  });
+}
+
+function ritual(before, after, time) {
+  const l = after.last, n = l.mine.length, active = l.trialIds.length > 0;
+  const incoming = after.phase === 'tray' && after.round > before.round && after.trialIds.length > 0;
+  const A = !n ? time(1460, 500) : n === 2 ? time(1400, 410) :
+    before.finisher === 'cupid' ? time(1480, 420) : time(1080, 360);
+  const B = active ? time(720, 180) : time(560, 170);
+  const C = !n ? time(560, 180) : n === 2 ? time(1160, 360) : time(940, 320);
+  const D = after.outcome ? time(680, 150) : l.saved || incoming ? time(620, 150) :
+    active ? time(460, 150) : time(220, 90);
+  return { T1: A, T2: A + B, T3: A + B + C, duration: A + B + C + D, B, D, incoming,
+    down: !l.saved && l.keeperTipsy >= 15, out: l.playerTipsy >= before.playerMaxTipsy };
+}
+
+function drinkRound({ before, after, cue, sound, time, fast, T1, T2, duration }) {
+  const { mine, opponent, smashed, faces, transfer, trialIds } = after.last;
+  const solo = !mine.length, dual = mine.length === 2;
+  const reach = solo ? time(540, 180) : time(320, 105);
+  const meet = solo ? time(860, 290) : time(520, 165);
+  const sip = solo ? meet : time(650, 210);
+  const firstEnd = solo ? T1 : dual ? time(990, 302) : time(1080, 360);
+  function open(slot, at, stop) {
+    cue(before.cups[slot].id ? 'glint' : 'lid', at, at + time(180, 60), { slot });
+    cue('brew', at, stop, { slot, face: faces[slot].id, value: faces[slot].value });
   }
-  mine.forEach(i => open(i, 0));
-  if (mine.length) sound('lid', 0);
-  if (smashed !== null) {
-    const slot = smashed;
-    cue('hammer', 0, time(95, 30), { slot });
-    cue('crack', time(95, 30), time(155, 49), { slot });
-    cue('wreck', time(155, 49), duration, { slot });
-    cue('shards', time(160, 51), time(360, 115), { slot, value: 7 });
-    cue('drops', time(160, 51), time(360, 115), { slot, value: 3 });
-    cue('shield', time(155, 49), impact);
-    sound('crash', time(95, 30), (slot - 1) * .28);
-  }
-  cue('reach', lift, clink, { slot: opponent });
-  open(opponent, lift);
-  sound('lid', lift, (opponent - 1) * .28);
-  if (mine.length === 2) cue('shove', lift, meet, { slot: opponent });
-  if (mine.length) {
-    cue('sparks', clink, time(510, 162), { value: 4 });
+  if (solo) {
+    const crack = time(230, 80), scatter = time(510, 170), slot = smashed;
+    cue('hammer', 0, crack, { slot });
+    cue('crack', crack, scatter, { slot });
+    cue('shards', crack, scatter, { slot, value: 7 });
+    cue('drops', crack, scatter, { slot, value: 3 });
+    cue('wreck', time(290, 100), duration, { slot });
+    cue('shield', time(350, 120), T2);
+    sound('crash', crack, pan(slot));
+  } else {
+    mine.forEach((i, j) => open(i, 0, j ? firstEnd : meet));
+    sound('lid', 0, pan(mine[0]));
+    if (dual) cue('shove', reach, meet, { slot: opponent });
+    const clink = time(580, 185);
+    for (const slot of [mine[0], opponent])
+      cue('meet', meet, sip, { slot, face: faces[slot].id });
+    cue('clink', clink, sip);
+    cue('sparks', clink, sip, { value: 4 });
     sound('clink', clink);
   }
-  if (trialIds.includes('reverse')) cue('reverse', meet, time(535, 170), { slot: opponent });
-  if (transfer > 0) {
-    cue('tether', time(535, 170), deal, { slot: mine[0], value: transfer });
-    sound('tether', time(535, 170));
-  } else if (before.finisher === 'cupid') cue('retract', meet, deal, { slot: mine[0] });
-  cue('keeperSip', meet, deal, { slot: opponent, face: faces[opponent].id });
-  mine.forEach((slot, i) => cue('sip', meet, deal, { slot, face: faces[slot].id, value: i * time(70, 22) }));
-  // One shared pour for a simultaneous toast. Fool has two distinct near-lens swallows.
-  for (let i = 0; i < Math.max(1, mine.length); i++) {
-    const delay = i * time(70, 22);
-    sound('pour', sip + delay);
-    sound('gulp', time(535, 170) + delay);
+  cue('reach', reach, meet, { slot: opponent });
+  open(opponent, reach, meet);
+  sound('lid', reach, pan(opponent));
+  if (trialIds.includes('reverse')) cue('reverse', sip, firstEnd, { slot: opponent });
+  cue('keeperSip', sip, firstEnd, { slot: opponent, face: faces[opponent].id });
+  mine.forEach((slot, i) => cue('sip', i ? firstEnd : sip, i ? T1 : firstEnd, { slot, face: faces[slot].id }));
+  const near = pan(mine[0] ?? opponent);
+  sound('pour', solo ? sip : time(680, 220), near);
+  sound('gulp', solo ? time(1160, 395) : dual ? time(855, 264) : time(880, 292), near);
+  if (dual) {
+    if (!fast) sound('pour', firstEnd + 30, pan(mine[1]));
+    sound('gulp', time(1230, 369), pan(mine[1]));
   }
-  for (const [side, value] of [['player', playerTipsy], ['keeper', keeperTipsy]]) {
-    cue(side + 'Sweep', sip, deal, { value });
-    cue(side + 'Delta', time(510, 162), impact, { value: value - before[side + 'Tipsy'] });
+  if (before.finisher === 'cupid') {
+    const at = time(1030, 340);
+    cue(transfer ? 'tether' : 'retract', at, T1, { slot: mine[0], value: transfer });
+    if (transfer) sound('tether', at);
   }
+}
 
-  discarded.forEach((face, slot) => cue('discard', deal, deal + time(62, 20), { slot, face }));
+function reaction({ before, after, cue, sound, fast, T1, T2, B, down, out }) {
+  const l = after.last, beat = f => T1 + Math.round(f * B);
+  for (const side of ['player', 'keeper']) {
+    const value = l[side + 'Tipsy'], delta = value - before[side + 'Tipsy'];
+    cue(side + 'Sweep', T1, beat(.68), { value });
+    if (delta) cue(side + 'Delta', T1, T2, { value: delta });
+  }
+  const delta = l.playerTipsy - before.playerTipsy;
+  if (delta > 0) {
+    const tier = drunkTier(l.playerTipsy, before.playerMaxTipsy);
+    cue('surge', T1, beat(.85), { value: tier });
+    if (!fast && tier === 3 && !down && !out) sound('pulse', beat(.18));
+    else sound('throb', T1);
+  } else if (delta < 0) {
+    cue('relief', T1, beat(.85));
+    sound('cool', T1);
+  } else if (!l.playerTipsy) {
+    for (const slot of l.mine) if (l.faces[slot].value < 0) cue('silver', T1, beat(.45), { slot });
+  }
+  cue('keeperReact', beat(.28), beat(.78));
+  cue('pose', beat(.45), beat(.78));
+}
+
+function drawRound({ before, after, cue, sound, time, fast, T2, T3 }) {
+  const { mine, discarded, received } = after.last;
+  const d = discarded.length, dual = mine.length === 2;
+  if (!mine.length) {
+    cue('noDraw', T2, T3, { slot: after.last.smashed });
+    return;
+  }
+  sound('condense', T2);
+  if (d) {
+    sound('burn', T2);
+    discarded.forEach((face, slot) => cue('discard', T2, T2 + time(240, 80), { slot, face }));
+    for (let i = d; i < before.hand.length; i++)
+      cue('shift', T2 + time(240, 80), T2 + time(440, 145), { slots: [i, i - d] });
+  }
   received.forEach((face, i) => {
-    const at = deal + i * time(45, 16);
-    const target = before.hand.length - discarded.length + i;
-    cue(after.phase === 'tray' ? 'receive' : 'recap', at, impact, { slots: [mine[i], target], face });
-    sound('deal', impact - time(60, 20) + i * time(45, 16));
+    const at = T2 + i * time(150, 40), source = mine[i], target = before.hand.length - d + i;
+    const data = { face, slots: [source, target] };
+    const edge = at + time(290, 90), front = at + time(370, 120);
+    const flight = at + time(dual ? 810 : 740, 250), arrival = at + time(dual ? 1010 : 940, 320);
+    cue('essence', at, at + time(210, 60), data);
+    cue('tarotBack', at + time(120, 30), edge, data);
+    cue('flip', at + time(210, 60), front, data);
+    if (!fast || !i) sound('flip', edge, pan(source));
+    cue('manifest', front, flight, data);
+    cue(after.outcome ? 'recap' : 'receive', flight, arrival, data);
+    if (!after.outcome) sound('deal', arrival - 50, pan(source));
   });
+}
 
-  const down = !saved && keeperTipsy >= 15, out = playerTipsy >= before.playerMaxTipsy;
-  const hit = impact + time(42, 12);
-  if (saved || (trialIds.includes('ward') && keeperTipsy >= 19)) {
-    cue(saved ? 'wardSave' : 'wardBreak', impact, duration, { value: keeperTipsy });
-    sound('ward', impact);
+function finale({ before, after, cue, sound, time, T3, D, duration, incoming, down, out }) {
+  const l = after.last, beat = f => T3 + Math.round(f * D);
+  if (l.trialIds.length) cue('disperse', T3, duration);
+  if (incoming) {
+    cue('trial', T3, beat(.3), { face: after.trialIds.join('+') });
+    sound('seal', T3);
   }
+  const ward = l.saved || (l.trialIds.includes('ward') && l.keeperTipsy >= 19);
+  if (ward) {
+    cue(l.saved ? 'wardSave' : 'wardBreak', T3, beat(.2), { value: l.keeperTipsy });
+    sound('ward', T3);
+  }
+  const impact = ward ? beat(.2) : T3;
   if (down || out) {
+    const hit = impact + time(58, 16);
     cue('hitstop', impact, hit);
-    cue('jolt', hit, hit + time(100, 32));
+    cue('jolt', hit, hit + time(110, 35));
     sound('bell', hit);
     if (out) cue('passout', hit, duration);
     if (down) {
       cue('ko', hit, duration);
-      cue('stars', hit + time(60, 19), duration, { value: 2 });
-      if (!out && after.overkill === true) {
-        cue('overkill', hit + time(48, 15), duration, { value: keeperTipsy - 15 });
-        cue('coins', hit + time(48, 15), duration, { value: 6 });
+      cue('stars', hit, duration, { value: 2 });
+      if (!out && after.overkill === true && after.outcome === 'win') {
+        cue('overkill', beat(.44), duration, { value: l.keeperTipsy - 15 });
+        cue('coins', beat(.44), duration, { value: 6 });
       }
     }
-  } else if (after.outcome === 'win' && before.round === 9) cue('salute', impact, duration, { face: faces[mine[0] ?? opponent].id });
-  else if (after.phase === 'tray' && after.round > before.round && after.trialIds.length) {
-    const at = duration - time(150, 48);
-    cue('trial', at, duration, { face: after.trialIds.join('+') });
-    sound('seal', at);
+  } else if (after.outcome && before.round === 9) {
+    if (after.outcome === 'win') cue('salute', impact, duration, { face: l.faces[l.mine[0] ?? l.opponent].id });
+    cue('points', impact, duration);
   }
+  cue('fade', T3, duration);
+}
+
+function validResult(before, after, action, arg) {
+  if (action === take) return validTake(before, after, Number(arg));
+  if (after.round !== before.round) return false;
+  if (action === lock) return after.phase === 'play';
+  if (action === reroll) return after.phase === 'tray' && after.rerolled && validTray(after.tray);
+  return ['pick', 'play'].includes(after.phase) && Array.isArray(after.hand) &&
+    after.hand.length === before.hand.length - 1 && validCups(after.cups) &&
+    after.playerTipsy === before.playerTipsy + Number(before.trialIds.includes('toll'));
 }
 
 export function planPantheon(shot, after, pace = 'standard', reduced = false) {
   const empty = { duration: 0, cues: [], audio: [] };
-  if (!shot || !after || !valid(shot.before, shot.command)) return empty;
+  if (!['standard', 'fast'].includes(pace) || !shot || !after || !valid(shot.before, shot.command)) return empty;
   const { before, command: [action, arg] } = shot;
-  if (action === take ? !after.last || after.last.round !== before.round :
-      after.round !== before.round || (action === lock && after.phase !== 'play') ||
-      (action === reroll && !after.rerolled) || (action === card && after.hand?.length !== before.hand.length - 1)) return empty;
+  if (!validResult(before, after, action, arg)) return empty;
   if (reduced) return { ...empty, audio: [{ at: 0, id: 'deal', pan: 0 }] };
   const fast = pace === 'fast', time = (a, b) => fast ? b : a;
-  const duration = action === take ? time(1100, 350) : action === lock ? time(820, 260) :
+  const acts = action === take && ritual(before, after, time);
+  const duration = acts ? acts.duration : action === lock ? time(1450, 500) :
     action === reroll ? time(240, 90) : time(...cardTimes[before.hand[arg[0]].id]);
   const cues = [], audio = [];
   const cue = (kind, at, end, data) => cues.push({ kind, at, duration: end - at, ...data });
@@ -228,17 +349,15 @@ export function planPantheon(shot, after, pace = 'standard', reduced = false) {
   const clock = { before, after, arg, fast, duration, cue, sound, time };
   if (action === lock) shuffle(clock);
   if (action === card) cast(clock);
-  if (action === take) toast(clock);
+  if (acts) {
+    for (const act of [drinkRound, reaction, drawRound, finale]) act({ ...clock, ...acts });
+  }
   if (action === reroll) {
     cue('trayOut', 0, time(118, 44));
     cue('trayIn', time(95, 35), duration);
     sound('slide', 0);
     sound('deal', time(180, 66));
   }
-  const p = after.playerTipsy, max = before.playerMaxTipsy;
-  if (p < max && p * 100 >= max * 85 && after.keeperTipsy < 15 &&
-      (action === take || (action === card && before.playerTipsy * 100 < max * 85)))
-    sound('pulse', action === take ? time(730, 234) : 0);
   const order = (a, b) => a.at - b.at;
   return { duration, cues: cues.sort(order), audio: audio.sort(order) };
 }
@@ -308,26 +427,30 @@ function fallback(el, key) {
      <path fill="${color}" d="M50 37L60 48L50 60L40 48Z"/>`);
 }
 
-const brewNames = {
-  hermes: ['赫尔墨斯', 'Hermes'], hecate: ['赫卡忒', 'Hecate'], dionysus: ['狄俄尼索斯', 'Dionysus'],
-  ares: ['阿瑞斯', 'Ares'], heracles: ['赫拉克勒斯', 'Heracles'], zeus: ['宙斯', 'Zeus'], cupid: ['丘比特', 'Cupid'],
-};
+const pairs = Object.fromEntries(PANTHEON_PAIRS.map(({ id, tarot, drink, min }) => [id, { tarot, drink, min }]));
+const emblems = { hermes: '◉', hecate: '☾', dionysus: '♊', ares: '☸', heracles: '♌', zeus: '✵', cupid: '♥' };
 const trialNames = { fog: ['迷雾', 'Fog'], seal: ['封手', 'Seal'], toll: ['杯税', 'Toll'],
   reverse: ['逆饮', 'Reverse'], ward: ['不倒', 'Ward'] };
 const signed = n => n > 0 ? '+' + n : String(n);
 const cardStyle = { border: '2px solid #d6a05a', borderRadius: '7px', background: 'linear-gradient(135deg,#652735,#231827)',
   boxShadow: 'inset 0 0 0 3px #34201b,inset 0 0 0 4px #ab7543,0 3px 7px #110b0a' };
 
-function stage(layer, shot, after, plan, animate, signal, paintArt) {
+function stage(layer, shot, after, plan, animate, signal, paintArt, fast) {
   const { before, rects: r, command: [action, arg] } = shot;
   const { board, keeper, rail, cups, hand, playerMeter, keeperMeter } = r;
   const { cues, duration: end } = plan;
   const item = kind => cues.find(c => c.kind === kind);
   const at = kind => item(kind)?.at ?? end;
   const t = (zh, en) => shot.locale === 'en' ? en : zh;
+  const lang = shot.locale === 'en' ? 'en' : 'zh-CN';
+  const last = action === take ? after.last : null;
+  const finish = c => c.at + c.duration;
+  const T3 = at('fade');
+  const B = last ? Math.min(at('essence'), at('noDraw')) - at('playerSweep') : 0;
   const middle = cups[1], table = center(middle, board.w, middle.h);
   const contact = center(middle, 6, 6, 0, -middle.h * .18);
-  const close = center(rail, middle.w, middle.h, 0, -middle.h * .42);
+  const close = center(rail, middle.w, middle.h, 0, -middle.h * .62);
+  const shieldBox = center(rail, 88, 60, 0, -rail.h / 2 - 34);
   const mouth = center(keeper, middle.w, middle.h, 0, keeper.h * .22);
 
   function piece(kind, b, style = {}) {
@@ -369,8 +492,58 @@ function stage(layer, shot, after, plan, animate, signal, paintArt) {
     show(e, start, stop, frames);
     if (c.mark === 'moon') show(ring(center(b, b.w * .78, 18, 0, -b.h * .21), blue), start, stop, frames);
     const mark = c.mark === 'moon' ? '−3' : c.mark === 'double' ? '×2' : '';
-    const text = [c.value != null ? signed(c.value) : '', mark].filter(Boolean).join(' ');
-    if (text) show(label(center(b, b.w, 23, 0, b.h * .38), text), start, stop, frames);
+    const text = [!c.id ? (i + 1) + ' ?' : '', c.value != null ? signed(c.value) : '',
+      c.id && c.mark === 'moon' ? '' : mark].filter(Boolean).join(' ');
+    if (text) show(label(center(b, b.w, 23, 0, c.id ? -b.h * .28 : b.h * .38), text,
+      c.value < 0 ? blue : brass, 'cupValue', { textShadow: '0 1px 2px #150a04,0 0 4px #150a04' }), start, stop, frames);
+  }
+
+  // A single measured showcase for both faces. Reserve the brew caption below the card.
+  const dual = last?.mine.length === 2;
+  const top = Math.max(playerMeter.y + playerMeter.h, keeperMeter.y + keeperMeter.h) + 8;
+  const bottom = Math.min(rail.y, ...hand.map(h => h.y)) - 8;
+  const width = Math.min(dual || fast ? 96 : 112, (bottom - top - 20) / 1.5,
+    (board.w - (dual ? 28 : 16)) / (dual ? 2 : 1));
+  if (!(width > 0)) throw new Error('No showcase space');
+  function showcase(i = 0) {
+    const b = center(middle, width, width * 1.5, 0, -12);
+    const pad = dual ? (width + 12) / 2 : 0;
+    b.x = Math.max(board.x + 8 + pad, Math.min(board.x + board.w - 8 - pad - width, b.x)) + (i ? pad : -pad);
+    b.y = Math.max(top, Math.min(bottom - 20 - b.h, b.y));
+    return b;
+  }
+  function paintTarot(kind, b, id, min, hero = false, brew = false) {
+    const e = piece(kind, b, { background: '#27171b', borderRadius: '6px', boxShadow: '0 3px 7px #110b0a' });
+    const inner = element(e, 'div', { inset: '0' });
+    inner.dataset.artKey = 'tarot-' + id;
+    paintArt?.('tarot-' + id, inner, signal, true);
+    if (!inner.firstChild) {
+      Object.assign(inner.style, cardStyle);
+      const outline = { hermes: shapes.eye, ares: shapes.hammer, heracles: shapes.shield,
+        hecate: 'M71 9A45 45 0 1 0 89 77A41 41 0 0 1 71 9Z',
+        cupid: 'M50 90L10 46C-8 11 35 1 50 28C65 1 108 11 90 46Z',
+        dionysus: 'M8 24H43Q40 52 26 52V76H14H38 M57 24H92Q90 52 75 52V76H63H87',
+        back: 'M50 6L88 50L50 94L12 50Z M50 24L69 50L50 76L31 50Z' };
+      glyph(inner, outline[id] ?? shapes.astrolabe, 'none', colors[id] ?? brass);
+    }
+    if (min == null) return e;
+    const pair = pairs[id];
+    function plate(text, bottom, font, height, extra) {
+      const line = element(e, 'div', { left: '0', width: '100%', bottom, background: '#281611f7',
+        color: '#ffe6b3', font: 'bold ' + font + 'px/' + height + 'px system-ui',
+        textAlign: 'center', letterSpacing: '-.25px', borderRadius: '3px', whiteSpace: 'nowrap', ...extra });
+      line.textContent = text;
+    }
+    plate(hero ? pair.tarot[lang] : pair.tarot[lang].replace(/^The /, '').replace('Judgement', 'Judge'),
+      hero ? '19px' : '2px', hero ? 15 : 11, hero ? 19 : 16);
+    plate((hero ? emblems[id] + ' ' : '') + '≥' + min, hero ? '2px' : 'auto', 13, 17,
+      hero ? {} : { top: '2px', width: '25px' });
+    if (brew) plate(pair.drink[lang] + ' →', '-20px', 13, 20, { color: colors[id] });
+    return e;
+  }
+  function glow(b, start, stop, kind) {
+    show(piece(kind, b, { boxShadow: 'inset 0 0 12px #ffbf4a,0 0 8px #ffbf4a', borderRadius: '6px' }),
+      start, stop, [hidden, still, hidden]);
   }
 
   const bg = piece('table', center(board, board.w + 8, board.h + 8), {
@@ -381,46 +554,107 @@ function stage(layer, shot, after, plan, animate, signal, paintArt) {
     animate(bg, c.kind === 'jolt' ? [still, move(3), move(-2), still] : [still, move(0, 1), still],
       { delay: c.at, duration: c.duration });
   }
-  const fromPose = keeperPose(before.keeperTipsy), toPose = keeperPose(after.keeperTipsy);
-  const change = item('ko') ? at('ko') : item('keeperSweep') && fromPose !== toPose
-    ? at('keeperSweep') + item('keeperSweep').duration : end;
-  show(art('keeper-' + fromPose, keeper), 0, change);
-  if (change < end && !item('ko')) show(art('keeper-' + toPose, keeper), change, end);
+  const fromPose = keeperPose(before.keeperTipsy), pose = item('pose');
+  const toPose = last && last.keeperTipsy < 15 ? keeperPose(last.keeperTipsy) : fromPose;
+  const portrait = art('keeper-' + fromPose, keeper);
+  const react = item('keeperReact');
+  if (react) {
+    const change = finish(pose);
+    show(portrait, 0, react.at);
+    show(portrait, react.at, change, [still, move(0, -6, .95, -3),
+      { ...move(0, -3, .98), offset: (pose.at - react.at) / react.duration }, hidden]);
+    const next = art('keeper-' + toPose, keeper);
+    show(next, pose.at, change, [hidden, still]);
+    show(next, change, at('ko'));
+  }
+  const tiers = n => drunkTier(n, before.playerMaxTipsy);
+  const oldTier = tiers(before.playerTipsy), newTier = tiers(last?.playerTipsy ?? after.playerTipsy);
+  const edge = (kind, color) => piece(kind, board, { boxShadow: 'inset 0 0 36px 6px ' + color });
+  const tierAt = item('toll') ? at('cast') : at('playerSweep');
+  if (oldTier >= 2) show(edge('tier', '#9d152685'), 0, tierAt);
+  if (newTier >= 2 && tierAt < end) show(edge('tier', '#9d152685'), tierAt, end);
+
   for (const [side, b, max] of [['player', playerMeter, before.playerMaxTipsy], ['keeper', keeperMeter, 15]]) {
-    const old = before[side + 'Tipsy'], next = after[side + 'Tipsy'];
+    piece('plaque', b, { background: '#25171add', border: '1px solid #cc9758', borderRadius: '10px' });
+    label(center(b, b.w, 18, 0, -b.h * .29), side === 'player' ? t('玩家', 'You') : t('司炉人', 'Keeper'),
+      brass, 'side', { fontSize: '12px' });
+    const old = before[side + 'Tipsy'];
     const sweep = item(side + 'Sweep') ?? (side === 'player' && item('toll'));
     const bar = center(b, b.w, 7, 0, b.h * .26);
     piece('track', bar, { background: '#181214' });
     const fill = piece('meter', bar, { background: '#ed8648', transformOrigin: 'left' });
     const level = n => ({ transform: 'scaleX(' + Math.min(n / max, 1) + ')' });
     fill.style.transform = level(old).transform;
-    const stop = sweep ? sweep.at + sweep.duration : end;
-    show(label(b, old + '/' + max), 0, stop);
-    if (sweep) {
-      animate(fill, [level(old), level(next)], { delay: sweep.at, duration: sweep.duration, fill: 'forwards' });
-      show(label(b, next + '/' + max), stop, end);
+    const delta = sweep ? (last ?? after)[side + 'Tipsy'] - old : 0;
+    const steps = Math.min(6, Math.abs(delta));
+    const tick = i => sweep.at + Math.round((last ? .68 * B : sweep.duration) * i / steps);
+    for (let i = 0; i <= steps; i++) {
+      const n = i ? old + Math.sign(delta) * Math.round(Math.abs(delta) * i / steps) : old;
+      show(label(b, n + '/' + max, brass, side + 'Count'), i ? tick(i) : 0, i === steps ? end : tick(i + 1));
     }
+    if (delta) animate(fill, [level(old), level(old + delta)],
+      { delay: sweep.at, duration: sweep.duration, fill: 'forwards' });
   }
-  const handOff = at('discard'), castAt = at('cast');
+
+  const trialIds = last?.trialIds ?? before.trialIds;
+  if (trialIds.length) {
+    const badge = label(center(board, board.w, 20, 0, 14 - board.h / 2),
+      trialIds.map(id => t(...trialNames[id])).join(' · '), brass, 'activeTrial');
+    show(badge, 0, T3);
+    if (T3 < end) show(badge, T3, end, [still, move(0, -10, 1.1, 0, 0)]);
+  }
+  function playable(view, i) {
+    return view.phase === 'play' && !view.hand[i].locked && !view.hand[i].why &&
+      view.choices?.[card]?.some(choice => choice.startsWith(i + '-'));
+  }
   before.hand.forEach((c, i) => {
-    const b = hand[i], exit = action === card && i === Number(arg[0]) ? castAt :
-      i < (item('discard') ? after.last.discarded.length : 0) ? handOff : end;
-    const back = label(center(b, b.w * .9, b.h * .92), '✧', colors[c.id], 'card', cardStyle);
-    show(back, 0, exit);
-    if (after.phase !== 'play' || c.min <= before.playerTipsy) return;
-    const j = i - Number(action === card && i > Number(arg[0]));
-    const next = after.hand[j];
-    if (exit === end && next && !next.locked && next.min <= after.playerTipsy &&
-        after.choices[card]?.some(choice => choice.startsWith(j + '-')))
-      show(piece('unlock', b, { boxShadow: 'inset 0 0 10px #ffbf4a' }), Math.max(0, end - 240), end, [hidden, still, hidden]);
+    const b = hand[i], old = paintTarot('card', b, c.id, c.min);
+    const removed = cues.find(x => x.slot === i && ['cast', 'discard'].includes(x.kind));
+    const shift = cues.find(x => x.kind === 'shift' && x.slots[0] === i);
+    const j = shift?.slots[1] ?? i;
+    const next = after.outcome ? null : after.hand?.[j];
+    const update = last ? T3 : action === lock ? at('brake') : at('release');
+    const slide = shift && action === card;
+    const exit = removed?.at ?? shift?.at ?? (next && next.min !== c.min ? update : end);
+    show(old, 0, exit);
+    if (c.why === 'seal') {
+      const chain = element(old, 'div', { inset: '0', display: 'grid', placeItems: 'center',
+        color: '#e0ebfc', fontSize: '22px', background: '#17233855' });
+      chain.textContent = '⛓';
+      if (T3 < end) show(chain, 0, T3);
+    }
+    if (playable(before, i)) show(piece('playable', b, { border: '2px solid #ffcd70' }), 0, Math.min(update, exit));
+    if (removed) return;
+    if (shift) {
+      show(old, shift.at, finish(shift), [still, toward(b, hand[j])]);
+      show(old, finish(shift), next && next.min !== c.min ? update : end, [toward(b, hand[j]), toward(b, hand[j])]);
+    }
+    if (!next) return;
+    if (next.why === 'seal' && c.why !== 'seal' && action === card)
+      show(label(hand[j], '⛓', blue, 'seal'), update, end, slide ? [toward(hand[j], b), still] : undefined);
+    if (next.min !== c.min && update < end)
+      show(paintTarot('card', hand[j], next.id, next.min), update, end);
+    const legal = playable(after, j);
+    if (legal && update < end) {
+      const rim = piece('playable', hand[j], { border: '2px solid #ffcd70' });
+      show(rim, update, end, slide ? [toward(hand[j], b), still] : undefined);
+    }
+    if (last ? before.playerTipsy < c.min && last.playerTipsy >= next.min && !next.locked :
+      legal && !playable(before, i)) {
+      if (slide) show(piece('unlock', hand[j], { boxShadow: 'inset 0 0 12px #ffbf4a' }), update, end,
+        [toward(hand[j], b, 1, 0, 0), move((b.x - hand[j].x) * .5), hidden]);
+      else glow(hand[j], Math.max(0, update - (fast ? 40 : 110)), end, 'unlock');
+    }
   });
   for (const i of slots) {
     const b = cups[i], c = before.cups[i];
     if (action !== lock) piece('shadow', center(b, b.w * .81, 12, 0, b.h * .38),
       { background: 'radial-gradient(ellipse,#170c0b,transparent 72%)' });
     if (action === lock) {
-      vessel(i, { id: before.tray[i] }, 0, at('settle'));
-      show(label(center(b, b.w, 18, 0, b.h * .42), t(...brewNames[before.tray[i]])), 0, at('settle'));
+      const landed = cues.find(x => x.kind === 'squash' && x.slot === i).at;
+      vessel(i, { id: before.tray[i] }, 0, landed);
+      show(label(center(b, b.w, 18, 0, b.h * .42), pairs[before.tray[i]].drink[lang]), 0, landed);
+      label(center(b, b.w, 20, 0, -b.h * .85), pairs[before.tray[i]].drink[lang], brass, 'menu');
     } else if (action === card) {
       const effect = cues.find(x => (x.slot === i && ['peek', 'reveal', 'collapse', 'moon', 'double'].includes(x.kind))
         || (x.kind === 'known' && x.slots[0] === i));
@@ -428,7 +662,7 @@ function stage(layer, shot, after, plan, animate, signal, paintArt) {
       if (effect && ['double', 'moon'].includes(effect.kind)) vessel(i, after.cups[i], effect.at, end);
     } else if (action === take) {
       const brew = cues.find(x => x.kind === 'brew' && x.slot === i);
-      vessel(i, c, 0, brew?.at ?? (i === after.last.smashed ? at('wreck') : at('keeperSip')));
+      vessel(i, c, 0, brew?.at ?? (i === after.last.smashed ? at('wreck') : end));
     }
   }
 
@@ -467,19 +701,23 @@ function stage(layer, shot, after, plan, animate, signal, paintArt) {
   }
 
   function drink(c, b, stop) {
-    const near = c.kind === 'sip', mine = after.last.mine;
-    const dx = near && mine.length === 2 ? (mine[0] === c.slot ? -1 : 1) * middle.w * .6 : 0;
-    const dest = near ? center(close, b.w, b.h, dx) : mouth;
+    const near = c.slot !== last.opponent, second = c.slot === last.mine[1];
+    const dest = near ? close : mouth;
     const scale = near ? 1.22 : .72, tilt = near ? 17 : -22;
-    const touch = (at('sparks') - c.at) / c.duration;
-    const tiltAt = .54 + (c.value || 0) / c.duration;
-    const frames = [!near && item('shove') ? move(0, -22) : still];
-    if (item('sparks')) frames.push({ ...toward(b, center(contact, b.w, b.h, dx * .7, (near ? 1 : -1) * b.h * .29),
-      .86, near ? 8 : -8), offset: touch });
-    frames.push({ ...toward(b, dest, scale), offset: tiltAt - .18 },
-      { ...toward(b, dest, scale, tilt), offset: tiltAt }, toward(b, dest, scale, tilt), toward(b, dest, scale));
     const cup = art('brew-' + c.face, b, c.kind);
-    show(cup, c.at, stop, frames);
+    const resting = !near && item('shove') ? move(0, -22) : still;
+    const lift = toward(b, dest, scale);
+    if (c.kind === 'meet') {
+      const touch = center(contact, b.w, b.h, 0, (near ? 1 : -1) * b.h * .29);
+      show(cup, c.at, stop, [resting, { ...toward(b, touch, .86, near ? 8 : -8),
+        offset: (at('sparks') - c.at) / c.duration }, lift]);
+      return;
+    }
+    const gulp = plan.audio.filter(a => a.id === 'gulp')[Number(second)].at;
+    const peak = (gulp - c.at) / c.duration;
+    show(cup, c.at, stop, [second || !item('clink') ? resting : lift,
+      { ...lift, offset: peak * .5 }, { ...toward(b, dest, scale, tilt), offset: peak },
+      toward(b, dest, scale, tilt), near ? toward(b, center(dest, b.w, b.h, 0, b.h), scale, 0, 0) : hidden]);
     if (near) {
       const grip = element(cup, 'div', { bottom: '1%', left: '18%', width: '36%', height: '26%' });
       glyph(grip, shapes.fingers, '#c2744c');
@@ -487,27 +725,91 @@ function stage(layer, shot, after, plan, animate, signal, paintArt) {
     const liquid = element(cup, 'div', { left: '28%', top: '23%', width: '44%', height: '4%',
       background: colors[c.face], borderRadius: '50%' });
     animate(liquid, [0, -tilt, -tilt, 0].map(a => ({ transform: 'rotate(' + a + 'deg)' })),
-      { delay: c.at + (tiltAt - .18) * c.duration, duration: (1.18 - tiltAt) * c.duration });
-    particles('drops', center(dest, 2, 2, (near ? 1 : -1) * b.w * .3, -b.h * .2), 2,
-      c.at + tiltAt * c.duration, stop);
+      { delay: c.at, duration: c.duration });
+    particles('drops', center(dest, 2, 2, (near ? 1 : -1) * b.w * .3, -b.h * .2), 2, gulp, stop);
+    show(piece('swallow', center(dest, 18, 5), { background: '#e0a360', borderRadius: '50%' }),
+      gulp, stop, [still, move(0, 14, .7, 0, 0)]);
   }
 
   function trialStamp(c) {
     const ids = c.face.split('+');
-    const names = ids.map(id => t(...trialNames[id])).join(' · ');
+    const names = 'R' + after.round + ' · ' + ids.map(id => t(...trialNames[id])).join(' · ');
     const wax = label(center(table, 145, 46), names, '#fff1d4', 'trial',
       { background: '#8c2733', borderRadius: '50%', border: '3px double #ffb878' });
-    show(wax, c.at, end, [move(0, -12, 1.4, -10, 0), move(0, 0, .93), still]);
+    show(wax, c.at, finish(c), [move(0, -12, 1.4, -10, 0), move(0, 0, .93), still]);
+    show(wax, finish(c), end);
+    function stampEffect(el) {
+      show(el, c.at, finish(c), [hidden, still]);
+      show(el, finish(c), end);
+    }
     for (const id of ids) {
       if (id === 'seal' || id === 'fog') after.hand.forEach((h, i) => {
         if (id === 'seal' && h.why !== 'seal') return;
-        show(label(hand[i], id === 'seal' ? '⛓' : '≥' + h.min, '#d2e5ff', id,
-          { background: '#212639a8' }), c.at, end, [hidden, still]);
+        const sealed = id === 'seal', b = hand[i];
+        stampEffect(label(sealed ? b : center(b, b.w, 18, 0, -b.h * .35),
+          sealed ? '⛓' : '≋ ≥' + h.min, '#d2e5ff', id,
+          { background: sealed ? '#21263965' : '#212639', fontSize: sealed ? '24px' : '12px' }));
       });
-      if (id === 'toll' || id === 'ward' || id === 'reverse') {
+      if (id === 'ward') stampEffect(symbol('shield', center(keeperMeter, 24, 24, 0, keeperMeter.h * .45), '#46576b', blue));
+      if (id === 'reverse') stampEffect(ring(center(keeperMeter, 30, 18, 0, keeperMeter.h * .45), '#79e2b3'));
+      if (id === 'toll' || id === 'reverse') {
         const b = id === 'toll' ? playerMeter : keeperMeter;
-        show(label(center(b, b.w, 24, 0, b.h * .42), { toll: '+1', ward: '15–18 → 12', reverse: '↓' }[id],
-          brass, id, { fontSize: '11px' }), c.at, end, [hidden, still]);
+        stampEffect(label(center(b, b.w, 24, 0, b.h * .42), { toll: '+1', reverse: '↓' }[id],
+          brass, id, { fontSize: '11px' }));
+      }
+    }
+  }
+
+  const focus = item('cast') ?? item('essence');
+  if (focus) {
+    const stop = last ? T3 : finish(item('release'));
+    const shade = piece('dim', { ...board, y: top, h: bottom - top }, { background: '#130807' });
+    show(shade, focus.at, stop, [{ opacity: 0 }, { opacity: .44, offset: .17 }, { opacity: .44, offset: .8 }, { opacity: 0 }]);
+  }
+  function tarotTrack(c, run) {
+    const { kind, face, slots: [source, target] } = c;
+    const i = last.mine.indexOf(source), hero = showcase(i), cup = cups[source];
+    if (kind === 'recap' && !i) show(piece('rail', rail, { background: '#281611' }), c.at, end);
+    const min = after.outcome ? pairs[face].min : after.hand[target].min;
+    const rim = center(cup, 24, 24, 0, -cup.h * .28);
+    const anchor = center(hero, 24, 24);
+    const narrow = { transform: 'scaleX(.015)', opacity: 1 };
+    const flat = { transform: 'scaleX(1)', opacity: 1 };
+    if (kind === 'essence') {
+      const ember = label(rim, emblems[face], colors[face], kind, {
+        fontSize: '22px', borderRadius: '50%', boxShadow: '0 0 15px 5px ' + colors[face] });
+      for (const lag of [0, .08, .16]) {
+        const mote = lag ? piece('trail', center(rim, 10, 10), {
+          background: colors[face], boxShadow: '0 0 12px ' + colors[face], borderRadius: '50%' }) : ember;
+        const frames = arc(rim, anchor, -44, 1.35);
+        run(mote, frames.map((frame, j) => ({ ...frame, offset: j ? lag + (1 - lag) * frame.offset : 0,
+          opacity: j === frames.length - 1 ? 0 : lag ? .65 : 1 })));
+      }
+      run(ring(center(rim, 42, 12), colors[face]), [still, move(0, -18, .35, 0, 0)]);
+    } else if (kind === 'tarotBack') {
+      const back = paintTarot(kind, hero, 'back');
+      const flip = cues.find(x => x.kind === 'flip' && x.slots[0] === source);
+      run(back, [move(0, 8, .6, 0, 0), { ...flat, offset: (flip.at - c.at) / c.duration }, narrow]);
+    } else if (kind === 'flip') {
+      const front = paintTarot(kind, hero, face);
+      const back = cues.find(x => x.kind === 'tarotBack' && x.slots[0] === source);
+      const edge = (finish(back) - c.at) / c.duration;
+      run(front, [{ ...narrow, opacity: 0 }, { ...narrow, opacity: 0, offset: edge },
+        { ...narrow, offset: edge }, flat]);
+    } else if (kind === 'manifest') {
+      run(paintTarot(kind, hero, face, min, true, true));
+    } else {
+      const recap = kind === 'recap', arrival = finish(c);
+      const h = Math.min(rail.h, 90), w = h / 1.5;
+      const dest = recap ? center(rail, w, h, dual ? (i - .5) * (w + 12) : 0) : hand[target];
+      run(paintTarot(kind, hero, face, min, true), [still, toward(hero, dest, Math.min(dest.w / hero.w, dest.h / hero.h))]);
+      show(paintTarot(recap ? 'review' : 'landed', dest, face, min), arrival, end);
+      if (!recap) {
+        glow(dest, arrival, Math.min(end, arrival + (fast ? 80 : 190)), 'landing');
+        if (after.trialIds.includes('fog')) show(label(center(dest, 16, 16, dest.w / 3, -dest.h / 3),
+          '≋', blue, 'mist'), arrival, end);
+      } else if (!i) {
+        show(label(center(rail, rail.w, 20, 0, -rail.h / 2 - 11), t('本局回顾', 'This round')), c.at, end);
       }
     }
   }
@@ -558,21 +860,46 @@ function stage(layer, shot, after, plan, animate, signal, paintArt) {
       case 'brake':
         for (const i of slots) {
           run(art('cup-cloche', cups[i]), [still, move(i - 1, 1), still]);
-          run(label(center(cups[i], 24, 20, 0, -cups[i].h * .42), String(i + 1)), [hidden, still]);
+          run(label(center(cups[i], 40, 20, 0, -cups[i].h * .42), String(i + 1) + ' ?'), [hidden, still]);
         }
         break;
-      case 'cast': case 'discard':
-        run(label(hand[slot], '✧', colors[face], kind, cardStyle), [still, move(0, -25, .82, -12, 0)]);
+      case 'cast': case 'hero': case 'release': {
+        const hero = showcase(), old = hand[slot], target = cups[arg[2]] ?? middle;
+        const tarot = paintTarot(kind, hero, face, before.hand[slot].min, true);
+        if (kind === 'cast') {
+          glow(old, start, stop, 'lift');
+          run(tarot, [toward(hero, old, Math.min(old.w / hero.w, old.h / hero.h)), still]);
+        } else if (kind === 'hero') run(tarot);
+        else run(tarot, [still, toward(hero, target, .2, 8, 0)]);
         break;
+      }
+      case 'discard': {
+        const burn = paintTarot(kind, hand[slot], face, before.hand[slot].min);
+        burn.style.boxShadow = 'inset 0 0 9px #ff5e0a,0 0 12px #ff5e0a';
+        const frames = [still, still, move(0, -25, .82, -12, 0)];
+        run(burn, frames);
+        run(label(center(hand[slot], hand[slot].w, 18), t('弃', 'Discard'), brass, 'burn',
+          { background: '#812d12dd', fontSize: '12px' }), frames);
+        break;
+      }
       case 'hoop': case 'twins': case 'rings':
+        if (kind === 'hoop') {
+          run(symbol('hammer', center(middle, 48, 60)), [move(0, -45, 1, -22, 0), still]);
+          run(label(center(table, board.w, 24, 0, middle.h * .58), t('选一杯砸碎', 'Choose one to smash')), stamp);
+        }
+        if (kind === 'rings') run(label(table, t('转赠', 'Gift'), rose), stamp);
         for (const dx of kind === 'hoop' ? [0] : [-1, 1]) {
           const x = dx * middle.w * (kind === 'twins' ? .6 : .21);
-          run(ring(center(table, middle.w * .8, kind === 'rings' ? 65 : 32, x), kind === 'rings' ? rose : brass),
-            [move(dx * 26, 12, .5, 0, 0), move(0, -8), still]);
+          const hoop = ring(center(table, middle.w * .8, kind === 'rings' ? 65 : 32, x), kind === 'rings' ? rose : brass);
+          if (kind === 'twins') {
+            hoop.style.boxShadow = '0 0 14px 4px ' + colors.dionysus;
+            run(hoop, [move(-x, 0, .4), move(-x / 2, -35, .8, dx * 18), still]);
+          } else run(hoop, [move(dx * 26, 12, .5, 0, 0), move(0, -8), still]);
         }
         break;
       case 'eye':
-        run(symbol(kind, center(b, 52, 52, 0, -b.h * .38)), fade);
+        run(symbol(kind, center(b, 52, 52, 0, -b.h * .38)),
+          [toward(b, showcase(), .55, 0, 0), still, hidden]);
         run(piece('beam', b, { background: 'linear-gradient(#ffce61,transparent)', clipPath: 'polygon(50% 5%,90% 90%,10% 90%)' }), fade);
         break;
       case 'peek': {
@@ -588,7 +915,11 @@ function stage(layer, shot, after, plan, animate, signal, paintArt) {
       case 'reveal':
         vessel(slot, after.cups[slot], start, stop, [hidden, still, still]);
         break;
-      case 'lightning': case 'crack':
+      case 'lightning':
+        run(label(center(b, 45, 45, 0, -b.h * .25), '♌', brass, 'lion', { fontSize: '38px' }), fade);
+        run(symbol('lightning', b, '#d23520'), fade);
+        break;
+      case 'crack':
         run(symbol('lightning', b, '#d23520'), fade);
         break;
       case 'ice':
@@ -597,6 +928,7 @@ function stage(layer, shot, after, plan, animate, signal, paintArt) {
         [move(0, 28, .3), still]);
         break;
       case 'frost':
+        run(label(b, '☾', blue, 'crescent', { fontSize: '46px' }), [move(0, -36), still, hidden]);
         run(piece(kind, b, { background: 'linear-gradient(transparent,#8fe4ffad)', borderRadius: '45%' }),
           [move(0, 26, .5, 0, 0), still]);
         break;
@@ -618,7 +950,8 @@ function stage(layer, shot, after, plan, animate, signal, paintArt) {
       case 'lid': {
         const lid = art('cup-cloche', b);
         lid.style.zIndex = '2';
-        run(lid, [still, move(0, 2), move(0, -b.h * .62, .84, -21, 0)]);
+        run(ring(center(b, b.w * .68, 15, 0, -b.h * .28), brass), fade);
+        run(lid, [still, move(0, 2, 1, -8), move(0, -b.h * .62, .84, -21, 0)]);
         break;
       }
       case 'glint': case 'shove':
@@ -628,7 +961,7 @@ function stage(layer, shot, after, plan, animate, signal, paintArt) {
         const known = before.cups[slot].id;
         const pushed = item('shove')?.slot === slot;
         const frames = pushed ? [known ? still : hidden, { ...still, offset: known ? .72 : .36 }, move(0, -22)] :
-          known ? undefined : [hidden, still, still, still];
+          known ? undefined : [hidden, { ...still, offset: .15 }, still];
         vessel(slot, { id: face, value, mark: before.cups[slot].mark }, start, stop, frames);
         break;
       }
@@ -636,55 +969,70 @@ function stage(layer, shot, after, plan, animate, signal, paintArt) {
       case 'hammer': run(symbol(kind, b), [move(0, -90), still]); break;
       case 'wreck': run(art('cup-smashed', b)); break;
       case 'shield':
-        run(symbol(kind, center(rail, 88, 60)), stamp);
-        run(label(rail, t('免饮', 'No drink')), stamp);
+        run(symbol(kind, shieldBox), stamp);
+        run(label(shieldBox, t('免饮', 'No drink')), stamp);
         break;
       case 'coins': case 'drops': case 'shards': case 'sparks':
         particles(kind, kind === 'sparks' ? contact : b, value, start, stop);
         break;
-      case 'sip': case 'keeperSip': drink(c, b, stop); break;
+      case 'clink':
+        run(ring(center(contact, 24, 14), brass, kind), [still, move(0, 0, 2, 0, 0)]);
+        break;
+      case 'meet': case 'sip': case 'keeperSip': drink(c, b, stop); break;
       case 'reverse': case 'retract':
         for (const d of [-1, 1]) {
-          const hoop = ring(center(b, b.w * .86, 37), kind === 'retract' ? rose : d < 0 ? '#35be88' : '#9852cc');
-          run(hoop, kind === 'retract' ? [still, move(0, 35, .1)] : [still, move(0, -18, 1, d * 180), hidden]);
+          const hoop = ring(center(kind === 'reverse' ? mouth : close, b.w * .86, 37), kind === 'retract' ? rose : d < 0 ? '#35be88' : '#9852cc');
+          run(hoop, kind === 'retract' ? [still, move(0, 35, .1)] : [still, move(0, 18, 1, d * 180), hidden]);
         }
-        if (kind === 'reverse') run(label(b, t('↓ 逆饮', '↓ Reverse')), fade);
+        run(label(center(kind === 'reverse' ? mouth : table, 156, 22, 0, mouth.h * .45),
+          kind === 'reverse' ? t('逆饮', 'Reverse ↓') : t('保留降温', 'Cooling kept'), blue, kind), fade);
         break;
       case 'tether': {
         const origin = center(close, 10, 10, 0, -close.h * .24);
-        const dx = keeperMeter.x + keeperMeter.w / 2 - origin.x, dy = keeperMeter.y + keeperMeter.h / 2 - origin.y;
+        const dx = mouth.x + mouth.w / 2 - origin.x, dy = mouth.y + mouth.h / 2 - origin.y;
         for (const offset of [-3, 3]) run(piece(kind, { ...origin, x: origin.x + offset, w: Math.hypot(dx, dy), h: 2 },
           { borderTop: '2px dotted ' + rose, transformOrigin: 'left', rotate: Math.atan2(dy, dx) + 'rad' }),
         [{ opacity: 0 }, { opacity: 1 }, { opacity: 0 }]);
-        run(label(center(origin, 42, 24), '● +' + value, rose), [still, move(dx, dy)]);
+        run(label(center(origin, 104, 24), t('+' + value + ' 转赠', 'Gift +' + value), rose), [still, move(dx, dy)]);
         break;
       }
       case 'toll': case 'playerDelta': case 'keeperDelta': {
         const meter = kind === 'keeperDelta' ? keeperMeter : playerMeter;
-        run(label(center(meter, 42, 24, 0, -meter.h * .29), signed(value), brass, kind,
-          { background: '#703718', borderRadius: '50%' }), [move(0, 9, .65), still, move(0, -8)]);
+        run(label(center(meter, 48, 22, 0, -meter.h * .29), signed(value), value < 0 ? blue : brass, kind,
+          { background: value < 0 ? '#183450' : '#703718', borderRadius: '50%' }), [move(0, 9, .65), still, move(0, -8)]);
         break;
       }
-      case 'receive': case 'recap': {
-        const [source, target] = c.slots;
-        const dest = kind === 'receive' ? hand[target] :
-          center(rail, 40, 48, (after.last.mine.indexOf(source) - (after.last.mine.length - 1) / 2) * 46);
-        const src = cups[source];
-        const back = label(dest, '✧', colors[face], kind, cardStyle);
-        run(back, [toward(dest, center(src, 1, 1, 0, -src.h * .28), .38, -18), move(0, -8), still]);
-        show(back, stop, end);
-        if (kind === 'receive') {
-          const min = after.hand[target].min;
-          show(label(dest, '≥' + min, brass, 'threshold', { background: '#251412b8' }), stop, end);
-        } else if (source === after.last.mine[0]) {
-          show(label(center(rail, board.w, 20, 0, -rail.h * .7), t('本桌所得', 'This table')), start, end);
+      case 'surge': case 'relief': {
+        const hot = kind === 'surge';
+        run(edge(kind, hot ? '#ffac42' : blue),
+          [hidden, { ...still, offset: Math.round(.25 * B) / duration }, hidden]);
+        if (hot && value >= 2 && !fast) {
+          run(edge('pulse', '#ae0d20'), [hidden, still, hidden, still, hidden]);
+          run(edge('ghost', '#e84d82'), [hidden, move(2, 0, 1, 1.2, .38), move(-2, 0, 1, -1, .24), hidden]);
         }
         break;
       }
-      case 'wardSave': case 'wardBreak':
+      case 'silver':
+        run(ring(center(b, b.w * .7, 16, 0, -b.h * .28), blue, kind), fade);
+        break;
+      case 'essence': case 'tarotBack': case 'flip': case 'manifest': case 'receive': case 'recap':
+        tarotTrack(c, run);
+        break;
+      case 'noDraw':
+        run(symbol('shield', shieldBox), [still, move(0, 30, .3, 0, 0)]);
+        run(ring(center(b, b.w, 16, 0, b.h * .3)), fade);
+        run(label(table, t('免饮 · 未得牌', 'Shielded · No draw')), stamp);
+        break;
+      case 'wardSave': case 'wardBreak': {
         run(ring(keeperMeter, '#bccbd3'), kind === 'wardSave' ? stamp : [still, move(0, 0, 1.4, -20, 0)]);
-        run(label(center(keeperMeter, keeperMeter.w, 20, 0, keeperMeter.h * .38),
-          kind === 'wardSave' ? '15–18 → 12' : t('穿盾', 'Broken'), blue, kind, { fontSize: '11px' }), stamp);
+        const result = label(center(keeperMeter, keeperMeter.w, 20, 0, keeperMeter.h * .42),
+          kind === 'wardSave' ? t('不倒 → 12', 'Last Stand → 12') : t('穿盾', 'Broken'), blue, kind, { fontSize: '10px' });
+        run(result, stamp);
+        show(result, stop, end);
+        break;
+      }
+      case 'hitstop':
+        run(edge(kind, '#ffde95'), [still, still]);
         break;
       case 'passout':
         run(piece(kind, board, { background: 'linear-gradient(transparent 60%,#0d0807dd)' }), [hidden, move(0, 3)]);
@@ -695,11 +1043,19 @@ function stage(layer, shot, after, plan, animate, signal, paintArt) {
           [move(-d * 10, 8, .5), move(d * 10, -6, 1.2, 60)]);
         break;
       case 'overkill':
-        run(label(center(table, 195, 62), t('超醉 +', 'Overkill +') + value + t(' · 模拟 +6G', ' · +6G simulated'),
+        run(label(center(table, 195, 62), t('超醉 +', 'Overkill +') + value,
           '#30190c', kind, { background: '#ffd16b', border: '4px double #7b4316', borderRadius: '30px', textShadow: 'none' }), stamp);
         break;
       case 'salute': run(art('brew-' + face, middle), [still, move(0, -32, 1.1, 10)]); break;
+      case 'points':
+        run(label(center(table, board.w, 28, 0, middle.h * .43),
+          after.outcome === 'win' ? t('点数胜', 'Points win') :
+            after.outcome === 'draw' ? t('平局', 'Draw') : t('点数负', 'Points loss')), stamp);
+        break;
       case 'trial': trialStamp(c); break;
+      case 'fade':
+        run(piece(kind, board, { background: '#150b0738' }), [still, hidden]);
+        break;
     }
   }
 }
@@ -707,16 +1063,52 @@ function stage(layer, shot, after, plan, animate, signal, paintArt) {
 // With no-store, Chrome can transfer the same WebP again even for cloneNode().
 // If the stage already saw repeated transfers, paint the batch off-document:
 // B1 then supplies its complete SVGs without attempting connected image clones.
+const artURLs = new Set([
+  ...Object.values(PANTHEON_ART).map(entry => entry.src),
+  ...[...Object.keys(pairs), 'back'].map(id =>
+    new URL('../../assets/art/pantheon/tarot-' + id + '.webp', import.meta.url).href),
+]);
 function repeatedArtTransfers(doc) {
   const timing = doc.defaultView?.performance;
-  return !!timing?.getEntriesByName && Object.values(PANTHEON_ART).some(({ src }) =>
+  return !!timing?.getEntriesByName && [...artURLs].some(src =>
     timing.getEntriesByName(src, 'resource').filter(e => e.initiatorType === 'img' && e.transferSize > 0).length > 1);
+}
+
+// A press can outlive the overlay. Keep only its id and phase, never the stage.
+// A new pointerdown starts a different sequence even if the browser reuses the id.
+function guardRelease(target, id, released, signal) {
+  if (!target?.addEventListener || signal?.aborted) return;
+  const events = ['pointerdown', 'pointercancel', 'pointerup', 'click', 'blur', 'pagehide'];
+  let timer;
+  function clear() {
+    clearTimeout(timer);
+    for (const name of events) target.removeEventListener(name, filter, { capture: true });
+    signal?.removeEventListener('abort', clear);
+  }
+  function filter(e) {
+    if (e.type === 'pagehide' || (e.type === 'blur' && e.target === target)) return clear();
+    if (e.pointerId !== id) return;
+    if (e.type === 'pointerdown' || e.type === 'pointercancel') return clear();
+    if (e.type === 'pointerup' && !released) {
+      released = true;
+      timer = setTimeout(clear, 350);
+    } else if (e.type === 'click' && released && e.detail !== 0) clear();
+    else return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }
+  for (const name of events) target.addEventListener(name, filter, { capture: true });
+  signal?.addEventListener('abort', clear, { once: true });
+  if (released) timer = setTimeout(clear, 350);
 }
 
 export function playPantheon({ shot, after, overlay, pace, reduced, audio, signal, onFinish, paintArt = paintPantheonArt }) {
   const plan = planPantheon(shot, after, pace, reduced);
   const batch = new AbortController(), animations = [], held = new Set();
-  let active = true, layer, watchdog, release, waiting = false;
+  const pending = new Map();
+  const doc = overlay?.ownerDocument;
+  const events = doc?.defaultView?.addEventListener ? doc.defaultView : doc;
+  let active = true, layer, watchdog, waiting = false;
   const flow = {
     get active() { return active; },
     skip: () => finish('skip'),
@@ -724,22 +1116,42 @@ export function playPantheon({ shot, after, overlay, pace, reduced, audio, signa
   };
 
   function stop() {
-    clearTimeout(watchdog);
     batch.abort();
-    for (const animation of animations.splice(0)) animation.cancel();
+    for (const animation of animations.splice(0)) {
+      try { animation.cancel(); } catch { /* Continue releasing the rest of the batch. */ }
+    }
     try { audio?.stop(); } catch { /* Audio is optional. */ }
   }
-  function finish(reason) {
+  function forget(id) {
+    held.delete(id);
+    clearTimeout(pending.get(id));
+    pending.delete(id);
+  }
+  function blurred() {
+    held.clear();
+    for (const id of pending.keys()) forget(id);
+    if (waiting) finish('done');
+  }
+  function finish(reason, deadline = false) {
     if (!active) return;
-    if (reason === 'done' && (held.size || release != null)) {
-      // Stop on time but retain the native hit cover through the compatibility click.
-      if (!waiting) stop();
-      waiting = true;
+    if (!deadline && reason === 'done' && (held.size || pending.size)) {
+      if (!waiting) {
+        waiting = true;
+        stop();
+      }
       return;
     }
     active = false;
+    clearTimeout(watchdog);
     signal?.removeEventListener('abort', flow.cancel);
-    clearTimeout(release);
+    events?.removeEventListener?.('blur', blurred);
+    events?.removeEventListener?.('pagehide', flow.cancel);
+    if (reason !== 'cancel') {
+      for (const id of held) guardRelease(events, id, false, signal);
+      for (const id of pending.keys()) guardRelease(events, id, true, signal);
+    }
+    held.clear();
+    for (const id of pending.keys()) forget(id);
     if (!waiting) stop();
     layer?.remove();
     if (reduced && reason === 'done' && plan.audio.length) {
@@ -771,27 +1183,33 @@ export function playPantheon({ shot, after, overlay, pace, reduced, audio, signa
     skip.addEventListener('blur', () => { skip.style.outline = ''; });
     skip.addEventListener('pointerdown', e => {
       e.stopPropagation();
+      forget(e.pointerId);
       held.add(e.pointerId);
-      skip.setPointerCapture?.(e.pointerId);
+      try { skip.setPointerCapture?.(e.pointerId); } catch { /* Capture may already be lost. */ }
     });
     skip.addEventListener('pointercancel', e => {
-      held.delete(e.pointerId);
+      forget(e.pointerId);
+      if (waiting) finish('done');
+    });
+    skip.addEventListener('lostpointercapture', e => {
+      // Implicit capture loss after pointerup must leave its click timer intact.
+      if (!held.delete(e.pointerId)) return;
+      guardRelease(events, e.pointerId, false, signal);
       if (waiting) finish('done');
     });
     skip.addEventListener('pointerup', e => {
       e.stopPropagation();
-      if (!held.delete(e.pointerId)) return;
-      clearTimeout(release);
-      release = setTimeout(() => {
-        release = null;
+      const id = e.pointerId;
+      if (!held.delete(id)) return;
+      pending.set(id, setTimeout(() => {
+        forget(id);
         if (waiting) finish('done');
-      }, 350);
+      }, 350));
     });
     skip.addEventListener('click', e => {
       consume(e);
-      clearTimeout(release);
-      release = null;
-      if (!held.size) finish(waiting ? 'done' : 'skip');
+      if (pending.has(e.pointerId)) forget(e.pointerId);
+      if (!held.size && !pending.size) finish(waiting ? 'done' : 'skip');
     });
     skip.addEventListener('keydown', e => {
       if (['Enter', ' ', 'Escape'].includes(e.key)) {
@@ -808,22 +1226,24 @@ export function playPantheon({ shot, after, overlay, pace, reduced, audio, signa
     signal?.addEventListener('abort', flow.cancel, { once: true });
     try {
       const { x, y, w, h } = shot.rects.board;
-      const doc = overlay.ownerDocument;
-      const parent = paintArt === paintPantheonArt && repeatedArtTransfers(doc) ? doc.createDocumentFragment() : overlay;
+      events?.addEventListener?.('blur', blurred);
+      events?.addEventListener?.('pagehide', flow.cancel);
+      const parent = repeatedArtTransfers(doc) ? doc.createDocumentFragment() : overlay;
       layer = element(parent, 'div', { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px',
         overflow: 'hidden', isolation: 'isolate', pointerEvents: 'none', zIndex: '20' }, false);
       layer.dataset.pantheonFx = '';
-      stage(layer, shot, after, plan, animate, batch.signal, paintArt);
+      stage(layer, shot, after, plan, animate, batch.signal, paintArt, pace === 'fast');
       if (parent !== overlay) overlay.appendChild(layer);
       controls();
       // A common timeline ends even when the final visible cue finishes early.
       const clock = animate(layer, [{ opacity: 1 }, { opacity: 1 }], { duration: plan.duration });
       clock.onfinish = () => finish('done');
-      watchdog = setTimeout(() => finish('done'), plan.duration + 120);
+      watchdog = setTimeout(() => finish('done', true), plan.duration + 250);
       for (const { id, at, pan } of plan.audio) {
         try {
           const options = { delayMs: at, pan, signal: batch.signal };
-          if (id === 'bell' && after.overkill === true) options.overkill = true;
+          if (id === 'gulp' && pace === 'fast') options.short = true;
+          if (id === 'bell' && plan.cues.some(c => c.kind === 'overkill')) options.overkill = true;
           audio?.play(id, options);
         } catch { /* Continue silently. */ }
       }

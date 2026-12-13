@@ -45,7 +45,7 @@ function play(seed, path) {
     const state = tavernCodec.decode(raw).run.state;
     const before = tavernRules.replay(state.active).scene.view;
     const command = commands.at(-1);
-    const shot = capturePantheon(layout(before.handCap), before, command, 'en');
+    const shot = capturePantheon(layout(5), before, command, 'en');
     assert.ok(shot, key);
     const next = tavernRules.advance(state, command);
     const projection = tavernRules.replay(next.active ?? next.last);
@@ -59,15 +59,21 @@ const plan = ({ shot, after }, fast = false) => planPantheon(shot, after, fast ?
 const all = (p, kind) => p.cues.filter(c => c.kind === kind);
 const one = (p, kind) => all(p, kind)[0];
 const sounds = (p, id) => p.audio.filter(c => c.id === id).map(c => c.at);
+function windowOf(p, kind, i = 0) {
+  const { at, duration } = all(p, kind)[i];
+  return [at, at + duration];
+}
 const cards = [
-  [0, 'A A L C0x', 'hoop', 180, 70], [499, double.commands, 'twins', 170, 60],
-  [14, 'A A L C20', 'peek', 330, 110], [1, 'A L C10', 'double', 250, 85],
-  [2, 'A A L C2x', 'astrolabe', 460, 145], [0, 'A A A L C1x', 'rings', 180, 68],
-  [3, 'A A L C10', 'moon', 300, 100],
+  [0, 'A A L C0x', 'hoop', 850, 300], [499, double.commands, 'twins', 900, 300],
+  [14, 'A A L C20', 'peek', 1000, 340], [1, 'A L C10', 'double', 950, 330],
+  [2, 'A A L C2x', 'astrolabe', 1200, 410], [0, 'A A A L C1x', 'rings', 900, 310],
+  [3, 'A A L C10', 'moon', 950, 330],
 ];
 const toasts = [[0, 'A'], [0, 'A A L C0x T0'], [499, claim.commands], [72, 'A A A A A L T2'],
   [109, 'A A A A A L T1'], [3, 'A A A A L T1'], [108, 'A A A A A A A A L T0'],
   [0, 'A A A L C1x T0'], [0, 'A A A A L C0x T2'], [1, 'A A A'], [57, 'A A A A A']];
+toasts.push([0, 'A L T2'], [3, 'A A L C10 T0'], [0, 'A A A A'], [0, 'A A A A L C1x T0'],
+  [1, 'A A L C2x T0'], [14, 'A A L C0x T0'], [109, 'A A A A A L C2x T1'], [6, 'A A']);
 const cases = [[0, 'L'], [0, 'R'], [57, trial.commands], ...cards, ...toasts, [23, 'A A L C10 C11'],
   [4, 'A A A L C20 C0x'], [14, 'A A L C20 C10'], [4, 'A A L C00 C10']];
 
@@ -78,6 +84,15 @@ test('capture reads each anchor once, projects nested public fields and refuses 
   for (const o of [before, before.hand[0], before.last, before.last.faces[0]])
     Object.defineProperty(o, 'seed', { get: fail, enumerable: true });
   const shot = capturePantheon(root, before, command, 'zh');
+  const fractional = layout(5);
+  fractional.querySelectorAll = selector => {
+    assert.equal(selector, '.tarot > *');
+    return Array.from({ length: 5 }, (_, i) => ({
+      getBoundingClientRect: () => ({ x: 32.25 + i * 68, y: 491.5, width: 62.25, height: 92.125 }),
+    }));
+  };
+  assert.deepEqual(capturePantheon(fractional, before, command, 'zh').rects.hand[0],
+    { x: 10.25, y: 478.5, w: 62.25, h: 92.125 });
   assert.equal(root.reads.length, 13);
   assert.equal(new Set(root.reads).size, 13);
   assert.deepEqual(shot.rects.cups[2], { x: 240, y: 285, w: 105, h: 122 });
@@ -96,6 +111,9 @@ test('capture reads each anchor once, projects nested public fields and refuses 
 test('all committed actions have deterministic, bounded schedules and one reduced paper tap', () => {
   for (const [seed, path] of cases) {
     const action = play(seed, path);
+    assert.deepEqual(planPantheon(action.shot, action.after), plan(action));
+    for (const speed of [null, 'slow', 1, '']) for (const reduced of [false, true])
+      assert.deepEqual(planPantheon(action.shot, action.after, speed, reduced), { duration: 0, cues: [], audio: [] });
     for (const fast of [false, true]) {
       const p = plan(action, fast);
       assert.deepEqual(p, plan(action, fast));
@@ -118,10 +136,18 @@ test('reroll and fixed lock paths have no dependence on hidden state or stale To
   const lock = play(0, 'L');
   for (const fast of [false, true]) {
     const p = plan(lock, fast);
-    assert.equal(p.duration, fast ? 260 : 820);
+    assert.equal(p.duration, fast ? 500 : 1450);
+    const delays = fast ? [0, 7, 14] : [0, 20, 40];
+    assert.deepEqual(all(p, 'drop').map(c => c.at), delays);
+    for (const k of ['dust', 'squash']) {
+      assert.deepEqual(all(p, k).map(c => c.at), delays.map(d => d + (fast ? 66 : 190)));
+      assert.ok(all(p, k).every(c => c.at + c.duration === (fast ? 100 : 300)));
+    }
+    assert.equal(one(p, 'brake').duration, fast ? 45 : 100);
+    assert.equal(one(p, 'smoke').at + one(p, 'smoke').duration, fast ? 155 : 460);
     assert.deepEqual(all(p, 'hop').map(c => c.slots), [[0, 1], [1, 2], [0, 1], [1, 2]].slice(0, fast ? 3 : 4));
-    assert.deepEqual(sounds(p, 'slide'), fast ? [50, 122, 185] : [155, 335, 500, 650]);
-    assert.deepEqual(sounds(p, 'slam'), [fast ? 35 : 110]);
+    assert.deepEqual(sounds(p, 'slide'), fast ? [100, 235, 355] : [300, 610, 900, 1150]);
+    assert.deepEqual(sounds(p, 'slam'), [fast ? 66 : 190]);
     assert.deepEqual(p, plan(play(57, trial.commands), fast));
   }
   for (const action of [lock, play(1, 'A L C10'), play(3, 'A A L C10')]) {
@@ -141,6 +167,23 @@ test('seven casts, Toll precedes cast, finishers never drink early', () => {
     const a = play(seed, path), p = plan(a);
     assert.equal(p.duration, standard);
     assert.equal(plan(a, true).duration, fast);
+    for (const quick of [false, true]) {
+      const q = plan(a, quick), start = quick ? 166 : 490, rise = quick ? 88 : 250;
+      const toll = a.shot.before.trialIds.includes('toll') ? quick ? 30 : 90 : 0;
+      const beat = f => start + Math.round(((quick ? fast : standard) - start) * f);
+      assert.deepEqual(sounds(q, 'flip'), [toll]);
+      assert.deepEqual(windowOf(q, 'cast'), [toll, rise]);
+      assert.deepEqual(windowOf(q, 'hero'), [rise, start]);
+      assert.deepEqual(windowOf(q, 'release'), [start, beat(.25)]);
+      if (toll) assert.deepEqual(windowOf(q, 'toll'), [0, toll]);
+      if (kind === 'peek') {
+        assert.equal(one(q, 'reveal').at, beat(.45));
+        assert.equal(one(q, 'inspect').at, beat(.8));
+      }
+      if (kind === 'moon') assert.equal(one(q, 'ice').at, beat(.36));
+      if (kind === 'astrolabe') assert.equal(one(q, 'fan').at, beat(.5));
+      assert.equal(one(q, kind).at, ['moon', 'double'].includes(kind) ? beat(.6) : start);
+    }
     assert.ok(one(p, kind));
     assert.equal(one(p, 'sip'), undefined);
     assert.equal(one(p, 'trial'), undefined);
@@ -178,29 +221,55 @@ test('Toast uses the completed round, simultaneous actual deltas, FIFO and the r
     const { before } = a.shot;
     for (const fast of [false, true]) {
       const p = plan(a, fast);
-      assert.equal(p.duration, fast ? 350 : 1100);
+      const count = last.mine.length;
+      const A = (fast ? [500, before.finisher === 'cupid' ? 420 : 360, 410] :
+        [1460, before.finisher === 'cupid' ? 1480 : 1080, 1400])[count];
+      const B = last.trialIds.length ? (fast ? 180 : 720) : (fast ? 170 : 560);
+      const C = (fast ? [180, 320, 360] : [560, 940, 1160])[count];
+      const D = a.after.outcome ? (fast ? 150 : 680) :
+        last.saved || a.after.trialIds.length ? (fast ? 150 : 620) : last.trialIds.length ? (fast ? 150 : 460) : fast ? 90 : 220;
+      assert.equal(p.duration, A + B + C + D);
+      assert.equal(one(p, 'playerSweep').at, A);
+      assert.equal(one(p, 'playerSweep').duration, Math.round(.68 * B));
+      assert.ok(sounds(p, 'gulp').every(ms => ms < A));
       assert.equal(one(p, 'playerSweep').at, one(p, 'keeperSweep').at);
-      assert.equal(one(p, 'playerDelta').value, last.playerTipsy - before.playerTipsy);
-      assert.equal(one(p, 'keeperDelta').value, last.keeperTipsy - before.keeperTipsy);
-      assert.equal(one(p, 'keeperSip').at, fast ? 120 : 380);
+      assert.equal(one(p, 'playerDelta')?.value ?? 0, last.playerTipsy - before.playerTipsy);
+      assert.equal(one(p, 'keeperDelta')?.value ?? 0, last.keeperTipsy - before.keeperTipsy);
+      assert.equal(one(p, 'keeperSip').at, count ? fast ? 210 : 650 : fast ? 290 : 860);
       assert.equal(one(p, 'reach').slot, last.opponent);
-      assert.equal(one(p, 'reach').at, fast ? 70 : 220);
-      assert.deepEqual(sounds(p, 'clink'), last.mine.length ? [fast ? 132 : 415] : []);
+      assert.equal(one(p, 'reach').at, count ? fast ? 105 : 320 : fast ? 180 : 540);
+      assert.deepEqual(sounds(p, 'clink'), last.mine.length ? [fast ? 185 : 580] : []);
       assert.deepEqual(all(p, 'discard').map(c => c.face), last.discarded);
       const cards = all(p, a.after.phase === 'tray' ? 'receive' : 'recap');
       assert.deepEqual(cards.map(c => c.face), last.received);
       assert.deepEqual(cards.map(c => c.slots[0]), last.mine);
-      if (cards.length) assert.equal(cards[0].at, fast ? 214 : 670);
+      cards.forEach((c, i) => {
+        const base = A + B + i * (fast ? 40 : 150);
+        assert.equal(c.slots[1], before.hand.length - last.discarded.length + i);
+        const windows = fast ? [[0, 60], [30, 90], [60, 120], [120, 250], [250, 320]] :
+          [[0, 210], [120, 290], [210, 370], [370, count === 2 ? 810 : 740], count === 2 ? [810, 1010] : [740, 940]];
+        ['essence', 'tarotBack', 'flip', 'manifest', c.kind].forEach((kind, k) => {
+          const track = all(p, kind)[i];
+          assert.deepEqual([track.at - base, track.at + track.duration - base], windows[k]);
+          assert.deepEqual(track.slots, c.slots);
+          assert.equal(track.face, last.received[i]);
+        });
+      });
+      assert.deepEqual(sounds(p, 'deal'), a.after.outcome ? [] : cards.map(c => c.at + c.duration - 50));
+      assert.deepEqual(sounds(p, 'condense'), count ? [A + B] : []);
+      assert.deepEqual(sounds(p, 'burn'), last.discarded.length ? [A + B] : []);
+      assert.deepEqual(sounds(p, 'flip'), count ? fast ? [A + B + 90] :
+        last.mine.map((_, i) => A + B + 290 + i * 150) : []);
       assert.equal(!!one(p, 'reverse'), last.trialIds.includes('reverse'));
       assert.equal(!!one(p, 'trial'), !!(a.after.phase === 'tray' && a.after.trialIds.length));
     }
     for (const stale of [null, before.last]) assert.equal(planPantheon(a.shot, { ...a.after, last: stale }).duration, 0);
   }
   const trial = plan(play(57, 'A A A A A'));
-  assert.equal(one(trial, 'trial').duration, 150);
+  assert.equal(one(trial, 'trial').duration, 186);
   assert.deepEqual(one(trial, 'trial').face.split('+').sort(), ['seal', 'ward']);
   assert.equal(sounds(trial, 'seal').length, 1);
-  assert.deepEqual(sounds(plan(play(0, 'A A A A')), 'pulse'), [730]);
+  assert.deepEqual(sounds(plan(play(0, 'A A A A')), 'pulse'), [1181]);
 });
 
 test('Chariot, Lovers and Fool use actual recipients and transfers', () => {
@@ -209,11 +278,11 @@ test('Chariot, Lovers and Fool use actual recipients and transfers', () => {
   assert.equal(one(smash, 'shards').value, 7);
   assert.equal(one(smash, 'drops').value, 3);
   assert.ok(one(smash, 'shield'));
-  assert.deepEqual(sounds(smash, 'crash'), [95]);
+  assert.deepEqual(sounds(smash, 'crash'), [230]);
   assert.equal(sounds(smash, 'gulp').length, 1);
   assert.equal(sounds(smash, 'deal').length, 0);
   const lovers = plan(play(0, 'A A A L C1x T0'));
-  assert.equal(one(lovers, 'playerDelta').value, 0);
+  assert.equal(one(lovers, 'playerDelta'), undefined);
   assert.equal(one(lovers, 'keeperDelta').value, 9);
   assert.ok(one(lovers, 'tether').value > 0);
   const zero = plan(play(0, 'A A A A L C0x T2'));
@@ -223,9 +292,9 @@ test('Chariot, Lovers and Fool use actual recipients and transfers', () => {
     const p = plan(play(499, claim.commands), fast);
     assert.deepEqual(all(p, 'sip').map(c => c.slot), [0, 1]);
     assert.equal(one(p, 'shove').slot, 2);
-    assert.deepEqual(sounds(p, 'gulp'), fast ? [170, 192] : [535, 605]);
-    assert.deepEqual(all(p, 'recap').map(c => c.at), fast ? [214, 230] : [670, 715]);
-    assert.equal(one(p, 'hitstop').duration, fast ? 12 : 42);
+    assert.deepEqual(sounds(p, 'gulp'), fast ? [264, 369] : [855, 1230]);
+    assert.deepEqual(all(p, 'recap').map(c => c.at), fast ? [830, 870] : [2770, 2920]);
+    assert.equal(one(p, 'hitstop').duration, fast ? 16 : 58);
     assert.equal(one(p, 'overkill').value, 7);
     assert.equal(one(p, 'coins').value, 6);
   }
@@ -247,6 +316,67 @@ test('Ward save, both double knockouts, and points win stay distinct', () => {
   const points = plan(play(108, 'A A A A A A A A L T0'));
   assert.ok(one(points, 'salute'));
   assert.equal(one(points, 'ko'), undefined);
+});
+
+test('worked totals, Act I hand-offs, reactions and final impacts are exact in both modes', () => {
+  for (const [seed, path, standard, fast] of [
+    [0, 'A', 2800, 940], [14, 'A A L C0x T0', 3960, 1100], [0, 'A A A L C1x T0', 3200, 1000],
+    [1, 'A A', 3200, 1000], [0, 'A A L C0x T0', 3200, 1010], [5, 'A A A L C2x T0', 3340, 1030],
+    [0, 'A A A A L C1x T0', 3740, 1090], [3, 'A A A A L T1', 3260, 1000], [499, claim.commands, 3800, 1090],
+  ]) {
+    const a = play(seed, path);
+    assert.deepEqual([plan(a).duration, plan(a, true).duration], [standard, fast]);
+  }
+  for (const fast of [false, true]) {
+    const check = (p, tracks) => {
+      for (const [kind, a, b, x, y] of tracks)
+        assert.deepEqual(windowOf(p, kind), fast ? [x, y] : [a, b], kind);
+    };
+    const toast = plan(play(0, 'A'), fast);
+    check(toast, [['lid', 0, 180, 0, 60], ['reach', 320, 520, 105, 165], ['meet', 520, 650, 165, 210], ['clink', 580, 650, 185, 210],
+      ['sip', 650, 1080, 210, 360], ['keeperSip', 650, 1080, 210, 360], ['surge', 1080, 1556, 360, 505],
+      ['keeperReact', 1237, 1517, 408, 493], ['pose', 1332, 1517, 437, 493]]);
+    assert.deepEqual(sounds(toast, 'pour'), [fast ? 220 : 680]);
+    assert.deepEqual(sounds(toast, 'gulp'), [fast ? 292 : 880]);
+    assert.deepEqual(sounds(toast, 'throb'), [fast ? 360 : 1080]);
+    const smash = plan(play(0, 'A A L C0x T0'), fast);
+    check(smash, [['hammer', 0, 230, 0, 80], ['crack', 230, 510, 80, 170], ['shards', 230, 510, 80, 170],
+      ['drops', 230, 510, 80, 170], ['wreck', 290, 3200, 100, 1010], ['shield', 350, 2180, 120, 680],
+      ['reach', 540, 860, 180, 290], ['keeperSip', 860, 1460, 290, 500], ['noDraw', 2180, 2740, 680, 860]]);
+    assert.deepEqual(sounds(smash, 'gulp'), [fast ? 395 : 1160]);
+    for (const kind of ['sip', 'clink', 'essence', 'tarotBack', 'flip', 'receive', 'recap']) assert.ok(!one(smash, kind));
+    check(plan(play(0, 'A A A L C1x T0'), fast), [['tether', 1030, 1480, 340, 420]]);
+    check(plan(play(0, 'A A A A L C0x T2'), fast), [['retract', 1030, 1480, 340, 420]]);
+    const dual = plan(play(0, 'A A A A L C1x T0'), fast);
+    check(dual, [['sip', 650, 990, 210, 302], ['keeperSip', 650, 990, 210, 302],
+      ['discard', 1960, 2200, 580, 660], ['shift', 2200, 2400, 660, 725]]);
+    assert.deepEqual(windowOf(dual, 'sip', 1), fast ? [302, 410] : [990, 1400]);
+    assert.equal(sounds(dual, 'pour').length, fast ? 1 : 2);
+    assert.deepEqual(all(dual, 'sip').map(c => c.value), [undefined, undefined]);
+    const over = plan(play(499, claim.commands), fast);
+    check(over, [['hitstop', 3120, 3178, 940, 956], ['jolt', 3178, 3288, 956, 991],
+      ['overkill', 3419, 3800, 1006, 1090]]);
+    check(plan(play(109, 'A A A A A L T1'), fast), [['wardBreak', 2740, 2876, 860, 890],
+      ['hitstop', 2876, 2934, 890, 906]]);
+    const high = plan(play(0, 'A A A A'), fast);
+    assert.deepEqual(sounds(high, 'pulse'), fast ? [] : [1181]);
+    assert.deepEqual(sounds(high, 'throb'), fast ? [360] : []);
+  }
+});
+
+test('bad receipts and mismatched FIFO, slots and rounds never even play reduced audio', () => {
+  for (const corrupt of [
+    l => l.mine.push(0), l => l.mine.reverse(), l => l.mine[0] = 3, l => l.opponent = l.mine[0],
+    l => l.opponent = -1, l => l.smashed = 2, l => l.received.pop(), l => l.received.reverse(),
+    l => l.faces[1].id = 'unknown', l => l.discarded[0] = 'hecate', l => l.round++,
+    (_, a) => a.hand.pop(), (_, a) => a.hand[2].id = 'zeus', (_, a) => a.hand[2].slot = 3,
+    (_, a) => a.round--, (_, a) => delete a.trialIds,
+  ]) {
+    const { shot, after } = structuredClone(play(0, 'A A A A L C1x T0'));
+    corrupt(after.last, after);
+    for (const reduced of [false, true])
+      assert.deepEqual(planPantheon(shot, after, undefined, reduced), { duration: 0, cues: [], audio: [] });
+  }
 });
 
 function harness(t) {
@@ -281,8 +411,8 @@ function harness(t) {
     setAttribute(name, value) { this[name] = value; }
     addEventListener(name, fn) { this.events[name] = fn; }
     focus() { this.events.focus(); }
-    emit(name, key) {
-      const event = { key, pointerId: 1, preventDefault() { this.blocked = true; }, stopPropagation() { this.stopped = true; } };
+    emit(name, key, pointerId = 1) {
+      const event = { key, pointerId, preventDefault() { this.blocked = true; }, stopPropagation() { this.stopped = true; } };
       this.events[name](event);
       return event;
     }
@@ -294,6 +424,12 @@ function harness(t) {
     }
   }
   const overlay = new Node('overlay');
+  const win = overlay.ownerDocument.defaultView = new EventTarget();
+  function emit(type, pointerId, detail = 1) {
+    const event = Object.assign(new Event(type, { cancelable: true }), { pointerId, detail });
+    win.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
   const audio = {
     play(id, opts) { sounds.push({ id, ...opts }); },
     stop() { stops++; },
@@ -306,7 +442,7 @@ function harness(t) {
     assert.equal(stops, count);
     assert.equal(finished.length, count);
   }
-  return { overlay, start, clean, timers, animations, sounds, finished, clock: () => [...animations].find(a => a.onfinish),
+  return { overlay, emit, start, clean, timers, animations, sounds, finished, clock: () => [...animations].find(a => a.onfinish),
     skip: () => overlay.firstChild.children.find(n => n.tag === 'button'), fail: mode => { failure = mode; } };
 }
 
@@ -318,6 +454,11 @@ test('each plan renders, only transforms and opacity move, art uses cache only, 
     const flow = h.start(a, { pace: fast ? 'fast' : 'standard', paintArt: (key, el, signal, cache) => art.push({ key, signal, cache }) });
     assert.ok(flow.active, JSON.stringify([seed, path]));
     assert.equal(h.clock().options.duration, p.duration);
+    assert.deepEqual([...h.timers.values()], [p.duration + 250]);
+    for (const s of h.sounds) {
+      assert.equal(s.short, fast && s.id === 'gulp' ? true : undefined);
+      assert.equal(s.overkill, s.id === 'bell' && one(p, 'overkill') ? true : undefined);
+    }
     const layer = h.overlay.firstChild;
     assert.equal(layer.dataset.pantheonFx, '');
     assert.equal(h.skip().dataset.control, 'pantheon-skip');
@@ -332,6 +473,11 @@ test('each plan renders, only transforms and opacity move, art uses cache only, 
       assert.ok(options.duration > 0);
       assert.ok((options.delay ?? 0) + options.duration <= p.duration + .001);
       assert.doesNotMatch(JSON.stringify(frames), /NaN|undefined|Infinity/);
+      let previous = 0;
+      for (const { offset } of frames) if (offset !== undefined) {
+        assert.ok(offset >= previous && offset <= 1);
+        previous = offset;
+      }
       for (const frame of frames) assert.ok(Object.keys(frame).every(k => ['opacity', 'transform', 'offset'].includes(k)));
     }
     if (one(p, 'hop')) {
@@ -353,7 +499,7 @@ test('skip, cancel, abort, natural end and watchdog settle once over 30 cycles',
     const controller = new AbortController();
     const flow = h.start(a, { signal: controller.signal });
     const clock = h.clock(), [[timeout, ms]] = h.timers;
-    assert.equal(ms, 1220);
+    assert.equal(ms, 4050);
     [flow.skip, flow.cancel, () => controller.abort(), clock.onfinish, timeout][i % 5]();
     assert.equal(flow.active, false);
     flow.skip();
@@ -536,15 +682,15 @@ test('real B2 schedules lock and Overkill voices, skip and cancel release curren
     const sources = ctx.sources.slice(offset);
     const starts = hz => sources.filter(s => s.frequency.initial === hz).map(s => Math.round((s.at - base) * 1000));
     if (reason === 'skip') {
-      assert.deepEqual(starts(145), [110]);
-      assert.deepEqual(starts(340), [155, 335, 500, 650]);
+      assert.deepEqual(starts(145), [190]);
+      assert.deepEqual(starts(340), [300, 610, 900, 1150]);
       ctx.currentTime += .12;
     } else {
-      assert.deepEqual(starts(620), [0, 220]);
-      assert.deepEqual(starts(980), [415]);
-      assert.deepEqual(starts(160), [535, 605]);
-      assert.deepEqual(starts(146), [922]);
-      assert.deepEqual(starts(1175), [970]);
+      assert.deepEqual(starts(620), [0, 320]);
+      assert.deepEqual(starts(980), [580]);
+      assert.deepEqual(starts(160), [855, 1230]);
+      assert.deepEqual(starts(146), [3178]);
+      assert.deepEqual(starts(1175), [3226]);
       ctx.currentTime += .025;
     }
     flow[reason]();
@@ -560,4 +706,268 @@ test('real B2 schedules lock and Overkill voices, skip and cancel release curren
   audio.dispose();
   assert.ok(ctx.nodes.every(n => !n.next));
   assert.equal(ctx.state, 'closed');
+});
+
+test('hard deadline hands off only stale presses, even across lost capture and reused ids', t => {
+  const h = harness(t);
+  const flow = h.start(play(14, 'A A L C0x T0'));
+  const button = h.skip(), [[deadline, ms]] = h.timers;
+  assert.equal(ms, 4210);
+  for (const i of [3, 4, 5, 6]) button.emit('pointerdown', null, i);
+  h.clock().onfinish();
+  assert.ok(h.timers.has(deadline));
+  assert.equal(h.animations.size, 0);
+  button.emit('pointerup', null, 3);
+  button.emit('lostpointercapture', null, 3);
+  button.emit('lostpointercapture', null, 4);
+  assert.ok(flow.active);
+  deadline();
+  assert.ok(!flow.active);
+  assert.equal(h.overlay.children.length, 0);
+  assert.equal(h.emit('click', 3, 0), false);
+  assert.ok(h.emit('click', 3));
+  assert.equal(h.emit('click', 3), false);
+  assert.ok(h.emit('pointerup', 4));
+  assert.ok(h.emit('click', 4));
+  assert.equal(h.emit('click', 5), false);
+  assert.ok(h.emit('pointerup', 5));
+  for (const id of [6, 5, 7]) {
+    for (const type of ['pointerdown', 'pointerup', 'click']) assert.equal(h.emit(type, id), false);
+  }
+  assert.deepEqual(h.finished, ['done']);
+  h.clean();
+});
+
+test('two asynchronous releases consume clicks independently, and automatic loss keeps click protection', t => {
+  const h = harness(t);
+  const flow = h.start(play(0, 'L'));
+  const button = h.skip();
+  for (const id of [1, 2]) button.emit('pointerdown', null, id);
+  h.clock().onfinish();
+  for (const id of [1, 2]) {
+    button.emit('pointerup', null, id);
+    button.emit('lostpointercapture', null, id);
+    assert.ok(flow.active);
+    assert.ok(button.emit('click', null, id).blocked);
+  }
+  h.clean();
+  const next = h.start(play(0, 'A'));
+  h.skip().emit('pointerdown');
+  h.clock().onfinish();
+  h.skip().emit('lostpointercapture');
+  assert.ok(!next.active);
+  assert.ok(h.emit('pointerup', 1));
+  const [[expire, ms]] = h.timers;
+  assert.equal(ms, 350);
+  expire();
+  assert.equal(h.emit('click', 1), false);
+  h.clean(2);
+});
+
+test('blur, abort, pagehide and pointer cancellation drop outstanding presses', t => {
+  const h = harness(t);
+  let rounds = 0;
+  for (const type of ['blur', 'abort', 'pagehide', 'pointercancel']) for (const expired of [false, true]) {
+    const controller = new AbortController();
+    h.start(play(0, 'A'), { signal: controller.signal });
+    h.skip().emit('pointerdown');
+    h.clock().onfinish();
+    if (expired) [...h.timers.keys()][0]();
+    if (type === 'abort') controller.abort();
+    else if (!expired && type === 'pointercancel') h.skip().emit(type);
+    else h.emit(type, 1);
+    assert.equal(h.emit('pointerup', 1), false);
+    assert.equal(h.emit('click', 1), false);
+    h.clean(++rounds);
+  }
+});
+
+test('stepped counters have contiguous exclusive windows, including zero, cooling, Ward and overflow', t => {
+  const h = harness(t);
+  let rounds = 0;
+  for (const [seed, path] of toasts) for (const fast of [false, true]) {
+    const a = play(seed, path), l = a.after.last, before = a.shot.before;
+    const flow = h.start(a, { pace: fast ? 'fast' : 'standard' });
+    const B = l.trialIds.length ? fast ? 180 : 720 : fast ? 170 : 560;
+    const A = (fast ? [500, before.finisher === 'cupid' ? 420 : 360, 410] :
+      [1460, before.finisher === 'cupid' ? 1480 : 1080, 1400])[l.mine.length];
+    for (const side of ['player', 'keeper']) {
+      const old = before[side + 'Tipsy'], delta = l[side + 'Tipsy'] - old;
+      const steps = Math.min(Math.abs(delta), 6);
+      const frames = h.overlay.firstChild.children.filter(el => el.dataset.fx === side + 'Count');
+      assert.equal(frames.length, steps + 1);
+      let cursor = 0;
+      frames.forEach((el, i) => {
+        assert.equal(parseInt(el.textContent), old + (i ? Math.sign(delta) * Math.round(Math.abs(delta) * i / steps) : 0));
+        if (!steps) return;
+        const { delay, duration } = [...h.animations].find(a => a.node === el).options;
+        assert.equal(delay, cursor);
+        cursor += duration;
+        assert.equal(cursor, i === steps ? h.clock().options.duration : A + Math.round(.68 * B * (i + 1) / steps));
+      });
+    }
+    flow.cancel();
+    h.clean(++rounds);
+  }
+  const cold = structuredClone(play(0, 'A L T2'));
+  assert.equal(one(plan(cold), 'playerDelta').value, -1);
+  assert.deepEqual(sounds(plan(cold), 'cool'), [1080]);
+  cold.shot.before.playerTipsy = 0;
+  const clamped = plan(cold);
+  assert.equal(one(clamped, 'silver').slot, 2);
+  for (const k of ['relief', 'surge', 'playerDelta']) assert.ok(!one(clamped, k));
+  for (const k of ['cool', 'pulse', 'throb']) assert.deepEqual(sounds(clamped, k), []);
+});
+
+test('public snapshots suffice for planning and playback, including bare terminal receipt', t => {
+  const h = harness(t);
+  let count = 0, reads = 0;
+  for (const [seed, path] of [[0, 'A'], [499, claim.commands], [14, 'A A L C0x T0'], [0, 'L']]) {
+    const { shot, after } = structuredClone(play(seed, path));
+    if (after.outcome) for (const key of ['phase', 'hand', 'cups', 'trialIds', 'playerTipsy', 'keeperTipsy'])
+      delete after[key];
+    for (const obj of [shot, shot.before, after, after.last, ...shot.before.hand, ...shot.before.cups,
+      ...after.last?.faces ?? []].filter(Boolean))
+      for (const key of ['rng', 'seed', 'game', 'private', 'ledger', 'order'])
+        Object.defineProperty(obj, key, { enumerable: true, get() { reads++; throw Error(key); } });
+    const captured = capturePantheon(layout(5), shot.before, shot.command, 'zh');
+    assert.ok(captured);
+    const p = planPantheon(captured, after);
+    assert.ok(p.duration);
+    const flow = h.start({ shot: captured, after });
+    assert.ok(flow.active);
+    if (after.outcome) {
+      assert.deepEqual(sounds(p, 'deal'), []);
+      assert.equal(all(p, 'recap').length, 2);
+      assert.ok(h.overlay.firstChild.children.some(e => e.textContent === '本局回顾'));
+    }
+    flow.skip();
+    h.clean(++count);
+  }
+  assert.equal(reads, 0);
+});
+
+test('cache-only scene and Tarot paints stay separate through SVG, decoded and canvas paths', t => {
+  const h = harness(t);
+  let count = 0;
+  for (const mode of ['cold', 'decoded', 'canvas']) for (const [seed, path] of [
+    [3, 'A A L C10 T0'], [0, 'A A A A L C1x T0'], [499, claim.commands], [1, 'A L C10'],
+  ]) {
+    const a = play(seed, path), paints = [];
+    const flow = h.start(a, { paintArt(key, box, signal, cache) {
+      const tag = mode === 'cold' ? 'svg' : key.startsWith('tarot-') && mode === 'canvas' ? 'canvas' : 'img';
+      box.dataset.artKey = key;
+      box.appendChild(box.ownerDocument.createElement(tag));
+      paints.push({ key, box, signal, cache, tag });
+    } });
+    assert.ok(flow.active);
+    const scene = paints.filter(p => !p.key.startsWith('tarot-'));
+    assert.ok(scene.some(p => p.key === 'table-backdrop'));
+    assert.ok(scene.every(p => p.box.parent === h.overlay.firstChild && PANTHEON_ART[p.key]));
+    const cards = paints.filter(p => p.key.startsWith('tarot-'));
+    assert.ok(cards.length);
+    for (const { key, box, tag, cache } of cards) {
+      assert.ok(cache && box.parent.dataset.fx);
+      assert.equal(box.children.length, 1);
+      assert.equal(box.firstChild.tag, tag);
+      assert.equal(box.dataset.artKey, key);
+      assert.ok(![...h.animations].some(a => a.node === box));
+      if (['flip', 'tarotBack'].includes(box.parent.dataset.fx)) assert.equal(box.parent.children.length, 1);
+    }
+    const nodes = kind => cards.filter(p => p.box.parent.dataset.fx === kind).map(p => p.box.parent);
+    if (a.shot.command[0] === 'mg-cup-take') {
+      const ids = a.after.last.received;
+      assert.deepEqual(nodes('manifest').map(e => e.firstChild.dataset.artKey), ids.map(id => 'tarot-' + id));
+      assert.deepEqual(nodes('tarotBack').map(e => e.firstChild.dataset.artKey), ids.map(() => 'tarot-back'));
+      assert.equal(nodes(a.after.outcome ? 'review' : 'landed').length, ids.length);
+      if (ids.length === 2) {
+        const [left, right] = nodes('manifest');
+        assert.equal(parseFloat(right.style.left) - parseFloat(left.style.left), 108);
+      } else {
+        const [world] = nodes('manifest');
+        assert.equal(world.style.width, '112px');
+        assert.equal(world.style.height, '168px');
+        assert.match(world.children.map(e => e.textContent).join(' '), /The World .*≥5 Zeus →/);
+      }
+    } else {
+      assert.equal(nodes('hero')[0].firstChild.dataset.artKey, 'tarot-heracles');
+    }
+    flow.skip();
+    assert.ok(paints.every(p => p.signal.aborted));
+    h.clean(++count);
+  }
+});
+
+test('all 22 URL timings include Tarot, repeated positive bytes force detached painting', t => {
+  const h = harness(t), doc = h.overlay.ownerDocument;
+  doc.createDocumentFragment = () => doc.createElement('fragment');
+  const seen = new Set();
+  let count = 0;
+  for (const bytes of [0, 100]) {
+    doc.defaultView.performance = { getEntriesByName(src) {
+      seen.add(src);
+      return src.endsWith('/tarot-back.webp') ? [100, bytes].map(transferSize => ({ initiatorType: 'img', transferSize })) : [];
+    } };
+    const connected = [];
+    const flow = h.start(play(0, 'A'), { paintArt(key, box) { connected.push(box.isConnected); } });
+    assert.ok(flow.active && connected.length);
+    assert.ok(connected.every(value => value === !bytes));
+    assert.equal(seen.size, 22);
+    assert.equal([...seen].filter(src => src.includes('/tarot-')).length, 8);
+    flow.skip();
+    h.clean(++count);
+  }
+});
+
+test('lock art, motion and sound depend solely on the public menu, and each vessel lasts until impact', t => {
+  const h = harness(t);
+  let rounds = 0;
+  for (const pace of ['standard', 'fast']) {
+    const batches = [220, 226].map(seed => {
+      const a = play(seed, 'L'), art = [];
+      const flow = h.start(a, { pace, paintArt(key, box) {
+        art.push(key);
+        box.dataset.artKey = key;
+      } });
+      assert.ok(flow.active);
+      const motion = [...h.animations].map(({ node, frames, options }) =>
+        ({ key: node.dataset.artKey, kind: node.dataset.fx, frames, options }));
+      const vessels = motion.filter(m => m.key?.startsWith('brew-'));
+      assert.deepEqual(vessels.map(m => m.key), a.shot.before.tray.map(id => 'brew-' + id));
+      assert.deepEqual(vessels.map(m => m.options.duration), pace === 'fast' ? [66, 73, 80] : [190, 210, 230]);
+      const captions = h.overlay.firstChild.children.map(e => e.textContent);
+      const audio = h.sounds.splice(0).map(({ id, delayMs, pan }) => [id, delayMs, pan]);
+      flow.cancel();
+      h.clean(++rounds);
+      return { art, motion, captions, audio };
+    });
+    assert.deepEqual(...batches);
+  }
+});
+
+test('unused covered cups stay covered, exhausted seals never glow, and the tray only gets transient unlocks', t => {
+  const h = harness(t);
+  let count = 0;
+  for (const [seed, path] of [[0, 'A'], [0, 'A A A A'], [57, trial.commands], [109, 'A A A A A L C2x T1']]) {
+    const a = play(seed, path), { before } = a.shot, { last } = a.after;
+    const keys = [];
+    const flow = h.start(a, { paintArt(key) { keys.push(key); } });
+    assert.ok(flow.active);
+    const nodes = kind => h.overlay.firstChild.children.filter(e => e.dataset.fx === kind);
+    if (a.shot.command[0] === 'mg-cup-lock') {
+      assert.equal(nodes('playable').length, 1);
+      assert.equal(nodes('unlock').length, 1);
+    } else {
+      const allowed = [...last.mine, last.opponent].map(slot => 'brew-' + last.faces[slot].id);
+      assert.ok(keys.filter(key => key.startsWith('brew-')).every(key => allowed.includes(key)));
+      if (a.after.phase === 'tray') {
+        assert.equal(nodes('landing').length, last.mine.length);
+        const retained = before.hand.slice(last.discarded.length);
+        assert.equal(nodes('unlock').length, retained.filter((old, j) => before.playerTipsy < old.min &&
+          last.playerTipsy >= a.after.hand[j].min && !a.after.hand[j].locked).length);
+      }
+    }
+    flow.skip();
+    h.clean(++count);
+  }
 });

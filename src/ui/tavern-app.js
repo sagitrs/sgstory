@@ -672,15 +672,24 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
   });
   scope.listen(document, 'resume', () => { frozen = false; });
 
-  function canLeave() {
+  function interactionsSettled() {
     return !signal.aborted && !suspended && !frozen && !pointers.size && !pending && !presenting &&
-      !cinemaFlow?.active && !modal.open && !page.hasAttribute('data-checking') &&
+      !cinemaFlow?.active && !page.hasAttribute('data-checking') &&
       !page.querySelector('[data-control="pantheon-cancel"][aria-disabled="false"]');
   }
 
+  function canLeave() {
+    return !modal.open && interactionsSettled();
+  }
+
   function safeForUpdate() {
-    return canLeave() && !root.inert && !localChange && !notice && !document.hidden && document.visibilityState !== 'hidden' &&
-      !['covered', 'hidden', 'disposed'].includes(root.dataset.lifeState) &&
+    const preferencesOpen = modal.open && modal.dataset.sheet === 'preferences';
+    if (modal.open && !preferencesOpen) return false;
+    const { lifeState } = root.dataset;
+    if (lifeState === 'covered' && (!preferencesOpen ||
+        life.getState?.().reasons?.some(reason => reason !== 'tavern-sheet'))) return false;
+    return interactionsSettled() && !root.inert && !localChange && !notice &&
+      !document.hidden && document.visibilityState !== 'hidden' && lifeState !== 'hidden' && lifeState !== 'disposed' &&
       !projection && !published?.state?.active && !route();
   }
 

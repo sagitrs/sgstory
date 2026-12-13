@@ -140,6 +140,34 @@ test('Tavern module import and trusted template preparation leave the document a
   h.clean();
 });
 
+test('only Settings over the idle lobby permits updates while still blocking navigation', async t => {
+  const h = harness(t);
+  const { mountPresentationLife } = await import('../../src/ui/presentation-life.js');
+  const life = mountPresentationLife({ root: h.root, signal: h.scope.signal });
+  const host = await h.mount({ life });
+  h.click('settings');
+  assert.equal(h.modal.dataset.sheet, 'preferences');
+  assert.equal(host.canLeave(), false);
+  assert.equal(host.safeForUpdate(), true);
+  life.setCovered('transition', true);
+  assert.equal(host.safeForUpdate(), false);
+  life.setCovered('transition', false);
+  assert.equal(host.safeForUpdate(), true);
+  h.click('tavern-close');
+  h.click('rules-1');
+  assert.equal(h.modal.dataset.sheet, 'tavern-rules');
+  assert.equal(host.safeForUpdate(), false);
+  h.click('tavern-close');
+  h.click('play-1');
+  await turn();
+  assert.equal(host.safeForUpdate(), false);
+  h.click('settings');
+  assert.equal(h.modal.dataset.sheet, 'preferences');
+  assert.equal(host.safeForUpdate(), false);
+  host.dispose();
+  h.clean();
+});
+
 test('lobby safety, release packages, modal coverage and Camp interception follow mount lifetime', async t => {
   const h = harness(t), routes = [], bindings = [];
   const release = {
@@ -167,7 +195,7 @@ test('lobby safety, release packages, modal coverage and Camp interception follo
   h.click('settings');
   assert.equal(h.root.dataset.lifeState, 'covered');
   assert.equal(host.canLeave(), false);
-  assert.equal(host.safeForUpdate(), false);
+  assert.equal(host.safeForUpdate(), true);
   for (const name of ['forge-overheat', 'kiln-cup-duel', 'dwarven-vein-dig']) {
     assert.ok(h.modal.innerHTML.includes('table-' + name));
   }

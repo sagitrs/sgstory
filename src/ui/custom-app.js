@@ -865,19 +865,20 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
       expandedKeys: [...bands.querySelectorAll('details[open][data-expand-key]')].map(el => el.dataset.expandKey),
     };
   }
-  function idle() {
+  function idle({ allowPreferences = false } = {}) {
     return !signal.aborted && !saving && !awaitingPublication && !gestureActive && !confirm && !picker &&
-      !dialogs.some(dialog => dialog.open);
+      !dialogs.some(dialog => dialog.open &&
+        !(allowPreferences && dialog === modal && dialog.dataset.sheet === 'preferences'));
   }
   function safeForUpdate() {
-    if (!idle() || departing || failed || recovery || frozen || root.inert || document.hidden || readBytes() !== initialBytes) return false;
+    if (!idle({ allowPreferences: true }) || departing || failed || recovery || frozen || root.inert || document.hidden || readBytes() !== initialBytes) return false;
     return setup ? (!state || state.scene.kind === 'result') && JSON.stringify(drafts) === defaults :
       state?.scene.kind === 'result';
   }
   function canLeave(target) {
     if (saving && target) return savedTurn.then(() => idle());
     // Explicit navigation can suspend a saved run. Updating must also preserve unsaved setup edits.
-    return target ? idle() : safeForUpdate();
+    return target ? idle() : !modal.open && safeForUpdate();
   }
   async function refresh(next = current, { persisted = false, ui } = {}) {
     if (saving) await savedTurn;

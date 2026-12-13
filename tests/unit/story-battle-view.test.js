@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import * as api from '../../src/engine/arc-run.js';
 import { arcEnemy } from '../../src/ui/arc-art.js';
 import { presentArc } from '../../src/ui/arc-presenter.js';
-import { battleStage, combatInfoMarkup, quickTarget } from '../../src/ui/battle-stage-view.js';
+import { battleStage, combatInfoMarkup, paintBattleForecast, quickTarget } from '../../src/ui/battle-stage-view.js';
+import { stepGesture } from '../../src/ui/interaction.js';
 import { riskText } from '../../src/ui/battle-stage-copy.js';
 import { storyForecast } from '../../src/ui/story-forecast.js';
 import { towerMarkup, towerModel } from '../../src/ui/tower-view.js';
@@ -74,6 +75,41 @@ test('quickTarget requires current idle Arc selection and one legal single targe
   for (const change of [{ story: false }, { gesture: selected('b') }, { gesture: { ...selected('a'), mode: 'dragging' } }]) {
     assert.equal(quickTarget(card, { ...context, ...change }), null);
   }
+});
+
+test('press holds the same confirm button until release changes the selection or dragging clears it', () => {
+  const { vm } = present(first);
+  const slot = {
+    replaceChildren() { this.firstElementChild = null; },
+    set innerHTML(html) {
+      assert.match(html, /data-control="confirm-target"/);
+      this.firstElementChild = { dataset: { confirmCard: html.match(/data-confirm-card="([^"]+)"/)[1],
+        confirmTarget: 'enemy-1', confirmToken: vm.storyBattle.token } };
+    },
+  };
+  const dock = { dataset: {}, querySelector: key => key === '[data-story-confirm]' ? slot : { dataset: {} } };
+  const bands = {
+    querySelector: key => key === '.battle-forecast' ? dock : {},
+    querySelectorAll: key => key === '.actor' ? [] : vm.cards.map(c => ({ dataset: { cardId: c.id } })),
+  };
+  const paint = gesture => {
+    const card = vm.cards.find(c => c.id === (gesture.mode === 'dragging' ? gesture.cardId : gesture.selectedId));
+    paintBattleForecast(bands, { card, story: { vm, gesture } });
+    return slot.firstElementChild;
+  };
+  const initial = selected('card-11');
+  const button = paint(initial);
+  assert.equal(button.dataset.confirmCard, 'card-11');
+  const point = { pointerId: 1, x: 100, y: 400 };
+  const press = stepGesture(initial, { ...point, type: 'down', cardId: 'card-4' }, vm).gesture;
+  assert.equal(quickTarget(vm.cards.find(c => c.id === 'card-11'), { story: true, gesture: press }), null);
+  assert.equal(paint(press), button);
+  assert.equal(paint(stepGesture(press, { ...point, type: 'move', y: 395 }, vm).gesture), button);
+  const released = stepGesture(press, { ...point, type: 'up' }, vm).gesture;
+  assert.equal(paint(released).dataset.confirmCard, 'card-4');
+  const next = stepGesture(released, { ...point, type: 'down', cardId: 'card-11' }, vm).gesture;
+  assert.equal(paint(next).dataset.confirmCard, 'card-4');
+  assert.equal(paint(stepGesture(next, { ...point, type: 'move', y: 370 }, vm).gesture), null);
 });
 
 test('hand seam uses separate revision-bound controls, scoped SVG references and localized hints', () => {

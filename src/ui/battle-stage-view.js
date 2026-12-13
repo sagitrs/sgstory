@@ -183,7 +183,8 @@ export function paintBattleForecast(bands, { card, preview, cost, tone, details,
     const target = quickTarget(card, { story, gesture });
     const old = slot.firstElementChild?.dataset;
     if (!target) {
-      if (old) slot.replaceChildren();
+      // A press suspends activation but keeps the previous hit box until release or drag.
+      if (old && gesture?.mode !== 'pressed') slot.replaceChildren();
     } else if (old?.confirmCard !== card.id || old.confirmTarget !== target || old.confirmToken !== String(options.token)) {
       const cards = [...bands.querySelectorAll('.battle-tray [data-card-id]')].map(tile =>
         vm.cards.find(c => c.id === tile.dataset.cardId));

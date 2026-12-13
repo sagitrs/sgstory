@@ -1,12 +1,13 @@
 // CHROMIUM_BIN=... FONTCONFIG_FILE=... node tests/browser/card-lab.mjs [/external/screenshots]
+import { assertSandbox, expandExpert, monitorStoryReads, observedWrites as writes, sourceRoute } from './e4-sandbox.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
-import { card, closeModal, control, install, modal, monitor, navigate, openSandbox, assertSandbox, press, raw, ready, reload,
-  target, text, viewport, waitModal, writes } from './worlds.mjs';
+import { card, closeModal, control, install, modal, navigate, openSandbox, press, raw, ready, reload,
+  target, text, viewport, waitModal } from './worlds.mjs';
 import { portalOrigin, watch } from '../fixtures/portal-origin.mjs';
 import { readyForAct3 } from '../fixtures/tower-act3-policy.js';
 import { dealtRows } from '../fixtures/custom-policy.js';
@@ -108,6 +109,16 @@ async function receipt(p, state, locale) {
   const t = portalTranslator(locale);
   assert.equal(await text(p, '.camp-status'), `${t('customReturn', t(state.scene.result))} · ${t('unchangedRow', state.scene.r)}`);
   assert.deepEqual(await saved(p), state);
+  // The E4 router may keep the publishing document alive at Camp.
+  // Check that publication, then cold-read the receipt with a fresh ledger.
+  const published = await writes(p);
+  if (published.length) {
+    assert.deepEqual(published.filter(([type]) => type === 'storage'), [['storage', 'setItem', KEY]]);
+    assert.ok(published.every(([type, op, key]) => type === 'storage' ||
+      (op === 'put' ? key === KEY : op === 'open' && key === 'sgstory.save-coordinator')));
+    await load(p, href, camp);
+    assert.deepEqual(await saved(p), state);
+  }
   await clean(p);
 }
 
@@ -228,28 +239,29 @@ async function matrix(p, baseline) {
     await install(p, story, locale); await setSlot(p, null);
     await load(p, campPath, camp);
     await openSandbox(p); await assertSandbox(p, locale);
+    await expandExpert(p);
     await clean(p);
     assert.equal(await text(p, '[data-lab-toggle]'), en ? 'Card Lab · Off' : '卡牌手感试验场 · 关闭');
     assert.ok(!await has(p, '.lab-drawer[open]'));
+    await p.evaluate(() => {
+      document.querySelector('.portal-body').scrollTop = document.querySelector('.sandbox-expert').offsetTop - 100;
+    });
     await snap('01-lab-off');
     await selectPacks(p);
     assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('[data-mechanic-pack][aria-pressed="true"]')].map(n => n.dataset.mechanicPack)), lab.mechanicIds);
     assert.ok(await has(p, '[data-lab-setting="openingSamples"]:checked'));
     assert.ok(!await has(p, '[data-lab-setting="curseStress"]:checked'));
-    assert.equal(await text(p, control('start-custom')), en ? 'Start lab run' : '开始试验');
+    assert.equal(await text(p, control('start-custom')), en ? 'Play: Try a deck' : '开玩：试一套牌');
+    await p.evaluate(() => {
+      const body = document.querySelector('.portal-body');
+      body.scrollTop += document.querySelector('.lab-options').getBoundingClientRect().bottom - body.getBoundingClientRect().bottom + 4;
+    });
     assert.ok(await p.evaluate(() => {
       const b = document.querySelector('.portal-body').getBoundingClientRect();
       const stress = document.querySelector('[data-lab-setting="curseStress"]').getBoundingClientRect();
       const start = document.querySelector('[data-control="start-custom"]').getBoundingClientRect();
       return stress.bottom <= b.bottom && stress.top >= b.top && start.bottom <= innerHeight;
     }));
-    // At the shortest height, reveal the scope note rather than photographing
-    // the surrounding explanation above Hero/Seed.
-    await p.evaluate(() => {
-      const scroller = document.querySelector('.portal-body');
-      const bottom = document.querySelector('.lab-options').getBoundingClientRect().bottom;
-      scroller.scrollTop += Math.max(0, bottom - scroller.getBoundingClientRect().bottom + 4);
-    });
     await snap('02-lab-selected');
     await setSeed(p, 0); await clean(p);
     await p.tap(control('start-custom')); await ready(p, 'map');
@@ -471,7 +483,7 @@ async function verifyOtherSurfaces(p) {
 }
 
 async function reverse(p) {
-  await setSlot(p, null); await load(p, setupPath, '.lab-drawer');
+  await setSlot(p, null); await load(p, setupPath, '.sandbox-expert'); await expandExpert(p);
   await selectPacks(p, ['margins']);
   await tap(p, 'use-f21-0');
   assert.ok(await has(p, `${control('start-custom')}:disabled`));
@@ -515,14 +527,23 @@ async function race(a, b, first, second, { abort = false, terminalResult } = {})
   return { winner, loser };
 }
 
+async function resumeSummary(p) {
+  assert.ok(await has(p, '.portal-resume [data-control="resume-custom"]'));
+  await tap(p, 'lab-summary'); await waitModal(p);
+  const summary = await p.evaluate(() => document.querySelector('.lab-summary-text').value);
+  assert.equal(summary, formatLabSummary(summarizeLabRun(await saved(p)), 'en'));
+  await closeModal(p);
+  return summary;
+}
+
 async function races(a, b, baseline) {
   const state = step(create(0), ['node', 1, 0]);
   for (const replace of [false, true]) {
     await setSlot(a, replace ? state : null);
     for (const [p, ids] of [[a, ['verdict', 'margins']], [b, ['cadence']]]) {
-      await load(p, setupPath, '.lab-drawer'); await selectPacks(p, ids);
+      await load(p, setupPath, '.sandbox-expert'); await expandExpert(p); await selectPacks(p, ids);
       if (replace) {
-        assert.match(await text(p, '.portal-resume'), /Cadence \/ Verdict \/ Margins.*Opening samples: On.*Curse stress: On/);
+        assert.match(await resumeSummary(p), /Mechanics: cadence, verdict, margins.*Opening samples: On.*Curse stress: On/s);
         await tap(p, 'start-custom'); await waitModal(p);
       }
       await clean(p);
@@ -535,7 +556,7 @@ async function races(a, b, baseline) {
     assert.equal(result.revision, 0);
     assert.notEqual(result.runId, state.runId);
     await reload(loser, 'setup', true); await clean(loser);
-    assert.match(await text(loser, '.portal-resume'), winner === a ? /Verdict \/ Margins/ : /Cadence/);
+    assert.match(await resumeSummary(loser), winner === a ? /Mechanics: verdict, margins/ : /Mechanics: cadence/);
   }
   for (const abort of [false, true]) {
     await setSlot(a, shop);
@@ -580,13 +601,14 @@ const browser = await openChromium(binary, { url: server.url, touchPoints: 2 });
 const audit = [];
 try {
   const a = browser, b = await a.newPage();
-  for (const page of [a, b]) { watch(page, { audit }); await monitor(page); }
+  for (const page of [a, b]) { watch(page, { audit, route: sourceRoute(page) }); await monitorStoryReads(page); }
   await load(a, campPath, camp);
   await install(a, story, 'en');
   await a.evaluate(pages => { for (const [key, bytes] of Object.entries(pages)) localStorage.setItem(key, bytes); }, pages);
   const baseline = await isolated(a);
   assert.deepEqual(Object.keys(pages).map(key => baseline[key]), Object.values(pages));
   assert.ok(baseline[SAVE_KEY] && baseline[KILN_SAVE_KEY] && baseline[WORLDS_SAVE_KEY]);
+  await a.command('Page.bringToFront');
   await matrix(a, baseline);
   await verifyOtherSurfaces(a);
   // Locale is a fixture input, never a write from Lab itself.

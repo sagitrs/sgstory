@@ -1,4 +1,5 @@
 // CHROMIUM_BIN=... FONTCONFIG_FILE=... node tests/browser/sandbox-pool.mjs [/external/screenshots]
+import { assertSandbox, expandExpert } from './e4-sandbox.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises';
@@ -16,7 +17,7 @@ import { portalOrigin } from '../fixtures/portal-origin.mjs';
 import { at, bell, bossPrintings, choose, poolFor, root, until, verdict } from '../fixtures/sandbox-policy.js';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
-import { assertSandbox, card, closeModal, control, install, modal, monitor, navigate, press, raw, ready, target, text, viewport, waitModal, writes } from './worlds.mjs';
+import { card, closeModal, control, install, modal, monitor, navigate, press, raw, ready, target, text, viewport, waitModal, writes } from './worlds.mjs';
 
 const time = performance.now();
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
@@ -74,6 +75,7 @@ const open = async (p, state, locale, url = state ? path : setupPath) => {
     await navigate(p, url);
   }
   await ready(p, phase);
+  if (phase === 'setup') await expandExpert(p);
   await clean(p);
 };
 const scroll = (p, selector, block = 'center') => p.evaluate((s, b) => document.querySelector(s).scrollIntoView({ block: b }), selector, block);
@@ -238,7 +240,8 @@ async function matrix(p, untouched) {
       await capture('02-expanded-group');
       const detail = `${shown} ${control('encounter-details')}`;
       await tap(p, detail); await waitModal(p);
-      assert.match(await text(p, `${modal} .drawer-content`), zh ? /共享牌面.*敌方编队/s : /Shared face.*Enemy formation/s);
+      assert.match(await text(p, shown), zh ? /共享牌面/ : /Shared face/);
+      assert.match(await text(p, `${modal} .drawer-content`), zh ? /原场景.*敌方编队/s : /Origin.*Enemy formation/s);
       const count = await text(p, cfg);
       await closeModal(p);
       assert.equal(await text(p, cfg), count);
@@ -277,7 +280,7 @@ async function matrix(p, untouched) {
       assert.match(await text(p, '[data-pool-quiet]'), zh ? /平静路段/ : /Quiet passage/);
       await capture('04-minimal-pool');
       await click(p, 'lab-pack-verdict'); await setOpen(p, '.lab-drawer'); await scroll(p, '.lab-drawer', 'start');
-      assert.equal(await text(p, '[data-pool-warning]'), zh ? '要测首领原生诅咒，请关 Card Lab。' : 'To test native enemy curses, turn off Card Lab.');
+      assert.equal(await text(p, '[data-pool-warning]'), zh ? '要测首领原生诅咒，请关试牌设置。' : 'To test native enemy curses, turn off Card Lab.');
       await capture('05-lab-native-curse-cue');
       await clean(p);
       await p.tap(control('start-custom')); await ready(p, 'map');

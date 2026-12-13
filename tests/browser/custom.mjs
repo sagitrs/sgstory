@@ -1,9 +1,10 @@
 // CHROMIUM_BIN=... FONTCONFIG_FILE=... node tests/browser/custom.mjs [/external/screenshots]
+import { assertSandbox, expandExpert, monitorStoryReads, observedWrites as writes, sourceRoute } from './e4-sandbox.mjs';
 import assert from 'node:assert/strict';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
-import { card, closeModal, control, encode, install, modal, monitor, navigate, press, raw, ready, reload,
-  assertSandbox, closePortal, openSandbox, shots, target, text, viewport, waitModal, watch, writes } from './worlds.mjs';
+import { card, closeModal, control, encode, install, modal, navigate, press, raw, ready, reload,
+  closePortal, openSandbox, shots, target, text, viewport, waitModal, watch } from './worlds.mjs';
 import { at, boxRoute, choice, customPolicy, dealtRows, districtMix, door, generationMix, halfClaspFight, held,
   inHand, jamFight, mixedRival, start, until } from '../fixtures/custom-policy.js';
 import { createEra, dispatchWorldsV5, resolveEraVerb } from '../../src/engine/world-era.js';
@@ -31,7 +32,7 @@ async function setCustom(p, bytes) {
 }
 const story = createEra({ seed: 49, campaignId: 'custom-browser-story' });
 const storyBytes = encode(serializeEra(dispatchWorldsV5(story, resolveEraVerb(story, 'travel', 'kiln').command)));
-const settings = async p => { await p.tap(control('settings')); await waitModal(p); };
+const settings = async p => { await p.tap(control('settings') + ', ' + control('open-settings')); await waitModal(p); };
 const sheetPack = async p => { await p.tap(`${modal} ${control('floor-pack')}`); await waitModal(p); };
 
 const linkInfo = (p, scope) => p.evaluate(scope => [...document.querySelectorAll(`${scope} a`)].map(a => ({ href: a.getAttribute('href'),
@@ -274,7 +275,7 @@ const browser = await openChromium(process.env.CHROMIUM_BIN ?? 'chromium', { tou
 const screenshot = await shots('entry');
 const clock = performance.now();
 try {
-  watch(browser); await monitor(browser); await navigate(browser, '/');
+  watch(browser, { route: sourceRoute(browser) }); await monitorStoryReads(browser); await navigate(browser, '/');
   await browser.until(() => location.hash === '#start' && !!document.querySelector('[data-arc="start"]'));
   assert.equal(await raw(browser, WORLDS_SAVE_KEY), null);
   assert.deepEqual(await writes(browser), []);
@@ -316,6 +317,7 @@ try {
     assert.deepEqual(await baseline(p), slots); assert.deepEqual(await writes(p), []);
     await openSandbox(p); await assertSandbox(p, locale);
     assert.deepEqual(await writes(p), []); await capture('setup-default');
+    await expandExpert(p);
     assert.match(await text(p, '[data-current-preset]'), /F21-3★/);
     await preset(p, 'f21-0');
     assert.equal(await p.evaluate(() => document.querySelector('[data-control="start-custom"]').disabled), true);
@@ -412,6 +414,7 @@ try {
     await capture('victory');
     await reload(p, 'base'); await readyReceipt(p, state); assert.deepEqual(await saved(p), state); assert.deepEqual(await writes(p), []);
     const receipt = await customRaw(p);
+    await press(p, '[data-camp-disclosure="archive"] > summary');
     await press(p, control('camp-returns')); await waitModal(p);
     assert.match(await text(p, '[data-returns-group="custom"]'), outcome);
     await closeModal(p); assert.deepEqual(await writes(p), []);
@@ -474,7 +477,7 @@ try {
 
   // Queue two real tabs behind the same IndexedDB lock. The stale tab never
   // publishes a speculative stock/room transition and reloads the winner.
-  const otherPage = await browser.newPage(); watch(otherPage); await monitor(otherPage);
+  const otherPage = await browser.newPage(); watch(otherPage); await monitorStoryReads(otherPage);
   let readOnlyPage;
   const shop = until(start(10), s => at(s, 4, 'shop'));
   const labMap = until(boxRoute(), s => at(s, 6), { deliver: true });
@@ -536,12 +539,15 @@ try {
   await navigate(loser, '/custom.html#portal/custom'); await ready(loser, 'setup');
   const ordinary = await customRaw(loser);
   await clearWrites(loser);
+  await expandExpert(loser);
   assert.equal(await text(loser, '[data-lab-toggle]'), 'Card Lab · Off');
   await press(loser, '[data-lab-toggle]');
   await press(loser, control('lab-pack-verdict'));
-  assert.equal(await text(loser, control('start-custom')), 'Start lab run');
+  assert.equal(await text(loser, control('start-custom')), 'Play: Try a deck');
+  assert.equal(await loser.evaluate(() => document.querySelector('[data-mechanic-pack="verdict"]').ariaPressed), 'true');
   await press(loser, control('lab-pack-verdict'));
-  assert.equal(await text(loser, control('start-custom')), 'Start expedition');
+  assert.equal(await text(loser, control('start-custom')), 'Play: Try a deck');
+  assert.equal(await loser.evaluate(() => document.querySelector('[data-mechanic-pack="verdict"]').ariaPressed), 'false');
   assert.equal(await customRaw(loser), ordinary);
   assert.deepEqual(await writes(loser), []);
   assert.deepEqual(otherPage.errors, []); assert.deepEqual(p.errors, []);

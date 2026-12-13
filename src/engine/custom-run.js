@@ -54,7 +54,7 @@ export function customCommands(state) {
 const cardDefs = new Map(Object.values(ERA_PACKS).flatMap(pack => pack.cards.map(card => [card.id, card])));
 export function createCustomRun(config = {}, options) {
   if (mixRequested(config)) return createSandboxRun(config, options);
-  const { schema, runId = 'custom', heroId = 'warrior', seed = 0, packIds = ['f21-3'], pool, lab: labConfig } = config;
+  let { schema, runId = 'custom', heroId = 'warrior', seed = 0, packIds = ['f21-3'], pool, lab: labConfig } = config;
   if (schema === SANDBOX_SCHEMA || pool !== undefined) return createSandboxRun({ runId, heroId, seed, pool, lab: labConfig }, options);
   const hero = getHeroClass(heroId);
   need(hero && validCampaignId(runId) && validWorldSeed(seed), 'invalid hero, run identity or seed');

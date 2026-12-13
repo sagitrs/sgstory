@@ -130,6 +130,10 @@
   .legacy.kiln [data-band="kiln-exchange"]:not([data-discovery-room]) { --stage-h: 244px; }
   .legacy.kiln .kiln-forecast { flex-basis: 76px; }
   .legacy.kiln [data-discovery-room] .stage-content { gap: 3px; }
+  /* Give Refuge Landing the space left by the compact tray's fixed controls. */
+  .legacy.kiln [data-band="kiln-landing"][data-discovery-room] {
+    grid-template-rows: var(--hud-h) minmax(0, 1fr) max-content;
+  }
   .legacy.kiln [data-band="kiln-brief"] { --stage-h: 164px; }
   .legacy.kiln [data-band="kiln-reward"] { --stage-h: 164px; }
 }

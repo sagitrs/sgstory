@@ -169,7 +169,7 @@ async function assertCamp(p, identity, locale) {
   assert.deepEqual(await p.evaluate(() => {
     const root = document.querySelector('[data-portal-camp]'), main = root.querySelector('main');
     return [root.dataset.portalCamp, ...[...root.children].map(el => el.tagName), ...[...main.children].map(el => el.tagName)];
-  }), [identity, 'HEADER', 'MAIN', 'FOOTER', 'SECTION', 'ASIDE', 'DIV', 'DIV']);
+  }), [identity, 'HEADER', 'MAIN', 'SECTION', 'ASIDE', 'DIV', 'DIV']);
   assert.equal(await text(p, '.floor-chip'), 'F20');
   assert.equal(await text(p, 'h1'), await text(p, '.camp-hero-action'));
   assert.equal(await p.evaluate(() => document.querySelector('.camp-hero-action').dataset.control),
@@ -190,6 +190,9 @@ async function assertCamp(p, identity, locale) {
     assert.equal(await text(p, '.camp-hero-action'), locale === 'zh-CN' ? '选择下一程' : 'Choose a route');
     assert.equal(await p.evaluate(() => document.querySelector('.camp-hero-action').getAttribute('href')), '#portal/chronicle');
   }
+  assert.equal(await p.evaluate(() => document.querySelectorAll(
+    '[data-camp-disclosure="buildings"][open] [data-control="hamlet-vault"]').length),
+  ['ready', 'no-traveler'].includes(identity) ? 1 : 0);
   assert.equal(await text(p, '.camp-sandbox strong'), t('sandbox'));
   assert.equal(await text(p, '.camp-sandbox small'), t('sandboxSubtitle'));
   assert.equal(await text(p, '.camp-outfitter strong'), locale === 'zh-CN' ? '旅装小屋' : 'Outfitter’s Lodge');
@@ -575,9 +578,9 @@ async function auditCampGrid(p, w, h) {
   assert.ok(custom[3] >= 64);
   assert.deepEqual(buildings, [0, 1, 2, 3].map(i =>
     [29 + i % 2 * (width - 5), buildings[0][1] + Math.floor(i / 2) * 96, width - 13, 88]));
-  const [[, stageY,, stageH], [, footerY,, footerH]] = await boxes(p, '.camp-stage, .camp-footer');
-  assert.equal(stageY + stageH, footerY);
-  assert.equal(footerY + footerH, h);
+  const [[, campY,, campH], [, stageY,, stageH]] = await boxes(p, '[data-portal-camp], .camp-stage');
+  assert.equal(campY + campH, h);
+  assert.ok(stageY + stageH <= h && custom[1] + custom[3] <= stageY + stageH);
   assert.deepEqual(await p.evaluate(() => [document.querySelector('.camp-stage').scrollTop, scrollY]), [0, 0]);
 }
 const point = async (p, sel) => {

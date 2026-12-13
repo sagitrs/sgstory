@@ -148,7 +148,7 @@ async function campGeometry(p, w, h) {
       .map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
       .reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
     return [stage.scrollTop, html.scrollHeight - html.clientHeight,
-      document.querySelector('.camp-footer').getBoundingClientRect().bottom,
+      stage.closest('[data-portal-camp]').getBoundingClientRect().bottom,
       document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + 9) === node,
       (luminance(style.color) + .05) / (luminance(style.backgroundColor) + .05) >= 4.5];
   }), [0, 0, h, true, true]);

@@ -207,13 +207,18 @@ async function open(p, path, selector, seed) {
   }
 }
 
-async function disclose(p) {
+async function disclose(p, kind) {
   for (const key of ['buildings', 'archive', 'legacy']) await press(p, `[data-camp-disclosure="${key}"] summary`);
   assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.camp-disclosure[open] :is(a,button)')]
     .filter(e => e.checkVisibility()).map(e => e.dataset.control).filter(id => id !== 'memory-open')), [
     ...HAMLET_BUILDINGS.map(b => 'hamlet-building-' + b.id),
+    ...(['empty', 'idle'].includes(kind) ? ['hamlet-vault'] : []),
     'camp-chronicle', 'camp-echo', 'camp-returns', 'camp-legacy-classic', 'camp-legacy-kiln',
   ]);
+  assert.deepEqual(await p.evaluate(() => {
+    const ids = [...document.querySelectorAll('[data-portal-camp] [data-control]')].map(e => e.dataset.control);
+    return ids.filter((id, i) => ids.indexOf(id) !== i);
+  }), []);
   await dimensions(p);
 }
 
@@ -360,7 +365,7 @@ async function priority(h, p, opts, kind) {
       pace: 'standard', network: p.network.slice(networkStart), text: measured.expectedText,
       clip: measured.clip, rects: measured.rects, hits: measured.hits, scroll: measured.scroll });
   } else {
-    await disclose(p);
+    await disclose(p, kind);
     if (kind === 'idle') {
       await click(p, 'camp-suggestion-upgrade');
       const upgrade = 'hamlet-upgrade-cauldron';

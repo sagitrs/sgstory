@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { arcPanel, arcText, PANEL_NAMES, setRecallIntent } from '../../src/ui/arc-panels.js';
+import { arc } from '../../src/ui/arc-link.js';
+import { legacyIntent, legacyModel } from '../../src/ui/arc-legacy.js';
+import { campaignCase } from '../fixtures/arc-campaigns.js';
+import { arcPanel, keepsakeMarkup, arcText, PANEL_NAMES, setRecallIntent } from '../../src/ui/arc-panels.js';
 import { panelCase, campaignId, revision, seed, STATES } from '../fixtures/arc-panels.mjs';
 
 const CSS = readFileSync(new URL('../../src/ui/styles/arc-panels.css', import.meta.url), 'utf8');
@@ -46,7 +49,7 @@ test('every root wrapper carries [data-arc] and vm is always null', () => {
 
 test('every interactive control maps to a unique action and local IDs are the frozen set', () => {
   const allowed = new Set(['advanced', 'more', 'pause', 'resume', 'recall', 'cancel', 'camp', 'tavern', 'sandbox',
-    'seed', 'principal', 'select-card', 'select-slot', 'unpair', 'keep', 'drop', 'journey']);
+    'seed', 'principal', 'select-card', 'select-slot', 'unpair', 'keep', 'drop', 'journey', 'legacy-edit', 'memory-open', 'memory-close']);
   for (const { state, panel: name, case: caseName } of STATES) {
     const screen = arcPanel({ name, ...panelCase(caseName, 'en') });
     const keys = new Set();
@@ -320,7 +323,7 @@ test('journey previews position, escort, stops and recall loss, with only a back
   assert.match(unavailable.html, /返回冒险/);
 });
 
-test('legacy shows two columns, caps at two pairs and rejects duplicate ids or slots', () => {
+test('without flow the earlier presenter retains paired controls, caps at two pairs and rejects duplicate ids or slots', () => {
   const screen = arcPanel({ name: 'legacy', ...panelCase('legacy-two'), locale: 'en' });
   assert.match(screen.html, /data-arc="legacy"/);
   assert.equal(arcText('selectedCount', 'en', 2, 2), 'Selected 2 of 2.');
@@ -361,26 +364,10 @@ test('legacy marks a paired card and slot so they cannot be picked twice', () =>
 test('refit offers the rivet choice or a decline', () => {
   const screen = arcPanel({ name: 'refit', ...panelCase('refit'), locale: 'zh' });
   assert.match(screen.html, /巴林的护膝铆钉/);
-  assert.match(screen.html, /每场战斗首次打出它时获得 \+3 格挡/);
+  assert.match(screen.html, /本层每战首次打出 \+3 甲/);
   const submits = actionsOf(screen).filter(action => action.kind === 'submit');
   assert.deepEqual(submits.map(action => action.intent.id).sort(), [null, 'card-11'].sort());
   assert.ok(submits.every(action => action.intent.op === 'refit'));
-});
-
-test('letter renders exactly three sentences per locale and closes to F20', () => {
-  for (const locale of ['zh', 'en']) {
-    const screen = arcPanel({ name: 'letter', ...panelCase('letter', locale === 'zh' ? 'zh' : 'en'), locale });
-    const lines = [...screen.html.matchAll(/class="arc-letter-line">(.+?)<\/p>/g)].map(match => match[1]);
-    assert.equal(lines.length, 3, `${locale}: exactly three sentences`);
-    for (const line of lines) {
-      assert.ok(line.length > 0);
-      // One sentence: no more than one terminal period.
-      const stops = (line.match(/[.。！？]/g) ?? []).length;
-      assert.ok(stops <= 1, `${locale}: "${line}" should be a single short sentence`);
-    }
-    assert.match(screen.html, /href="\.\/worlds\.html#camp"/);
-  }
-  assert.match(arcPanel({ name: 'letter', ...panelCase('letter', 'zh'), locale: 'zh' }).html, /第一幕来信/);
 });
 
 test('HTML escaping protects every interpolation', () => {
@@ -582,4 +569,187 @@ test('localized panel labels include paired cards, stored loot and numbered dupl
       if (name === 'recall') assert.match(text, en ? /Twin Cut\+.*First Hammer/s : /双斩\+.*第一把锤/s);
     }
   }
+});
+
+test('unrelated flow data leaves E1 and E2 panels unchanged', () => {
+  for (const name of ['start', 'advanced', 'pause', 'journey', 'recall', 'legacy']) {
+    const data = { name, ...panelCase(name) };
+    for (const flow of [null, Object.freeze({ memory: {}, faces: {} })]) {
+      assert.deepEqual(arcPanel({ ...data, flow }), arcPanel(data));
+    }
+  }
+});
+
+function legacyScreen({ locale = 'en', chosenIds = [], replacements = [], page = 0, quote, extra = [], rivets } = {}) {
+  const { view, labels } = panelCase('legacy-two', locale);
+  const cards = [...view.legacy.cards, ...extra];
+  const legacy = { ...view.legacy, cards, stamp: 'current' };
+  const draft = { stamp: legacy.stamp, chosenIds, replacements, page };
+  const model = legacyModel({ legacy, core: legacy.slots, draft, locale, rivets, quote });
+  const faces = new Map([['group:card-11', { name: 'First', cost: 0 }], ['card-12', { name: 'Second', cost: null }]]);
+  const screen = arcPanel({ name: 'legacy', view, labels, locale, flow: { legacy: model, faces } });
+  return { ...screen, model, draft };
+}
+
+test('legacy registry matches absolute DOM edits and ignores engine examples', () => {
+  const extra = [{ id: 'copy', cardId: 'grit', upgraded: true }, { id: 'third', cardId: 'strike' }];
+  const empty = legacyScreen({ extra });
+  assert.match(empty.html, /×2 · Selected 0/);
+  assert.match(empty.html, /data-cost="0"/);
+  assert.match(empty.html, /data-unplayable/);
+  assert.equal(empty.html.match(/data-surface="legacy"/g).length, 2);
+  assert.doesNotMatch(empty.html, /data-arc-slot|data-arc-action="legacy-submit"/);
+  assert.deepEqual(empty.actions['legacy-skip'].intent, { type: 'ARC', op: 'legacy', pairs: [] });
+  assert.equal(empty.actions['legacy-submit'], undefined);
+  const partial = legacyScreen({ extra, chosenIds: ['card-11', 'copy'], replacements: ['strike'], page: 1 });
+  assert.match(partial.html, /Replace 1 more/);
+  assert.match(partial.html, /First\+ ×2/);
+  assert.match(partial.html, /data-legacy-kind="keep"[^>]*disabled/);
+  assert.doesNotMatch(partial.html, /data-arc-action="legacy-submit"/);
+  const kinds = new Set();
+  for (const { actions, html, model, draft } of [empty, partial]) {
+    for (const [key, action] of Object.entries(actions)) {
+      if (action.kind !== 'local') continue;
+      assert.equal(action.id, 'legacy-edit');
+      const button = [...html.matchAll(/<button [^>]*>/g)].find(([tag]) => tag.includes(`data-arc-action="${key}"`))[0];
+      const value = action.value;
+      kinds.add(value.kind);
+      assert.match(button, /data-arc-local="legacy-edit"/);
+      assert.ok(button.includes(`data-legacy-kind="${value.kind}"`));
+      assert.ok(button.includes(`data-legacy-desired="${value.desired}"`));
+      if (value.key) assert.ok(button.includes(`data-legacy-key="${value.key}"`));
+      const next = legacyIntent(draft, value, model);
+      assert.notEqual(next, draft);
+      assert.equal(legacyIntent(next, value, model), next);
+    }
+  }
+  assert.deepEqual([...kinds].sort(), ['add-slot', 'drop', 'keep', 'page', 'remove-slot', 'reset']);
+});
+
+test('legacy separates upgrades, forge ranks and attachments and escapes model and quote text', () => {
+  const extra = [{ id: 'plain', cardId: 'grit' }, { id: '"><script>', cardId: 'grit', forgeRank: 2, variant: '<b>' }];
+  const data = legacyScreen({ extra, page: 1, rivets: { plain: 'ready' }, chosenIds: ['card-11'],
+    replacements: ['strike'], quote: () => ({ allowed: false, reasonKey: '<img onerror="bad">' }) });
+  assert.match(data.html, /data-rivet="ready"/);
+  assert.match(data.html, /Forge rank 2/);
+  assert.match(data.html, /&lt;script&gt;/);
+  assert.match(data.html, /&lt;img onerror=&quot;bad&quot;&gt;/);
+  assert.doesNotMatch(data.html, /<script>|<b>|<img onerror/);
+  assert.equal(data.actions['legacy-submit'], undefined);
+  const invalid = legacyScreen({ chosenIds: ['missing'] });
+  assert.equal(invalid.actions['legacy-submit'], undefined);
+  assert.match(invalid.html, /Invalid or stale/);
+});
+
+test('rev47 confirms only the quoted original IDs and renders both starter types and signed counts', () => {
+  const { init, commands } = campaignCase('legacy', { seed: '0' });
+  const state = commands.reduce((s, command) => arc.api.stepArc(s, command).state, arc.api.createArc(init));
+  const view = arc.api.arcPublic(state);
+  const { campaignId, revision, pending, legacy } = view;
+  const stamp = { campaignId, revision, from: pending.from, to: pending.to };
+  const draft = { stamp, chosenIds: ['card-11', 'card-12'], replacements: ['strike', 'defend'], page: 2 };
+  for (const locale of ['zh-CN', 'en']) {
+    const en = locale === 'en';
+    const model = legacyModel({ legacy: { ...legacy, pending, stamp }, core: arc.api.arcTower(state).base.core,
+      draft, quote: pairs => arc.api.quoteArc(state, { type: 'ARC', op: 'legacy', pairs }), locale });
+    const { html, actions } = arcPanel({ name: 'legacy', view, locale, flow: { legacy: model } });
+    assert.deepEqual(actions['legacy-submit'].intent, { type: 'ARC', op: 'legacy',
+      pairs: [{ id: 'card-11', slotId: 'card-1' }, { id: 'card-12', slotId: 'card-6' }] });
+    assert.match(html, en ? /Replace Strike ×1.*Replace Defend ×1/s : /替换打击 ×1.*替换防御 ×1/s);
+    assert.match(html, en ? /Atk 6→6 · Def 4→3 · Total 10/ : /攻 6→6 · 防 4→3 · 共 10/);
+    assert.match(html, en ? /Def -1 · Other 0→1 \(\+1\)/ : /防 -1 · 其他 0→1 \(\+1\)/);
+    assert.match(html, en ? /Base setup, excludes extra loans/ : /基础配置，不含额外借出/);
+    assert.match(html, en ? /Selection full.*Skipping discards/s : /已选满两张.*跳过将放弃/s);
+    assert.doesNotMatch(html, /data-arc-action="legacy-keep/);
+  }
+});
+
+test('refit offers only pending IDs with unlit C3 faces, including same-name copies', () => {
+  const data = panelCase('refit', 'en');
+  const face = { name: '<Twin>', cost: 1, rivet: 'ready' };
+  const flow = { faces: { 'card-11': face, 'card-12': face } };
+  const screen = arcPanel({ name: 'refit', ...data, flow });
+  assert.match(screen.html, /First play each fight this floor \+3 Block/);
+  assert.equal(screen.html.match(/data-surface="legacy"/g).length, 2);
+  assert.match(screen.html, /&lt;Twin&gt;/);
+  assert.doesNotMatch(screen.html, /data-rivet|<Twin>/);
+  assert.deepEqual(screen.actions['refit-accept'].intent, { type: 'ARC', op: 'refit', id: 'card-11' });
+  assert.deepEqual(screen.actions['refit-decline'].intent, { type: 'ARC', op: 'refit', id: null });
+  data.local.selectedId = 'stale';
+  assert.equal(arcPanel({ name: 'refit', ...data, flow }).actions['refit-accept'], undefined);
+});
+
+const played = { id: 'card-5', cardId: 'strike', upgraded: false, kindOnly: true };
+const letter = { act: 3, personId: 'lim', cardId: 'strike', changeId: 'bell-answer', outcome: 'deliver' };
+const memory = { letter, played, choice: letter.outcome, changeId: letter.changeId };
+
+test('all six letters reuse the verified bulletin and review through the lazy link has no actions', () => {
+  for (const [act, personId, name, duel, delivery] of [
+    [1, 'bardin', '巴林', 'kiln-order', 'kiln-supply'],
+    [2, 'ilen', '伊伦', 'tide-gate', 'tide-ferry'],
+    [3, 'lim', '林姆', 'bell-watch', 'bell-answer'],
+  ]) for (const locale of ['zh-CN', 'en']) for (const changeId of [duel, delivery]) {
+    const en = locale === 'en';
+    const choice = changeId === duel ? 'duel-win' : 'deliver';
+    const record = { letter: { ...letter, act, personId, changeId, outcome: choice }, changeId, choice, played };
+    const options = { locale, review: true, print: instance => {
+      assert.equal(instance, played);
+      return { name: '<Strike>', micro: '6 & hit', cost: 1 };
+    } };
+    const html = arc.keepsakeMarkup(record, options);
+    assert.equal(html, keepsakeMarkup(record, options));
+    assert.ok(html.includes('— ' + (en ? personId[0].toUpperCase() + personId.slice(1) : name)));
+    assert.ok(html.includes(arc.api.storyCopy(changeId, locale).split(en ? '. ' : '。')[2]));
+    if (choice === 'deliver') assert.match(html, en ? /You delivered the supplies/ : /你把物资送到了终点/);
+    else assert.match(html, en ? /You chose the duel and won/ : /你选择决斗/);
+    assert.match(html, en ? /You played.*Card type/s : /你打出过.*牌种/s);
+    assert.match(html, /&lt;Strike&gt;.*6 &amp; hit/s);
+    assert.equal(html.match(/data-surface="keepsake"/g).length, 1);
+    assert.doesNotMatch(html, /data-rivet|<Strike>|<button|<a |letter-close|data-arc-action|most used|最常用|card-5/);
+  }
+});
+
+test('pending letter checks evidence against the projection and preserves one close action even on fallback', () => {
+  const view = { letter, pending: { kind: 'letter', act: 3 } };
+  const render = flow => arcPanel({ name: 'letter', view, locale: 'zh-CN', flow });
+  const screen = render({ memory, faces: { 'card-5': { name: '打击', micro: '6 伤' } } });
+  assert.match(screen.html, /第三幕来信.*你把物资送到了终点.*打击.*6 伤.*铜名牌.*林姆/s);
+  assert.match(screen.html, /<footer[^>]*>.*data-arc-action="letter-close".*回到 F20/s);
+  assert.deepEqual(screen.actions, { 'letter-close': { kind: 'local', id: 'camp' } });
+  for (const flow of [null, { memory: { ...memory, letter: { ...letter, act: 2 } } }]) {
+    const fallback = render(flow);
+    assert.deepEqual(fallback.actions, screen.actions);
+    assert.match(fallback.html, /一路平安，愿在 20 层再见。/);
+    assert.doesNotMatch(fallback.html, /card-face|署名|林姆|你打出过/);
+  }
+});
+
+test('missing testimony omits individual claims and inconsistent endings use the plain farewell', () => {
+  for (const record of [null, {}, { ...memory, changeId: 'kiln-order' }, { ...memory, choice: 'duel-win' },
+    { ...memory, letter: { ...letter, personId: 'bardin' } }]) {
+    const html = keepsakeMarkup(record, { locale: 'en' });
+    assert.match(html, /Safe travels\. See you at F20\./);
+    assert.doesNotMatch(html, /card-face|arc-letter-sign|You played|supplies/);
+  }
+  const anonymous = keepsakeMarkup({ ...memory, choice: null, letter: { ...letter, personId: 'unknown-slug' } });
+  assert.doesNotMatch(anonymous, /arc-letter-sign|unknown-slug|林姆|你把物资送到了终点/);
+  assert.match(anonymous, /你打出过.*打击/s);
+  for (const actual of [null, played, { ...played, cardId: 'breaching-blow', kindOnly: false }]) {
+    const html = keepsakeMarkup({ ...memory, letter: { ...letter, cardId: 'breaching-blow' }, played: actual });
+    if (actual?.cardId === 'breaching-blow') assert.match(html, /你打出过/);
+    else assert.doesNotMatch(html, /card-face|你打出过/);
+    assert.doesNotMatch(html.replace(/<[^>]+>/g, ''), /牌种|最常用|breaching-blow/);
+  }
+});
+
+test('one original needs a matching replacement and a live legacy prompt before submit', () => {
+  const chosenIds = ['card-12'];
+  const unbalanced = legacyScreen({ chosenIds, locale: 'zh-CN', quote: assert.fail });
+  assert.match(unbalanced.html, /还需替换 1 张/);
+  assert.equal(unbalanced.actions['legacy-submit'], undefined);
+  const ready = legacyScreen({ chosenIds, replacements: ['defend'], quote: () => ({ allowed: true }) });
+  assert.deepEqual(ready.actions['legacy-submit'].intent.pairs, [{ id: 'card-12', slotId: 'card-2' }]);
+  const stale = arcPanel({ name: 'legacy', view: { pending: null }, flow: { legacy: ready.model } });
+  assert.deepEqual(stale.actions, {});
+  assert.doesNotMatch(stale.html, /data-arc-action/);
 });

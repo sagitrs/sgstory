@@ -1,3 +1,7 @@
+import { storyCopy } from '../engine/arc-run.js';
+import { worldCopy } from './i18n.js';
+import { storyFace } from './arc-faces.js';
+import { cardVisual } from './components/card-visual.js';
 import { StandeeArt } from './battle-standees.js';
 import { esc } from './components/primitives.js';
 import { CAMP_HREF, SANDBOX_HREF, TAVERN_HREF } from './portal-routes.js';
@@ -10,7 +14,8 @@ import { CAMP_HREF, SANDBOX_HREF, TAVERN_HREF } from './portal-routes.js';
 export const PANEL_NAMES = Object.freeze(['start', 'advanced', 'pause', 'journey', 'recall', 'legacy', 'refit', 'letter']);
 const NAMES = new Set(PANEL_NAMES);
 const LOCAL_IDS = new Set(['advanced', 'more', 'pause', 'resume', 'recall', 'cancel', 'camp', 'tavern',
-  'sandbox', 'seed', 'principal', 'select-card', 'select-slot', 'unpair', 'keep', 'drop', 'journey']);
+  'sandbox', 'seed', 'principal', 'select-card', 'select-slot', 'unpair', 'keep', 'drop', 'journey',
+  'legacy-edit', 'memory-open', 'memory-close']);
 const DEFAULT_LOADOUT = Object.freeze({ upgradedStarterIds: [], vaultCardIds: [], relicIds: [],
   activeKeepsake: null, principal: 0 });
 
@@ -125,8 +130,8 @@ const copy = {
   legacyEmpty: ['No legal original card to carry over. Skip to continue.',
     '没有可传承的合法原件，跳过即可继续。'],
   refitTitle: ['Bardin’s knee rivet', '巴林的护膝铆钉'],
-  refitLead: ['Choose one card: its first play each fight gains +3 Block.',
-    '选择一张牌：每场战斗首次打出它时获得 +3 格挡。'],
+  refitLead: ['First play each fight this floor +3 Block',
+    '本层每战首次打出 +3 甲'],
   refitDecline: ['Decline the rivet', '谢绝铆钉'],
   refitPending: ['No card was offered this time.', '这次没有提供可选牌。'],
   letterKicker: ['Epilogue letter', '幕末信件'],
@@ -143,24 +148,6 @@ export function arcText(key, locale = 'zh', ...args) {
   const value = copy[key][localeOf(locale) === 'zh' ? 1 : 0];
   return typeof value === 'function' ? value(...args) : value;
 }
-
-const WITNESS = { bardin: ['Bardin', '巴林'], ilen: ['Ilen', '艾琳'], lim: ['Lim', '林'] };
-const witnessName = (id, lang) => WITNESS[id]?.[lang === 'zh' ? 1 : 0] ?? (lang === 'zh' ? '一位陌生人' : 'a stranger');
-const LETTER_LINES = [
-  [ (who, lang) => lang === 'zh' ? `铁水冷却时，你在炉口替${who}挡下最后一击。`
-      : `You held the last blow at the kiln mouth for ${who}.`,
-    ['The kiln fires remember which side you chose.', '炉城的炉火记住了你站在哪一边。'],
-    ['The marsh waits ahead in the deep wells.', '深井里的沼泽在前方等你。'] ],
-  [ (who, lang) => lang === 'zh' ? `潮水退去时，${who}在渡口收下了你的信。`
-      : `${who} took your letter at the ferry as the tide fell.`,
-    ['The marsh keeps the route you opened.', '沼泽记住了你打开的那条路。'],
-    ['The spire bells are already ringing.', '尖塔的钟声已经响起。'] ],
-  [ (who, lang) => lang === 'zh' ? `钟声落定时，${who}在庭院里读完最后一行。`
-      : `${who} finished the last line in the courtyard as the bell fell silent.`,
-    ['The kiln order answers to your name now.', '炉城的秩序如今回应你的名字。'],
-    ['You may rest at F20, then climb again.', '你可以在 F20 歇息，再重新登塔。'] ],
-];
-const lineText = (value, lang) => Array.isArray(value) ? value[lang === 'zh' ? 1 : 0] : value;
 
 const humanize = id => esc(String(id ?? '').replace(/[-_]+/g, ' '));
 const clampInt = value => {
@@ -457,7 +444,9 @@ function recallPanel({ view, local, lang, labels }) {
 
 const MAX_PAIRS = 2;
 
-function legacyPanel({ view, local, lang, labels }) {
+// Older presenters still supply local pairs and require a submit entry even
+// for an empty draft. Keep that protocol isolated from quoted selections.
+function pairedPanel({ view, local, lang, labels }) {
   const { actions, add } = registry();
   const legacy = view?.legacy ?? { cards: [], slots: [], pairs: [] };
   const pairs = local.pairs.slice(0, MAX_PAIRS);
@@ -528,50 +517,184 @@ function legacyPanel({ view, local, lang, labels }) {
   </div>` };
 }
 
-function refitPanel({ view, local, lang, labels }) {
+function lookup(faces, key) {
+  if (faces instanceof Map) return faces.get(key);
+  return faces && Object.hasOwn(faces, key) ? faces[key] : null;
+}
+
+function compositionLine(summary, zh) {
+  if (!summary) return '';
+  const { attack, defense, total, other, dualNote } = summary;
+  const change = stat => `${stat.before}→${stat.after}`;
+  const counts = zh ? `攻 ${change(attack)} · 防 ${change(defense)} · 共 ${total.after}`
+    : `Atk ${change(attack)} · Def ${change(defense)} · Total ${total.after}`;
+  const details = [[attack, zh ? '攻' : 'Atk'], [defense, zh ? '防' : 'Def'], [total, zh ? '共' : 'Total']]
+    .filter(([stat]) => stat.delta).map(([stat, label]) => label + ' ' + stat.signed);
+  if (other.before || other.after) details.push(`${zh ? '其他' : 'Other'} ${change(other)}${other.delta ? ' (' + other.signed + ')' : ''}`);
+  return `<div class="arc-composition"><strong>${esc(counts)}</strong>
+    <span>${esc(details.join(' · '))}</span>
+    <p>${zh ? '基础配置，不含额外借出' : 'Base setup, excludes extra loans'} · ${esc(dualNote)}</p></div>`;
+}
+
+function legacyPanel(options) {
+  const { view, flow, lang, labels } = options;
+  const model = flow?.legacy;
+  if (!model) return pairedPanel(options);
   const { actions, add } = registry();
-  const pending = view?.pending;
-  const ids = pending && pending.kind === 'refit' ? pending.ids : [];
-  const selected = local.selectedId;
-  const names = displayNames(ids, labels.cards, lang === 'zh' ? '卡牌' : 'Card');
-  const choices = ids.map(id => {
-    const key = add(`refit-${id}`, { kind: 'local', id: 'select-card', value: id });
-    return `<li class="arc-face" data-arc-refit="${esc(id)}">
-      <button type="button" class="arc-control arc-face-btn" data-arc-action="${esc(key)}"
-        data-arc-value="${esc(id)}" aria-pressed="${selected === id}"><span class="arc-face-name">${names.get(id)}</span></button></li>`;
+  const zh = lang === 'zh';
+  const pending = view.pending?.kind === 'legacy';
+  const { groups, slots, page, pageCount, pairs, composition } = model;
+  const selected = groups.filter(g => g.selected);
+  const count = selected.reduce((n, g) => n + g.selected, 0);
+  const faceOf = g => storyFace(g.face, lookup(flow.faces, g.face.id) ?? lookup(flow.faces, g.key)
+    ?? { name: labels.cards?.[g.face.id] ?? worldCopy(lang, { id: g.face.cardId }) });
+  const edit = (kind, key, desired, text, disabled = false, label = text) => {
+    const value = { kind, key, desired };
+    const enabled = pending && (model.valid || kind === 'reset') && !disabled;
+    const suffix = key ?? (kind === 'reset' ? 'all' : desired < page ? 'prev' : 'next');
+    const action = enabled && add(`legacy-${kind}-${suffix}`, { kind: 'local', id: 'legacy-edit', value });
+    return `<button type="button" class="arc-control" data-arc-local="legacy-edit" data-legacy-kind="${esc(kind)}"
+      ${key == null ? '' : `data-legacy-key="${esc(key)}"`} data-legacy-desired="${esc(desired)}"
+      aria-label="${esc(label)}" ${action ? `data-arc-action="${esc(action)}"` : 'disabled aria-disabled="true"'}>${esc(text)}</button>`;
+  };
+  const cards = model.pageGroups.slice(0, MAX_PAIRS).map(g => {
+    const face = faceOf(g);
+    const hint = [`×${g.count} · ${zh ? '已选' : 'Selected'} ${g.selected}`, g.descriptor].filter(Boolean).join(' · ');
+    const label = [face.name, hint, face.rules, ...face.keywords, g.reason].filter(Boolean).join(' · ');
+    return `<li data-arc-card="${esc(g.face.id)}" role="group" aria-label="${esc(label)}">
+      ${cardVisual(face, { locale: lang, surface: 'legacy', hint, rivet: g.rivet })}
+      ${edit('keep', g.key, g.selected + 1, zh ? '保留' : 'Keep', !g.remaining,
+        [arcText('keep', lang), face.name, g.descriptor, g.reason].filter(Boolean).join(' · '))}
+    </li>`;
   }).join('');
-  const acceptKey = selected ? add('refit-accept', { kind: 'submit', intent: { type: 'ARC', op: 'refit', id: selected } }) : null;
-  const declineKey = add('refit-decline', { kind: 'submit', intent: { type: 'ARC', op: 'refit', id: null } });
-  return { actions, html: `<div data-arc="refit" lang="${lang === 'zh' ? 'zh-CN' : 'en'}">
-    ${panelHead(lang, arcText('refitTitle', lang), arcText('refitTitle', lang), arcText('refitLead', lang))}
-    ${ids.length ? `<ul class="arc-faces">${choices}</ul>` : `<p class="arc-note">${esc(arcText('refitPending', lang))}</p>`}
-    <div class="arc-actions">
-      <button type="button" class="arc-control arc-primary"${acceptKey ? ` data-arc-action="${esc(acceptKey)}"` : ''}
-        ${selected ? '' : 'aria-disabled="true"'}>${esc(arcText('refitTitle', lang))}</button>
-      <button type="button" class="arc-control arc-secondary" data-arc-action="${esc(declineKey)}">${esc(arcText('refitDecline', lang))}</button>
-    </div>
+  const chips = selected.map(g => {
+    const face = faceOf(g);
+    const title = face.name + (face.upgraded && !face.name.endsWith('+') ? '+' : '');
+    const name = [title, g.face.forgeRank && arcText('forgeRank', lang, g.face.forgeRank),
+      g.rivet === 'ready' && (zh ? '铆钉可用' : 'Rivet ready'),
+      g.rivet === 'spent' && (zh ? '铆钉已用' : 'Rivet spent')].filter(Boolean).join(' · ');
+    const label = [name, g.descriptor, zh ? '移除一张' : 'Remove one'].filter(Boolean).join(' · ');
+    return edit('drop', g.key, g.selected - 1, `${name} ×${g.selected} −`, false, label);
+  }).join('');
+  const replacements = slots.map(g => {
+    const name = g.key === 'strike' ? (zh ? '打击' : 'Strike') : (zh ? '防御' : 'Defend');
+    const label = `${zh ? '替换' : 'Replace '}${name} ×${g.selected}`;
+    return `<div class="arc-slot-row"><strong>${esc(label)}</strong>
+      <span>${zh ? '可加' : 'Left'} ${esc(g.remaining)}</span>
+      ${edit('remove-slot', g.key, Math.max(0, g.selected - 1), '-1', !g.selected, label + ' −1')}
+      ${edit('add-slot', g.key, g.selected + 1, '+1', !g.remaining, label + ' +1')}</div>`;
+  }).join('');
+  if (pending && model.valid && model.canSubmit) add('legacy-submit', { kind: 'submit',
+    intent: { type: 'ARC', op: 'legacy', pairs: pairs.map(({ id, slotId }) => ({ id, slotId })) } });
+  if (pending) add('legacy-skip', { kind: 'submit', intent: { type: 'ARC', op: 'legacy', pairs: [] } });
+  const full = count === MAX_PAIRS && (zh ? '已选满两张' : 'Selection full');
+  const reason = [model.reason, full].filter(Boolean).join(' · ');
+  return { actions, html: `<div data-arc="legacy" class="arc-flow" lang="${zh ? 'zh-CN' : 'en'}" data-arc-pairs="${esc(pairs.length)}">
+    <header><h1 class="arc-title" tabindex="-1">${zh ? '① 传承原件' : '① Originals'} · ${esc(count)}/2</h1>
+      ${pageCount > 1 ? `${edit('page', null, Math.max(0, page - 1), zh ? '上页' : 'Prev', !page)}
+        ${esc(page + 1)}/${esc(pageCount)} ${edit('page', null, Math.min(pageCount - 1, page + 1), zh ? '下页' : 'Next', page + 1 >= pageCount)}` : ''}
+    </header>
+    <ul class="arc-flow-list">${cards || `<li>${esc(arcText('legacyEmpty', lang))}</li>`}</ul>
+    <div class="arc-picked">${chips}${edit('reset', null, 0, zh ? '清空' : 'Clear', model.valid && !count && !page)}</div>
+    <section><h2 class="arc-subtitle">${zh ? '② 替换基础牌' : '② Replace starters'}</h2>${replacements}</section>
+    ${compositionLine(composition, zh)}
+    <footer><p role="status">${esc(reason)}</p>
+      ${count ? `<p class="arc-note">${zh ? '跳过将放弃已选原件' : 'Skipping discards your selection'}</p>` : ''}
+      <div class="arc-actions">
+        <button type="button" class="arc-control arc-primary" ${actions['legacy-submit'] ? 'data-arc-action="legacy-submit"' : 'disabled aria-disabled="true"'}>${zh ? '确认传承' : 'Confirm'}</button>
+        <button type="button" class="arc-control arc-secondary" ${pending ? 'data-arc-action="legacy-skip"' : 'disabled'}>${zh ? '跳过传承' : 'Skip'}</button>
+      </div>
+    </footer>
   </div>` };
 }
 
-function letterPanel({ view, lang }) {
+function refitPanel({ view, local, lang, labels, flow }) {
   const { actions, add } = registry();
-  const letter = view?.letter;
+  const ids = view.pending?.kind === 'refit' ? view.pending.ids : [];
+  const selected = ids.includes(local.selectedId) ? local.selectedId : null;
+  const names = ids.map(id => lookup(flow?.faces, id)?.name || labels.cards?.[id] || (lang === 'zh' ? '卡牌' : 'Card'));
+  const choices = ids.map((id, index) => {
+    const key = add(`refit-${id}`, { kind: 'local', id: 'select-card', value: id });
+    const name = names[index];
+    const copy = names.indexOf(name) === names.lastIndexOf(name) ? '' :
+      ' #' + names.slice(0, index + 1).filter(n => n === name).length;
+    const printed = lookup(flow?.faces, id);
+    const face = printed?.name ? printed : { ...printed, name: name + copy };
+    const hint = printed?.name ? copy.trim() : '';
+    const label = [name + copy, face.rules, ...(face.keywords ?? [])].filter(Boolean).join(' · ');
+    return `<li data-arc-refit="${esc(id)}">
+      ${control(key, cardVisual(face, { locale: lang, surface: 'legacy', hint, rivet: 'none' }),
+        { value: id, pressed: selected === id, attrs: `aria-label="${esc(label)}"` })}</li>`;
+  }).join('');
+  if (selected) add('refit-accept', { kind: 'submit', intent: { type: 'ARC', op: 'refit', id: selected } });
+  add('refit-decline', { kind: 'submit', intent: { type: 'ARC', op: 'refit', id: null } });
+  return { actions, html: `<div data-arc="refit" class="arc-flow" lang="${lang === 'zh' ? 'zh-CN' : 'en'}">
+    ${panelHead(lang, arcText('refit', lang), arcText('refitTitle', lang), arcText('refitLead', lang))}
+    <ul class="arc-flow-list">${choices || `<li>${esc(arcText('refitPending', lang))}</li>`}</ul>
+    <footer class="arc-actions">
+      <button type="button" class="arc-control arc-primary" ${selected ? 'data-arc-action="refit-accept"' : 'disabled aria-disabled="true"'}>${lang === 'zh' ? '安装' : 'Install'}</button>
+      <button type="button" class="arc-control arc-secondary" data-arc-action="refit-decline">${esc(arcText('refitDecline', lang))}</button>
+    </footer>
+  </div>` };
+}
+
+const endings = [
+  { witness: 'bardin', name: ['巴林', 'Bardin'], duel: 'kiln-order', delivery: 'kiln-supply' },
+  { witness: 'ilen', name: ['伊伦', 'Ilen'], duel: 'tide-gate', delivery: 'tide-ferry' },
+  { witness: 'lim', name: ['林姆', 'Lim'], duel: 'bell-watch', delivery: 'bell-answer' },
+];
+
+export function keepsakeMarkup(memory, { locale = 'zh-CN', print = null, review = false } = {}) {
+  const lang = localeOf(locale);
+  const zh = lang === 'zh';
+  const { letter, changeId, choice, played } = memory ?? {};
+  const ending = Number.isInteger(letter?.act) && endings[letter.act - 1];
+  const duel = letter?.outcome === 'duel-win';
+  const verified = ending && typeof letter.cardId === 'string' && letter.cardId.length > 0 &&
+    (duel || letter.outcome === 'deliver') &&
+    changeId === letter.changeId && changeId === (duel ? ending.duel : ending.delivery) &&
+    (choice == null || choice === letter.outcome) &&
+    !endings.some(e => e !== ending && e.witness === letter.personId);
+  let body = zh ? '一路平安，愿在 20 层再见。' : 'Safe travels. See you at F20.';
+  if (verified) {
+    const signature = letter.personId === ending.witness ? ending.name[zh ? 0 : 1] : '';
+    const result = duel ? (zh ? (letter.act === 1 ? '你选择决斗，赢下炉城一战' : '你选择决斗，赢得胜利') : 'You chose the duel and won')
+      : (zh ? '你把物资送到了终点' : 'You delivered the supplies');
+    // Each bulletin starts with its own byline. Sign only once, below the change.
+    const bulletin = storyCopy(changeId, lang).split(/(?<=[.。])\s*/);
+    const change = bulletin.slice(choice ? 1 : 2).join(zh ? '' : ' ');
+    let card = '';
+    if (played?.id && played.cardId && played.cardId === letter.cardId) {
+      const face = storyFace(played, print ?? { name: worldCopy(lang, { id: played.cardId }) });
+      if (face.name && face.name !== played.cardId && face.name !== played.id) {
+        card = `<div class="arc-played"><strong>${zh ? '你打出过' : 'You played'}</strong>
+          ${played.kindOnly === true ? `<small>${zh ? '牌种' : 'Card type'}</small>` : ''}
+          ${cardVisual(face, { locale: lang, surface: 'keepsake', rivet: 'none' })}</div>`;
+      }
+    }
+    body = `${choice ? `<p>${result}</p>` : ''}${card}<p class="arc-change">${esc(change)}</p>
+      ${signature ? `<p class="arc-letter-sign">— ${esc(signature)}</p>` : ''}`;
+  }
+  return `<article data-arc="keepsake" data-review="${!!review}" lang="${zh ? 'zh-CN' : 'en'}">${body}</article>`;
+}
+
+function letterPanel({ view, lang, flow }) {
+  const { actions, add } = registry();
+  const letter = view.letter;
   if (!letter) throw new Error('arc-panels: letter panel requires a letter projection');
-  const act = letter.act;
-  const who = witnessName(letter.personId, lang);
-  const lines = LETTER_LINES[act - 1] ?? LETTER_LINES[2];
-  const body = lines.map(value => `<p class="arc-letter-line">${
-    typeof value === 'function' ? value(esc(who), lang) : lineText(value, lang)}</p>`).join('');
-  const closeKey = add('letter-close', { kind: 'local', id: 'camp' });
-  return { actions, html: `<div data-arc="letter" data-arc-act="${esc(act)}" lang="${lang === 'zh' ? 'zh-CN' : 'en'}">
+  const { act } = letter;
+  const memory = flow?.memory;
+  const matches = view.pending?.kind === 'letter' && view.pending.act === act &&
+    ['act', 'personId', 'changeId', 'outcome', 'cardId'].every(k => memory?.letter?.[k] === letter[k]);
+  const print = flow?.print ?? lookup(flow?.faces, memory?.played?.id);
+  // The host resolves camp against the current pending act before archiving.
+  add('letter-close', { kind: 'local', id: 'camp' });
+  return { actions, html: `<div data-arc="letter" class="arc-flow" data-arc-act="${esc(act)}" lang="${lang === 'zh' ? 'zh-CN' : 'en'}">
     ${panelHead(lang, arcText('letterKicker', lang), arcText('letterTitle', lang, act), '')}
-    <article class="arc-letter" aria-label="${esc(arcText('letterTitle', lang, act))}">
-      ${body}
-      <p class="arc-letter-sign">— ${esc(who)}</p>
-    </article>
-    <div class="arc-actions">
-      <a class="arc-control arc-primary" href="${esc(CAMP_HREF)}" data-arc-action="${esc(closeKey)}">${esc(arcText('letterClose', lang))}</a>
-    </div>
+    ${keepsakeMarkup(matches ? memory : null, { locale: lang, print })}
+    <footer class="arc-actions">
+      <button type="button" class="arc-control arc-primary" data-arc-action="letter-close">${esc(arcText('letterClose', lang))}</button>
+    </footer>
   </div>` };
 }
 
@@ -583,13 +706,13 @@ const BUILDERS = {
 // Empty-save rule: only start and advanced may render without a Public9 view.
 const VIEW_OPTIONAL = new Set(['start', 'advanced']);
 
-export function arcPanel({ name, view = null, local = null, locale = 'zh', persona = 'male', labels = {} } = {}) {
+export function arcPanel({ name, view = null, local = null, locale = 'zh', persona = 'male', labels = {}, flow = null } = {}) {
   if (typeof name !== 'string' || !NAMES.has(name)) throw new Error(`Unknown arc panel: ${String(name)}`);
   if (view == null && !VIEW_OPTIONAL.has(name)) throw new Error(`arc-panels: the ${name} panel requires a view`);
   if (view !== null && (typeof view !== 'object' || Array.isArray(view))) throw new Error('arc-panels: view must be a Public9 object');
   const lang = localeOf(locale);
   const state = safeLocal(local);
-  const built = BUILDERS[name]({ view, local: state, lang, labels, persona: personaOf(persona) });
+  const built = BUILDERS[name]({ view, local: state, lang, labels, flow, persona: personaOf(persona) });
   for (const action of Object.values(built.actions)) {
     if (!action || !['start', 'choice', 'submit', 'local'].includes(action.kind)) {
       throw new Error(`arc-panels: invalid action kind for ${name}`);

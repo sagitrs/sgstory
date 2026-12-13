@@ -5,9 +5,10 @@ import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
-import { card, closeModal, control, install, modal, monitor, navigate, openPortal, openSandbox, assertSandbox, press, raw,
+import { card, closeModal, control, install, modal, monitor, navigate, openPortal, openSandbox, press, raw,
   ready, reload, saved, target, text, viewport, waitModal, writes } from './worlds.mjs';
-import { portalOrigin, watch } from '../fixtures/portal-origin.mjs';
+import { watchHosts } from './e4-navigation.mjs';
+import { portalOrigin } from '../fixtures/portal-origin.mjs';
 import { at, crossMix, fight, inHand, serve, start, until } from '../fixtures/custom-policy.js';
 import { embark, recall, select, start as startTower, step as towerStep } from '../fixtures/tower-policy.js';
 import { readyForAct3 } from '../fixtures/tower-act3-policy.js';
@@ -64,12 +65,42 @@ const campSelector = '[data-portal-camp]';
 const receiptSelector = '.camp-status';
 const sandbox = SANDBOX_HREF.slice(2);
 const auditStates = new Set(['01-camp-7-buildings', '02-portal-2-tabs', '03-sandbox-building']);
-const click = (p, id) => press(p, control(id));
+async function click(p, id) {
+  const disclosure = id.startsWith('hamlet-building-') ? 'buildings' : id === 'camp-returns' ? 'archive' : null;
+  if (disclosure) await expand(p, disclosure);
+  await press(p, control(id));
+}
+async function expand(p, name) {
+  const sel = `[data-camp-disclosure="${name}"]`;
+  if (await p.evaluate(s => !document.querySelector(s).open, sel)) await press(p, sel + ' summary');
+  await p.until(s => document.querySelector(s).open, sel);
+}
+async function assertSandbox(p, locale) {
+  const zh = locale === 'zh-CN';
+  assert.equal(await text(p, '.portal-body h1'), zh ? '沙盘' : 'Sandbox');
+  assert.equal(await text(p, '.portal-back'), zh ? '回营' : 'Back to Camp');
+  assert.deepEqual(await p.evaluate(() => [
+    document.querySelector('.portal-back').getAttribute('href'),
+    document.querySelector('.portal-header [data-control="settings"]').textContent,
+    document.querySelectorAll('.portal-nav').length,
+  ]), ['./worlds.html#camp', zh ? '设置' : 'Settings', 0]);
+  await press(p, '.sandbox-expert summary');
+  await p.until(() => !!document.querySelector('.sandbox-expert[open] #custom-seed'));
+}
+const storyReads = p => p.evaluate(() => window.reads
+  .filter(([host]) => !host?.includes('custom')).map(([, key]) => key));
 const settings = async p => { await click(p, 'settings'); await waitModal(p); };
 const saveCustom = p => raw(p, CUSTOM_SAVE_KEY);
 const customState = async p => customCodec.decode(await saveCustom(p)).run.state;
-const untouched = async p => assert.deepEqual(await writes(p), [], 'unexpected localStorage mutation, IDB open or IDB write');
-const clearAudit = p => p.evaluate(() => { window.writes = []; window.reads = []; });
+async function untouched(p) {
+  // Launcher admission now opens the coordinator for a readonly generation check.
+  const operations = await writes(p);
+  const opens = operations.filter(([store, op, key]) =>
+    store === 'idb' && op === 'open' && key === 'sgstory.save-coordinator');
+  assert.deepEqual(operations, opens, 'unexpected localStorage mutation, IDB open or IDB write');
+  assert.equal(await p.evaluate(() => window.readonlyTurns), opens.length);
+}
+const clearAudit = p => p.evaluate(() => { window.writes = []; window.reads = []; window.readonlyTurns = 0; });
 const focus = (p, selector) => p.evaluate(sel => document.querySelector(sel).focus(), selector);
 const assertFocus = (p, id) => p.until(id => document.activeElement?.dataset.control === id, id);
 const locationOf = p => p.evaluate(() => location.pathname + location.hash);
@@ -88,11 +119,17 @@ async function open(p, relativeURL, selector, prefix = '/sgstory/') {
 async function instrument(p) {
   await monitor(p);
   await p.command('Page.addScriptToEvaluateOnNewDocument', { source: `(${() => {
+    window.readonlyTurns = 0;
+    const tx = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (store, mode, ...args) {
+      if (this.name === 'sgstory.save-coordinator' && store === 'slots' && mode === 'readonly') window.readonlyTurns++;
+      return tx.call(this, store, mode, ...args);
+    };
     window.reads = [];
     window.persistedPages = 0;
     addEventListener('pageshow', event => { if (event.persisted) window.persistedPages++; });
     const get = Storage.prototype.getItem;
-    Storage.prototype.getItem = function (key) { window.reads.push(key); return get.call(this, key); };
+    Storage.prototype.getItem = function (key) { window.reads.push([document.querySelector('#game')?.className, key]); return get.call(this, key); };
   }})();` });
 }
 const storyRecord = state => {
@@ -132,16 +169,27 @@ async function assertCamp(p, identity, locale) {
   assert.deepEqual(await p.evaluate(() => {
     const root = document.querySelector('[data-portal-camp]'), main = root.querySelector('main');
     return [root.dataset.portalCamp, ...[...root.children].map(el => el.tagName), ...[...main.children].map(el => el.tagName)];
-  }), [identity, 'HEADER', 'MAIN', 'FOOTER', 'H1', 'DIV', 'DIV', 'DIV', 'ASIDE']);
+  }), [identity, 'HEADER', 'MAIN', 'FOOTER', 'SECTION', 'ASIDE', 'DIV', 'DIV']);
   assert.equal(await text(p, '.floor-chip'), 'F20');
-  assert.equal(await text(p, 'h1'), t('camp'));
-  assert.deepEqual(await p.evaluate(() => [...document.querySelector('.camp-entrances').children]
+  assert.equal(await text(p, 'h1'), await text(p, '.camp-hero-action'));
+  assert.equal(await p.evaluate(() => document.querySelector('.camp-hero-action').dataset.control),
+    { ready: 'camp-portal', away: 'resume-story', recovery: 'camp-recovery', 'no-traveler': 'start-story' }[identity]);
+  assert.deepEqual(await p.evaluate(() => [...document.querySelector('.camp-secondary').children]
     .map(el => [el.tagName, el.dataset.control, el.getAttribute('href')])),
-  [['BUTTON', 'camp-portal', null], ['A', 'camp-sandbox', SANDBOX_HREF]]);
-  assert.deepEqual(await p.evaluate(() => [...document.querySelector('.camp-utility').children]
-    .map(el => [el.tagName, el.dataset.control, el.getAttribute('href')])),
-  [['BUTTON', 'camp-outfitter', null], ['A', 'camp-tavern', TAVERN_HREF]]);
-  assert.equal(await text(p, '.camp-portal strong'), t('portal'));
+  [['BUTTON', 'camp-outfitter', null], ['A', 'camp-tavern', TAVERN_HREF], ['A', 'camp-sandbox', SANDBOX_HREF]]);
+  for (const name of ['buildings', 'archive', 'legacy']) await expand(p, name);
+  assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.camp-disclosures a')]
+    .map(a => [a.dataset.control, a.getAttribute('href'), a.checkVisibility()])), [
+    ['camp-chronicle', './worlds.html#portal/chronicle', true], ['camp-echo', './worlds.html#portal/echo', true],
+    ['camp-legacy-classic', './classic.html', true], ['camp-legacy-kiln', './kiln.html', true],
+  ]);
+  for (const [id, key] of [['camp-returns', 'returns'], ['camp-chronicle', 'towerNav'], ['camp-echo', 'echoNav'],
+    ['camp-legacy-classic', 'legacyClassic'], ['camp-legacy-kiln', 'legacyKiln']])
+    assert.equal(await text(p, control(id)), t(key));
+  if (identity === 'ready') {
+    assert.equal(await text(p, '.camp-hero-action'), locale === 'zh-CN' ? '选择下一程' : 'Choose a route');
+    assert.equal(await p.evaluate(() => document.querySelector('.camp-hero-action').getAttribute('href')), '#portal/chronicle');
+  }
   assert.equal(await text(p, '.camp-sandbox strong'), t('sandbox'));
   assert.equal(await text(p, '.camp-sandbox small'), t('sandboxSubtitle'));
   assert.equal(await text(p, '.camp-outfitter strong'), locale === 'zh-CN' ? '旅装小屋' : 'Outfitter’s Lodge');
@@ -201,7 +249,7 @@ async function ownerPath(p, identity, story, prefix, locale) {
   await p.until(path => location.pathname === path && location.hash === '#camp' && !!document.querySelector('[data-portal-camp]'), prefix + 'worlds.html');
   await assertCamp(p, identity, locale);
   await untouched(p);
-  assert.ok(!(await p.evaluate(() => window.reads)).includes(CUSTOM_SAVE_KEY), 'ordinary Camp boot reads no Custom slot');
+  assert.ok(!(await storyReads(p)).includes(CUSTOM_SAVE_KEY), 'ordinary Camp boot reads no Custom slot');
   await openSandbox(p); await assertSandbox(p, locale);
   await click(p, 'use-f21-1'); await click(p, 'use-f21-3');
   await untouched(p);
@@ -300,10 +348,11 @@ async function suspend(p) {
   const before = await board(p), bytes = await saveCustom(p), story = await isolated(p);
   await abandonDialog(p);
   await p.key('Escape'); await assertFocus(p, 'abandon'); await untouched(p);
+  await clearAudit(p);
   await click(p, 'suspend-custom');
   await p.until(() => !!document.querySelector('[data-portal-camp="away"]'));
   await untouched(p);
-  assert.ok(!(await p.evaluate(() => window.reads)).includes(CUSTOM_SAVE_KEY), 'suspending to Camp reads no Custom slot');
+  assert.ok(!(await storyReads(p)).includes(CUSTOM_SAVE_KEY), 'suspending to Camp reads no Custom slot');
   await openSandbox(p); await assertSandbox(p, 'en');
   assert.match(await text(p, '.portal-resume'), /Saved expedition: Warrior · Row 1\/11/);
   await focus(p, control('start-custom')); await click(p, 'start-custom');
@@ -374,6 +423,9 @@ async function races(a, b) {
   }
   const racedTerminal = dispatchCustom(beforeAbandon, ['abandon']);
   await waitReceipt(a, racedTerminal, 'en');
+  assert.deepEqual((await writes(a)).filter(([store]) => store === 'storage'), [['storage', 'setItem', CUSTOM_SAVE_KEY]]);
+  await clearAudit(a);
+  await b.command('Page.bringToFront');
   if (beforeAbandon === customFight) { await conflicted(b); assert.equal(await publications(b), 0); }
   assert.deepEqual(await isolated(a), baseline);
   await open(b, 'worlds.html#camp', campSelector);
@@ -385,6 +437,7 @@ async function races(a, b) {
   await openSandbox(b); await click(b, 'start-custom');
   await click(b, 'confirm-custom'); await ready(b, 'map');
   await a.until(() => document.querySelector('.camp-status')?.textContent === 'This Custom record has been replaced.');
+  await a.command('Page.bringToFront');
   await click(a, 'camp-returns');
   assert.equal(await text(a, '[data-return-highlight] .returns-card'), 'This Custom record has been replaced.');
   await untouched(a);
@@ -427,6 +480,7 @@ async function reentry(p, other) {
   await seed(p, null, null);
   await open(p, 'worlds.html#camp', campSelector);
   await click(p, 'hamlet-building-hearth-infirmary'); await click(p, 'camp-register');
+  await p.until(() => !!document.querySelector('[data-portal-section=chronicle]'));
   assert.equal(await locationOf(p), '/sgstory/worlds.html#portal/chronicle');
   await openPortal(p, 'echo'); await untouched(p);
   await click(p, 'start-warrior'); await p.settled();
@@ -449,10 +503,14 @@ async function reentry(p, other) {
   await seed(p, storyFight, customFight);
   await open(p, 'worlds.html', '.bands[data-phase="combat"]');
   const storyBytes = await raw(p);
-  await settings(p); await click(p, 'suspend-story'); await assertCamp(p, 'away', 'en');
+  await settings(p); await click(p, 'suspend-story');
+  await p.until(() => !!document.querySelector('[data-portal-camp]'));
+  await assertCamp(p, 'away', 'en');
   await click(p, 'hamlet-building-hearth-infirmary');
   assert.equal(await pHas(p, `${control('hamlet-aid')}, [data-hamlet-track]`), false);
-  await closeModal(p); await openPortal(p, 'echo');
+  await closeModal(p);
+  await press(p, control('camp-echo'));
+  await p.until(() => !!document.querySelector('[data-portal-section=echo]'));
   assert.equal(await pHas(p, '[data-hamlet-destination]'), false);
   await click(p, 'resume-story'); await ready(p, 'combat');
   await p.evaluate(() => { location.hash = '#abandon=1'; });
@@ -494,7 +552,7 @@ async function auditGeometry(p, label, w, h, locale) {
       viewport: [innerWidth, innerHeight, document.documentElement.lang], tiny,
       overflowing: [...document.querySelectorAll('html, body, #game, .bands, .portal-body, .camp-stage, dialog[open], .drawer-content')]
         .filter(visible).filter(el => el.scrollWidth > el.clientWidth).map(el => el.className || el.tagName),
-      clipped: [...document.querySelectorAll('button, a[href], header, h1, h2, .floor-chip, .floor-pack-badge, .worlds-rating, .camp-entrances :is(strong, small), .hamlet-building :is(strong, small), .lab-options')]
+      clipped: [...document.querySelectorAll('button, a[href], header, h1, h2, .floor-chip, .floor-pack-badge, .worlds-rating, .camp-secondary :is(strong, small), .camp-hero-action, .hamlet-building :is(strong, small), .lab-options')]
         .filter(visible).filter(el => el.clientWidth > 0 && (el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight + 1)).map(describes),
     };
   });
@@ -506,21 +564,21 @@ const boxes = (p, selector) => p.evaluate(sel => [...document.querySelectorAll(s
 async function auditCampGrid(p, w, h) {
   assert.equal(await p.evaluate(() => document.querySelector('.camp-tavern-badge').textContent.trim()),
     await p.evaluate(() => document.documentElement.lang === 'zh-CN' ? '3 桌开放' : '3 tables'));
-  const cards = await boxes(p, '.camp-entrances > *, .camp-utility > *, .hamlet-buildings > *');
-  const [[left, top, width], [right], [, outfitY], , [, upgradesY]] = cards;
-  assert.equal(left, 12); assert.equal(width, (w - 32) / 2); assert.equal(right, left + width + 8);
-  assert.deepEqual(cards, [
-    [left, top, width, 104], [right, top, width, 104], [left, outfitY, width, 64], [right, outfitY, width, 64],
-    [left, upgradesY, width, 88], [right, upgradesY, width, 88],
-    [left, upgradesY + 96, width, 88], [right, upgradesY + 96, width, 88],
-  ]);
-  assert.equal(outfitY, top + 112); assert.equal(upgradesY, outfitY + 72);
-  const [[, statusY, , statusH], [, footerY, , footerH]] = await boxes(p, '.camp-status, .camp-footer');
-  assert.ok(cards[7][1] + cards[7][3] < statusY && statusY + statusH <= footerY && footerY + footerH === h);
-  assert.equal(await p.evaluate(() => {
-    const main = document.querySelector('.camp-stage');
-    return main.scrollHeight - main.clientHeight;
-  }), 0);
+  const [hero, status, outfit, tavern, custom, ...buildings] = await boxes(p,
+    '.camp-hero-action,.camp-status,.camp-secondary > *,.camp-building-grid > *');
+  const width = (w - 40) / 2;
+  assert.deepEqual(hero, [33, hero[1], w - 66, 56]);
+  assert.ok(hero[1] + hero[3] < status[1] && status[1] + status[3] < outfit[1]);
+  assert.deepEqual(outfit, [16, status[1] + status[3] + 8, width, 64]);
+  assert.deepEqual(tavern, [24 + width, outfit[1], width, 64]);
+  assert.deepEqual(custom.slice(0, 3), [16, outfit[1] + 72, width]);
+  assert.ok(custom[3] >= 64);
+  assert.deepEqual(buildings, [0, 1, 2, 3].map(i =>
+    [29 + i % 2 * (width - 5), buildings[0][1] + Math.floor(i / 2) * 96, width - 13, 88]));
+  const [[, stageY,, stageH], [, footerY,, footerH]] = await boxes(p, '.camp-stage, .camp-footer');
+  assert.equal(stageY + stageH, footerY);
+  assert.equal(footerY + footerH, h);
+  assert.deepEqual(await p.evaluate(() => [document.querySelector('.camp-stage').scrollTop, scrollY]), [0, 0]);
 }
 const point = async (p, sel) => {
   const [[x, y, w, h]] = await boxes(p, sel);
@@ -588,7 +646,8 @@ async function matrix(p) {
     assert.equal(await text(p, '[data-lab-toggle]'), locale === 'zh-CN' ? '卡牌手感试验场 · 关闭' : 'Card Lab · Off');
     assert.equal(await p.evaluate(() => {
       const form = document.querySelector('.portal-custom-form'), drawer = form.querySelector('.lab-drawer');
-      const mix = drawer.previousElementSibling;
+      const layers = drawer.previousElementSibling, mix = layers.previousElementSibling;
+      if (!layers.matches('.sandbox-layers')) return false;
       return !drawer.open && mix.matches('.sandbox-mix') && mix.previousElementSibling.matches('.custom-fields') &&
         mix.querySelector('[data-mix-setting="enabled"]').getAttribute('aria-pressed') === 'false' &&
         drawer.nextElementSibling.matches('.sandbox-picker');
@@ -617,6 +676,8 @@ async function matrix(p) {
     await p.key('Escape'); await assertFocus(p, 'abandon'); await untouched(p);
     await click(p, 'abandon'); await click(p, 'confirm-custom');
     await waitReceipt(p, dispatchCustom(customFight, ['abandon']), locale); await snap('14-camp-after-terminal');
+    assert.deepEqual((await writes(p)).filter(([store]) => store === 'storage'), [['storage', 'setItem', CUSTOM_SAVE_KEY]]);
+    await clearAudit(p);
     await click(p, 'camp-returns'); await waitModal(p);
     assert.ok(await pHas(p, '[data-returns-group="story"]')); assert.ok(await pHas(p, '[data-returns-group="custom"][data-return-highlight]'));
     assert.doesNotMatch(await text(p, '[data-returns-group="custom"]'), /Vault|deposit|仓库|入库/i);
@@ -636,11 +697,12 @@ const browser = await openChromium(binary, { url: server.url });
 const audit = [];
 try {
   const a = browser;
-  watch(a, { audit }); await instrument(a);
+  watchHosts(a, audit); await instrument(a);
   await open(a, 'worlds.html#camp', campSelector, '/');
   if (!auditOnly) {
     const b = await a.newPage();
-    watch(b, { audit }); await instrument(b);
+    watchHosts(b, audit); await instrument(b);
+    await a.command('Page.bringToFront');
     for (const prefix of mounts) {
       // Distinguish entry script behavior from the destination document.
       for (const path of [prefix, prefix + 'index.html']) {
@@ -651,6 +713,10 @@ try {
         await a.tap('noscript a');
         await a.until(p => location.pathname === p && location.hash === '#camp', prefix + 'worlds.html');
       }
+      // Direct Sandbox entry still owns its own source allowlist at each mount.
+      await seed(a, null, null, 'zh-CN');
+      await open(a, sandbox, '.sandbox-entry', prefix);
+      await assertSandbox(a, 'zh-CN'); await untouched(a);
       await ownerPath(a, 'no-traveler', null, prefix, 'zh-CN');
       await ownerPath(a, 'ready', chronicle, prefix, 'zh-CN');
       await ownerPath(a, 'away', storyFight, prefix, 'zh-CN');

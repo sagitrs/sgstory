@@ -16,10 +16,11 @@ import { cup, forgeSeed, openCup, perfectForge, table } from '../fixtures/tavern
 import { act, embark, start } from '../fixtures/traveler-policy.js';
 import { towerReachable } from '../../src/engine/tower-run.js';
 import { travelerTowerView } from '../../src/engine/traveler-run.js';
-import { portalOrigin, watch } from '../fixtures/portal-origin.mjs';
+import { portalOrigin } from '../fixtures/portal-origin.mjs';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
-import { control, monitor, navigate, press, raw, viewport } from './worlds.mjs';
+import { control, navigate, press, viewport } from './worlds.mjs';
+import { locked, observeHosts, watchHosts } from './e4-navigation.mjs';
 
 const cupId = suffix => minigameControl(cup, suffix);
 const started = performance.now();
@@ -62,47 +63,11 @@ function storyRecord(state) {
 }
 
 async function instrument(p) {
-  watch(p);
-  await monitor(p);
-  await p.command('Page.addScriptToEvaluateOnNewDocument', { source: `(${keys => {
-    window.reads = [];
-    window.persistedPages = 0;
-    const get = Storage.prototype.getItem, set = Storage.prototype.setItem;
-    const isTavern = location.pathname.endsWith('/tavern.html');
-    const witness = 'test.tavern-isolation';
-    const protectedKey = key => keys.some(prefix => key === prefix || key?.startsWith(prefix + '.'));
-    const log = entry => set.call(sessionStorage, witness, JSON.stringify([
-      ...JSON.parse(get.call(sessionStorage, witness) ?? '[]'), entry,
-    ]));
-    Storage.prototype.getItem = function (key) {
-      window.reads.push(key);
-      return get.call(this, key);
-    };
-    if (isTavern) {
-      // The probe reads its witnesses through the original getter, outside application access logs.
-      window.protectedBytes = () => Object.fromEntries(Object.keys(localStorage).filter(protectedKey)
-        .map(key => [key, get.call(localStorage, key)]));
-      const keyAt = Storage.prototype.key;
-      Storage.prototype.key = function (index) {
-        log(['enumerate', 'key']);
-        return keyAt.call(this, index);
-      };
-    }
-    if (isTavern) for (const method of ['get', 'getKey', 'getAll', 'getAllKeys', 'openCursor', 'openKeyCursor', 'count']) {
-      const native = IDBObjectStore.prototype[method];
-      IDBObjectStore.prototype[method] = function (...args) {
-        if (method !== 'get' && method !== 'getKey') log(['enumerate', method]);
-        window.reads.push(args[0]);
-        return native.apply(this, args);
-      };
-    }
-    if (isTavern) addEventListener('pagehide', () => {
-      for (const key of window.reads) if (protectedKey(key)) log(['read', key]);
-      for (const [kind, method, key] of window.writes) if (protectedKey(key) || method === 'clear') log([kind, method, key]);
-    });
-    addEventListener('pageshow', event => { if (event.persisted) window.persistedPages++; });
-  }})(${JSON.stringify(protectedKeys)});` });
+  watchHosts(p);
+  await observeHosts(p);
 }
+const raw = (p, key) => p.evaluate(k => hostAudit.bytes()[k] ?? null, key);
+const isolated = async p => assert.deepEqual(await p.evaluate(() => hostAudit.violations()), []);
 
 const ready = (p, selector) => p.until(sel => !window.reloading && !!document.querySelector(sel)?.checkVisibility({ visibilityProperty: true }) &&
   !document.querySelector('[data-pending], [data-checking], .tavern-notice:not(:has(button))'), selector);
@@ -163,19 +128,37 @@ async function campGeometry(p, w, h) {
   assert.equal(await p.evaluate(() => document.querySelector('.camp-tavern-badge').textContent.trim()),
     await p.evaluate(() => document.documentElement.lang === 'zh-CN' ? '3 桌开放' : '3 tables'));
   await geometry(p);
-  const cards = '.camp-entrances > *, .camp-utility > *, .hamlet-buildings > *';
-  const boxes = await rectangles(p, cards);
-  const [, y] = boxes[0], width = (w - 32) / 2, right = width + 20;
-  assert.deepEqual(boxes, [
-    [12, y, width, 104], [right, y, width, 104], [12, y + 112, width, 64], [right, y + 112, width, 64],
-    [12, y + 184, width, 88], [right, y + 184, width, 88], [12, y + 280, width, 88], [right, y + 280, width, 88],
-  ]);
+  const cards = '.camp-hero-action, .camp-secondary > *, .camp-tavern-badge, .camp-building-grid > *';
+  const [hero, outfit, tavern, badge, sandbox] = await rectangles(p, cards);
+  const width = (w - 40) / 2, right = width + 24;
+  assert.equal(hero[0], 33);
+  assert.equal(hero[2], w - 66);
+  assert.ok(hero[3] >= 56 && hero[1] > 0 && hero[1] + hero[3] < outfit[1], JSON.stringify({ hero, outfit }));
+  assert.deepEqual(outfit, [16, outfit[1], width, 64]);
+  assert.deepEqual(tavern, [right, outfit[1], width, 64]);
+  assert.deepEqual(sandbox.slice(0, 3), [16, outfit[1] + 72, width]);
+  assert.ok(sandbox[3] >= 64);
+  assert.deepEqual(badge, [right + 32, tavern[1] + 39.5, badge[2], 18]);
+  assert.ok(badge[2] > 0 && badge[1] + badge[3] <= h);
   assert.deepEqual(await p.evaluate(() => {
     const stage = document.querySelector('.camp-stage'), html = document.documentElement;
-    return [stage.scrollHeight - stage.clientHeight, html.scrollHeight - html.clientHeight,
-      document.querySelector('.camp-footer').getBoundingClientRect().bottom];
-  }), [0, 0, h]);
-  assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.camp-utility > *')].map(card => {
+    const node = document.querySelector('.camp-tavern-badge'), style = getComputedStyle(node);
+    const bounds = node.getBoundingClientRect();
+    const luminance = color => color.match(/\d+/g).map(n => n / 255)
+      .map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
+      .reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
+    return [stage.scrollTop, html.scrollHeight - html.clientHeight,
+      document.querySelector('.camp-footer').getBoundingClientRect().bottom,
+      document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + 9) === node,
+      (luminance(style.color) + .05) / (luminance(style.backgroundColor) + .05) >= 4.5];
+  }), [0, 0, h, true, true]);
+  await press(p, '[data-camp-disclosure="buildings"] summary');
+  const boxes = await rectangles(p, cards);
+  const y = boxes[5][1];
+  assert.deepEqual(boxes.slice(5), [0, 1, 2, 3].map(i =>
+    [29 + i % 2 * (width - 5), y + Math.floor(i / 2) * 96, width - 13, 88]));
+  await geometry(p);
+  assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.camp-secondary > :is(.camp-outfitter,.camp-tavern)')].map(card => {
     const bounds = card.getBoundingClientRect();
     const parts = [...card.querySelectorAll('strong, small, svg, .camp-outfitter-badge, .camp-tavern-badge')].map(node => {
       if (node.matches('svg, span')) return node.getBoundingClientRect();
@@ -197,12 +180,14 @@ async function campGeometry(p, w, h) {
     const badge = document.querySelector('.camp-tavern-badge');
     badge.textContent = badge.textContent.replace('4', '3');
   });
-  const [x, top, hitW, hitH] = boxes[3];
-  await p.command('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x + hitW / 2, y: top + hitH / 2 }] });
+  p.sample = { width: w, height: h };
+  for (const selector of ['.camp-hero-action', '.camp-tavern'])
+    await locked(p, selector, cards);
   assert.deepEqual(await rectangles(p, cards), boxes);
-  await p.command('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
-  const reads = await p.evaluate(() => window.reads);
+  const reads = await p.evaluate(() => hostAudit.ops.filter(o => o.host === 'worlds' && !o.write).map(o => o.key));
   assert.ok(reads.every(key => key !== TAVERN_KEY && key !== CUSTOM_SAVE_KEY));
+  await isolated(p);
+  await press(p, '[data-camp-disclosure="buildings"] summary');
 }
 
 async function shot(p, name, w, h, locale) {
@@ -240,17 +225,28 @@ async function cell(p, w, h, locale, mount) {
   const protectedBytes = { ...storyRecord(away), [CUSTOM_SAVE_KEY]: customCodec.encode(custom),
     'sgstory.run.v1': 'classic isolation witness', 'sgstory.kiln.v1': 'kiln isolation witness' };
   await p.evaluate((entries, locale, key) => {
-    localStorage.removeItem(key);
-    sessionStorage.removeItem('test.tavern-isolation');
-    localStorage.setItem('sgstory.locale.v1', locale);
-    for (const [name, value] of Object.entries(entries)) localStorage.setItem(name, value);
+    hostAudit.seed({ ...entries, [key]: null, 'sgstory.locale.v1': locale });
   }, protectedBytes, locale, TAVERN_KEY);
   for (const [identity, bytes] of [['ready', storyRecord(campaign)[WORLDS_SAVE_KEY]], ['no-traveler', null], ['recovery', 'corrupt']]) {
-    await p.evaluate((key, bytes) => bytes === null ? localStorage.removeItem(key) : localStorage.setItem(key, bytes), WORLDS_SAVE_KEY, bytes);
+    await p.evaluate((key, bytes) => hostAudit.seed({ [key]: bytes }), WORLDS_SAVE_KEY, bytes);
     await reload(p, `${camp}[data-portal-camp="${identity}"]`);
     await campGeometry(p, w, h);
+    if (identity === 'no-traveler') {
+      const before = await p.evaluate(() => hostAudit.bytes());
+      await touch(p, control('camp-tavern'));
+      await ready(p, lobby);
+      await isolated(p);
+      await touch(p, '.tavern-header a');
+      await ready(p, camp);
+      await isolated(p);
+      assert.deepEqual(await p.evaluate(() => hostAudit.bytes()), before);
+      const scopes = await p.evaluate(() => hostAudit.seals.filter(row => row.phase === 'enter')
+        .slice(-3).map(row => row.scope.split('/')[0]));
+      assert.deepEqual(scopes, ['worlds', 'tavern', 'worlds']);
+      assert.ok(await p.evaluate(key => hostAudit.ops.some(op => op.host === 'tavern' && op.key === key), TAVERN_KEY));
+    }
   }
-  await p.evaluate((key, bytes) => localStorage.setItem(key, bytes), WORLDS_SAVE_KEY, protectedBytes[WORLDS_SAVE_KEY]);
+  await p.evaluate((key, bytes) => hostAudit.seed({ [key]: bytes }), WORLDS_SAVE_KEY, protectedBytes[WORLDS_SAVE_KEY]);
   await navigateTo(p, mount + 'custom.html', '.bands[data-phase="combat"]');
   await click(p, 'settings');
   await click(p, 'suspend-custom');
@@ -342,22 +338,28 @@ async function cell(p, w, h, locale, mount) {
   assert.deepEqual([loss.outcome, loss.gold, loss.xpEnd], ['passout', 0, 26]);
   const probe = await p.evaluate(keys => {
     const protectedKey = key => keys.some(prefix => key === prefix || key?.startsWith(prefix + '.'));
-    const reads = window.reads.filter(protectedKey);
-    const writes = window.writes.filter(([, method, key]) => protectedKey(key) || method === 'clear');
-    const bytes = window.protectedBytes();
-    return { reads, writes, bytes, history: JSON.parse(sessionStorage.getItem('test.tavern-isolation') ?? '[]') };
+    const ops = hostAudit.ops.filter(o => o.host === 'tavern');
+    const reads = ops.filter(o => !o.write && protectedKey(o.key));
+    const writes = ops.filter(o => o.write && (protectedKey(o.key) || o.method === 'clear'));
+    const bytes = Object.fromEntries(Object.entries(hostAudit.bytes()).filter(([k]) => protectedKey(k)));
+    return { reads, writes, bytes, history: hostAudit.violations() };
   }, protectedKeys);
   assert.deepEqual(probe, { reads: [], writes: [], bytes: protectedBytes, history: [] });
   const before = await raw(p, TAVERN_KEY);
   await click(p, 'settings');
   await touch(p, `${modal} a`);
   await ready(p, `${camp}[data-portal-camp="away"]`);
-  await p.command('Page.getNavigationHistory').then(({ currentIndex, entries }) =>
-    p.command('Page.navigateToHistoryEntry', { entryId: entries[currentIndex - 1].id }));
+  await isolated(p);
+  await p.command('Page.getNavigationHistory').then(({ currentIndex, entries }) => {
+    const target = [entries[currentIndex + 1], entries[currentIndex - 1]]
+      .find(e => e && new URL(e.url).pathname === mount + 'tavern.html');
+    assert.ok(target);
+    return p.command('Page.navigateToHistoryEntry', { entryId: target.id });
+  });
   await ready(p, receiptView);
   assert.equal(await raw(p, TAVERN_KEY), before);
   const restored = await p.evaluate(() => window.persistedPages);
-  console.log(`Tavern navigation restored with ${restored ? 'BFCache' : 'a cold read'}`);
+  console.log(`Tavern navigation restored with ${restored ? 'BFCache' : 'router or cold read'}`);
   await p.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
   await ready(p, receiptView);
   assert.equal(await raw(p, TAVERN_KEY), before);
@@ -367,11 +369,12 @@ async function cell(p, w, h, locale, mount) {
   assert.equal(await raw(p, WORLDS_SAVE_KEY), protectedBytes[WORLDS_SAVE_KEY]);
   await navigateTo(p, mount + 'custom.html', '.bands[data-phase="combat"]');
   assert.equal(await raw(p, CUSTOM_SAVE_KEY), protectedBytes[CUSTOM_SAVE_KEY]);
+  await isolated(p);
   console.log(`${mount} ${w}×${h} ${locale} passed`);
 }
 
 async function saveFixture(p, state) {
-  await p.evaluate((key, value) => value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value),
+  await p.evaluate((key, value) => hostAudit.seed({ [key]: value }),
     TAVERN_KEY, state ? tavernCodec.encode(state) : null);
 }
 
@@ -381,14 +384,17 @@ async function races(p, mount) {
   try {
     const path = mount + 'tavern.html';
     await navigateTo(cold, path, lobby);
+    await p.command('Page.bringToFront');
     const openFixture = async (state, hash = '#table') => {
+      // Retire the old table before publishing a different fixture. Its
+      // storage listener can otherwise canonicalize #table during the reload.
+      for (const tab of [p, rival]) {
+        await navigate(tab, 'about:blank');
+        await tab.until(() => location.href === 'about:blank');
+      }
       await saveFixture(cold, state);
-      await p.evaluate(url => history.replaceState(null, '', url), path + hash);
-      await reload(p, hash ? tableView : lobby);
-      if (await rival.evaluate(() => location.pathname === '/tavern.html' || location.pathname === '/sgstory/tavern.html')) {
-        await rival.evaluate(url => history.replaceState(null, '', url), path);
-        await reload(rival, lobby);
-      } else await navigateTo(rival, path, lobby);
+      await navigateTo(p, path + hash, hash ? tableView : lobby);
+      await navigateTo(rival, path, lobby);
     };
     const readView = player => player.evaluate(() => ({
       board: document.querySelector('.minigame-scene')?.innerHTML,
@@ -492,11 +498,7 @@ async function races(p, mount) {
     assert.equal(await raw(p, TAVERN_KEY), bytes);
     for (const tab of [p, rival, cold]) {
       assert.deepEqual(tab.errors, []);
-      assert.deepEqual(await tab.evaluate(keys => {
-        const protectedKey = key => keys.some(prefix => String(key).startsWith(prefix));
-        return [...window.reads.filter(protectedKey), ...window.writes.filter(([, op, key]) => op === 'clear' || protectedKey(key)),
-          ...JSON.parse(sessionStorage.getItem('test.tavern-isolation') ?? '[]')];
-      }, protectedKeys), []);
+      await isolated(tab);
     }
     console.log(`${mount} held admission, publication, races, abort and preference sync passed`);
   } finally { await Promise.all([rival.closePage(), cold.closePage()]); }
@@ -518,8 +520,10 @@ async function cachedHistory(p, mount) {
       });
     });
     await click(p, 'settings');
-    await press(p, `${modal} a`);
+    // Force a document boundary here. Router clicks stay in this document.
+    await p.evaluate(sel => location.assign(document.querySelector(sel).href), `${modal} a`);
     await ready(p, camp);
+    await instrument(writer);
     await navigateTo(writer, path + '#table', tableView);
     await observeTurns(writer, true, TAVERN_KEY);
     await click(writer, 'mg-peek');
@@ -536,13 +540,14 @@ async function cachedHistory(p, mount) {
     assert.deepEqual((await read(p)).active.commands, [['mg-peek']]);
     await p.evaluate(() => history.forward());
     await ready(p, camp);
+    await isolated(p); await isolated(writer);
     console.log(`${mount} true BFCache restore masked the old board during a concurrent commit`);
   } finally { await writer.closePage(); }
 }
 
 try {
   const page = await browser.newPage();
-  if (!cacheOnly) await instrument(page);
+  await instrument(page);
   if (!racesOnly && !cacheOnly) for (const [w, h] of [[350, 740], [360, 640], [390, 844]]) for (const locale of ['en', 'zh-CN']) {
     await cell(page, w, h, locale, locale === 'en' ? '/' : '/sgstory/');
   }

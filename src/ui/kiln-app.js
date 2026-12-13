@@ -1,6 +1,8 @@
-import { createKiln, dispatchKiln, kilnCardDefinitions, resolveVerb } from '../engine/kiln-contract.js';
+import { createKiln, dispatchKiln, isTrial, kilnCardDefinitions, resolveVerb } from '../engine/kiln-contract.js';
 import { CARGO, ENTITIES } from '../worlds/kiln-contract-data.js';
-import { openKilnSlot } from './kiln-storage.js';
+import { assetUrl } from './asset-url.js';
+import { mountLegacyShell } from './legacy-shell.js';
+import { KILN_SAVE_KEY, openKilnSlot } from './kiln-storage.js';
 import { button, entityAttitude, forecast, idleVerbForecast, kilnMarkup, kilnModel, verbConnectionPreview } from './kiln-view.js';
 import { kilnTranslator } from './kiln-copy.js';
 import { cardDetail, esc, icon, modeLinks } from './components/primitives.js';
@@ -18,8 +20,10 @@ const root = document.querySelector('#game');
 // Kiln's archived document keeps its original stylesheet; share the public mode-link layout.
 const modeStyles = document.createElement('link');
 modeStyles.rel = 'stylesheet';
-modeStyles.href = new URL('./styles/worlds.css', import.meta.url);
+const worldsCss = assetUrl('./src/ui/styles/worlds.css', 'kiln');
+if (worldsCss) modeStyles.href = worldsCss;
 const stylesReady = new Promise(resolve => {
+  if (!worldsCss) return resolve();
   modeStyles.onload = modeStyles.onerror = resolve;
   document.head.append(modeStyles);
 });
@@ -46,7 +50,17 @@ notice.setAttribute('role', 'alert');
 const inspection = document.createElement('dialog');
 inspection.className = 'inspector';
 inspection.setAttribute('aria-labelledby', 'inspector-title');
-root.append(bands, modal, notice, inspection, conflict);
+root.replaceChildren(bands, modal, notice, inspection, conflict);
+const legacy = mountLegacyShell({
+  root, bands, settings: modal, host: 'kiln',
+  closeSettings: () => modal.close(),
+  read: () => ({ locale, revision: state?.revision,
+    scene: !state || newTrial ? t('twoVisits') : isTrial(state) ? t('trial') : t('visitNumber', state.visit),
+    hint: vm?.phase === 'brief' ? t('chooseHero') : t('gesture'),
+    clean: (!state || state.phase === 'terminal') && !saving && !failed && !recovery &&
+      !newTrial && !seed && !selectedCard,
+    current: () => storage.getItem(KILN_SAVE_KEY) === slot.raw, generation: slot.generation }),
+});
 const impacts = mountCombatImpact(root);
 const arrow = mountTargetingArrow(root);
 const inspector = mountInspector(inspection, () => vm, id => bands.querySelector(`[data-control="${id}"]`)?.focus());
@@ -65,6 +79,7 @@ function render(verbPage) {
   bands.toggleAttribute('data-discovery-room', !!vm.verbPage);
   bands.dataset.phase = root.dataset.phase = vm.phase;
   bands.innerHTML = kilnMarkup(visibleState, vm, { page, seed, cannotReplace: failed && (!!state || recovery) });
+  legacy.refresh();
   paint();
   renderNotice();
 }
@@ -109,6 +124,7 @@ async function persist(next, { replacing = false, action, facts = [] } = {}) {
     const old = vm.phase === 'combat' ? impacts.capture() : null;
     const focused = document.activeElement?.dataset;
     modal.close();
+    if (!state || newTrial) legacy.newRun();
     state = next;
     newTrial = false;
     render();
@@ -143,7 +159,8 @@ function sheet(id, title, content, footer) {
   if (!modal.open) modal.showModal();
 }
 modal.addEventListener('close', () => {
-  readingOrigin?.focus({ preventScroll: true });
+  if (!modal.open && modal.dataset.sheet === 'kiln-settings') bands.querySelector('[data-control="settings"]')?.focus({ preventScroll: true });
+  else readingOrigin?.focus({ preventScroll: true });
   readingOrigin = null;
 });
 const closeButton = (key = 'back') => button('close-kiln-sheet', esc(t(key)), 'autofocus');
@@ -303,6 +320,10 @@ function paint(gesture = idleGesture()) {
     const text = card ? forecast(t, hit ? resolveVerb(state, card.id, hit) : card.result) : t(idleVerbForecast(vm));
     if (dock.textContent !== text) dock.textContent = text;
   }
+  legacy.inspect(card, dock?.textContent ?? preview?.lineText, tile => {
+    const item = vm.cards.find(entry => entry.id === tile.dataset.cardId);
+    return item?.result ? { ...item, rules: forecast(t, item.result) } : item;
+  });
   const toolbar = combat ? bands.querySelector('.tray-toolbar') : null;
   if (toolbar) paintToolbar(toolbar, card, dragging, gesture.armed, preview);
   const { placed, thumb } = paintArrow(gesture, origin, active, preview, combat) ?? {};
@@ -332,6 +353,7 @@ const input = bindInteraction(root, {
   },
 });
 
+window.addEventListener('resize', input.cancelCapture);
 bands.addEventListener('input', event => { if (event.target.id === 'kiln-seed') seed = event.target.value; });
 root.addEventListener('click', event => {
   if (event.target.closest('[data-reload-save]')) return window.location.reload();

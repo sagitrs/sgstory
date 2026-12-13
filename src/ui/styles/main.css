@@ -791,3 +791,57 @@ h1:focus { outline: none; }
   & [data-rivet-shape="dent"] { background: var(--panel); border-color: var(--muted); box-shadow: inset 0 1px 2px #000; }
 }
 [data-story-combat-ui][data-combat-details] { overflow-wrap: anywhere; font-size: 14px; }
+
+/* The legacy banner occupies the top inset. Keep the root border box and
+   overlay coordinates unchanged, and let cqh measure the playable area. */
+#game.legacy {
+  --legacy-top: var(--safe-top, env(safe-area-inset-top, 0px));
+  padding-top: calc(var(--legacy-top) + 48px);
+}
+.legacy .legacy-banner {
+  position: absolute; top: var(--legacy-top);
+  left: var(--safe-left, env(safe-area-inset-left)); right: var(--safe-right, env(safe-area-inset-right));
+  display: flex; align-items: center; justify-content: space-between; gap: 4px;
+  height: 48px; padding-inline: 8px; background: var(--panel); color: var(--accent);
+  font-size: .85rem; line-height: 1.15; font-weight: 700;
+}
+.legacy-banner a {
+  display: grid; place-items: center; color: var(--target); text-underline-offset: 3px;
+  padding-inline: 6px; text-align: center;
+}
+.legacy-banner span { display: none; }
+@container (max-width: 22rem) {
+  .legacy-banner strong { display: none; }
+  .legacy-banner span { display: block; }
+}
+#game.legacy :is(button:not(.inspector-tile, .map-node, .scene-target), a, input, select, summary) { min-width: 44px; min-height: 44px; }
+#game.legacy .bands { --hud-h: 49px; grid-template-columns: minmax(0, 1fr); }
+#game.legacy .hud { padding: 2px 4px; gap: 2px; }
+#game.legacy .hud nav { gap: 2px; }
+#game.legacy .hud nav button { padding-inline: 2px; gap: 2px; }
+#game.legacy .hud-stats {
+  display: grid; grid-template-columns: auto auto; grid-template-rows: 22px 22px;
+  gap: 0 4px; align-items: center; font-size: .8rem; line-height: 1.1;
+}
+#game.legacy .floor-chip { grid-row: 1 / 3; padding-inline: 2px; }
+.legacy .drawer, .legacy .inspector-header, .legacy .tray { overflow-wrap: anywhere; }
+.legacy .legacy-confirm { padding: 16px; }
+.legacy [data-release-panel] { margin-top: 12px; border-top: 1px solid var(--line); }
+.legacy [data-release-panel] summary { line-height: 44px; cursor: pointer; }
+.legacy [data-release-panel] code { display: block; user-select: text; }
+.legacy [data-release-panel] button { margin-block: 4px; }
+.legacy [data-release-panel] p { color: var(--muted); font-size: .9rem; }
+.legacy .drawer .settings-run { grid-template-columns: 1fr 1fr 2fr; }
+.legacy .drawer input { max-width: 100%; }
+.legacy .tray-toolbar button { padding-inline: 4px; line-height: 1.05; }
+.legacy .tray-toolbar .armed-prompt { flex-shrink: 1; }
+.legacy [data-band="combat"] { --stage-h: clamp(248px, var(--remaining) * .36, 300px); }
+.legacy [data-layout="shelf"] { grid-template-rows: repeat(2, minmax(0, 1fr)) 64px 44px; }
+.legacy [data-layout="landscape"] { grid-template-rows: repeat(var(--rows), minmax(0, 1fr)); }
+@container (max-height: 660px) {
+  .legacy .hand .card-face { gap: 2px; padding: 3px; }
+  .legacy .hand .card-copy { gap: 1px; }
+  .legacy .hand .card-name { font-size: 12px; }
+  .legacy [data-band="map"] { --stage-h: clamp(346px, var(--remaining) * .7, 392px); }
+  .legacy [data-band="map"] .map-graph { min-height: 308px; }
+}

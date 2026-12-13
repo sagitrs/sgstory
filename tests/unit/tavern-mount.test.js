@@ -287,6 +287,38 @@ test('lobby safety, release packages, modal coverage and Camp interception follo
   h.clean();
 });
 
+test('only Tavern navigation can interrupt a published Pantheon cinematic', async t => {
+  const h = harness(t);
+  const host = await h.mount();
+  const lobby = { mode: 'tavern', hash: '' };
+  const camp = { mode: 'worlds', hash: '#camp' };
+  function checkGates(allowLobby) {
+    assert.equal(host.canLeave(lobby), allowLobby);
+    assert.equal(host.canLeave(camp), false);
+    assert.equal(host.canLeave(), false);
+    assert.equal(host.safeForUpdate(), false);
+  }
+  h.click('play-2');
+  await turn();
+  h.click('settings');
+  checkGates(false);
+  h.click('tavern-close');
+  h.click('pantheon-lock');
+  checkGates(false);
+  await turn();
+  assert.ok('cinemaMasked' in h.page.dataset);
+  checkGates(true);
+  h.root.emit('pointerdown', { pointerId: 1 });
+  checkGates(false);
+  h.win.emit('pointerup', { pointerId: 1 });
+  checkGates(true);
+  await host.refresh(lobby);
+  assert.ok(!('cinemaMasked' in h.page.dataset));
+  assert.match(h.page.innerHTML, /tavern-resume/);
+  host.dispose();
+  h.clean();
+});
+
 test('Pantheon keeps hidden cups out of context and releases choreography, timers and audio on abort', async t => {
   const h = harness(t);
   const host = await h.mount();

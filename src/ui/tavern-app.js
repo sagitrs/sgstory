@@ -682,14 +682,16 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
   });
   scope.listen(document, 'resume', () => { frozen = false; });
 
-  function interactionsSettled() {
-    return !signal.aborted && !suspended && !frozen && !pointers.size && !pending && !presenting &&
-      !cinemaFlow?.active && !page.hasAttribute('data-checking') &&
+  function interactionsSettled(allowCinemaInterrupt = false) {
+    if (signal.aborted || suspended || frozen || pointers.size || pending || page.hasAttribute('data-checking')) return false;
+    if (allowCinemaInterrupt) return true;
+    return !presenting && !cinemaFlow?.active &&
       !page.querySelector('[data-control="pantheon-cancel"][aria-disabled="false"]');
   }
 
-  function canLeave() {
-    return !modal.open && interactionsSettled();
+  function canLeave(target) {
+    // A Tavern route refresh cancels the current cinema before rebuilding the view.
+    return !modal.open && interactionsSettled(target?.mode === HOST_MODE);
   }
 
   function safeForUpdate() {

@@ -650,7 +650,7 @@
 .camp-entrances strong { font-size: 1.05rem; }
 .camp-entrances small { min-height: 2.4em; color: var(--muted); font-size: .78rem; }
 .camp-utility { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.camp-utility > * {
+.camp-utility > *, .camp-secondary > :is(.camp-outfitter, .camp-tavern) {
   display: grid; grid-template-columns: 20px minmax(0, 1fr); grid-template-rows: 16px 15px 18px;
   align-content: center; align-items: center; gap: 1px 5px; box-sizing: border-box;
   height: 64px; padding: 4px 6px; text-align: start; text-decoration: none;
@@ -659,14 +659,19 @@
 }
 .camp-outfitter { border-color: #81aaa8; background: linear-gradient(130deg, #365357, #283a40 70%); }
 .camp-tavern { border-color: #c38a60; background: linear-gradient(130deg, #67422f, #3c2721 75%); }
-.camp-utility svg { grid-area: 2 / 1 / 4 / 2; width: 20px; height: 20px; }
+.camp-utility svg, .camp-secondary > :is(.camp-outfitter, .camp-tavern) svg { grid-area: 2 / 1 / 4 / 2; width: 20px; height: 20px; }
 .camp-outfitter .icon { color: #bfe1d8; }
 .camp-tavern svg { color: #ffc27d; }
 .camp-outfitter-copy { display: contents; }
-.camp-utility strong { grid-area: 1 / 1 / 2 / 3; font-size: 14px; line-height: 16px; }
-.camp-utility small { grid-area: 2 / 2; color: #c5d4d2; font-size: 12px; line-height: 15px; }
+.camp-utility strong, .camp-secondary > :is(.camp-outfitter, .camp-tavern) strong {
+  grid-area: 1 / 1 / 2 / 3; font-size: 14px; line-height: 16px;
+}
+.camp-utility small, .camp-secondary > :is(.camp-outfitter, .camp-tavern) small {
+  grid-area: 2 / 2; color: #c5d4d2; font-size: 12px; line-height: 15px;
+}
 .camp-tavern small { color: #f0cfb4; }
-.camp-utility :is(.camp-outfitter-badge, .camp-tavern-badge) {
+.camp-utility :is(.camp-outfitter-badge, .camp-tavern-badge),
+.camp-secondary > :is(.camp-outfitter, .camp-tavern) :is(.camp-outfitter-badge, .camp-tavern-badge) {
   grid-area: 3 / 2; justify-self: start;
   padding: 0 4px; border-radius: 6px; border: 1px solid; font-size: 12px; line-height: 16px;
 }
@@ -679,10 +684,77 @@
   padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px;
   color: var(--muted); background: var(--panel); font-size: .82rem;
 }
+/* E4.1 Camp priority Hero, compact secondary grid and disclosures. */
+.worlds[data-portal-camp] .camp-hero {
+  display: grid; gap: 8px; padding: 12px 16px; border: 1px solid var(--accent); border-radius: 12px;
+  background: radial-gradient(ellipse at 50% 0%, #5b4630, #2f261c 85%);
+  box-shadow: inset 0 0 0 3px #211b1866, 0 3px 12px #100c0a77;
+}
+.worlds[data-portal-camp] .camp-hero .camp-hero-title {
+  margin: 0; font: 700 clamp(24px, 6.2cqw, 26px)/1.2 Georgia, serif; text-align: start;
+  color: var(--text); text-wrap: balance; overflow-wrap: anywhere;
+}
+.camp-hero-detail { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
+.camp-hero .camp-hero-action, .camp-hero a.camp-hero-action {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 56px; min-width: 44px; padding: 10px 16px; text-align: center; text-decoration: none;
+  font: 750 16px/1.25 system-ui; color: #261b14; border: 1px solid #ffd98a; border-radius: 10px;
+  background: var(--target); box-shadow: inset 0 0 0 2px #211b1866;
+  white-space: normal; overflow-wrap: anywhere;
+}
+.camp-hero .camp-hero-action:focus-visible { outline: 2px solid #fff2b8; outline-offset: 2px; }
+.camp-hero-return { margin: 0; color: var(--target); font-size: 14px; line-height: 1.3; overflow-wrap: anywhere; }
+.camp-hero .camp-suggestion {
+  display: grid; gap: 2px; margin: 0; padding: 8px 10px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--panel);
+  color: var(--text); font-size: 14px; line-height: 1.3; overflow-wrap: anywhere;
+}
+.camp-hero button.camp-suggestion, .camp-hero .camp-suggestion > button {
+  display: grid; gap: 2px; min-height: 44px; min-width: 44px; padding: 8px 10px; text-align: start;
+  border: 1px solid var(--accent); border-radius: 8px; background: var(--surface); color: var(--text);
+}
+.camp-suggestion strong { font-size: 14px; }
+.camp-suggestion small { color: var(--target); font-size: 12px; line-height: 1.3; }
+.camp-secondary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.camp-secondary > .camp-sandbox {
+  display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; align-content: center; gap: 3px;
+  min-height: 64px; padding: 6px 8px; text-decoration: none; color: var(--text);
+  border: 1px solid #b19bcf; border-radius: 12px; background: linear-gradient(130deg, #504364, #2f273b 85%);
+  box-shadow: inset 0 0 0 3px #19272c77, 0 3px 12px #100c0a77;
+}
+.camp-secondary > .camp-sandbox svg { width: 20px; height: 20px; color: #e1ccff; }
+.camp-secondary > .camp-sandbox strong { font-size: 14px; line-height: 1.2; }
+.camp-secondary > .camp-sandbox small { color: var(--muted); font-size: 12px; line-height: 1.3; }
+.camp-disclosures { display: grid; gap: 8px; }
+.camp-disclosure {
+  border: 1px solid var(--line); border-radius: 9px; background: var(--panel); min-width: 0;
+}
+.camp-disclosure > summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 44px; padding: 10px 12px; cursor: pointer; font-weight: 750; font-size: 14px;
+  color: var(--target); list-style: none;
+}
+.camp-disclosure > summary::-webkit-details-marker { display: none; }
+.camp-disclosure > summary::after { content: '▸'; color: var(--muted); }
+.camp-disclosure[open] > summary::after { content: '▾'; }
+.camp-disclosure > summary:focus-visible { outline: 2px solid var(--target); outline-offset: -2px; }
+.camp-disclosure > :not(summary) { padding: 0 12px 12px; }
+.camp-disclosure .hamlet-buildings { gap: 8px; }
+.camp-building-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.camp-building-grid .hamlet-building { height: 88px; min-height: 0; gap: 3px; padding: 4px; }
+.camp-vault-summary { margin: 0 0 8px; color: var(--muted); font-size: 12px; line-height: 1.35; }
+.camp-archive-links, .camp-legacy-links { display: grid; gap: 8px; }
+.camp-archive-links > :is(a, button), .camp-legacy-links > a {
+  display: flex; align-items: center; justify-content: center; gap: 5px;
+  min-height: 44px; min-width: 44px; padding: 6px 10px; text-decoration: none;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--text); text-align: center;
+}
+.camp-legacy-links > a { border-color: #856e4c; background: #29251b; color: #f6d69c; }
 .worlds[data-portal-camp] .camp-footer {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center;
   gap: 8px; padding: 0 12px; border-top: 1px solid var(--line); background: var(--panel);
 }
+.worlds[data-portal-camp] .camp-footer > :only-child { grid-column: 1 / -1; }
 .worlds[data-portal-camp] .camp-footer button, .portal-shell :is(.portal-back, .portal-nav a), .portal-shell .portal-footer button {
   display: flex; align-items: center; justify-content: center; gap: 5px;
   padding: 4px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface);
@@ -1055,6 +1127,7 @@
   & button { border-radius: 5px; transform: none; }
 }
 @media (max-width: 420px) {
+  .worlds[data-portal-camp] .camp-stage:has(.camp-hero) { padding-inline: 16px; }
   .worlds .hud[data-story-hud] {
     padding-inline: 5px;
     & .traveler-identity { display: none; }

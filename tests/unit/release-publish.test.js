@@ -86,7 +86,10 @@ test('only green main pushes and optional rollback dispatch can publish', () => 
     assert.equal(body.split('    permissions:\n')[1].split(/^    \w/m)[0].trim(),
       deploy ? 'contents: read\n      pages: write\n      id-token: write' : 'contents: read\n      actions: read');
     if (deploy) assert(body.includes('environment:\n      name: github-pages\n      url: ${{ steps.deployment.outputs.page_url }}'));
-    assert.match(body, /actions\/checkout@.*\n        with:\n          ref: main\n(          fetch-depth: 0\n)?          persist-credentials: false/);
+    const checkout = body.match(/actions\/checkout@.*\n        with:\n((?:          .*\n)+)/)[1];
+    assert.match(checkout, /^          persist-credentials: false$/m);
+    assert.doesNotMatch(checkout, /^\s*ref:/m);
+    if (name === 'resolve' || name === 'build_stage') assert.match(checkout, /^          fetch-depth: 0$/m);
     if (name !== 'resolve') assert.match(body, /actions\/setup-node@.*\n        with:\n          node-version: '22.22.1'\n          package-manager-cache: false/);
   }
 });

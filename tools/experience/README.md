@@ -25,7 +25,7 @@ Run in Bash from the repository root on Linux x64 with Node 22.22.1, jq, full Gi
 ```bash
 set -euo pipefail
 echo 'd3947048416a1e4e56028af21e8d2819a683685487e7572b7053dec247c854c8  tools/experience/package-lock.json' | sha256sum -c -
-env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u all_proxy npm ci --prefix tools/experience --ignore-scripts
+npm ci --prefix tools/experience --ignore-scripts
 D=$(mktemp -d)
 mkdir "$D/empty" "$D/legacy"
 git archive 6f556a8e7f7e915f91d8dcd21c3c2da411babde1 src assets | tar -x -C "$D/legacy"

@@ -708,9 +708,26 @@ async function interrupt(p, gate, how) {
     await ready(p,lobby);
     await press(p,control('tavern-resume'));
   } else if (how === 'hide') {
-    await gate.command('Page.bringToFront');
-    await p.until(() => document.hidden && !document.querySelector('[data-pantheon-fx]'));
-    await p.command('Page.bringToFront');
+    // Target.createTarget can put the gate in another Chrome window, leaving
+    // both documents visible. Open a sibling tab using the real tap activation.
+    try {
+      assert.ok(await p.evaluate(() => {
+        if (document.hidden) return false;
+        // Capture before the document's handler removes the live overlay.
+        window.addEventListener('visibilitychange', event => {
+          trace.hiddenDuringPlayback = event.isTrusted && document.hidden &&
+            !!document.querySelector('[data-pantheon-fx]') && !trace.runs[0].finished;
+        }, { capture: true, once: true });
+        window.sibling = window.open('about:blank', '_blank');
+        return !!window.sibling;
+      }));
+      await p.until(() => document.hidden && !document.querySelector('[data-pantheon-fx]'));
+      eq(await p.evaluate(() => trace.hiddenDuringPlayback), true);
+    } finally {
+      await p.evaluate(() => window.sibling?.close());
+      await p.command('Page.bringToFront');
+    }
+    await p.until(() => !document.hidden);
   } else if (how === 'pace') {
     await gate.evaluate(k => localStorage.setItem(k,'fast'),COMBAT_PACE_KEY);
     await p.until(() => document.querySelector('[data-cinema]')?.dataset.pace === 'fast');
@@ -1101,7 +1118,8 @@ async function art(p, evidence, origin) {
     const start = requests(p).length;
     for (const url of ['', 'worlds.html']) {
       await navigate(p,mount+url);
-      await p.until(path => location.pathname === path && document.readyState === 'complete',mount+url);
+      // The launcher replaces itself with ./worlds.html#start on both mounts.
+      await p.until(path => location.pathname === path && document.readyState === 'complete',mount+'worlds.html');
     }
     await customAudit(p,mount,origin);
     await go(p,mount+'tavern.html');

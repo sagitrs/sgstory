@@ -42,7 +42,7 @@ function makeBus(ctx, events) {
 }
 
 // Frequencies in Hz, lengths and offsets in milliseconds. Lower priorities yield first.
-function recipe(id, overkill) {
+function recipe(id, overkill, short) {
   const parts = [];
   function tone(hz, length, peak, offset = 0, priority = 2) {
     parts.push({ hz, length, peak, offset, priority });
@@ -73,7 +73,24 @@ function recipe(id, overkill) {
       noise('lowpass', [900, 310], 130, .14);
       for (const at of [12, 48, 85]) tone([390, 180], 42, .045, at, 1);
       break;
-    case 'gulp': tone([160, 94, 135], 95, .14); break;
+    case 'gulp': tone([160, 94, 135], short === true ? 38 : 95, .14); break;
+    case 'throb':
+      tone([114, 64, 78], 130, .095, 0, 2);
+      tone(156, 65, .022, 12, 1);
+      break;
+    case 'cool':
+      tone([880, 1175], 115, .048, 0, 2);
+      tone(1568, 96, .027, 34, 1);
+      break;
+    case 'condense':
+      tone([330, 494, 660], 155, .052, 0, 2);
+      tone(988, 76, .022, 60, 1);
+      break;
+    case 'flip':
+      noise('bandpass', 2450, 33, .060, 0, 2);
+      tone(1319, 59, .031, 13, 1);
+      break;
+    case 'burn': noise('highpass', 1850, 70, .038, 0, 1); break;
     case 'crash':
       tone(95, 95, .16);
       noise('highpass', 1900, 85, .12, 22);
@@ -288,14 +305,14 @@ export function mountPantheonAudio({ storage, events = globalThis, onChange, cre
     }
   }
 
-  function play(id, { delayMs = 0, pan = 0, signal, reduced, overkill } = {}) {
+  function play(id, { delayMs = 0, pan = 0, signal, reduced, overkill, short } = {}) {
     if (!enabled || !unlocked || disposed || signal?.aborted || bus.ctx.state !== 'running') return;
     if (id === 'bell-overkill') { id = 'bell'; overkill = true; }
     if (reduced) {
       if (id === 'pulse' || confirmations.has(signal)) return;
       id = 'confirm';
     }
-    const parts = recipe(id, overkill);
+    const parts = recipe(id, overkill, short);
     if (!parts.length) return;
     const start = bus.ctx.currentTime + delayMs / 1000;
     const end = start + Math.max(...parts.map(p => p.offset + p.length)) / 1000;

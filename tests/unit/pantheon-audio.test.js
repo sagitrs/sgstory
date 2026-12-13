@@ -74,9 +74,9 @@ function setup(value, options = {}) {
   return { ctx, audio, log, events, emit, writes, reads, opts, sources: ctx.sources };
 }
 
-test('import is inert and exposes only the table sound API', async () => {
+test('import is inert, missing AudioContext is silent and playback makes no external requests', async () => {
   const accesses = [];
-  const names = ['localStorage', 'AudioContext', 'webkitAudioContext'];
+  const names = ['localStorage', 'AudioContext', 'webkitAudioContext', 'Audio', 'fetch', 'XMLHttpRequest'];
   const descriptors = Object.getOwnPropertyDescriptors(globalThis);
   try {
     for (const name of names) Object.defineProperty(globalThis, name, {
@@ -85,6 +85,18 @@ test('import is inert and exposes only the table sound API', async () => {
     const api = await import('../../src/ui/pantheon-audio.js?cold');
     assert.deepEqual(Object.keys(api), ['PANTHEON_SOUND_KEY', 'mountPantheonAudio']);
     assert.deepEqual(accesses, []);
+    const audio = api.mountPantheonAudio({ events: new EventTarget() });
+    audio.unlock(click);
+    audio.play('flip');
+    audio.dispose();
+    const live = setup();
+    live.audio.unlock(click);
+    for (const id of Object.keys(recipes)) {
+      live.audio.play(id);
+      live.ctx.advance(1);
+    }
+    live.audio.dispose();
+    assert.deepEqual(accesses, ['AudioContext', 'webkitAudioContext']);
   } finally {
     for (const name of names) {
       if (descriptors[name]) Object.defineProperty(globalThis, name, descriptors[name]);
@@ -157,7 +169,16 @@ test('unavailable devices, throwing factories and rejected resume stay silent', 
   assert.equal(broken.sources.length, 0);
 });
 
+// Each part lists frequency, length, peak, offset, priority and optional noise filter.
+const ritual = {
+  throb: [[[114, 64, 78], 130, .095, 0, 2], [156, 65, .022, 12, 1]],
+  cool: [[[880, 1175], 115, .048, 0, 2], [1568, 96, .027, 34, 1]],
+  condense: [[[330, 494, 660], 155, .052, 0, 2], [988, 76, .022, 60, 1]],
+  flip: [[2450, 33, .060, 0, 2, 'bandpass'], [1319, 59, .031, 13, 1]],
+  burn: [[1850, 70, .038, 0, 1, 'highpass']],
+};
 const recipes = {
+  ...Object.fromEntries(Object.entries(ritual).map(([id, parts]) => [id, parts.map(p => p[0])])),
   slam: [430, [145, 78], 280], slide: [[450, 1450, 620], 340],
   lid: [620, 1260], clink: [980, 1510, 2360],
   pour: [[900, 310], [390, 180], [390, 180], [390, 180]], gulp: [[160, 94, 135]],
@@ -189,7 +210,8 @@ test('all cue frequencies, graph routing, delay, envelope bounds and natural cle
       assert.equal(panner.next, master);
       assert.deepEqual((filter || s).frequency.calls.map(c => c[1]), [expected[i]].flat(), id);
       if (filter) {
-        assert.equal(filter.type, ({ slide: 'bandpass', deal: 'bandpass', crash: 'highpass' })[id] ?? 'lowpass');
+        const filters = { slide: 'bandpass', deal: 'bandpass', crash: 'highpass' };
+        assert.equal(filter.type, ritual[id]?.[i][5] ?? filters[id] ?? 'lowpass');
         assert.equal(filter.Q.value, .8);
       }
       const [initial, attack, tail] = envelope.gain.calls;
@@ -207,6 +229,47 @@ test('all cue frequencies, graph routing, delay, envelope bounds and natural cle
   }
   assert.equal(ctx.buffers.length, 1);
   audio.dispose();
+});
+
+test('ritual voices and both gulps have exact sweeps, timing, peaks and priority', () => {
+  const cases = [
+    ...Object.entries(ritual),
+    ['gulp', [[[160, 94, 135], 95, .14, 0, 2]]],
+    ['gulp', [[[160, 94, 135], 38, .14, 0, 2]], true],
+    ['gulp', [[[160, 94, 135], 95, .14, 0, 2]], 1],
+  ];
+  for (const [id, parts, short] of cases) {
+    // At 15–75 ms four pours have drops at priority 1 under their priority 2 streams.
+    // Eight gulps instead fill every slot at priority 2. Equal priority can replace a voice.
+    for (const threshold of [1, 2]) {
+      const { audio, ctx, sources } = setup();
+      audio.unlock(click);
+      for (let i = 0; i < (threshold === 1 ? 4 : 8); i++) audio.play(threshold === 1 ? 'pour' : 'gulp');
+      const index = sources.length;
+      audio.play(id, { delayMs: 15, short });
+      const group = sources.slice(index);
+      const admitted = parts.filter(p => p[4] >= threshold);
+      assert.equal(group.length, admitted.length, id);
+      for (const [i, [hz, length, peak, offset, , filter]] of admitted.entries()) {
+        const source = group[i], envelope = source.next;
+        const start = ctx.currentTime + (15 + offset) / 1000;
+        near(source.startAt, start);
+        near(source.end, start + length / 1000);
+        assert.equal(envelope.gain.calls[1][1], peak);
+        assert.equal(source.kind, filter ? 'noise' : 'tone');
+        if (filter) assert.equal(envelope.next.type, filter);
+        const calls = (filter ? envelope.next : source).frequency.calls;
+        assert.deepEqual(calls.map(c => c[1]), [hz].flat());
+        calls.forEach(([method, , at], j) => {
+          assert.equal(method, j ? 'linear' : 'set');
+          near(at, start + length / 1000 * j / Math.max(1, calls.length - 1));
+        });
+      }
+      for (let i = 0; i < 8; i++) audio.play('gulp', { delayMs: 15 });
+      assert.ok(group.every(s => !s.next), id);
+      audio.dispose();
+    }
+  }
 });
 
 test('repeatable bounded noise ends at zero, negative pan clamps and mono works', () => {
@@ -327,10 +390,11 @@ test('background suspension requires a new gesture, disposal closes graph and re
     audio.play('bell', { delayMs: 400 });
     ctx.advance(.01);
     events.hidden = true;
-    emit(name);
+    emit(name, { persisted: true });
     assert.equal(ctx.state, 'suspended');
     assert.ok(ctx.nodes.slice(2).every(n => !n.next));
     events.hidden = false;
+    emit('pageshow', { persisted: true });
     ctx.state = 'running';
     audio.play('slam');
     assert.equal(sources.length, 6);
@@ -347,4 +411,75 @@ test('background suspension requires a new gesture, disposal closes graph and re
     assert.equal(ctx.state, 'closed');
     assert.ok(ctx.nodes.every(n => !n.next));
   }
+});
+
+function checkPolyphony(sources) {
+  const changes = [];
+  for (const { startAt, end } of sources) {
+    assert.ok(Number.isFinite(startAt) && Number.isFinite(end));
+    if (end <= startAt) continue; // Cancelled before the onset.
+    changes.push([startAt, 1], [end, -1]);
+  }
+  // Release before starting at a shared boundary.
+  changes.sort(([a, x], [b, y]) => a - b || x - y);
+  let active = 0, max = 0;
+  for (const [at, delta] of changes) {
+    active += delta;
+    assert.ok(active <= 8, `${active} voices at ${at}s`);
+    max = Math.max(max, active);
+  }
+  assert.equal(active, 0);
+  return max;
+}
+
+test('a long voice reserves space at two disjoint delayed peaks scheduled in reverse order', () => {
+  const { audio, sources } = setup();
+  audio.unlock(click);
+  for (const delayMs of [90, 10]) {
+    for (let i = 0; i < 8; i++) audio.play('burn', { delayMs });
+  }
+  audio.play('condense');
+  assert.ok(sources[16].next);
+  assert.equal(checkPolyphony(sources), 8);
+  audio.dispose();
+});
+
+test('standard and fast double drinks, reverse, smash and overkill share eight voices across 30 skips', () => {
+  const { audio, ctx, sources } = setup();
+  audio.unlock(click);
+  function batch(fast, signal) {
+    const cues = fast ? [
+      ['lid', 0], ['clink', 185], ['pour', 220], ['gulp', 264], ['gulp', 369],
+      ['throb', 410], ['condense', 580], ['burn', 580], ['flip', 670], ['bell', 940],
+      // Reverse with a gift, then the independent smash sequence.
+      ['pour', 220], ['gulp', 292], ['tether', 340], ['crash', 80], ['ward', 120], ['gulp', 395],
+    ] : [
+      ['lid', 0], ['clink', 580], ['pour', 680], ['gulp', 855], ['pour', 1020], ['gulp', 1230],
+      ['cool', 1400], ['condense', 1960], ['burn', 1960], ['flip', 2250], ['flip', 2400], ['bell', 3120],
+      ['pour', 680], ['gulp', 880], ['tether', 1030], ['crash', 230], ['ward', 350], ['gulp', 1160],
+    ];
+    for (const [id, delayMs] of cues) {
+      audio.play(id, { signal, delayMs, short: fast, overkill: true });
+    }
+  }
+  batch(false);
+  batch(true);
+  assert.equal(checkPolyphony(sources), 8);
+  ctx.advance(4);
+  for (let i = 0; i < 30; i++) {
+    const controller = new AbortController();
+    const index = sources.length;
+    batch(i % 2 === 0, controller.signal);
+    ctx.advance(.003);
+    checkPolyphony(sources.filter(s => s.next));
+    controller.abort();
+    const group = sources.slice(index);
+    assert.ok(group.some(s => s.next && s.end > ctx.currentTime));
+    assert.ok(group.some(s => s.startAt > ctx.currentTime));
+    assert.ok(group.every(s => s.startAt <= ctx.currentTime || (!s.next && s.end < s.startAt)));
+  }
+  ctx.advance(.013);
+  assert.ok(sources.every(s => !s.next));
+  assert.equal(checkPolyphony(sources), 8);
+  audio.dispose();
 });

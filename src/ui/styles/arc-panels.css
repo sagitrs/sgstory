@@ -49,7 +49,9 @@
   min-width: var(--arc-control-min);
   min-height: var(--arc-control-min);
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  border: 1px solid var(--arc-line); border-radius: var(--arc-radius);
+  /* Spec §6.4: interactive corners are 5px, not the 12px card aesthetic.
+     A 12px radius pushes a 3px-inset corner point outside the hit box. */
+  border: 1px solid var(--arc-line); border-radius: 5px;
   padding: 8px 12px; background: var(--arc-panel); color: inherit;
   font: 700 .9375rem/1.2 system-ui, sans-serif; text-decoration: none;
   touch-action: manipulation;
@@ -74,6 +76,37 @@
 }
 [data-arc] .arc-job-name { font: 700 18px/1.2 Georgia, system-ui, serif; }
 [data-arc] .arc-job-tag { color: var(--arc-muted); font-size: .875rem; flex: 1 1 auto; }
+/* Illustrative teaching box: three fixed rows keep both jobs the same height,
+   so the two entry buttons stay on one line at every supported viewport. The
+   formula may wrap once on the narrowest English card; the box reserves that
+   room instead of clipping a number. */
+[data-arc] .arc-job-example {
+  box-sizing: border-box;
+  display: grid; grid-template-rows: auto minmax(30px, 1fr) auto; align-content: stretch;
+  gap: 2px; height: 100px; padding: 6px 8px; overflow: hidden;
+  border: 1px solid var(--arc-line); border-radius: 9px;
+  background: color-mix(in srgb, var(--arc-text) 8%, transparent);
+  color: var(--arc-text); font-size: 12px; line-height: 15px;
+}
+[data-arc] .arc-example-label {
+  font-size: 12px; font-weight: 700; line-height: 15px; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--arc-muted);
+}
+[data-arc] .arc-example-action {
+  display: flex; align-items: center; gap: 4px; min-width: 0;
+  font-size: 12px; font-weight: 600; line-height: 15px;
+}
+[data-arc] .arc-example-action > span { min-width: 0; overflow-wrap: break-word; }
+[data-arc] .arc-example-icon {
+  flex: 0 0 auto; width: 14px; height: 14px; fill: none; stroke: currentColor;
+  stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; color: var(--arc-accent);
+}
+/* 14px is inside the Spec §6.4 14–16px key-number band and keeps the longest
+   English formula ("8 → 6 · Block all") on one line even on a 350px card. */
+[data-arc] .arc-example-formula {
+  font-size: 14px; font-weight: 800; line-height: 18px; color: var(--arc-text);
+  font-variant-numeric: tabular-nums; letter-spacing: .01em; text-wrap: balance;
+}
 [data-arc] .arc-cta { width: 100%; }
 
 [data-arc] .arc-standee {
@@ -87,6 +120,27 @@
 [data-arc] .arc-start-extras { display: flex; flex-wrap: wrap; align-items: center; gap: var(--arc-gap); }
 [data-arc] .arc-links { display: flex; flex-wrap: wrap; gap: 6px; margin-inline-start: auto; }
 [data-arc] .arc-links .arc-link { font-size: .8125rem; padding: 8px 10px; }
+/* The start panel is the only first-screen panel: it must fit 360x640 in both
+   locales, with the safe-area insets, and at 125% text scale. Tighten its
+   vertical rhythm with fixed px inside this scope only; every other panel
+   keeps the roomier default rhythm. All controls stay >= 44x44 with the
+   Spec §6.4 5px hit corner.
+   The example box stays 88px: at 350/360 the English action wraps once and
+   the formula fits, so 3 rows + 8px padding never clip in either locale. */
+[data-arc][data-arc="start"] { padding: 8px 10px; gap: 6px; }
+[data-arc][data-arc="start"] .arc-head { gap: 2px; }
+[data-arc][data-arc="start"] .arc-jobs { gap: 6px; }
+[data-arc][data-arc="start"] .arc-job { padding: 8px; gap: 4px; }
+[data-arc][data-arc="start"] .arc-standee { height: clamp(78px, 18cqh, 168px); }
+[data-arc][data-arc="start"] .arc-job-name { font: 700 16px/1.2 Georgia, system-ui, serif; }
+[data-arc][data-arc="start"] .arc-job-tag { font-size: 12px; line-height: 1.25; }
+[data-arc][data-arc="start"] .arc-job-example { height: 88px; padding: 4px 6px; }
+[data-arc][data-arc="start"] :is(.arc-example-label, .arc-example-action) { line-height: 14px; }
+[data-arc][data-arc="start"] .arc-start-extras { gap: 6px; }
+[data-arc][data-arc="start"] .arc-links { flex-wrap: nowrap; gap: 4px; }
+[data-arc][data-arc="start"] .arc-links .arc-link {
+  padding: 8px; font-size: 12px; min-width: var(--arc-control-min);
+}
 
 [data-arc] .arc-advanced { display: flex; flex-direction: column; gap: 8px; }
 [data-arc] .arc-field { display: flex; flex-direction: column; gap: 4px; font-weight: 700; font-size: .875rem; }

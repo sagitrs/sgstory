@@ -26,6 +26,13 @@ const copy = {
   rogue: ['Rogue', '盗贼'],
   warriorTag: ['Strength makes every strike heavier.', '力量让每一击更重'],
   rogueTag: ['Stall with Weakness and let the poison work.', '用虚弱拖回合，让毒发作'],
+  // Illustrative only: these numbers come from the unupgraded starter cards and
+  // never advertise that the cards are already owned or playable.
+  exampleLabel: ['Example', '示例'],
+  warriorExample: ['+2 STR · Twin Cut', '力量 +2 · 双斩'],
+  warriorFormula: ['4×2 → 6×2', '4×2 → 6×2'],
+  rogueExample: ['Smoke Step · 7 Block', '烟步 · 7 甲'],
+  rogueFormula: ['8 → 6 · Block all', '8 → 6 · 全挡'],
   enterKiln: ['Enter Kiln Mouth', '进入炉口'],
   enterAs: [job => `Enter the Kiln Mouth as the ${job}`, job => `以${job}身份进入炉口`],
   otherEntries: ['More ways in', '其他入口'],
@@ -222,6 +229,25 @@ function standeeMarkup(persona, job) {
   return `<span class="arc-standee" aria-hidden="true"><img src="${esc(art.src)}" alt="" draggable="false" decoding="async"></span>`;
 }
 
+// Illustrative teaching diagrams only: the unupgraded starter numbers, no
+// ownership or "playable now" claim. Decorative SVGs are id-free so two cards
+// can never collide, and the box itself holds no interactive node.
+const EXAMPLE_ICONS = {
+  warrior: '<path d="M6.2 2.6l7.2 7.2-1.5 1.5L4.7 4.1z"/><path d="M2.4 13.6l4.5-4.5"/>' +
+    '<path d="M2.2 10.4l3.4 3.4"/>',
+  rogue: '<path d="M3.2 7.1a2.9 2.9 0 0 1 4.9-2.3 2.6 2.6 0 0 1 4.5 1.7 2.5 2.5 0 0 1-2.5 2.5H5.7' +
+    'a2.5 2.5 0 0 1-2.3-1.9z"/><path d="M6.1 12.5c1.2.9 2.9.9 4.1 0"/>',
+};
+function exampleMarkup(lang, job) {
+  const icon = EXAMPLE_ICONS[job];
+  return `<div class="arc-job-example" data-arc-example="${job}">
+      <p class="arc-example-label">${esc(arcText('exampleLabel', lang))}</p>
+      <p class="arc-example-action"><svg class="arc-example-icon" viewBox="0 0 16 16" aria-hidden="true"
+        focusable="false">${icon}</svg><span>${esc(arcText(`${job}Example`, lang))}</span></p>
+      <p class="arc-example-formula">${esc(arcText(`${job}Formula`, lang))}</p>
+    </div>`;
+}
+
 function startPanel({ view, local, lang, persona }) {
   const { actions, add } = registry();
   const jobs = [
@@ -234,6 +260,7 @@ function startPanel({ view, local, lang, persona }) {
       ${standeeMarkup(persona, job.id)}
       <h2 class="arc-job-name">${esc(job.name)}</h2>
       <p class="arc-job-tag">${esc(job.tag)}</p>
+      ${exampleMarkup(lang, job.id)}
       <button type="button" class="arc-control arc-cta arc-primary" data-arc-action="${esc(key)}"
         data-arc-value="${esc(job.id)}" aria-label="${esc(arcText('enterAs', lang, job.name))}">${esc(arcText('enterKiln', lang))}</button>
     </section>`;

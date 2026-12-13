@@ -45,8 +45,8 @@ const copy = {
   doubtNext: ['Next turn: Weak 1', '下回合虚弱 1'],
   curseDiscard: [name => `${name} → discard`, name => `${name} → 弃牌堆`],
   pain: ['Pain', '疼痛'], doubt: ['Doubt', '疑虑'],
-  hpScale: [(base, scale) => `${base} + ${scale} × min(HP losses, 4) damage before this card’s costs.`,
-    (base, scale) => `伤害 ${base} + ${scale} × min(本战失血次数, 4)，按打出前的次数计算。`],
+  hpScale: [(base, scale) => `${base} + ${scale} damage for each HP loss this combat (at most 4), counted before this card’s costs.`,
+    (base, scale) => `伤害 ${base} + 本战每次失血 ${scale} 点（最多计 4 次），按打出前的次数计算。`],
   scaledFace: [(damage, h) => `${damage} dmg · H ${h}`, (damage, h) => `${damage} 伤 · 失血 ${h} 次`],
   'tide-flask': ['Tide Flask', '潮汐瓶'],
   tideFlaskRule: ['Freight for the Act II endpoint. It stays with this route.', '第二幕终点交付所需的货物，仅留在本路线。'],
@@ -95,11 +95,11 @@ const copy = {
   firstPayBanked: [pay => `First-clear pay (${pay}) is already in the treasury.`, pay => `首次通关奖励（${pay}）已存入库金。`],
   forgeRank: [rank => `Permanent rank +${rank}`, rank => `永久锻造等级 +${rank}`],
   forgeGain: [n => `Permanent forge rank +${n} if kept`, n => `带回后永久锻造等级 +${n}`],
-  forgeRule: ['The first r plays each combat deal 11 + min(6, 2r) damage; later plays deal 11.',
-    '每场战斗前 r 次打出造成 11 + min(6, 2r) 伤害，之后为 11 伤害。'],
-  masterworkGate: ['Instruction Lv2: base face (r=0), vault rank kept. Lv3: full rank. Uses one extra card slot and the Rare slot.',
-    '授业 2 级：携带基础面（r=0），保留仓库等级。3 级：携带完整等级。占一个额外牌格及稀有牌格。'],
-  outboundRank: [rank => `Outbound face: r=${rank}`, rank => `出征牌面：r=${rank}`],
+  forgeRule: ['Normal plays deal 11 damage. Empowered plays grow 13 → 15 → 17; each permanent forge rank adds one empowered play per combat, then plays return to 11.',
+    '普通打出造成 11 点伤害。强化打出依次为 13、15，锻阶 3 起为 17；每级永久锻阶为每场战斗增加一次强化打出，之后恢复 11 点伤害。'],
+  masterworkGate: ['Instruction Lv2: carry the base face and keep the vault rank. Lv3: carry the full rank. Uses one extra card slot and the Rare slot.',
+    '授业 2 级：携带基础面，仓库锻阶保留。3 级：携带完整锻阶。占一个额外牌格及稀有牌格。'],
+  outboundRank: [rank => `Outbound forge rank ${rank}`, rank => `出征锻阶 ${rank}`],
   charges: [(damage, n) => `${damage} dmg · ${n} left`, (damage, n) => `${damage} 伤 · 余 ${n} 次`],
   temper: [n => `Temper ${n}`, n => `锻打 ${n}`],
   temperRule: ['Upgrade the first eligible other cards in hand, left to right, for this fight.', '从左往右强化手中最先符合条件的其他牌，仅本战有效。'],
@@ -122,4 +122,46 @@ export function towerTranslator(locale) {
     const value = copy[key][locale === 'zh' ? 1 : 0];
     return typeof value === 'function' ? value(...args) : value;
   };
+}
+
+// A Masterwork rank adds one empowered play per combat. The empowered hit is
+// 11 + min(6, 2 × rank): 13 at rank 1, 15 at rank 2, and 17 from rank 3 on.
+// 17 is the single-play saturation bonus; ranks themselves are never capped.
+export const FORGE_BASE_DAMAGE = 11;
+export const FORGE_MAX_BONUS = 6;
+
+const nonNegativeRank = rank => Number.isInteger(rank) && rank >= 0;
+const nonNegativeCount = value => Number.isInteger(value) && value >= 0;
+const baseDamage = damage => Number.isFinite(damage) && damage > 0 ? Math.round(damage) : FORGE_BASE_DAMAGE;
+const empoweredFor = (rank, base) => base + Math.min(FORGE_MAX_BONUS, 2 * rank);
+
+// Plain numbers only: never a formula variable, placeholder, or undefined.
+export function forgeText({ rank, remaining, damage, nextRank, locale } = {}) {
+  const zh = locale === 'zh';
+  const numb = baseDamage(damage), base = String(numb);
+  const rankKnown = nonNegativeRank(rank);
+  const empowered = String(rankKnown ? empoweredFor(rank, numb) : numb + FORGE_MAX_BONUS);
+  const every = zh ? `每次 ${base}` : `${base} each play`;
+  const summary = (n, hit) => n === 0 ? every : n === 1 ?
+    (zh ? `首下 ${hit}，此后 ${base}` : `1st play ${hit}, then ${base}`) :
+    (zh ? `前 ${n} 次各 ${hit}，此后 ${base}` :
+      `First ${n} plays ${hit} each, then ${base}`);
+  const nextSummary = n => n === 1 ? (zh ? `首下 ${empoweredFor(1, numb)}，此后 ${base}` :
+    `1st play ${empoweredFor(1, numb)}, then ${base}`) :
+    n === 4 ? (zh ? `额外一次 ${empoweredFor(4, numb)}，第 5 次起 ${base}` :
+      `1 extra play at ${empoweredFor(4, numb)}, ${base} from 5th`) :
+    n > 4 ? (zh ? '仅多一次强化打出' : '1 extra empowered play') :
+    summary(n, empoweredFor(n, numb));
+  const micro = !rankKnown ? (zh ? '强化打出' : 'Empowered play') : rank === 0 ? every : rank === 1 ?
+    (zh ? `首下 ${empowered}` : `1st ${empowered}`) :
+    (zh ? `前 ${rank} 次各 ${empowered}` : `First ${rank} ${empowered} each`);
+  const rules = rankKnown ? summary(rank, empowered) : (zh ?
+    '普通打出为 11；强化打出依次为 13、15，锻阶 3 起为 17，每级锻阶增加一次强化打出。' :
+    'Normal plays deal 11; empowered plays deal 13, then 15, and 17 from rank 3. Each forge rank adds one empowered play per combat.');
+  const next = nextRank === undefined ? (rankKnown ? nextSummary(rank + 1) : (zh ? '下一阶未知' : 'Next rank unknown')) :
+    nonNegativeRank(nextRank) ? nextSummary(nextRank) : (zh ? '下一阶未知' : 'Next rank unknown');
+  const remainingText = !nonNegativeCount(remaining) ? undefined : remaining === 0 ? (zh ? `仅 ${base}` : `${base} only`) :
+    (zh ? `本战还剩 ${remaining} 次 ${empowered}，之后 ${base}` :
+      `${remaining} play${remaining === 1 ? '' : 's'} at ${empowered} left, then ${base}`);
+  return { micro, rules: remainingText ?? rules, next, ...(remainingText !== undefined && { remaining: remainingText }) };
 }

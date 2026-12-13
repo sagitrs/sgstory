@@ -1,38 +1,32 @@
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PANTHEON_ART, keeperPose, drunkTier } from '../../src/ui/pantheon-art.js';
 
-const brews = ['hermes', 'hecate', 'dionysus', 'ares', 'heracles', 'zeus', 'cupid'];
-const dimensions = {
-  'table-backdrop': [720, 1280],
-  ...Object.fromEntries(['calm', 'flushed', 'reeling', 'ko'].map(p => ['keeper-' + p, [640, 512]])),
-  ...Object.fromEntries(brews.map(id => ['brew-' + id, [320, 384]])),
-  'cup-cloche': [384, 384],
-  'cup-smashed': [448, 320],
-};
-const keys = Object.keys(dimensions);
+const ledger = JSON.parse(readFileSync(new URL('../../assets/art/pantheon/ledger.json', import.meta.url), 'utf8'));
+const keys = ledger.entries.map(entry => entry.key);
 const tray = Object.freeze(['zeus', 'hermes', 'ares']);
 const first = ['table-backdrop', 'keeper-flushed', 'cup-cloche', ...tray.map(id => 'brew-' + id)];
 const locked = Object.freeze({ keeperTipsy: 6, tray, cups: tray.map((_, slot) => ({ slot, id: null })) });
 
-test('manifest is ordered, deeply frozen and resolves relative to the module', () => {
+test('manifest matches the ordered ledger, is deeply frozen and resolves relative to the module', () => {
+  assert.equal(keys.length, 14);
   assert.deepEqual(Object.keys(PANTHEON_ART), keys);
   assert.ok(Object.isFrozen(PANTHEON_ART));
-  for (const key of keys) {
+  for (const entry of ledger.entries) {
+    const { key } = entry;
     const art = PANTHEON_ART[key];
     assert.ok(Object.isFrozen(art));
     assert.equal(art.src, new URL('../../assets/art/pantheon/' + key + '.webp', import.meta.url).href);
-    assert.deepEqual([art.w, art.h], dimensions[key]);
+    assert.deepEqual([art.w, art.h], entry.canvas, key);
+    assert.deepEqual(art.aim, entry.aim, key);
+    assert.deepEqual(art.contact, entry.contact, key);
     for (const pair of [art.aim, art.contact]) {
       assert.ok(Object.isFrozen(pair));
       assert.equal(pair.length, 2);
       assert.ok(pair.every(n => Number.isFinite(n) && n >= 0 && n <= 1));
     }
-    assert.equal(art.contact[1], key === 'table-backdrop' ? .26 :
-      key.startsWith('keeper-') ? .94 : key === 'cup-smashed' ? .91 : .89);
   }
-  assert.deepEqual(PANTHEON_ART['table-backdrop'].aim, [.18, .18]);
-  assert.deepEqual(PANTHEON_ART['keeper-calm'].aim, [.5, .32]);
 });
 
 test('Keeper poses and integer thresholds include the crossing point', () => {

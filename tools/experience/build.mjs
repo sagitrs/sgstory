@@ -29,6 +29,15 @@ const hostSheets = {
   kiln: ['worlds']
 }
 
+// A host can draw an optional table without needing its artwork offline
+// until that table is selected. Hashed URLs no longer encode the art directory.
+function requiresArt(key, { path, modes = [] }) {
+  if (!path.endsWith('.webp') || !modes.includes(key)) return false
+  const pantheon = path.startsWith('assets/art/pantheon/')
+  if (key === 'table-kiln-cup-duel') return pantheon
+  return !pantheon && (key === 'story-current' || key === 'sandbox-editor')
+}
+
 const placeholder = '0'.repeat(40) + '-' + '0'.repeat(64)
 const options = {
   bundle: true, minify: true, metafile: true, write: false, target: 'es2022',
@@ -358,6 +367,12 @@ export async function build({ commit, out, source = repo, inventory }) {
       const path = 'src/ui/styles/' + name + '.css'
       if (!stylePaths.has(path)) continue
       const id = mapped(path)
+      graph.link(roots[key], id, 'required', key)
+      linked.add(id)
+    }
+    for (const asset of assets) {
+      if (!requiresArt(key, asset)) continue
+      const id = mapped(asset.path)
       graph.link(roots[key], id, 'required', key)
       linked.add(id)
     }

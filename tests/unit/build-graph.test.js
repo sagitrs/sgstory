@@ -432,6 +432,47 @@ if (installed) test('story-current keeps internal split dependencies and defers 
   assert.ok(!entries.classic.optional.includes(sheet))
 })
 
+if (installed) test('offline art follows package permissions and keeps Pantheon separate from Story and Sandbox', async t => {
+  const { dir, source, put, inventory } = fixture(t)
+  const story = 'story-current', sandbox = 'sandbox-editor', table = 'table-kiln-cup-duel'
+  for (const key of [story, table]) {
+    const path = 'src/ui/' + key + '.js'
+    put(path, 'export const name = ' + JSON.stringify(key))
+    inventory.packages[key] = path
+  }
+  inventory.entries.index.optional = [story, sandbox, table]
+  const art = [
+    ['cards/strike', ['index', story, sandbox, table]],
+    ['enemies/slag-runner', [story]],
+    ['standees/traveler-male-warrior', ['index', story, sandbox]],
+    ['pantheon/keeper-calm', [story, sandbox, table]]
+  ]
+  for (const [name, modes] of art) {
+    const path = 'assets/art/' + name + '.webp'
+    put(path, name)
+    inventory.assets.push({ path, modes })
+  }
+  const out = join(dir, 'out')
+  const { manifestUrl } = await build({ source, commit, inventory, out })
+  const { entries, assets } = json(join(out, manifestUrl))
+  const { paths } = json(out + '.meta/provenance.json')
+  const ids = art.map(([name]) => paths['assets/art/' + name + '.webp'])
+  const [card, enemy, standee, keeper] = ids
+  for (const [key, expected] of [
+    ['index', []], [story, [card, enemy, standee]], [sandbox, [card, standee, paths['other.webp']]], [table, [keeper]]
+  ]) {
+    const { entry, critical, optional } = entries[key]
+    assert.deepEqual(critical.filter(id => id.endsWith('.webp')), expected.sort(), key)
+    for (const id of expected) {
+      assert.ok(assets[entry].imports.includes(id))
+      assert.ok(!optional.includes(id))
+    }
+  }
+  assert.ok(entries[story].optional.includes(keeper))
+  assert.ok(entries[sandbox].optional.includes(keeper))
+  assert.ok(entries[table].optional.includes(card))
+})
+
 if (installed) test('offline packages include their host sheets without expanding index startup', async t => {
   const { dir, source, put, inventory } = fixture(t)
   const expected = {

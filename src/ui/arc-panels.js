@@ -1,3 +1,4 @@
+import { assetUrl } from './asset-url.js';
 import { storyCopy } from '../engine/arc-run.js';
 import { worldCopy } from './i18n.js';
 import { storyFace } from './arc-faces.js';
@@ -212,8 +213,9 @@ const panelHead = (lang, kicker, title, lead) =>
 
 function standeeMarkup(persona, job) {
   const art = StandeeArt[`traveler-${persona}-${job}`];
-  if (!art) return '<span class="arc-standee arc-standee-fallback" aria-hidden="true"></span>';
-  return `<span class="arc-standee" aria-hidden="true"><img src="${esc(art.src)}" alt="" draggable="false" decoding="async"></span>`;
+  const src = assetUrl(art?.src);
+  if (!src) return '<span class="arc-standee arc-standee-fallback" aria-hidden="true"></span>';
+  return `<span class="arc-standee" aria-hidden="true"><img src="${esc(src)}" alt="" draggable="false" decoding="async"></span>`;
 }
 
 // Illustrative teaching diagrams only: the unupgraded starter numbers, no

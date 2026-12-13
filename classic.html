@@ -7,13 +7,27 @@
   <meta name="description" content="A portrait deckbuilding climb from Ashen Crossroads to Starlit Spire (Floors 20–23).">
   <link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
   <link rel="manifest" href="./manifest.webmanifest">
+  <style>
+    html { background: #14151c; color: #fff1dc; }
+    body { margin: 0; }
+    .boot { padding: 12vh 1rem 1rem; text-align: center; font: 16px/1.5 system-ui, sans-serif; }
+    .boot a, noscript a { display: inline-block; padding: 12px; color: #ffd681; }
+    .boot strong { color: #ffd681; font: bold 32px Georgia, serif; }
+  </style>
   <link rel="stylesheet" href="./src/ui/styles/main.css">
+  <link rel="stylesheet" href="./src/ui/styles/lifecycle.css">
+  <link rel="stylesheet" href="./src/ui/styles/context.css">
   <title>sgstory — Floors 20–23</title>
   <script type="module" src="./src/ui/app.js"></script>
 </head>
 <body>
   <div id="game" data-testid="game">
-    <noscript>Enable JavaScript to play sgstory.</noscript>
+    <div class="boot">
+      <p role="status">读取旅程… / Loading journey…</p>
+      <a href="./classic.html">重试 / Retry</a>
+      <a href="./worlds.html#camp">回营 / Camp</a>
+    </div>
+    <noscript><a href="./worlds.html#camp">Enter F20 · Ashen Crossroads</a></noscript>
   </div>
 </body>
 </html>

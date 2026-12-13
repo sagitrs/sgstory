@@ -73,3 +73,30 @@ export function resolveArcEntry({ hash, identity, pending }) {
   return resolveWorldsEntry({ hash, hasStory: identity === 'ready',
     storyAway: identity === 'away', storyRecovery: identity === 'recovery' });
 }
+
+// Resolve only declared documents at the captured deployment root. Slot-dependent
+// defaults (including invalid Story selectors vs an empty hash) stay with the host.
+export function resolveHostRoute(href, base, current = base) {
+  const root = new URL('./', base);
+  let url;
+  try { url = new URL(href, current); } catch { return null; }
+  if (url.origin !== root.origin || url.username || url.password ||
+      !url.pathname.startsWith(root.pathname)) return null;
+  const file = url.pathname.slice(root.pathname.length);
+  const index = file === '' || file === 'index.html';
+  if (!index && !/^(worlds|tavern|custom|classic|kiln)\.html$/.test(file)) return null;
+  const mode = index ? 'worlds' : file.slice(0, -5);
+  if (index) {
+    url.pathname = root.pathname + 'worlds.html';
+    if (!url.hash) url.hash = '#start';
+  }
+  return { mode, href: url.href, hash: url.hash };
+}
+
+export function isHostLink({ mode, hash }) {
+  if (!hash || mode === 'kiln' || mode === 'classic') return true;
+  if (mode === 'tavern') return hash === '#table' || hash === '#receipt';
+  const { kind } = parsePortalHash(hash);
+  if (mode === 'custom') return kind === 'sandbox';
+  return mode === 'worlds' && (hash === '#start' || kind === 'camp' || kind === 'portal');
+}

@@ -6,7 +6,7 @@ import { kilnRouteForStar, TOWER_DEPTHS } from '../worlds/tower-catalog.js';
 import { esc, icon } from './components/primitives.js';
 import { campBuildingName, portalLanguage, portalTranslator } from './portal-copy.js';
 import { CAMP_HREF, PORTAL_HREFS, SANDBOX_HREF, TAVERN_HREF, campIdentity, campReturnHref } from './portal-routes.js';
-import { TAVERN_TABLES } from '../worlds/tavern-tables.js';
+import { CAMP_TAVERN_TABLE_COUNT } from './camp-priority.js';
 import { jobName, outfitterBadge, travelerTranslator } from './traveler-copy.js';
 
 const unpromotedBridge = state => Boolean(state) &&
@@ -118,16 +118,17 @@ export function campMarkup(options = {}) {
   const { locale, storyState, requestedReturn, jobBadge, persona, jobId = storyState?.activeLeg?.jobId ?? storyState?.heroId } = options;
   const t = portalTranslator(locale), jt = travelerTranslator(locale), camp = projectCampState(options);
   const outfitJob = storyState && camp.identity !== 'recovery' && jobName(jobId, locale) ? jobId : '';
-  const outfitter = button('camp-outfitter', `${icon('pendant')}<span class="camp-outfitter-copy">
+  const outfitterCard = classes => button('camp-outfitter', `${icon('pendant')}<span class="camp-outfitter-copy">
     <strong>${esc(jt('outfitter'))}</strong><small>${esc(jt('outfitterSubtitle'))}</small></span>
     <span class="camp-outfitter-badge" data-outfitter-job="${esc(outfitJob)}">${esc(outfitterBadge(persona, outfitJob, locale))}</span>`,
-  `class="camp-outfitter" ${dialog}`);
+  `class="${classes}" ${dialog}`);
+  const outfitter = outfitterCard('camp-outfitter');
   const zh = portalLanguage(locale) === 'zh-CN';
   const tavern = `<a class="camp-tavern" data-control="camp-tavern" href="${TAVERN_HREF}">
     <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
       <path d="M4 5h12v8a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 7h3a2 2 0 0 1 0 4h-3M3 21h15M7 8h6"/>
     </svg><strong>${zh ? '营地酒馆' : 'Camp Tavern'}</strong><small>${zh ? '自由游玩' : 'Free play'}</small>
-    <span class="camp-tavern-badge">${TAVERN_TABLES.length} ${zh ? '桌开放' : 'tables'}</span></a>`;
+    <span class="camp-tavern-badge">${CAMP_TAVERN_TABLE_COUNT} ${zh ? '桌开放' : 'tables'}</span></a>`;
   const notice = camp.identity === 'recovery' ? t('recoverReplace') : '';
   // The ordinary Camp never needs to read the Custom slot for its status or subtitle.
   const receipt = projectReturnsView({ storyState, locale, requestedReturn,
@@ -137,6 +138,9 @@ export function campMarkup(options = {}) {
   const hud = camp.stats ? `<span class="health" aria-label="${esc(t('healthLabel', camp.stats.hp, camp.stats.maxHP))}">♥ ${esc(camp.stats.hp)}/${esc(camp.stats.maxHP)}</span>
     <span class="gold hamlet-treasury">${esc(t('treasury'))} <b>${esc(camp.stats.treasury)}G</b></span>` :
     `<span>${esc(camp.canRegisterTraveler ? t('campNoTraveler') : t(camp.canResumeStory ? 'awayShort' : 'recoveryShort'))}</span>`;
+  const secondary = `<div class="camp-secondary">${outfitterCard('camp-outfitter camp-traveler')}${tavern}
+    <a class="camp-sandbox" href="${SANDBOX_HREF}" data-control="camp-sandbox">${icon('star-orbit')}
+      <strong>${esc(t('sandbox'))}</strong><small>${esc(t('sandboxSubtitle'))}</small></a></div>`;
   const buildingCards = HAMLET_BUILDINGS.map(building => {
     const [glyph, trackId, stat, purpose] = buildings[building.id];
     const level = camp.stats ? storyState.base.tracks[trackId] : null;
@@ -144,27 +148,87 @@ export function campMarkup(options = {}) {
       <small class="hamlet-key-stat">${esc(level == null ? t(purpose) : t(stat, HAMLET_TRACKS[trackId].levels[level]))}</small>`,
     `class="hamlet-building" ${dialog}`);
   }).join('');
+  const base = camp.identity === 'ready' ? storyState.base : null;
+  const vault = base ? `<p class="camp-vault-summary">${esc(t('vaultSummary',
+    base.vaultCards.length, base.vaultRelics.length, base.keepsakes.length))}</p>` : '';
+  const vaultAction = camp.canOpenVault ? button('hamlet-vault', `${icon('treasure')} ${esc(t('vault'))}`, dialog) : '';
+  const disclosures = `<div class="camp-disclosures">
+    <details class="camp-disclosure" data-camp-disclosure="buildings">
+      <summary>${esc(t('buildingsVault'))}</summary>${vault}<div class="camp-building-grid">${buildingCards}</div>${vaultAction}</details>
+    <details class="camp-disclosure" data-camp-disclosure="archive">
+      <summary>${esc(t('archiveReturns'))}</summary>
+      <div class="camp-archive-links">
+        <a href="${PORTAL_HREFS.chronicle}" data-control="camp-chronicle">${esc(t('towerNav'))}</a>
+        <a href="${PORTAL_HREFS.echo}" data-control="camp-echo">${esc(t('echoNav'))}</a>
+        ${button('camp-returns', esc(t('returns')), dialog)}
+      </div>
+      <div class="hamlet-buildings"></div></details>
+    <details class="camp-disclosure" data-camp-disclosure="legacy">
+      <summary>${esc(t('legacyAdventures'))}</summary>
+      <div class="camp-legacy-links">
+        <a href="./classic.html" data-control="camp-legacy-classic">${esc(t('legacyClassic'))}</a>
+        <a href="./kiln.html" data-control="camp-legacy-kiln">${esc(t('legacyKiln'))}</a>
+      </div></details></div>`;
   const footerAction = camp.canResumeStory ? button('resume-story', esc(t('resumeStory'))) :
     camp.canOpenVault ? button('hamlet-vault', `${icon('treasure')} ${esc(t('vault'))}`, dialog) :
       button('camp-recovery', esc(t('recoverStory')), dialog);
+  const hero = campHeroMarkup(options.priority, t);
+  if (!hero) {
+    return `<div class="worlds" data-portal-camp="${camp.identity}">
+      <header class="hud hamlet-hud"><div class="hud-stats"><strong class="floor-chip">F20</strong><div class="camp-vitals">
+        ${jobBadge ? `<span class="traveler-identity" data-testid="traveler-identity">${esc(jobBadge)}</span>` : ''}
+        <div class="camp-balances">${hud}</div></div></div>${settings(t)}</header>
+      <main class="stage camp-stage" data-testid="stage">
+        <h1>${esc(t('camp'))}</h1>
+        <div class="camp-entrances">
+          <button type="button" class="camp-portal" data-control="camp-portal">${icon('portal')}
+            <strong>${esc(t('portal'))}</strong><small>${esc(portalSubtitle(storyState, locale, options))}</small></button>
+          <a class="camp-sandbox" href="${SANDBOX_HREF}" data-control="camp-sandbox">${icon('star-orbit')}
+            <strong>${esc(t('sandbox'))}</strong><small>${esc(t('sandboxSubtitle'))}</small></a>
+        </div>
+        <div class="camp-utility">${outfitter}${tavern}</div>
+        <div class="hamlet-buildings">${buildingCards}</div>
+        <aside class="camp-status" role="status"${!customReturn && receipt.story && camp.identity === 'ready' ? ' data-testid="last-return"' : ''}>${esc(status)}</aside>
+      </main>
+      <footer class="camp-footer">${footerAction}${button('camp-returns', esc(t('returns')), dialog)}</footer>
+    </div>`;
+  }
   return `<div class="worlds" data-portal-camp="${camp.identity}">
     <header class="hud hamlet-hud"><div class="hud-stats"><strong class="floor-chip">F20</strong><div class="camp-vitals">
       ${jobBadge ? `<span class="traveler-identity" data-testid="traveler-identity">${esc(jobBadge)}</span>` : ''}
-      <div class="camp-balances">${hud}</div></div></div>${settings(t)}</header>
+      <div class="camp-balances">${hud}</div></div></div>
+      <button type="button" data-control="open-settings" ${dialog} aria-label="${esc(t('settings'))}">${icon('settings')}</button></header>
     <main class="stage camp-stage" data-testid="stage">
-      <h1>${esc(t('camp'))}</h1>
-      <div class="camp-entrances">
-        <button type="button" class="camp-portal" data-control="camp-portal">${icon('portal')}
-          <strong>${esc(t('portal'))}</strong><small>${esc(portalSubtitle(storyState, locale, options))}</small></button>
-        <a class="camp-sandbox" href="${SANDBOX_HREF}" data-control="camp-sandbox">${icon('star-orbit')}
-          <strong>${esc(t('sandbox'))}</strong><small>${esc(t('sandboxSubtitle'))}</small></a>
-      </div>
-      <div class="camp-utility">${outfitter}${tavern}</div>
-      <div class="hamlet-buildings">${buildingCards}</div>
+      ${hero}
       <aside class="camp-status" role="status"${!customReturn && receipt.story && camp.identity === 'ready' ? ' data-testid="last-return"' : ''}>${esc(status)}</aside>
+      ${secondary}${disclosures}
     </main>
-    <footer class="camp-footer">${footerAction}${button('camp-returns', esc(t('returns')), dialog)}</footer>
   </div>`;
+}
+
+// The Hero renders the frozen campPriority view. The primary control carries the
+// exact frozen control key and stays the only highlighted action above the fold.
+function campHeroMarkup(priority, t) {
+  if (!priority || !priority.primary || typeof priority.primary.control !== 'string') return '';
+  const { kind, title, detail, primary, returnLine, suggestion, reason } = priority;
+  const label = primary.label || title;
+  const href = primary.href;
+  const action = href != null
+    ? `<a class="camp-hero-action" href="${esc(href)}" data-control="${esc(primary.control)}">${esc(label)}</a>`
+    : button(primary.control, esc(label), 'class="camp-hero-action"');
+  const suggestionMarkup = !suggestion ? '' :
+    suggestion.kind === 'upgrade' ? `<div class="camp-suggestion" data-suggestion-kind="upgrade">
+      <button type="button" data-control="camp-suggestion-upgrade" data-building-id="${esc(suggestion.buildingId)}" data-track-id="${esc(suggestion.trackId)}">
+        <strong>${esc(suggestion.label)}</strong><small>${esc(suggestion.detail)}</small></button></div>` :
+      suggestion.kind === 'shortfall' ? `<p class="camp-suggestion" data-suggestion-kind="shortfall">${esc(suggestion.label)} · ${esc(suggestion.detail)}</p>` :
+        `<p class="camp-suggestion" data-suggestion-kind="${esc(suggestion.kind)}">${esc(suggestion.label ?? t('suggestionFallback'))}${suggestion.detail ? ` · ${esc(suggestion.detail)}` : ''}</p>`;
+  return `<section class="camp-hero" data-camp-priority-kind="${esc(kind)}" data-camp-priority-reason="${esc(reason ?? '')}">
+    <h1 class="camp-hero-title">${esc(title)}</h1>
+    ${detail ? `<p class="camp-hero-detail">${esc(detail)}</p>` : ''}
+    ${action}
+    ${returnLine ? `<p class="camp-hero-return">${esc(returnLine)}</p>` : ''}
+    ${suggestionMarkup}
+  </section>`;
 }
 
 const sectionCopy = {

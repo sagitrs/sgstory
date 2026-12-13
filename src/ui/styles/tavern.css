@@ -7,7 +7,7 @@
   background: radial-gradient(ellipse at 50% 0, #543122, var(--bg) 55%);
 }
 
-#tavern-page { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+#tavern-page { grid-template-columns: minmax(0, 1fr); height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
 #tavern-page > .minigame-scene { grid-row: 1 / 3; }
 .tavern [data-checking], .tavern[data-suspended] { visibility: hidden; }
 .tavern [data-cinema-masked] { visibility: hidden; }
@@ -40,8 +40,8 @@
 .tavern [data-control="settings"] { flex: 0 0 44px; min-width: 44px; font-size: 1.15rem; }
 .tavern-lobby { overflow: auto; overscroll-behavior: contain; padding: 8px 12px 12px; }
 .tavern-lobby > * + * { margin-top: 8px; }
-.tavern-note { color: #f0cfb4; font-size: .84rem; }
-.tavern .tavern-pace-note { margin: -4px 8px 0; color: #f0cfb4; font-size: .8rem; line-height: 1.4; }
+.tavern-note { min-height: 2lh; color: #f0cfb4; font-size: 14px; }
+.tavern .tavern-pace-note { margin: -4px 8px 0; color: #f0cfb4; font-size: 14px; line-height: 1.4; }
 .tavern :is(.tavern-card, .tavern-resume, .tavern-notice) {
   display: grid;
   gap: 5px;
@@ -54,13 +54,13 @@
 .tavern-card header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 8px; }
 .tavern :is(.tavern-card, .tavern-resume) h2 { font-size: 1.1rem; }
 .tavern-card small, .tavern-record { color: #f4c895; }
-.tavern :is(.tavern-card, .tavern-resume) p { font-size: .82rem; }
+.tavern :is(.tavern-card, .tavern-resume) p { font-size: 14px; }
 .tavern-resume p { min-height: 2.7em; }
 .tavern-record { min-height: 4.05em; }
 .tavern-pair, .tavern fieldset > div { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
 .tavern fieldset { min-width: 0; margin-inline: 0; padding: 4px 8px 6px; border: 1px solid #855737; border-radius: 9px; }
-.tavern fieldset legend { padding-inline: 4px; color: #f0cfb4; font-size: .84rem; }
-.tavern fieldset p { font-size: .8rem; min-height: 2.7em; margin-top: 4px; }
+.tavern fieldset legend { padding-inline: 4px; color: #f0cfb4; font-size: 14px; }
+#game.tavern fieldset p { font-size: 14px; min-height: 2.7em; margin-top: 4px; }
 .tavern fieldset button span { visibility: hidden; margin-right: 4px; }
 .tavern fieldset button[aria-pressed="true"] span { visibility: visible; }
 .tavern dialog[open] {
@@ -79,12 +79,27 @@
 .tavern dialog[data-checking]::backdrop, .tavern[data-suspended] dialog::backdrop { background: transparent; }
 .tavern dialog header, .tavern dialog footer { flex: none; padding: 8px 12px; }
 .tavern dialog h2 { font-size: 1.2rem; overflow-wrap: anywhere; }
-.tavern dialog footer { display: flex; justify-content: end; gap: 8px; }
+.tavern dialog footer { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; }
 .tavern dialog button { padding-inline: 8px; }
-.tavern .drawer-content { display: grid; gap: 8px; min-height: 0; padding: 0 12px 8px; overflow: auto; overscroll-behavior: contain; }
-.tavern .minigame-scene button { font-size: .86rem; }
+.tavern .drawer-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-height: 0; padding: 0 12px 8px; overflow: auto; overscroll-behavior: contain; }
+.tavern .minigame-scene button { font-size: 14px; }
 .tavern .minigame-scene .cup-table { overflow-y: auto; grid-template-rows: 35px 74px minmax(104px, 1fr) minmax(42px, .65fr); }
 .tavern .minigame-scene .cup-result { grid-template-rows: 76px auto minmax(0, 1fr); }
 .tavern-live { position: absolute; inset-block-start: 0; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
 .tavern .forge-upgrade-detail > section { display: grid; align-content: start; gap: 6px; }
 .tavern .forge-intro p:first-child { font-weight: 700; color: #ffce83; }
+
+.tavern :is(.tavern-lobby, .drawer-content, .minigame-scene) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tavern [data-release-panel] { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+.tavern [data-release-panel] :is(summary, code) { display: block; padding: 10px 4px; }
+.tavern [data-release-panel] summary { display: list-item; cursor: pointer; }
+.tavern [data-release-panel] button { padding: 6px 10px; }
+#game.tavern :is(button, a, summary, code[tabindex]) { min-width: 44px; min-height: 44px; }
+#game #tavern-page :is(small:not([data-pantheon] [data-meter] small), .dig-vein-label, .tarot button > b, .tarot button, .dig-intent, .dig-feedback,
+  .forge-heat, .forge-next, .forge-stoker, .forge-preview, .forge-coals) {
+  font-size: 12px;
+}
+#game.tavern .drawer-content, #game #tavern-page :is(.forge-intro, .forge-feedback, .feedback p, .result p) { font-size: 14px; }

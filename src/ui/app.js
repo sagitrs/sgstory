@@ -10,7 +10,8 @@ import { bindInteraction, dropStates, idleGesture } from './interaction.js';
 import { mountTargetingArrow } from './overlay-arrow.js';
 import { buildViewModel, describeConnectionPreview } from './viewmodel.js';
 import { loadLocale, otherLocale, saveLocale, translateReason, translator } from './i18n.js';
-import { openRunSlot } from './storage.js';
+import { mountLegacyShell } from './legacy-shell.js';
+import { SAVE_KEY, openRunSlot } from './storage.js';
 import { art, esc } from './components/primitives.js';
 import { actorDetail, relicDetail, selectedCardDetail } from './components/details.js';
 import { mountInspector } from './components/inspector.js';
@@ -75,6 +76,14 @@ const restoreOpener = id => [...visible.querySelectorAll('[data-control]')]
   .find(control => control.dataset.control === id)?.focus({ preventScroll: true });
 const inspector = mountInspector(inspectorDialog, () => vm, restoreOpener);
 root.replaceChildren(visible, notice, status, dialog, inspectorDialog, outcomeDialog, saveConflict);
+const legacy = mountLegacyShell({
+  root, bands: visible, settings: dialog, host: 'classic',
+  closeSettings: () => drawer.close(),
+  read: () => ({ locale, revision: state.revision, hint: t(vm.phase === 'map' ? 'mapHint' : 'gestureHint'),
+    clean: ['base', 'victory', 'defeat'].includes(state.phase) && !savePending && !storageFailed &&
+      !recovery && !pendingReveal(results) && gesture.mode === 'idle' && !gesture.selectedId,
+    current: () => storage.getItem(SAVE_KEY) === slot.raw, generation: slot.generation }),
+});
 const impacts = mountCombatImpact(root);
 const arrow = mountTargetingArrow(root);
 
@@ -149,6 +158,7 @@ function render() {
   visible.innerHTML = `${hud(vm)}<main class="stage" data-testid="stage">
     ${art(vm.theme, 'backdrop')}<div class="stage-content">${stage(vm, currentResult())}</div></main>
     <section class="tray" aria-label="${esc(t('cardTray'))}" data-testid="tray">${tray(vm, page, pagedHand)}</section>`;
+  legacy.refresh();
   trayView = visible.querySelector('.tray');
   const needsPages = needsHandPages();
   if (pagedHand !== needsPages) {
@@ -214,6 +224,7 @@ function paint(next) {
   const key = `${dragging ? 'drag' : 'tap'}:${id ?? ''}:${targetId ?? ''}`;
   if (key !== paintKey) {
     paintKey = key;
+    legacy.inspect(card, forecast?.lineText, tile => vm.cards.find(item => item.id === tile.dataset.cardId));
     const highlights = dropStates(next, context());
     for (const { button, id: actorId, badge, ghost } of targetViews) {
       button.dataset.dropState = highlights[actorId] ?? 'idle';
@@ -340,6 +351,7 @@ async function update(next, outcome) {
   interaction.clear();
   const oldBattlefield = previous === 'combat' ? impacts.capture() : null;
   state = next;
+  if (previous === 'base') legacy.newRun();
   dispatchError = null;
   results = nextResults;
   if (['base', 'reward', 'defeat', 'victory'].includes(next.phase) || pendingReveal(results)) {
@@ -374,6 +386,7 @@ const resetSession = resetRunSession({
     drawer.close(false);
     drawer.clearDraft();
     state = next;
+    legacy.newRun();
     history = nextHistory;
     results = nextResults;
     clearTimeout(slotTimer);

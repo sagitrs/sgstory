@@ -43,6 +43,7 @@ const readRaw = () => rawSlot(browser);
 const readSave = async () => JSON.parse(await readRaw());
 const digestSave = async () => rulesDigest(JSON.parse((await readSave()).snapshot));
 const shot = async (name, page = browser) => {
+  await page.command('Page.bringToFront');
   if (!out) return;
   await page.evaluate(async () => {
     await document.fonts.ready;
@@ -126,6 +127,9 @@ async function verifyRecovery(locale) {
 // resources other than the enumerated document, modules, CSS and bundled art.
 const runtimePaths = [
   '/classic.html', '/manifest.webmanifest', '/assets/icon.svg', '/src/ui/styles/main.css',
+  '/src/ui/styles/lifecycle.css', '/src/ui/styles/context.css',
+  ...'asset-url legacy-shell context-model context-view mount-scope offline-run cache-protocol presentation-life release-client release-schema version-probe release-panel'
+    .split(' ').map(name => '/src/ui/' + name + '.js'),
   ...['combat effects rng run serialize topology types', 'app combat-impact combat-impact-view drawer feedback i18n interaction outcome-view overlay-arrow session storage viewmodel',
     'components/details components/inspector components/outcome components/primitives components/screens components/settings',
     'affliction-cards builders floor20-base floor21-kiln floor22-marsh floor23-spire hero-rogue hero-warrior heroes index starter']
@@ -331,6 +335,13 @@ try {
   await verifyShopReload();
   await verifyStoredText();
   await verifyUnavailable();
+  // Keep both race participants focused without switching tabs mid-turn.
+  const newPage = browser.newPage;
+  browser.newPage = async () => {
+    const page = await newPage();
+    await page.command('Emulation.setFocusEmulationEnabled', { enabled: true });
+    return page;
+  };
   const races = await verifyRaces(browser, watchNetwork, shot);
   console.log('Shop reload, bilingual stored text, unavailable IndexedDB, and two-tab barrier races passed:', races);
   await verifyLargeHands();

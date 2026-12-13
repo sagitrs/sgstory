@@ -1028,6 +1028,12 @@
 .worlds .inspector-tile[data-card-category="relic"] .art { flex: 0 0 62px; min-height: 62px; }
 .worlds .inspector-tile[data-card-category="relic"] .art .emblem { font-size: 2.75rem; }
 
+.worlds .worlds-sheet:is([data-sheet="relic-detail"], [data-sheet="draft-detail"], [data-sheet="memory"], [data-sheet="arc-confirm"])[open] {
+  & :is(.chip, .auto-badge, .card-rule, small, button) { font-size: max(12px, .8rem); }
+  & :is(strong, b, .cost, .reward-energy, .card-micro, [data-number]) { font-size: 14px; }
+  & button { min-width: 44px; min-height: 44px; border-radius: 5px; transform: none; }
+}
+
 /* Story keeps the decision and cancel controls outside the scrolling list. */
 .worlds .worlds-sheet[data-sheet="arc-card"][open] {
   display: flex;

@@ -7,10 +7,10 @@ import { CAMP_HREF, SANDBOX_HREF, TAVERN_HREF } from './portal-routes.js';
 // plus local UI state, and every control maps by unique key into
 // Screen.actions. Internally owned bilingual copy lives in this file.
 
-export const PANEL_NAMES = Object.freeze(['start', 'advanced', 'pause', 'recall', 'legacy', 'refit', 'letter']);
+export const PANEL_NAMES = Object.freeze(['start', 'advanced', 'pause', 'journey', 'recall', 'legacy', 'refit', 'letter']);
 const NAMES = new Set(PANEL_NAMES);
 const LOCAL_IDS = new Set(['advanced', 'more', 'pause', 'resume', 'recall', 'cancel', 'camp', 'tavern',
-  'sandbox', 'seed', 'principal', 'select-card', 'select-slot', 'unpair', 'keep']);
+  'sandbox', 'seed', 'principal', 'select-card', 'select-slot', 'unpair', 'keep', 'drop', 'journey']);
 const DEFAULT_LOADOUT = Object.freeze({ upgradedStarterIds: [], vaultCardIds: [], relicIds: [],
   activeKeepsake: null, principal: 0 });
 
@@ -50,6 +50,14 @@ const copy = {
   noneYet: ['None available yet.', '暂无可用。'],
   back: ['Back', '返回'],
   pause: ['Pause', '暂停'],
+  journey: ['Journey', '旅程'],
+  escort: ['Escort', '护送胜印'],
+  noEscort: ['No escort contract', '未签护送契约'],
+  reviewRecall: ['Review recall', '查看召回代价'],
+  backToRun: ['Back to run', '返回冒险'],
+  emergency: ['Emergency recall', '紧急召回'],
+  temporary: ['Temporary recall', '临时召回'],
+  unknown: ['Unknown', '未知'],
   recall: ['Recall', '召回'],
   legacy: ['Legacy', '传承'],
   refit: ['Refit', '整备'],
@@ -60,13 +68,13 @@ const copy = {
     '准备好后再继续，也可以先回营地看看。'],
   resume: ['Resume', '继续本程'],
   visitCamp: ['Visit Camp', '回营查看'],
-  recallTitle: ['This run ends here.', '本程结束。'],
+  recallTitle: ['Review recall', '召回代价'],
   recallLead: ['The return is settled once, then you walk back to F20.',
     '归程只结算一次，随后回到 F20。'],
   principalLabel: ['Principal', '本金'],
   returnedLabel: ['Gold brought back', '带回金币'],
   lostLabel: ['Gold lost', '失去金币'],
-  lostNone: ['Nothing is lost on this return.', '本次归程没有失去金币。'],
+  lostNone: ['No gold lost.', '不损失金币。'],
   lostSome: [amount => `${amount}G will not come back.`, amount => `有 ${amount} 金带不回来。`],
   keepCap: ['Keep cap', '可保件数'],
   keepCapValue: [cap => `Keep up to ${cap}.`, cap => `最多可保 ${cap} 件。`],
@@ -78,7 +86,15 @@ const copy = {
     (depth, row, col) => `${depth} · 第 ${row} 行${col === null ? '' : ` · 第 ${col + 1} 门`}`],
   keep: ['Keep', '保留'],
   discard: ['Discard', '放弃'],
-  recallConfirm: ['Return to F20', '回到 F20'],
+  drop: ['Drop', '放弃'],
+  lostItems: ['Items lost', '失去的物品'],
+  keptItems: ['Items kept', '带回清单'],
+  keptSummary: [(count, first) => count === 1 ? `Keep ${first}` : `Keep ${count}${count ? ' · ' + first : ''}`,
+    (count, first) => count === 1 ? `带回${first}` : `保留 ${count}${count ? ' 件 · ' + first : ''}`],
+  dropSummary: [count => `Drop ${count}`, count => `放弃 ${count} 件`],
+  recallFull: [names => `Full. Drop ${names} to swap.`, names => `已满，先放弃${names}才能换一件`],
+  recallIneligible: ['Selection unavailable. Review the current loot.', '选择已失效，请重新查看战利品。'],
+  recallConfirm: ['End run · Return to F20', '结束本程 · 回 F20'],
   cancel: ['Cancel', '取消'],
   emergencyWarning: ['Emergency recall mid-fight: this fight is lost and its rewards are forfeited.',
     '战斗紧急召回：本场战斗判负，战利品一并放弃。'],
@@ -150,6 +166,7 @@ const safeLocal = local => ({
   dialog: typeof local?.dialog === 'string' ? local.dialog : null,
   pairs: Array.isArray(local?.pairs) ? local.pairs.filter(pair => pair && typeof pair.id === 'string' && typeof pair.slotId === 'string') : [],
   keptIds: Array.isArray(local?.keptIds) ? local.keptIds.filter(id => typeof id === 'string') : [],
+  recallReason: ['full', 'ineligible'].includes(local?.recallReason) ? local.recallReason : null,
   dismissed: local?.dismissed === true,
   seed: typeof local?.seed === 'string' ? local.seed : '',
   loadout: {
@@ -303,62 +320,111 @@ function pausePanel({ lang }) {
   </div>` };
 }
 
-const nextStopText = (stop, lang) => arcText('nextStop', lang, esc(stop.depth.replace(/^tower:(\d+)$/, lang === 'zh' ? '$1层' : 'F$1')), esc(stop.row), stop.col ?? null);
+export function setRecallIntent(keptIds, eligibleIds, cap, id, desired) {
+  const kept = Array.isArray(keptIds) ? [...keptIds] : [];
+  const eligible = new Set(Array.isArray(eligibleIds) ? eligibleIds : []);
+  if (!Array.isArray(keptIds) || !Array.isArray(eligibleIds) ||
+      !Number.isSafeInteger(cap) || cap < 0 || kept.length > cap ||
+      eligible.size !== eligibleIds.length || [...eligible].some(key => typeof key !== 'string' || !key.trim()) ||
+      new Set(kept).size !== kept.length || !kept.every(key => eligible.has(key)) ||
+      !eligible.has(id) || (desired !== 'keep' && desired !== 'drop')) {
+    return { keptIds: kept, reason: 'ineligible' };
+  }
+  if (kept.includes(id) === (desired === 'keep')) return { keptIds: kept, reason: null };
+  if (desired === 'drop') return { keptIds: kept.filter(key => key !== id), reason: null };
+  if (kept.length >= cap) return { keptIds: kept, reason: 'full' };
+  kept.push(id);
+  return { keptIds: kept, reason: null };
+}
+
+const emergencyRecall = recall => ['emergency-recall', 'defeat'].includes(recall.reason);
+const loss = recall => Number.isFinite(recall.lostGold) ? Math.max(0, recall.lostGold) : 0;
+
+function locationText(stop, lang) {
+  if (!stop?.depth || stop.row == null) return arcText('unknown', lang);
+  const depth = String(stop.depth).replace(/^tower:(\d+)$/, lang === 'zh' ? '$1层' : 'F$1');
+  return esc(arcText('nextStop', lang, depth, stop.row, stop.col ?? null));
+}
+
+function nextStops(recall, lang) {
+  const stops = recall?.next?.length ? recall.next.map(stop => locationText(stop, lang)).join(' / ') : arcText('unknown', lang);
+  return `<p class="arc-next"><strong>${arcText('nextStops', lang)}</strong> · ${stops}</p>`;
+}
+
+function journeyPanel({ view, lang }) {
+  const { actions, add } = registry();
+  const { recall, contract } = view;
+  const escort = contract?.accepted ? `${arcText('escort', lang)} ${contract.stamps.length}/${esc(contract.required)}`
+    : arcText('noEscort', lang);
+  const cost = recall ? `<p>${arcText(emergencyRecall(recall) ? 'emergency' : 'temporary', lang)} · ${arcText('lostLabel', lang)} ${loss(recall)}G · ${arcText('keepCapValue', lang, recall.keepCap)}</p>` : '';
+  const review = recall ? control(add('recall', { kind: 'local', id: 'recall' }), arcText('reviewRecall', lang)) : '';
+  const cancel = control(add('cancel-journey', { kind: 'local', id: 'cancel' }), arcText('backToRun', lang));
+  return { actions, html: `<div data-arc="journey" lang="${lang === 'zh' ? 'zh-CN' : 'en'}">
+    <header class="arc-head"><h1 class="arc-title" tabindex="-1">${arcText('journey', lang)}</h1>
+      <p>${locationText(view, lang)} · ${escort}</p></header>
+    ${nextStops(recall, lang)}
+    ${cost}
+    <div class="arc-actions">${review}${cancel}</div>
+  </div>` };
+}
 
 function recallPanel({ view, local, lang, labels }) {
   const { actions, add } = registry();
-  const recall = view?.recall;
+  const { recall } = view;
   if (!recall) throw new Error('arc-panels: recall panel requires an active recall projection');
-  const langCode = lang === 'zh' ? 'zh-CN' : 'en';
-  const lost = Number.isFinite(recall.lostGold) ? Math.max(0, recall.lostGold) : 0;
-  const lostText = lost === 0 ? esc(arcText('lostNone', lang)) : esc(arcText('lostSome', lang, lost));
-  const emergency = recall.reason === 'emergency-recall' || recall.reason === 'defeat';
-  const minigame = /minigame|forfeit|abandon/i.test(String(recall.reason));
-
-  const eligible = [...new Set(recall.eligibleIds)];
+  const { keepCap, autoIds, eligibleIds } = recall;
+  const lost = loss(recall);
+  const warning = (kind, key) => `<p class="arc-warning" role="alert" data-arc-warning="${kind}">${arcText(key, lang)}</p>`;
+  const warnings = [
+    emergencyRecall(recall) ? warning('emergency', 'emergencyWarning') : '',
+    /minigame|forfeit|abandon/i.test(recall.reason) ? warning('minigame', 'minigameWarning') : '',
+  ].join('');
   const loot = lang === 'zh' ? '战利品' : 'Loot';
-  const names = displayNames(eligible, labels.spoils, loot);
-  const stored = displayNames(recall.autoIds, labels.stored, loot);
-  const spoils = eligible.map((id, index) => {
-    const kept = local.keptIds.includes(id);
-    const tag = `${index}`;
-    const keepKey = add(`keep-${tag}`, { kind: 'local', id: 'keep', value: id });
-    const discardKey = add(`discard-${tag}`, { kind: 'local', id: 'keep', value: id });
-    return `<li class="arc-spoil" data-arc-spoil="${esc(id)}">
-      <span class="arc-spoil-name">${names.get(id)}</span>
-      <span class="arc-spoil-toggles" role="group" aria-label="${names.get(id)}">
-        <button type="button" class="arc-control arc-toggle" data-arc-action="${esc(keepKey)}"
-          aria-pressed="${kept}" data-arc-value="${esc(id)}">${esc(arcText('keep', lang))}</button>
-        <button type="button" class="arc-control arc-toggle" data-arc-action="${esc(discardKey)}"
-          aria-pressed="${!kept}" data-arc-value="${esc(id)}">${esc(arcText('discard', lang))}</button>
-      </span></li>`;
+  const names = displayNames(eligibleIds, labels.spoils, loot);
+  const stored = displayNames(autoIds, labels.stored, loot);
+  // displayNames already escaped each label, including those used in feedback.
+  const kept = keepCap ? local.keptIds.filter(id => names.has(id)) : [];
+  const selected = kept.map(id => names.get(id));
+  const feedback = local.recallReason === 'full' && selected.length ? arcText('recallFull', lang, selected.join(lang === 'zh' ? '、' : ', '))
+    : local.recallReason === 'ineligible' ? arcText('recallIneligible', lang) : '';
+  const spoils = eligibleIds.map((id, index) => {
+    const name = names.get(id);
+    const row = `<li data-arc-spoil="${esc(id)}">`;
+    if (!keepCap) return `${row}${name}</li>`;
+    const pressed = kept.includes(id);
+    const keep = add(`keep-${index}`, { kind: 'local', id: 'keep', value: id });
+    const drop = add(`discard-${index}`, { kind: 'local', id: 'drop', value: id });
+    return `${row}<div class="arc-spoil" role="group" aria-label="${name}">
+      <span class="arc-spoil-name">${name}</span>
+      ${control(keep, arcText('keep', lang), { value: id, pressed })}
+      ${control(drop, arcText('drop', lang), { value: id, pressed: !pressed })}
+    </div></li>`;
   }).join('');
-
-  const stops = recall.next.length ? `<ul class="arc-next">${recall.next.map(stop =>
-    `<li>${nextStopText(stop, lang)}</li>`).join('')}</ul>` : `<p class="arc-note">${esc(arcText('noneYet', lang))}</p>`;
-  const confirmKey = add('confirm-recall', { kind: 'local', id: 'recall' });
-  const cancelKey = add('cancel-recall', { kind: 'local', id: 'cancel' });
-  return { actions, html: `<div data-arc="recall" lang="${langCode}">
-    ${panelHead(lang, arcText('recall', lang), arcText('recallTitle', lang), arcText('recallLead', lang))}
-    ${emergency ? `<p class="arc-warning" role="alert" data-arc-warning="emergency">${esc(arcText('emergencyWarning', lang))}</p>` : ''}
-    ${minigame && !emergency ? `<p class="arc-warning" role="alert" data-arc-warning="minigame">${esc(arcText('minigameWarning', lang))}</p>` : ''}
-    <dl class="arc-summary">
-      <div><dt>${esc(arcText('principalLabel', lang))}</dt><dd data-arc-principal>${esc(recall.principal)}</dd></div>
-      <div><dt>${esc(arcText('returnedLabel', lang))}</dt><dd data-arc-returned>${esc(recall.earned)}</dd></div>
-      <div class="${lost ? 'arc-lost' : 'arc-lost-none'}" data-arc-lost="${lost}"><dt>${esc(arcText('lostLabel', lang))}</dt><dd>${lostText}</dd></div>
-      <div><dt>${esc(arcText('keepCap', lang))}</dt><dd>${esc(arcText('keepCapValue', lang, recall.keepCap))}</dd></div>
-      <div><dt>${esc(arcText('hpAfterAid', lang))}</dt><dd>${esc(recall.hp)}</dd></div>
-    </dl>
-    <h2 class="arc-subtitle">${esc(arcText('eligible', lang))}</h2>
-    ${eligible.length ? `<ul class="arc-spoils">${spoils}</ul>` : `<p class="arc-note">${esc(arcText('noSpoils', lang))}</p>`}
-    <h2 class="arc-subtitle">${esc(arcText('autoStored', lang))}</h2>
-    <p class="arc-note" data-arc-auto>${recall.autoIds.length ? [...stored.values()].join(' · ') : esc(arcText('noneYet', lang))}</p>
-    <h2 class="arc-subtitle">${esc(arcText('nextStops', lang))}</h2>
-    ${stops}
-    <div class="arc-actions">
-      <button type="button" class="arc-control arc-primary" data-arc-action="${esc(confirmKey)}">${esc(arcText('recallConfirm', lang))}</button>
-      <button type="button" class="arc-control arc-secondary" data-arc-action="${esc(cancelKey)}">${esc(arcText('cancel', lang))}</button>
+  const cancel = add('cancel-recall', { kind: 'local', id: 'cancel' });
+  const confirm = add('confirm-recall', { kind: 'local', id: 'recall' });
+  return { actions, html: `<div data-arc="recall" lang="${lang === 'zh' ? 'zh-CN' : 'en'}">
+    <header class="arc-head"><h1 class="arc-title" tabindex="-1">${arcText('recallTitle', lang)}</h1></header>
+    <div class="arc-recall-body" data-arc-recall-scroll>
+      <div data-arc-recall-warning>${warnings}</div>
+      <dl class="arc-summary">
+        <div><dt>${arcText('principalLabel', lang)}</dt><dd data-arc-principal>${esc(recall.principal)}</dd></div>
+        <div><dt>${arcText('returnedLabel', lang)}</dt><dd data-arc-returned>${esc(recall.earned)}</dd></div>
+        <div class="arc-lost" data-arc-lost="${lost}"><dt>${arcText('lostLabel', lang)}</dt><dd>${lost}G</dd></div>
+        <div><dt>${arcText('hpAfterAid', lang)}</dt><dd>${esc(recall.hp)}</dd></div>
+        <div><dt>${arcText('keepCap', lang)}</dt><dd>${kept.length}/${esc(keepCap)}</dd></div>
+      </dl>
+      ${nextStops(recall, lang)}
+      <h2 class="arc-subtitle">${arcText(keepCap ? 'eligible' : 'lostItems', lang)} · ${eligibleIds.length}</h2>
+      ${keepCap && spoils ? `<p data-arc-recall-feedback role="status">${feedback}</p>` : ''}
+      ${spoils ? `<ul class="arc-spoils">${spoils}</ul>` : `<p class="arc-note">${arcText('noSpoils', lang)}</p>`}
+      ${selected.length > 1 ? `<details><summary>${arcText('keptItems', lang)} · ${selected.length}</summary>${selected.join(' · ')}</details>` : ''}
+      <p data-arc-auto><strong>${arcText('autoStored', lang)} · ${autoIds.length}</strong> · ${autoIds.length ? [...stored.values()].join(' · ') : arcText('noneYet', lang)}</p>
     </div>
+    <footer class="arc-recall-footer">
+      <p role="status"><span>${arcText('keptSummary', lang, selected.length, selected[0])}</span> · ${arcText('dropSummary', lang, eligibleIds.length - kept.length)}</p>
+      ${control(cancel, arcText('backToRun', lang))}
+      <button type="button" class="arc-control arc-primary" data-arc-action="${confirm}">${arcText('recallConfirm', lang)}</button>
+    </footer>
   </div>` };
 }
 
@@ -483,7 +549,7 @@ function letterPanel({ view, lang }) {
 }
 
 const BUILDERS = {
-  start: startPanel, advanced: advancedPanel, pause: pausePanel, recall: recallPanel,
+  start: startPanel, advanced: advancedPanel, pause: pausePanel, journey: journeyPanel, recall: recallPanel,
   legacy: legacyPanel, refit: refitPanel, letter: letterPanel,
 };
 

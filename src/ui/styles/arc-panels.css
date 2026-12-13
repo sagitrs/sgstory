@@ -105,30 +105,48 @@
 [data-arc] .arc-loadout-label { color: var(--arc-muted); font-size: .8125rem; }
 [data-arc] .arc-loadout-value { font-weight: 700; font-size: .8125rem; text-align: end; }
 
-[data-arc] .arc-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-[data-arc] .arc-summary > div {
-  display: flex; flex-direction: column; gap: 2px; padding: 8px 10px;
-  border: 1px solid var(--arc-line); border-radius: 9px; background: var(--arc-panel);
+[data-arc]:is([data-arc="journey"], [data-arc="recall"]) {
+  grid-row: 1 / -1;
+  --arc-radius: 6px;
+  font-size: 14px;
 }
-[data-arc] .arc-summary dt { color: var(--arc-muted); font-size: .75rem; }
+[data-arc][data-arc="recall"] {
+  display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+  min-height: 0; height: 100%; overflow: hidden;
+  padding: 0; gap: 0;
+}
+[data-arc][data-arc="recall"] .arc-title { padding: 10px 12px 0; font: 700 18px/24px system-ui, sans-serif; }
+[data-arc][data-arc="recall"] .arc-control { padding: 4px; font-size: 13px; }
+[data-arc] .arc-recall-body {
+  min-height: 0; overflow: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: 8px; padding: 10px 12px;
+}
+[data-arc] .arc-recall-body > * { flex: none; }
+[data-arc] .arc-recall-body summary { cursor: pointer; min-height: 44px; padding-block: 12px; }
+[data-arc] [data-arc-recall-warning]:empty { display: none; }
+[data-arc] .arc-warning {
+  border: 1px solid #d2704f; border-left-width: 4px; border-radius: 6px;
+  padding: 6px 8px; background: #3a1f19; color: #ffd9c9; font: 13px/18px system-ui, sans-serif;
+}
+[data-arc] [data-arc-recall-feedback] { min-height: 18px; color: var(--arc-accent); font: 13px/18px system-ui, sans-serif; }
+[data-arc] .arc-summary {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px;
+  padding: 8px; border: 1px solid var(--arc-line); border-radius: 6px; background: var(--arc-panel);
+}
+[data-arc] .arc-summary > div { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; }
+[data-arc] .arc-summary dt { color: var(--arc-muted); font: 13px/18px system-ui, sans-serif; }
 [data-arc] .arc-summary dd { font-weight: 800; font-variant-numeric: tabular-nums; }
 [data-arc] .arc-summary .arc-lost dd { color: #ff9f86; }
-[data-arc] .arc-summary .arc-lost-none dd { color: var(--arc-muted); font-weight: 600; }
-
-[data-arc] .arc-warning {
-  border: 1px solid #d2704f; border-left-width: 4px; border-radius: 9px;
-  padding: 8px 10px; background: #3a1f19; color: #ffd9c9; font-size: .875rem;
-}
 [data-arc] .arc-spoils { display: flex; flex-direction: column; gap: 6px; }
-[data-arc] .arc-spoil {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 8px 10px; border: 1px solid var(--arc-line); border-radius: 9px;
+[data-arc] .arc-spoil { display: grid; grid-template-columns: minmax(0, 1fr) 69px 69px; align-items: center; gap: 6px; }
+[data-arc] .arc-spoil-name { font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
+[data-arc] .arc-spoil [aria-pressed="true"] { background: var(--arc-accent); color: #20180d; }
+[data-arc] .arc-recall-footer {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 8px 6px;
+  border-top: 1px solid var(--arc-line); background: var(--arc-panel);
 }
-[data-arc] .arc-spoil-name { font-weight: 700; font-size: .875rem; min-width: 0; }
-[data-arc] .arc-spoil-toggles { display: flex; gap: 4px; }
-[data-arc] .arc-toggle { min-width: var(--arc-control-min); padding: 4px 8px; font-size: .8125rem; }
-[data-arc] .arc-next { display: flex; flex-direction: column; gap: 4px; }
-[data-arc] .arc-next li { font-size: .875rem; color: var(--arc-text); }
+[data-arc] .arc-recall-footer p { grid-column: 1 / -1; display: flex; gap: 4px; white-space: nowrap; font-weight: 700; }
+[data-arc] .arc-recall-footer span { overflow: hidden; text-overflow: ellipsis; }
 
 [data-arc] .arc-legacy { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--arc-gap); }
 [data-arc] .arc-column { display: flex; flex-direction: column; gap: 6px; min-width: 0; }

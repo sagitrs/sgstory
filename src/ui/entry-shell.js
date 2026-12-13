@@ -172,7 +172,6 @@ export async function mountEntryShell(options) {
       local.advanced = !local.advanced;
       render();
       main.querySelector('[data-arc-action=advanced]').focus({ preventScroll: true });
-      main.querySelector('.arc-advanced')?.scrollIntoView({ block: 'nearest' });
     }
   });
   const stopWatching = scope.listen(window, 'storage', ({ key }) => {

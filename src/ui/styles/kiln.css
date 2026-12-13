@@ -111,3 +111,25 @@
 .kiln .inspector-tile[data-card-category="cargo"] .type-pill { color: var(--type-ink); }
 .kiln [data-card-category="cargo"] .inspector-detail-art { position: relative; min-height: 145px; }
 .kiln .inspector-item-description { max-width: 44ch; line-height: 1.5; }
+
+#game.legacy.kiln .hud nav a {
+  padding-inline: 1px; text-align: center; font-size: min(.74rem, 3.1cqw); line-height: 1.08;
+}
+#game.legacy.kiln .hud-stats { font-size: min(.8rem, 3.35cqw); }
+#game.legacy.kiln [data-phase="brief"] .hud-stats {
+  grid-template-rows: auto; white-space: normal; overflow-wrap: anywhere;
+}
+#game.legacy.kiln .hud nav { flex: none; }
+#game.legacy.kiln .hud nav button { font-size: min(.78rem, 3.5cqw); }
+.legacy.kiln .kiln-sheet .drawer-content { grid-template-columns: minmax(0, 1fr); }
+.legacy.kiln .kiln-tray > * { flex-shrink: 0; }
+.legacy.kiln [data-discovery-room] { --stage-h: clamp(220px, var(--remaining) - 330px, 380px); }
+.legacy.kiln .kiln-verbs button { line-height: 1.12; }
+@container (max-height: 660px) {
+  .legacy.kiln [data-band^="kiln-"] .kiln-tray { gap: 5px; padding-block: 6px; }
+  .legacy.kiln [data-band="kiln-exchange"]:not([data-discovery-room]) { --stage-h: 244px; }
+  .legacy.kiln .kiln-forecast { flex-basis: 76px; }
+  .legacy.kiln [data-discovery-room] .stage-content { gap: 3px; }
+  .legacy.kiln [data-band="kiln-brief"] { --stage-h: 164px; }
+  .legacy.kiln [data-band="kiln-reward"] { --stage-h: 164px; }
+}

@@ -113,6 +113,8 @@ function createReleaseController() {
   let offline = createOfflineRun();
   const listeners = new Set();
   const packages = new Map();
+  const uniqueKeys = keys => [...new Set(keys.filter(Boolean))];
+  const runKeys = () => uniqueKeys(run.length ? run : [mode]);
   let manifest, gettingManifest;
   const notify = () => { for (const paint of listeners) paint(); };
   const safe = () => !document.hidden && router.safeForUpdate() === true &&
@@ -132,7 +134,7 @@ function createReleaseController() {
       document.addEventListener(name, stop, { capture: true, signal: lock.signal });
     }
     return {
-      entryKey: mode, packageKeys: run,
+      entryKey: mode, packageKeys: runKeys(),
       drain: () => safety?.drain?.() ?? safe(),
       valid: () => !changed && game.isConnected && seq === router.navSeq && href === location.href && safe(),
       release: () => lock.abort(),
@@ -163,7 +165,7 @@ function createReleaseController() {
     packages.clear();
     offline.dispose();
     offline = createOfflineRun({ built: true, root: base, buildId, manifestSha256: digest, entryKey: mode,
-      packageKeys: run, onChange: () => queueMicrotask(notify) });
+      packageKeys: runKeys(), onChange: () => queueMicrotask(notify) });
     return offline.afterPaint().then(notify);
   }
 
@@ -189,8 +191,8 @@ function createReleaseController() {
         notify();
       },
       prepareOffline: candidate => !offline.state.available ||
-        offline.candidate({ ...candidate, entryKey: mode, packageKeys: run }),
-      pinWorker: (_, message) => offline.candidate({ ...message, packageKeys: [message.entryKey, ...run] }, message.requestId),
+        offline.candidate({ ...candidate, entryKey: mode, packageKeys: uniqueKeys([mode, ...run]) }),
+      pinWorker: (_, message) => offline.candidate({ ...message, packageKeys: uniqueKeys([message.entryKey, ...run]) }, message.requestId),
     });
     digest = manifestSha256;
     failed = false;
@@ -270,9 +272,21 @@ function createReleaseController() {
     signal?.addEventListener('abort', remove, { once: true });
     dialog.showModal();
   }
+  // Story renders the model before opening Settings, then binds it in the
+  // same turn. The open sheet itself blocks safe(). Preserve eligibility for
+  // the Review button only. Review and activation both recheck live safety.
+  let beforeSettings;
+  function panelModel(options) {
+    const inputs = read(options);
+    beforeSettings = inputs.safe;
+    queueMicrotask(() => { beforeSettings = undefined; });
+    return releasePanelModel(inputs);
+  }
   function bindPanel(root, options = {}) {
     const { signal, opener } = options;
-    const inputs = () => read(options);
+    const panel = { ...options, safe: options.safe ?? beforeSettings };
+    beforeSettings = undefined;
+    const inputs = () => read(panel);
     let disposed = false;
     function paint() {
       const html = renderReleasePanel(releasePanelModel(inputs()));
@@ -326,10 +340,10 @@ function createReleaseController() {
   }
   return {
     buildId, afterPaint, cancel, checkForUpdate, activateReadyBuild, bindPanel,
-    panelModel: options => releasePanelModel(read(options)),
+    panelModel,
     offline: {
       get state() { return offline.state; },
-      setRun(keys) { run = [...keys]; offline.setRun(run); },
+      setRun(keys) { run = uniqueKeys(keys); offline.setRun(runKeys()); },
       prepare: () => offline.prepare(), verify: () => offline.verify(), revoke: () => offline.revoke(),
       status: () => offline.status(), invalidate: () => offline.invalidate(),
       table: (key, manifest) => offline.table(key, manifest),

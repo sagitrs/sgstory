@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { arcPublic, createArc, stepArc, storyCopy } from '../../src/engine/arc-run.js';
+import { arcPublic, arcTower, createArc, stepArc, storyCopy } from '../../src/engine/arc-run.js';
 import { campaignCase } from '../fixtures/arc-campaigns.js';
+import { draftHint, effectiveFaceKey, storyFace, upgradeComparison } from '../../src/ui/arc-faces.js';
+import { routeStrip, shopDelta } from '../../src/ui/arc-route-copy.js';
+import { towerModel } from '../../src/ui/tower-view.js';
 import { towerTranslator } from '../../src/ui/tower-copy.js';
 import { arcStage, arcStageText, STAGE_TEXT_KEYS } from '../../src/ui/arc-stage.js';
 import { stageCase, fixtureCopy, fixtureItem, STAGE_CASES, STATES, campaignId, revision, seed }
@@ -404,15 +407,15 @@ test('localized floors, clear draft and inline labels read naturally', () => {
     const en = locale === 'en';
     assert.match(render('doors', locale).html, en ? /F22 · Row 2/ : /22层 · 第 2 行/);
     const draft = render('clear', locale).html;
-    assert.match(draft, en ? />Clear Draft<.*Choose one card/s : />通层选牌<.*选择一张牌/s);
+    assert.match(draft, en ? />Clear Draft<.*>Grit<.*>Skip</s : />通层选牌<.*>斗志<.*>跳过</s);
     assert.doesNotMatch(draft, />(Event|事件)</);
     assert.match(render('relic', locale).html, en ? /Rules: <\/span>/ : /规则：<\/span>/);
     assert.match(render('deploy', locale).html, en ? /Last step: <\/span>/ : /上一步结果：<\/span>/);
   }
 });
 
-function replay(name, count) {
-  const { init, commands } = campaignCase(name, { job: 'warrior', seed: 0 });
+function replay(name, count, seed = 0, job = 'warrior') {
+  const { init, commands } = campaignCase(name, { job, seed });
   return commands.slice(0, count).reduce((state, command) => stepArc(state, command).state, createArc(init));
 }
 
@@ -590,4 +593,228 @@ test('no synthetic shop leave and event pass stays in its original fold', () => 
     assert.equal(open.decision, null);
     assert.equal(open.actions['choice-3'].key, 'pass/-/-');
   }
+});
+
+function projected(index, locale = 'en', job = 'warrior', campaign = 'legacy') {
+  const state = replay(campaign, index, campaign === 'legacy' ? '0' : 0, job);
+  const view = arcPublic(state);
+  const vm = towerModel(arcTower(state), locale === 'en' ? 'en' : 'zh', { arcView: view });
+  const faces = {}, hintByKey = {}, comparison = {};
+  const deck = vm.view.deck;
+  for (const { key, args } of view.choices) {
+    const cardId = args.kind === 'card' ? args.id : args.cardId;
+    if (!cardId) continue;
+    const candidate = storyFace({ cardId }, vm.print);
+    faces[key] = candidate;
+    hintByKey[key] = draftHint({ candidate, deck, locale });
+    comparison[key] = { copies: deck.filter(card =>
+      effectiveFaceKey(storyFace(card, vm.print)) === effectiveFaceKey(candidate)).length };
+  }
+  const flow = { faces, comparison, hintByKey,
+    relicLines: view.relics.map(({ id }) => ({ id, item: vm.item(id) })),
+    stakes: vm.event && { eventId: vm.event.id },
+    route: routeStrip({ ...view, locale, rows: [{ row: view.row + 1, types: ['shop'] }, { row: view.row + 2, types: ['normal'] }] }) };
+  const config = { view, locale, balance: vm.view.gold, formatItem: vm.item, copy: storyCopy, flow };
+  return { view, vm, flow, paint: patch => arcStage({ ...config, ...patch }) };
+}
+
+test('both first rewards expose all real cards, one in-row hint, a single relic and independent Take and Skip', () => {
+  for (const locale of ['zh-CN', 'en']) {
+    for (const job of ['warrior', 'rogue']) {
+      const { flow, paint, view } = projected(job === 'warrior' ? 5 : 13, locale, job);
+      const initial = paint();
+      assert.equal(initial.decision, 'draft');
+      assert.match(initial.html, /data-arc-action="draft-take" disabled/);
+      assert.equal(initial.actions['draft-take'], undefined);
+      assert.equal(initial.actions['draft-skip'].key, 'draft/-/-');
+      assert.equal(initial.html.match(/aria-pressed="false"/g).length, 3);
+      assert.equal(initial.html.match(/data-surface="draft"/g).length, 3);
+      assert.equal(initial.html.match(/class="card-hint"/g).length, 1);
+      assert.match(initial.html, /class="card-hint">[^<]*(?:\+4|多 4|poison|毒)/);
+      assert.match(initial.html, /class="cost" data-cost="0">0/);
+      assert.equal(initial.html.match(/炉裙|Slag Apron/g).length, 1);
+      assert.equal(initial.actions['relic-detail'].value, 'slag-apron');
+      assert.doesNotMatch(initial.html, /data-arc-notice|data-arc-action="more"|data-arc-draft-preview/);
+      assert.deepEqual([...initial.html.matchAll(/data-arc-choice-key="([^"]+)"/g)].map(m => m[1]), view.choices.map(c => c.key));
+      for (const [i, { key }] of view.choices.slice(0, 3).entries()) {
+        flow.selectedKey = key;
+        const { html, actions } = paint();
+        assert.equal(html.match(/aria-pressed="true"/g).length, 1);
+        assert.match(html, /arc-stage-check/);
+        assert.ok(html.includes(flow.faces[key].rules));
+        const n = flow.comparison[key].copies;
+        assert.ok(html.includes(n + ' → ' + (n + 1)));
+        for (const id of ['draft-select', 'draft-detail', 'draft-take']) {
+          assert.deepEqual(actions[id === 'draft-select' ? id + '-' + (i + 1) : id], { kind: 'local', id, value: key });
+        }
+        assert.match(html, /<footer[^>]*>.*draft\/-\/-.*draft-take/s);
+        assert.equal(actions['draft-skip'].kind, 'choice');
+      }
+    }
+  }
+});
+
+test('disabled and missing candidates keep their original positions without padding or stale selection', () => {
+  const { flow, view, paint } = projected(5);
+  const [first, second, , skip] = view.choices;
+  flow.selectedKey = first.key;
+  flow.hintByKey[second.key] = 'Other hint';
+  const choices = [{ ...first, enabled: false, reasonKey: 'alreadyOwned' }, second, skip];
+  const screen = paint({ view: { ...view, choices } });
+  assert.equal(screen.html.match(/data-surface="draft"/g).length, 2);
+  assert.match(screen.html, /data-arc-reason="alreadyOwned"/);
+  assert.doesNotMatch(screen.html, /Other hint|draft-select-1|draft-detail/);
+  assert.equal(screen.actions['draft-select-2'].value, second.key);
+  assert.equal(screen.actions['draft-take'], undefined);
+  const empty = paint({ view: { ...view, choices: [skip] } });
+  assert.doesNotMatch(empty.html, /data-surface="draft"/);
+  assert.equal(empty.actions['draft-skip'].key, skip.key);
+});
+
+test('clear settlement names the lost reward and gives a read-only rank comparison for the Chisel', () => {
+  for (const locale of ['zh-CN', 'en']) {
+    const { flow, paint } = projected(64, locale, 'warrior', 'letter3');
+    flow.selectedKey = 'draft/-/thousand-forge-chisel';
+    const { html, actions } = paint();
+    assert.match(html, locale === 'en' ? /Floor cleared.*Bring.*lose.*Rank 0.*11.*Next rank.*1st play 13/s :
+      /本层结算.*带回.*跳过.*0 阶.*11.*下一阶.*首下 13/s);
+    assert.match(html, /data-cost="2"/);
+    assert.doesNotMatch(html, /data-arc-action="[^"]*upgrade|undefined|min\(/);
+    assert.equal(actions['draft-take'].value, flow.selectedKey);
+  }
+});
+
+test('relic gains deduplicate by id, mark stored items, and escape incoming copy throughout the draft', () => {
+  const { flow, paint } = projected(5, 'zh-CN');
+  const bad = '"><img src=x onerror=bad>';
+  const first = { id: 'a', line: bad, stored: true };
+  flow.relicLines = [first, first, { id: 'b', text: 'Second' }];
+  flow.selectedKey = 'draft/-/grit';
+  flow.faces[flow.selectedKey] = { name: bad, cost: null, rules: bad, keywords: [bad] };
+  flow.hintByKey[flow.selectedKey] = bad;
+  flow.route.position = bad;
+  const { html } = paint();
+  assert.match(html, /data-arc-relic-count="2".*已归仓.*\+1/s);
+  assert.equal(html.match(/data-arc-action="relic-detail"/g).length, 1);
+  assert.match(html, /data-unplayable.*不可打出/s);
+  assert.doesNotMatch(html, /<img src=x|Second/);
+  assert.match(html, /&quot;&gt;&lt;img/);
+});
+
+test('route and door facts follow public rows, quotes and reasons, and only a one-row step animates', () => {
+  const { paint, flow, view } = projected(30);
+  flow.route.motion = { from: 6, to: 7, pace: 'fast' };
+  const screen = paint();
+  assert.equal(screen.decision, 'doors');
+  assert.match(screen.html, /data-arc-route data-arc-step="fast">F21 R7\/11 · 1\/2 seals · No core · Shop → Fight/);
+  assert.match(screen.html, /data-arc-door-risk="normal".*14–18G.*data-arc-door-risk="elite".*38–50G \+ relic/s);
+  flow.route.motion.from = 5;
+  const [first, second] = view.choices;
+  const blocked = paint({ view: { ...view, choices: [
+    { ...first, args: { goldRange: [18, 24] }, enabled: false, reasonKey: 'wrongScene' }, second] } });
+  assert.match(blocked.html, /18–24G.*data-arc-reason="wrongScene"/s);
+  assert.doesNotMatch(blocked.html, /14–18G|data-arc-step/);
+  assert.deepEqual(choiceActions(blocked).map(c => c.key), [second.key]);
+  assert.match(projected(28, 'zh-CN').paint().html, /F21 R6\/11 · 印 1\/2.*data-arc-door-minigame/s);
+});
+
+test('shop quotes separate energy, price and competing purchases, including inaccessible merchandise', () => {
+  const { view, paint, flow } = projected(22, 'en', 'warrior', 'shop');
+  const before = paint();
+  assert.doesNotMatch(before.html, /data-arc-stakes|data-surface="shop"/);
+  flow.stakes = shopDelta({ gold: 30, price: 25, materialId: 'sealed-forge-core', materialPrice: 30, action: 'smith' });
+  const open = paint({ local: { expanded: true } });
+  assert.match(open.html, /Balance 30G.*Smithing leaves 5 G, 25 G short of the Sealed Forge Core/s);
+  assert.match(open.html, /Affordable · 5 G left.*Affordable · 0 G left/s);
+  assert.equal(open.html.match(/data-surface="shop"/g).length, 2);
+  assert.match(open.html, /data-surface="shop".*data-cost="1".*Cost 50G.*Short 20 G.*Short 170 G/s);
+  assert.equal(open.actions['choice-7'].key, 'observe/shop-counter/-');
+  for (const screen of [before, open]) {
+    assert.equal(screen.actions['choice-1'].key, 'smith/-/-');
+    assert.equal(screen.actions['choice-2'].key, 'buy/good/-');
+    assert.equal(screen.actions['shop-leave'].key, 'pass/-/-');
+    assert.match(screen.html, /<footer[^>]*><button[^>]*shop-leave/);
+  }
+  flow.stakes = null;
+  for (const reasonKey of ['soldOut', 'alreadyUsed', 'jobLocked', 'exclusive', 'no-target']) {
+    const choices = [{ ...view.choices[0], enabled: false, reasonKey }, ...view.choices.slice(1)];
+    const { html, actions } = paint({ view: { ...view, choices } });
+    const row = html.match(/<li[^>]+data-arc-choice="smith[^]*?<\/li>/)[0];
+    assert.ok(row.includes('data-arc-reason="' + reasonKey + '"'));
+    assert.doesNotMatch(row, /Affordable|Short|data-arc-action/);
+    assert.equal(actions['choice-1'], undefined);
+  }
+  assert.match(projected(18, 'zh-CN').paint().html, /余额 6G.*alreadyUsed.*差 24 G/s);
+});
+
+test('Bardin and Ironback show three bargains before expanding readers and keep the actual pass pinned', () => {
+  for (const locale of ['en', 'zh-CN']) {
+    const en = locale === 'en';
+    for (const index of [16, 29]) {
+      const { paint, view } = projected(index, locale);
+      const { html, decision, actions } = paint();
+      assert.equal(decision, 'event');
+      assert.match(html, /data-arc-primary-count="3"/);
+      if (index === 16) {
+        assert.match(html, en ? /knee brace.*7 HP.*Upgrade one card.*60G.*Give one eligible relic.*Slag Apron/s :
+          /护膝.*7 HP.*选一张强化.*60G.*交出一件合格遗物.*炉裙/s);
+        assert.match(html, /data-arc-picker="native"/);
+      } else {
+        assert.match(html, en ? /under the slab.*7 HP.*Recover parts.*45G.*common card.*\+25G/s :
+          /石板下.*7 HP.*找回备件.*45G.*普通牌.*\+25G/s);
+      }
+      assert.match(html, /data-arc-reason="notEnoughGold"/);
+      assert.doesNotMatch(html, /Free|免费|Short 0|差 0|talk\/|attack\/|observe\//);
+      assert.equal(actions['choice-2'], undefined);
+      const open = paint({ local: { dialog: 'more' } });
+      assert.match(open.html, /data-arc-more="open".*talk\/.*attack\/[^>]*data-arc-confirm="true".*observe\//s);
+      for (const screen of [open, { html, actions }]) {
+        assert.match(screen.html, /<footer[^>]*><button[^>]*data-arc-action="event-leave"/);
+        assert.deepEqual(screen.actions['event-leave'], { kind: 'choice', key: 'pass/-/-' });
+      }
+      for (const patch of [{ scene: 'district' }, { scene: 'revisit' }, { pending: { kind: 'contract' } },
+        { choices: view.choices.filter(c => c.key !== 'pass/-/-') }]) {
+        assert.doesNotMatch(paint({ view: { ...view, ...patch } }).html, /event-leave/);
+      }
+    }
+  }
+});
+
+test('campfire gives the HP result and tradeoff before resting, with a legal comparison and alternatives', () => {
+  for (const locale of ['en', 'zh-CN']) {
+    for (const index of [37, 44]) {
+      const { flow, vm, view, paint } = projected(index, locale);
+      const [heal, upgrade] = view.choices;
+      const best = upgradeComparison({ deck: vm.view.deck, eligibleIds: upgrade.picker.ids, print: vm.print, locale });
+      flow.rest = { before: vm.view.hp, after: vm.view.maxHP, key: heal.key, heal: heal.args.heal, best };
+      flow.comparison = index === 37 ? best : null;
+      const { decision, html, actions } = paint();
+      assert.equal(decision, 'rest');
+      assert.match(html, /data-arc-campfire><svg/);
+      assert.match(html, index === 37 ? /(?:Rest|休整) \+11 HP · 69 → 80/ :
+        /(?:Full|已满) 80 → 80 · (?:Rest and move on|休整并前进)/);
+      assert.match(html, /(?:Skips upgrade this stop|本次放弃强化).*data-arc-choice-key="rest\/-\/-"/s);
+      assert.match(html, /data-arc-choice-key="rest\/-\/upgrade".*data-arc-picker="card".*data-arc-comparison/s);
+      assert.ok(html.includes(best.deltaText));
+      assert.deepEqual(actions['choice-1'], { kind: 'choice', key: heal.key });
+      assert.ok(choiceActions({ actions }).some(c => c.key === 'pass/-/-'));
+      if (index === 44) assert.match(html, /data-arc-choice-key="work\/-\/-"/);
+      assert.match(paint({ local: { expanded: true } }).html, /observe\/rest-bench/);
+    }
+  }
+});
+
+test('null flow retains legacy decisions and action paths, without structural filler in either locale', () => {
+  for (const locale of ['en', 'zh']) {
+    for (const name of STAGE_CASES) {
+      const legacy = render(name, locale);
+      assert.deepEqual(render(name, locale, { flow: null }), legacy);
+      assert.doesNotMatch(legacy.html, /先列出?两项|说明何时|代价 免费|Cost Free|Each door shows|Two clear choices|Choose one card to keep/);
+    }
+  }
+  const endpoint = arcStage({ view: f0, copy: storyCopy, formatItem: id => ({ name: id }), flow: { route: 'F21 R11/11' } });
+  assert.equal(endpoint.decision, 'endpoint');
+  assert.equal(endpoint.actions['endpoint-duel'].key, 'duel/colossus/-');
+  assert.equal(endpoint.actions['endpoint-freight'].key, freight.key);
+  assert.doesNotMatch(endpoint.html, /event-leave|shop-leave/);
 });

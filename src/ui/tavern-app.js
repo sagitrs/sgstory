@@ -117,6 +117,7 @@ function mountSceneArt(cold = false) {
   const view = projection.receipt ?? projection.scene.view;
   const artData = { keeperTipsy: view.keeperTipsy };
   if (!projection.receipt && ['tray', 'play', 'pick'].includes(view.phase)) {
+    artData.hand = view.hand.map(({ slot, id }) => ({ slot, id }));
     artData.tray = [...view.tray];
     artData.cups = view.cups.map(({ slot, id }) => ({ slot, id }));
   }
@@ -134,6 +135,10 @@ function mountSceneArt(cold = false) {
     const slot = Number(box.dataset.artBox);
     const id = artData.cups.length ? artData.cups.find(cup => cup.slot === slot)?.id : artData.tray[slot];
     paintPantheonArt(id ? 'brew-' + id : 'cup-cloche', box, signal, true);
+  }
+  for (const box of scene.querySelectorAll('[data-tarot-art-slot]')) {
+    const card = artData.hand?.find(card => card.slot === Number(box.dataset.tarotArtSlot));
+    if (card) paintPantheonArt('tarot-' + card.id, box, signal, true);
   }
   const load = setTimeout(mount, 100);
   signal.addEventListener('abort', () => clearTimeout(load), { once: true });

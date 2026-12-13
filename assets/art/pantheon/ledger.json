@@ -464,6 +464,270 @@
         0.636953339465449
       ],
       "distribution": "original-nano-banana-curated-for-sgstory"
+    },
+    {
+      "path": "assets/art/pantheon/tarot-hermes.webp",
+      "key": "tarot-hermes",
+      "group": "tarot",
+      "source": "pantheon-art-raw/tarot-hermes.png",
+      "sourceSha256": "aa75e0218c05666722d25ead2c507ee5ef16a00bd369812b254e3dc22bdda1b1",
+      "anchor": "pantheon-art-raw/tarot-heracles.png",
+      "anchorRole": "frame palette",
+      "promptId": "tarot-hermes_ritual_v1",
+      "canvas": [
+        256,
+        384
+      ],
+      "format": "webp",
+      "alpha": true,
+      "bytes": 34112,
+      "sha256": "f9ca5eec84369a00b27608fa898b849b25a71177b806154808d4b1c3fa6f14c1",
+      "safeBounds": [
+        0.015625,
+        0.015625,
+        0.984375,
+        0.984375
+      ],
+      "contact": [
+        0.5,
+        0.96875
+      ],
+      "aim": [
+        0.5,
+        0.4375
+      ],
+      "distribution": "original-nano-banana-curated-for-sgstory"
+    },
+    {
+      "path": "assets/art/pantheon/tarot-hecate.webp",
+      "key": "tarot-hecate",
+      "group": "tarot",
+      "source": "pantheon-art-raw/tarot-hecate.png",
+      "sourceSha256": "d186b8bff971914a72fe3e93c9cee1ae04c2950869f5dcc9fa6c6eb1a76aa8c4",
+      "anchor": "pantheon-art-raw/tarot-heracles.png",
+      "anchorRole": "frame palette",
+      "promptId": "tarot-hecate_ritual_v1",
+      "canvas": [
+        256,
+        384
+      ],
+      "format": "webp",
+      "alpha": true,
+      "bytes": 34812,
+      "sha256": "9e880f1b6c85499444533e9efefcf7d57f698bf555ceffbc2b9284f5fb166efe",
+      "safeBounds": [
+        0.015625,
+        0.015625,
+        0.984375,
+        0.984375
+      ],
+      "contact": [
+        0.5,
+        0.96875
+      ],
+      "aim": [
+        0.5,
+        0.4375
+      ],
+      "distribution": "original-nano-banana-curated-for-sgstory"
+    },
+    {
+      "path": "assets/art/pantheon/tarot-dionysus.webp",
+      "key": "tarot-dionysus",
+      "group": "tarot",
+      "source": "pantheon-art-raw/tarot-dionysus.png",
+      "sourceSha256": "d20182d45a0d7916269223feab84ff2a4ad8bd58cb78881ecfb6af33e4550f7a",
+      "anchor": "pantheon-art-raw/tarot-heracles.png",
+      "anchorRole": "frame palette",
+      "promptId": "tarot-dionysus_ritual_v1",
+      "canvas": [
+        256,
+        384
+      ],
+      "format": "webp",
+      "alpha": true,
+      "bytes": 34518,
+      "sha256": "a77d9bb82b83676d8f55fac88b7b1196324a64fd3082997df4fbbc473faa99e7",
+      "safeBounds": [
+        0.015625,
+        0.015625,
+        0.984375,
+        0.984375
+      ],
+      "contact": [
+        0.5,
+        0.96875
+      ],
+      "aim": [
+        0.5,
+        0.4375
+      ],
+      "distribution": "original-nano-banana-curated-for-sgstory"
+    },
+    {
+      "path": "assets/art/pantheon/tarot-ares.webp",
+      "key": "tarot-ares",
+      "group": "tarot",
+      "source": "pantheon-art-raw/tarot-ares.png",
+      "sourceSha256": "4ad3d1ebc5e17244b5cfc6370ea0c9fc68b6913edc9e7cf9bc92b64ee028a4dc",
+      "anchor": "pantheon-art-raw/tarot-heracles.png",
+      "anchorRole": "frame palette",
+      "promptId": "tarot-ares_ritual_v1",
+      "canvas": [
+        256,
+        384
+      ],
+      "format": "webp",
+      "alpha": true,
+      "bytes": 34896,
+      "sha256": "807ff096187f7096af9efde9796b712299704945f3426d2045472964d14dacd9",
+      "safeBounds": [
+        0.015625,
+        0.015625,
+        0.984375,
+        0.984375
+      ],
+      "contact": [
+        0.5,
+        0.96875
+      ],
+      "aim": [
+        0.5,
+        0.4375
+      ],
+      "distribution": "original-nano-banana-curated-for-sgstory"
+    },
+    {
+      "path": "assets/art/pantheon/tarot-heracles.webp",
+      "key": "tarot-heracles",
+      "group": "tarot",
+      "source": "pantheon-art-raw/tarot-heracles.png",
+      "sourceSha256": "ae3f015b43f944f84934d3b9a3ae7f589bf2ed53c3ae38304cf7124fb6273f3d",
+      "anchor": "assets/art/pantheon/brew-heracles.webp",
+      "anchorRole": "metal palette",
+      "promptId": "tarot-heracles_ritual_v1",
+      "canvas": [
+        256,
+        384
+      ],
+      "format": "webp",
+      "alpha": true,
+      "bytes": 35494,
+      "sha256": "3db6ae48efe09329a1d0f08064fc127fc387114b8bec3be315d0ced87699a132",
+      "safeBounds": [
+        0.015625,
+        0.015625,
+        0.984375,
+        0.984375
+      ],
+      "contact": [
+        0.5,
+        0.96875
+      ],
+      "aim": [
+        0.5,
+        0.4375
+      ],
+      "distribution": "original-nano-banana-curated-for-sgstory"
+    },
+    {
+      "path": "assets/art/pantheon/tarot-zeus.webp",
+      "key": "tarot-zeus",
+      "group": "tarot",
+      "source": "pantheon-art-raw/tarot-zeus.png",
+      "sourceSha256": "a3f7662a2e94b7b5b410ec6eb646d947723e46c77ee888410ab4b80ef7f8a0d2",
+      "anchor": "pantheon-art-raw/tarot-heracles.png",
+      "anchorRole": "frame palette",
+      "promptId": "tarot-zeus_ritual_v1",
+      "canvas": [
+        256,
+        384
+      ],
+      "format": "webp",
+      "alpha": true,
+      "bytes": 33182,
+      "sha256": "94148e8c3b8a237f9b31ea9c85df64f2b018807c4d43b7ef4ecd91d03b8304bc",
+      "safeBounds": [
+        0.015625,
+        0.015625,
+        0.984375,
+        0.984375
+      ],
+      "contact": [
+        0.5,
+        0.96875
+      ],
+      "aim": [
+        0.5,
+        0.4375
+      ],
+      "distribution": "original-nano-banana-curated-for-sgstory"
+    },
+    {
+      "path": "assets/art/pantheon/tarot-cupid.webp",
+      "key": "tarot-cupid",
+      "group": "tarot",
+      "source": "pantheon-art-raw/tarot-cupid.png",
+      "sourceSha256": "0e98d4ed3cdcaa12c80eb91cee6742e6ccb72bed0e01edf71609985f5ca1e03a",
+      "anchor": "pantheon-art-raw/tarot-heracles.png",
+      "anchorRole": "frame palette",
+      "promptId": "tarot-cupid_ritual_v1",
+      "canvas": [
+        256,
+        384
+      ],
+      "format": "webp",
+      "alpha": true,
+      "bytes": 34932,
+      "sha256": "7f62e1cf832e0c23da409d2e42c83a677b87bab66cc72ba904d7d589d8db9722",
+      "safeBounds": [
+        0.015625,
+        0.015625,
+        0.984375,
+        0.984375
+      ],
+      "contact": [
+        0.5,
+        0.96875
+      ],
+      "aim": [
+        0.5,
+        0.4375
+      ],
+      "distribution": "original-nano-banana-curated-for-sgstory"
+    },
+    {
+      "path": "assets/art/pantheon/tarot-back.webp",
+      "key": "tarot-back",
+      "group": "tarot",
+      "source": "pantheon-art-raw/tarot-back.png",
+      "sourceSha256": "d44a16aac93d059c0cd8950dc7b6adb662ad741d3663275ffa760cf51b2cc60d",
+      "anchor": "pantheon-art-raw/tarot-heracles.png",
+      "anchorRole": "frame palette",
+      "promptId": "tarot-back_ritual_v1",
+      "canvas": [
+        256,
+        384
+      ],
+      "format": "webp",
+      "alpha": true,
+      "bytes": 26778,
+      "sha256": "14db1a2991f558e358658bff188ec9934fe1e9aa1454cf67f31e195837cb774b",
+      "safeBounds": [
+        0.015625,
+        0.015625,
+        0.984375,
+        0.984375
+      ],
+      "contact": [
+        0.5,
+        0.96875
+      ],
+      "aim": [
+        0.5,
+        0.4375
+      ],
+      "distribution": "original-nano-banana-curated-for-sgstory"
     }
   ]
 }

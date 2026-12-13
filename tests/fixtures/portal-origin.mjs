@@ -88,7 +88,8 @@ const paths = {
     '/src/ui/styles/tavern.css', ...js('ui/components', 'primitives'),
     ...js('ui', 'pantheon-art pantheon-audio pantheon-fx'),
     ...images('pantheon', `table-backdrop keeper-calm keeper-flushed keeper-reeling keeper-ko
-      brew-hermes brew-hecate brew-dionysus brew-ares brew-heracles brew-zeus brew-cupid cup-cloche cup-smashed`),
+      brew-hermes brew-hecate brew-dionysus brew-ares brew-heracles brew-zeus brew-cupid cup-cloche cup-smashed
+      tarot-hermes tarot-hecate tarot-dionysus tarot-ares tarot-heracles tarot-zeus tarot-cupid tarot-back`),
     ...images('cards', 'grit twin-cut cleave opening marked-cut riposte brace hold-fast shield-bash venom-blade deadly-flask viper-strike quick-shiv fan-of-knives blade-dance blur-step caltrops evasive-roll'),
     ...js('engine', `combat effects floor-pack-deal forge-overheat job-policy pantheon-cup-duel kiln-cup-duel dwarven-vein-dig dwarven-saboteur-duel lab-run-policy minigames rng run
       sandbox-deal sandbox-policy serialize tavern topology types world-climb-combat world-climb-events world-climb-map

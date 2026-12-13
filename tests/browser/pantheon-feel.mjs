@@ -12,7 +12,7 @@ import { PANTHEON_ART, drunkTier, keeperPose } from '../../src/ui/pantheon-art.j
 import { PANTHEON_SOUND_KEY as sound } from '../../src/ui/pantheon-audio.js';
 import { planPantheon } from '../../src/ui/pantheon-fx.js';
 import { TAVERN_KEY as key, tavernCodec } from '../../src/ui/tavern-storage.js';
-import { cycles, events, parity, states, view } from '../fixtures/pantheon-feel.js';
+import { cycles, events, fullHands, ritualEvents, parity, states, view } from '../fixtures/pantheon-feel.js';
 import { portalOrigin, watch } from '../fixtures/portal-origin.mjs';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
@@ -22,7 +22,7 @@ const eq = assert.deepEqual;
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const pin = () => [git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD^{tree}'), git('status', '--short')];
 const baseline = pin(), bin = process.env.CHROME_BIN ?? process.env.CHROMIUM_BIN ?? 'chromium';
-const cases = { motion, storage, audio, art };
+const cases = { motion, ritual, storage, audio, art };
 let selected, dir;
 const args = process.argv.slice(2);
 while (args.length) {
@@ -45,7 +45,16 @@ while (args.length) {
 const cinema = '#tavern-page > [data-cinema]', lobby = '.tavern-lobby';
 const button = id => control('pantheon-' + id);
 const slot = i => `[data-cup-slot="${i}"]`, tarot = i => `[data-tarot-slot="${i}"]`;
-const ready = (p, selector = cinema) => p.until(s => !window.loading &&
+// Keep the shared three-second poll for short UI operations only.
+async function waitTurn(p, test, ...args) {
+  const deadline = p.turnDeadline ?? performance.now() + 4600;
+  do {
+    if (await p.evaluate(test, ...args)) return;
+    await sleep(15);
+  } while (performance.now() < deadline);
+  throw Error('Turn timeout ' + test + JSON.stringify(p.errors));
+}
+const ready = (p, selector = cinema) => waitTurn(p, s => !window.loading &&
   document.querySelector(s)?.checkVisibility({ visibilityProperty: true }) &&
   !document.querySelector('[data-pending],[data-checking],[data-suspended],[data-cinema-masked],[data-pantheon-fx]'), selector);
 const read = async p => tavernCodec.decode(await raw(p, key)).run.state;
@@ -56,9 +65,14 @@ const media = (p, reduce) => p.command('Emulation.setEmulatedMedia',
 const touch = (p, type, ...touchPoints) => p.command('Input.dispatchTouchEvent', { type, touchPoints });
 const artPath = '/assets/art/pantheon/';
 const requests = p => p.audit.filter(r => r.path.includes(artPath)).map(r => r.path);
-const idleArt = p => p.until(path => new Set(performance.getEntriesByType('resource')
-  .filter(e => e.name.includes(path)).map(e => e.name)).size === 14 &&
-  [...document.querySelectorAll('[data-art-key]')].every(el => el.querySelector('img')?.naturalWidth), artPath);
+const idleArt = p => p.until(path => {
+  const urls = new Set(performance.getEntriesByType('resource').filter(e => e.name.includes(path)).map(e => e.name));
+  const boxes = [...document.querySelectorAll('[data-cinema] [data-art-key]')];
+  const count = document.querySelectorAll('[data-tarot-slot]').length;
+  return urls.size === 22 && document.querySelectorAll('[data-art-box]').length === 3 &&
+    boxes.length === 5 + 2*count && boxes.every(box => painted(box) && (box.hasAttribute('data-mini-slot') ||
+      box.firstElementChild.checkVisibility({ visibilityProperty:true, opacityProperty:true })));
+}, artPath);
 
 async function go(p, url = '/tavern.html', selector = lobby) {
   await navigate(p, url);
@@ -67,6 +81,7 @@ async function go(p, url = '/tavern.html', selector = lobby) {
 }
 
 async function load(p, state, locale = 'en') {
+  delete p.turnDeadline;
   const bytes = tavernCodec.encode(state);
   await p.evaluate((key, bytes, lang, route) => {
     window.loading = true;
@@ -92,6 +107,8 @@ async function activate(p, e, method = 'tap') {
     for (const i of mine) await p.tap(slot(i));
   }
   const sel = button(arg == null ? verb.slice(7) : 'confirm');
+  const mode = await p.evaluate(() => document.querySelector('[data-cinema]').dataset.pace);
+  p.turnDeadline = performance.now() + planPantheon(e, e.after, mode).duration + 250 + 2*16.67 + 300;
   if (method === 'tap') await p.tap(sel);
   else if (method === 'click') await press(p, sel);
   else {
@@ -109,6 +126,7 @@ function snapshot(state) {
 
 async function settled(p, state) {
   await ready(p);
+  delete p.turnDeadline;
   eq(await read(p), state);
   const { pose, tier } = snapshot(state), v = view(state);
   const ui = await p.evaluate(() => {
@@ -139,22 +157,36 @@ async function settled(p, state) {
 function probe() {
   if (!location.pathname.endsWith('/tavern.html')) return;
   const log = window.trace = { runs: [], refs: [], flashes: 0, calls: 0, masks: 0, layers: 0, announcements: [] };
-  const native = Element.prototype.animate;
+  window.painted = box => {
+    if (!box.dataset.artKey.startsWith('tarot-')) return box.querySelector(':scope > img')?.naturalWidth > 0;
+    const canvas = box.querySelector(':scope > canvas[data-painted=true]');
+    return !!canvas && canvas.getContext('2d').getImageData(canvas.width/2, canvas.height/2, 1, 1).data[3] > 0;
+  };
+  const native = Element.prototype.animate, timing = new WeakMap();
   Element.prototype.animate = function (frames, options) {
     const a = native.call(this, frames, options);
+    timing.set(a, options);
     log.calls++;
     if (this.matches('[data-pantheon-fx]')) {
       const run = { start: performance.now(), duration: options.duration, finished: false,
         props: [...this.querySelectorAll('[data-fx]')].map(n => n.dataset.fx),
         tracks: this.getAnimations({ subtree: true }).filter(x => x !== a).map(x => {
-          const el = x.effect.target, { delay, duration } = x.effect.getTiming();
-          return [el.dataset.fx, delay, duration, el.dataset.artKey, el.textContent,
-            x.effect.getKeyframes().map(f => [f.transform, f.opacity, f.computedOffset])];
+          const el = x.effect.target, { delay = 0, duration } = timing.get(x) ?? x.effect.getTiming();
+          return [el.dataset.fx, delay, duration, el.dataset.artKey ?? el.querySelector('[data-art-key]')?.dataset.artKey ??
+            el.closest('[data-art-key]')?.dataset.artKey, el.textContent,
+            x.effect.getKeyframes().map(f => [f.transform, f.opacity, f.computedOffset]), el.tagName, el.closest('[data-fx]')?.dataset.fx];
         }) };
       log.runs.push(run);
+      if (log.loseFinish) Object.defineProperty(a, 'onfinish', { set() { log.suppressed = true; } });
       a.addEventListener('finish', () => { run.finished = true; });
     }
     return a;
+  };
+  // Timestamp removal synchronously, before the host repaints the published hand.
+  const remove = Element.prototype.remove;
+  Element.prototype.remove = function () {
+    if (this.matches('[data-pantheon-fx]') && log.runs.length) log.runs.at(-1).end = performance.now();
+    return remove.call(this);
   };
   const visible = () => document.querySelector('[data-cinema]')?.checkVisibility({ visibilityProperty: true });
   new MutationObserver(records => {
@@ -165,9 +197,8 @@ function probe() {
         for (const n of r.addedNodes) if (n.textContent) log.announcements.push(n.textContent);
       }
       for (const n of r.removedNodes) {
-        if (n.matches?.('[data-pantheon-fx]') && log.runs.length) log.runs.at(-1).end = performance.now();
         if (n.matches?.('[data-pantheon-fx],[data-cinema]')) {
-          for (const el of [n, ...n.querySelectorAll('[data-art-key],[data-fx],img')]) log.refs.push(new WeakRef(el));
+          for (const el of [n, ...n.querySelectorAll('[data-art-key],[data-fx],img,canvas')]) log.refs.push(new WeakRef(el));
         }
       }
     }
@@ -199,8 +230,8 @@ async function pace(p, id) {
   eq(await raw(p, COMBAT_PACE_KEY), id);
 }
 
-async function targets(p, exercise = true) {
-  const [rects, errors] = await p.evaluate(() => {
+async function targets(p, exercise = true, corners = false) {
+  const [rects, errors] = await p.evaluate(corners => {
     const errors = [];
     const measure = window.measure = () => [...document.querySelectorAll('[data-cinema] button')].map(el => {
       const { x, y, width, height } = el.getBoundingClientRect();
@@ -213,15 +244,18 @@ async function targets(p, exercise = true) {
     for (const el of document.querySelectorAll('[data-cinema] button')) {
       const { left, right, top, bottom, width, height } = el.getBoundingClientRect();
       const x = left + width / 2, y = top + height / 2;
-      for (const [a,b] of [[x,y],[left+3,y],[right-3,y],[x,top+3],[x,bottom-3]]) {
+      const points = [[x,y],[left+3,y],[right-3,y],[x,top+3],[x,bottom-3]];
+      if (corners) for (const a of [left+3,right-3]) for (const b of [top+3,bottom-3]) points.push([a,b]);
+      for (const [a,b] of points) {
         if (!el.contains(document.elementFromPoint(a,b))) errors.push([el.dataset.control,a,b]);
       }
     }
-    document.addEventListener('pointerdown', e => {
+    if (!window.measuring) document.addEventListener('pointerdown', e => {
       window.down = [e.target.closest('button')?.dataset.control, measure()];
     }, true);
+    window.measuring = true;
     return [measure(), errors];
-  });
+  }, corners);
   eq(errors, []);
   assert.ok(rects.length);
   for (const [id, x, y, w, h] of rects) {
@@ -229,11 +263,17 @@ async function targets(p, exercise = true) {
     if (!exercise) continue;
     await touch(p, 'touchStart', { x: x + w / 2, y: y + h / 2 });
     try {
-      eq(await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() =>
-        resolve([window.down, measure()])))), [[id, rects], rects], id);
+      eq(await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() =>
+        resolve([window.down, measure()]))))), [[id, rects], rects], id);
     } finally { await touch(p, 'touchCancel'); }
   }
   return rects;
+}
+
+function acts(plan) {
+  const at = (...names) => plan.cues.find(c => names.includes(c.kind)).at;
+  const T1 = at('playerSweep'), T2 = at('essence','noDraw'), T3 = at('fade');
+  return { T1,T2,T3,B:T2-T1,D:plan.duration-T3 };
 }
 
 function choreography(e, mode, run) {
@@ -243,6 +283,12 @@ function choreography(e, mode, run) {
   eq(duration, plan.duration);
   assert.ok(run.finished && Math.abs(end - start - duration) <= 2000 / 60,
     JSON.stringify({ mode, command, duration, actual: end - start, finished: run.finished }));
+  const exact = (name, from, to, key) => {
+    const t = tracks.find(([k, at, length, art]) =>
+      k === name && at === from && length === to - from && (!key || art === key));
+    assert.ok(t, JSON.stringify({ name, from, to, key, observed: tracks.filter(t => t[0] === name) }));
+    return t;
+  };
   const has = name => props.includes(name);
   const track = (name, at) => tracks.find(([kind, delay]) => name === kind && at === delay);
   const fast = mode === 'fast';
@@ -250,38 +296,76 @@ function choreography(e, mode, run) {
   for (const name of ['overkill', 'coins']) eq(has(name), after.overkill);
   if (after.overkill) {
     eq(props.filter(k => k === 'coins').length, 6);
-    assert.match(tracks.find(t => t[0] === 'overkill')[4], /Overkill \+7/);
+    eq(tracks.find(t => t[0] === 'overkill')[4], 'Overkill +' + (after.keeperTipsy-15));
   }
   if (command[0] === 'mg-cup-take') {
     const { last } = after;
-    assert.ok(track('reach', fast ? 70 : 220));
+    const { T1, T2, T3, B } = acts(plan);
+    const time = (s,f) => fast ? f : s;
+    const solo = !last.mine.length, dual = last.mine.length === 2;
+    const sip = solo ? time(860,290) : time(650,210);
+    const split = solo ? T1 : dual ? time(990,302) : time(1080,360);
+    exact('reach', solo ? time(540,180) : time(320,105), solo ? sip : time(520,165));
     eq(has('wardSave'), last.saved);
     eq(has('wardBreak'), last.trialIds.includes('ward') && last.keeperTipsy >= 19);
-    const salute = tracks.filter(([kind, delay]) => kind?.startsWith('brew-') && delay === (fast ? 280 : 880));
-    const pointsWin = before.round === 9 && after.outcome === 'win' && after.keeperTipsy < 15;
-    eq(salute.length, Number(pointsWin));
-    if (pointsWin) {
+    if (before.round === 9 && after.outcome === 'win' && after.keeperTipsy < 15) {
       const brew = 'brew-' + last.faces[last.mine[0] ?? last.opponent].id;
-      eq([salute[0][0], salute[0][3]], [brew, brew]);
-      assert.match(salute[0][5].at(-1)[0], /-32px\) rotate\(10deg\) scale\(1\.1\)/);
+      assert.match(exact(brew,T3,duration,brew)[5].at(-1)[0], /-32px\) rotate\(10deg\) scale\(1\.1\)/);
     }
     eq(has('passout'), after.playerTipsy >= before.playerMaxTipsy);
-    eq(has('shield'), last.smashed !== null);
+    eq(has('shield'), solo || !!after.trialIds?.includes('ward'));
     eq(has('tether'), last.transfer > 0);
-    const sip = fast ? 120 : 380;
+    eq(has('retract'), before.finisher === 'cupid' && !last.transfer);
+    eq(has('reverse'), last.trialIds.includes('reverse') || !!after.trialIds?.includes('reverse'));
     for (const [kind, indices] of [['keeperSip', [last.opponent]], ['sip', last.mine]]) {
-      const cups = tracks.filter(t => t[0] === kind);
-      eq(cups.map(t => [t[1], t[3]]), indices.map(i => [sip, 'brew-' + last.faces[i].id]));
-      for (const t of cups) {
-        const y = Number(t[5].at(-1)[0].match(/,\s*(-?[\d.]+)px/)[1]);
-        assert.ok(kind === 'sip' ? y > 0 : y < 0);
+      eq(tracks.filter(t => t[0] === kind).length, indices.length);
+      for (const [i,slot] of indices.entries()) {
+        const t = exact(kind, i ? split : sip, i ? T1 : split, 'brew-' + last.faces[slot].id);
+        assert.match(t[5][2][0], kind === 'sip' ? /rotate\(17deg/ : /rotate\(-22deg/);
+        const gulp = solo ? time(1160,395) : !dual ? time(880,292) : i ? time(1230,369) : time(855,264);
+        eq(Math.round(t[1] + t[2]*t[5][2][2]), gulp);
       }
     }
+    let meters = 0;
+    for (const side of ['player','keeper']) {
+      const delta = last[side+'Tipsy'] - before[side+'Tipsy'];
+      eq(has(side+'Delta'), !!delta);
+      if (delta) {
+        meters++;
+        eq(exact(side+'Delta',T1,T2)[4], (delta < 0 ? '-' : '+') + Math.abs(delta));
+      }
+    }
+    eq(tracks.filter(t => t[0] === 'meter').map(t => t.slice(1,3)), Array(meters).fill([T1,Math.round(.68*B)]));
     eq(props.filter(k => ['receive','recap'].includes(k)).length, last.received.length);
-    eq(tracks.filter(t => t[0] === 'meter').map(t => t[1]), Array(2).fill(fast ? 140 : 440));
+    for (const [i,id] of last.received.entries()) {
+      const a = T2 + i*time(150,40), face = 'tarot-' + id;
+      const front = a+time(370,120), fly = a+time(dual ? 810 : 740,250);
+      const arrival = a+time(dual ? 1010 : 940,320);
+      exact('essence',a,a+time(210,60));
+      exact('tarotBack',a+time(120,30),a+time(290,90),'tarot-back');
+      const flip = exact('flip',a+time(210,60),front,face);
+      eq(flip[5].map(f => f[1]), ['0','0','1','1']);
+      const hold = exact('manifest',front,fly,face);
+      eq(hold[5][0].slice(0,2),hold[5][1].slice(0,2));
+      const pair = PANTHEON_PAIRS.find(p => p.id === id);
+      const min = after.outcome ? pair.min : after.hand[before.hand.length-last.discarded.length+i].min;
+      for (const word of [pair.tarot.en, pair.drink.en, '≥'+min]) assert.ok(hold[4].includes(word),hold[4]);
+      exact(after.outcome ? 'recap' : 'receive',fly,arrival,face);
+      exact(after.outcome ? 'review' : 'landed',arrival,duration,face);
+    }
+    for (const id of last.discarded) exact('discard',T2,T2+time(240,80),'tarot-'+id);
+    if (!after.outcome) {
+      const unlocks = before.hand.slice(last.discarded.length).filter((old,i) =>
+        before.playerTipsy < old.min && after.playerTipsy >= after.hand[i].min && !after.hand[i].locked);
+      eq(tracks.filter(t => t[0] === 'unlock').map(t => t[1]),unlocks.map(() => T3-time(110,40)));
+    }
     for (const id of after.trialIds ?? []) {
-      assert.ok(track('trial', duration - (fast ? 48 : 150)) && has(id), id);
-      if (id === 'fog') eq(tracks.filter(t => t[0] === 'fog').map(t => t[4]), after.hand.map(c => '≥' + c.min));
+      const stamp = track('trial', T3);
+      assert.ok(stamp && stamp[4].toLowerCase().includes(id),id);
+      if (id === 'seal') eq(tracks.filter(t => t[0] === 'seal' && t[1] === T3).length,
+        after.hand.filter(c => c.why === 'seal').length);
+      else assert.ok(has(id === 'ward' ? 'shield' : id),id);
+      if (id === 'fog') eq(tracks.filter(t => t[0] === 'fog' && t[1] === T3).map(t => t[4]), after.hand.map(c => '≋ ≥' + c.min));
     }
   } else {
     assert.ok(!has('reach') && !has('trial'));
@@ -289,9 +373,23 @@ function choreography(e, mode, run) {
       const id = before.hand[command[1][0]].id;
       const prop = { hermes: 'eye', zeus: 'astrolabe', heracles: 'double', hecate: 'moon',
         ares: 'ring', cupid: 'ring', dionysus: 'ring' }[id];
-      assert.ok(has(prop) && has('cast'), id);
+      const hero = fast ? 88 : 250, release = fast ? 166 : 490;
+      const face = 'tarot-' + id;
+      exact('cast',before.trialIds.includes('toll') ? (fast ? 30 : 90) : 0,hero,face);
+      const hold = exact('hero',hero,release,face);
+      assert.ok(hold[4].includes('≥'+before.hand[command[1][0]].min));
+      eq(hold[5][0].slice(0,2),hold[5][1].slice(0,2));
+      exact('release',release,release+Math.round(.25*(duration-release)),face);
+      assert.ok(track(prop,release+(['moon','double'].includes(prop) ? Math.round(.6*(duration-release)) : 0)),id);
       eq(has('toll'), before.trialIds.includes('toll'));
     } else if (command[0] === 'mg-cup-lock') {
+      const beats = fast ? [100,235,355,455] : [300,610,900,1150,1350];
+      eq(plan.cues.filter(c => c.kind === 'hop').map(c => [c.at,c.at+c.duration]),
+        beats.slice(1).map((stop,i) => [beats[i],stop]));
+      for (const i of [0,1,2]) {
+        const delay = i * (fast ? 7 : 20);
+        exact('cup-cloche',delay,delay+(fast ? 66 : 190));
+      }
       for (const c of plan.cues.filter(c => c.kind === 'hop')) {
         for (const name of ['far','near']) {
           const path = track(name, c.at);
@@ -391,6 +489,7 @@ async function motion(p, evidence) {
     }
     await settled(p, e.next);
     eq(await p.evaluate(() => trace.runs.length), i + 1);
+    if (!(i % 2)) choreography(e,'standard',await p.evaluate(() => trace.runs.at(-1)));
   }
   await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.ok(await p.evaluate(() => trace.refs.length >= 30));
@@ -403,20 +502,126 @@ async function motion(p, evidence) {
   if (dir) await capture(p, evidence);
 }
 
+async function ritual(p, evidence) {
+  await go(p);
+  await viewport(p,360,640);
+  for (const mode of ['standard','fast']) {
+    if (mode === 'fast') await pace(p,mode);
+    for (const [name,e] of Object.entries(ritualEvents)) {
+      try {
+        await load(p,e.state);
+        await idleArt(p);
+        await activate(p,e);
+        await settled(p,e.next);
+        const [runs, announcements] = await p.evaluate(() => [trace.runs, trace.announcements.length]);
+        eq([runs.length, announcements],[1,1]);
+        choreography(e,mode,runs[0]);
+      } catch (err) { throw Error(mode+' '+name,{ cause:err }); }
+    }
+    console.log(mode, 'rituals passed');
+  }
+  await pace(p,'standard');
+  await media(p,true);
+  for (const [w,h,safe] of [[350,740],[360,640],[390,844],[360,640,true]]) {
+    await viewport(p,w,h);
+    for (const locale of ['zh-CN','en']) for (const [index,state] of fullHands.entries()) {
+      const bytes = await load(p,state,locale);
+      if (safe) await p.evaluate(() => {
+        document.documentElement.style.setProperty('--safe-top','20px');
+        document.documentElement.style.setProperty('--safe-bottom','16px');
+      });
+      const rects = await targets(p,false,true);
+      await idleArt(p);
+      eq(await targets(p,true,true),rects);
+      const v = view(state), count = requests(p).length;
+      eq(await p.evaluate(() => [...document.querySelectorAll('[data-tarot-art-slot]')].map(b =>
+        [b.dataset.artKey,getComputedStyle(b).transform,painted(b)])),v.hand.map(c => ['tarot-'+c.id,'none',true]));
+      eq(await p.evaluate(() => [document.querySelector('[data-cinema]').getAnimations({subtree:true}).length,
+        getComputedStyle(document.querySelector('.pantheon-bg'),'::after').display]),[0,'none']);
+      const preview = async card => {
+        eq(await p.evaluate(() => {
+          const visible = el => el.checkVisibility({ visibilityProperty:true,opacityProperty:true });
+          const mini = document.querySelector('.mini'), r = mini.getBoundingClientRect();
+          return [mini.dataset.previewSlot, r.width,r.height,
+            [...mini.querySelectorAll('[data-mini-slot]')].filter(visible).map(b => [b.dataset.artKey,painted(b)]),
+            [...document.querySelectorAll('[data-tarot-slot][aria-pressed=true]')].map(b => b.dataset.tarotSlot)];
+        }), card ? [String(card.slot),24,36,[['tarot-'+card.id,true]],[String(card.slot)]] : [null,24,36,[],[]]);
+        eq(await targets(p,false,true),rects);
+      };
+      await preview(null);
+      for (const c of v.hand.filter(c => !c.locked)) {
+        await p.tap(tarot(c.slot));
+        await preview(c);
+        if (index === 1 && c.slot === 2) {
+          const edge = await p.evaluate(() => {
+            const style = getComputedStyle(document.querySelector('.pantheon-bg'),'::before');
+            return [style.inset,style.borderRadius,style.boxShadow,document.querySelector('[data-cinema]').dataset.drunkTier];
+          });
+          eq(edge,['0px','0px',edge[2],'3']);
+          assert.match(edge[2],/192, 12, 22/);
+          if (dir && !safe) await png(p,evidence,w+'x'+h+'-'+locale+'-strength',w,h,{
+            locale,fixture:'Lv4 seed 20',command:null,pace:'standard',motionMode:'reduced',timestampMs:0,
+            before:v,after:v,rects,maxShift:0,selected:c.slot });
+          await p.tap(slot(0));
+          eq(await p.evaluate(() => document.querySelector('[data-cup-slot="0"]').ariaPressed),'true');
+          await preview(c);
+        }
+        await p.tap(tarot(c.slot));
+        await preview(null);
+      }
+      const card = v.hand[index ? 2 : 0];
+      await p.evaluate(s => document.querySelector(s).focus(),tarot(card.slot));
+      await p.key('Enter',13);
+      await preview(card);
+      await p.key(' ',32);
+      await preview(null);
+      eq(requests(p).length,count);
+      eq(await raw(p,key),bytes);
+      eq(await p.evaluate(() => trace.runs.length),0);
+    }
+  }
+  if (dir) {
+    await viewport(p,360,640);
+    await media(p,false);
+    for (const mode of ['standard','fast']) {
+      if (mode === 'fast') await pace(p,mode);
+      await actions(p,evidence,mode,ritualFrames);
+    }
+    eq(evidence.length,66);
+  }
+}
+
 const frames = [
-  ['cloche-slam', 'lock', 120, 'cup-cloche ring'],
-  // The smoke fades out at 230ms. Sample the overlapping arcs just before then.
-  ['shuffle-swap', 'lock', 225, 'far near smoke'],
-  ['cup-spotlight', 'toast', 110, ''],
-  ['staggered-reveal', 'toast', 270, 'reach vessel cup-cloche'],
-  ['chariot-smash', 'smash', 210, 'cup-smashed shards shield'],
-  ['fool-shove', 'overkill', 290, 'ring vessel reach'],
-  ['judgement-peek', 'judgement', 180, 'eye beam cup-cloche vessel'],
-  ['strength-double', 'strength', 175, 'lightning double'],
-  ['world-sort', 'world', 275, 'astrolabe vessel'],
-  ['lovers-transfer', 'transfer', 600, 'tether sip keeperSip'],
-  ['moon-frost', 'moon', 205, 'frost ice moon'],
-  ['overkill-stamp', 'overkill', 1010, 'keeper-ko overkill coins'],
+  ['cloche-slam','lock',240,'cup-cloche ring'],
+  ['shuffle-swap','lock',445,'far near smoke'],
+  ['cup-spotlight','toast',150,''],
+  ['staggered-reveal','toast',410,'reach vessel cup-cloche'],
+  ['chariot-smash','smash',405,'cup-smashed shards shield'],
+  ['fool-shove','overkill',435,'ring vessel reach'],
+  ['judgement-peek','judgement',765,'eye beam cup-cloche vessel'],
+  ['strength-double','strength',855,'lightning double'],
+  ['world-sort','world',970,'astrolabe vessel'],
+  ['lovers-transfer','transfer',1255,'tether caption'],
+  ['moon-frost','moon',855,'frost ice moon'],
+  ['overkill-stamp','overkill',({T3,D}) => T3+.76*D,'keeper-ko overkill coins'],
+];
+
+const ritualFrames = [
+  ['drink','toast',({time}) => time(880,292),'sip keeperSip'],
+  ['first','overkill',({time}) => time(855,264),'sip vessel'],
+  ['second','overkill',({time}) => time(1230,369),'sip'],
+  ['surge','critical',({T1,B}) => T1+.25*B,'tier surge card playerDelta'],
+  ['reaction','toast',({T1,B}) => T1+.83*B,'keeper-flushed keeperCount'],
+  ['cool','chilled',({T1,B}) => T1+.35*B,'relief playerDelta'],
+  ['back','toast',({T2,time}) => T2+time(175,50),'essence tarotBack'],
+  ['flip','toast',({T2,time}) => T2+time(337,109),'flip'],
+  ['world','chilled',({T2,time}) => T2+time(545,185),'manifest'],
+  ['burn','overflow',({T2,time}) => T2+time(120,45),'discard burn'],
+  ['pair','overflow',({T2,time}) => T2+time(655,210),'manifest'],
+  ['land','overflow',({T2,time}) => T2+time(1050,330),'landed receive'],
+  ['hero','strength',({time}) => time(365,125),'hero'],
+  ['trial','full',({T3,D}) => T3+.6*D,'trial seal shield'],
+  ['draw','breach',({T3,D}) => T3+.72*D,'wardBreak keeper-ko passout'],
 ];
 
 async function png(p, evidence, file, w, h, metadata) {
@@ -426,7 +631,9 @@ async function png(p, evidence, file, w, h, metadata) {
   assert.ok(data.length > 4096);
   const path = join(dir, file + '.png');
   await writeFile(path, data, { flag: 'wx' });
-  evidence.push([createHash('sha256').update(data).digest('hex') + '  ' + path, JSON.stringify(metadata)]);
+  const sha256 = createHash('sha256').update(data).digest('hex');
+  evidence.push([sha256 + '  ' + path, JSON.stringify({ path,sha256,head:baseline[0],tree:baseline[1],
+    ...p.environment, viewport:[w,h],dpr:1,...metadata })]);
 }
 
 async function capture(p, evidence) {
@@ -440,49 +647,138 @@ async function capture(p, evidence) {
       const rects = await targets(p);
       eq(await raw(p,key), bytes);
       await png(p, evidence, w+'x'+h+'-'+locale+'-full', w,h, { ...snapshot(states.full),
+        locale,fixture:'full',command:null,pace:'standard',before:view(states.full),after:view(states.full),
         motionMode: 'reduced', timestampMs: 0, rects, maxShift: 0 });
     }
   }
   await viewport(p,360,640);
   await media(p,false);
-  await p.command('Animation.enable');
-  for (const locale of ['zh-CN','en']) for (const [i,[name,id,t,expected]] of frames.entries()) {
-    const e = events[id], before = snapshot(e.state);
+  await actions(p,evidence,'standard',frames);
+  eq(evidence.length,30);
+}
+
+async function seek(t) {
+  const root = document.querySelector('[data-pantheon-fx]');
+  const animations = root.getAnimations({subtree:true});
+  if (!animations.length || !trace.runs.length) throw Error('Missing live playback');
+  for (const a of animations) { a.pause(); a.currentTime = t; }
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  const visible = el => el.checkVisibility({ opacityProperty:true, visibilityProperty:true });
+  for (const box of root.querySelectorAll('[data-art-key]')) {
+    if (!painted(box)) throw Error('Missing decoded '+box.dataset.artKey);
+  }
+  return [...root.querySelectorAll('[data-fx]')].filter(visible).map(el => {
+    const box = el.matches('[data-art-key]') ? el : el.querySelector('[data-art-key]');
+    const {left,top,right,bottom,width,height} = el.getBoundingClientRect();
+    const kind = el.dataset.fx;
+    if (box && (!visible(box.firstElementChild) || width <= 0 || height <= 0 ||
+      right <= 0 || left >= innerWidth || bottom <= 0 || top >= innerHeight)) throw Error('Invisible '+kind);
+    if (box?.dataset.artKey.startsWith('tarot-')) {
+      for (const node of el.children) {
+        if (node.hasAttribute('data-seal') && !visible(node)) continue; // Previous seal expires in act IV.
+        const r = node.getBoundingClientRect();
+        if (!visible(node) || r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight)
+          throw Error('Clipped '+kind+' '+node.textContent);
+      }
+    }
+    return { kind, key:box?.dataset.artKey, text:el.textContent, left,right,top,bottom,width,height,
+      animated:el.getAnimations().some(a => a.effect.getComputedTiming().progress !== null) };
+  });
+}
+
+function verifyFrame(visible,name,expected,e,locale) {
+  const all = kind => visible.filter(v => v.kind === kind);
+  const one = kind => {
+    const group = all(kind);
+    assert.ok(group.length,name+' missing '+kind);
+    return group[0];
+  };
+  for (const prop of expected.split(' ')) one(prop);
+  assert.ok(!one('plaque').animated && one('table').key === 'table-backdrop');
+  assert.ok(expected.split(' ').some(k => one(k).animated));
+  const keys = kind => all(kind).map(v => v.key);
+  if (name === 'drink') {
+    assert.ok(one('sip').top > one('keeperSip').top);
+    eq([one('playerCount').text,one('keeperCount').text],['0/13','0/15']);
+  }
+  if (name === 'first') {
+    eq(keys('sip'),['brew-hecate']);
+    assert.ok(keys('vessel').includes('brew-ares'));
+  }
+  if (name === 'second') {
+    eq(keys('sip'),['brew-ares']);
+    assert.ok(!keys('vessel').includes('brew-hecate'));
+  }
+  if (name === 'surge') {
+    eq(one('playerDelta').text,'+4');
+    eq(keys('card'),e.before.hand.map(c => 'tarot-'+c.id));
+  }
+  if (name === 'reaction') eq(one('keeperCount').text,'6/15');
+  if (name === 'cool') eq([one('playerDelta').text,all('tether').length],['-3',0]);
+  if (name === 'back') eq(keys('tarotBack'),['tarot-back']);
+  if (name === 'flip') {
+    eq(keys('flip'),['tarot-ares']);
+    assert.ok(one('flip').width < one('flip').height/1.5 && !one('flip').text && !all('tarotBack').length);
+  }
+  if (name === 'world' || name === 'pair' || name === 'hero') {
+    const hero = name === 'hero', kind = hero ? 'hero' : 'manifest';
+    const ids = hero ? ['heracles'] : name === 'world' ? ['zeus'] : ['ares','hecate'];
+    eq(keys(kind),ids.map(id => 'tarot-'+id));
+    for (const [i,id] of ids.entries()) {
+      const pair = PANTHEON_PAIRS.find(p => p.id === id), face = all(kind)[i];
+      const min = hero ? e.before.hand[1].min : e.after.hand.at(i-ids.length).min;
+      for (const word of [pair.tarot[locale],'≥'+min,...(hero ? [] : [pair.drink[locale],'→'])])
+        assert.ok(face.text.includes(word),face.text);
+      if (i) assert.ok(one(kind).right < face.left);
+      if (hero) eq(all('double').length,0);
+    }
+  }
+  if (name === 'burn') eq([one('discard').key,one('burn').text],['tarot-cupid',locale === 'en' ? 'Discard' : '弃']);
+  if (name === 'land') eq([one('landed').key,one('receive').key],['tarot-ares','tarot-hecate']);
+  if (name === 'trial') assert.match(one('trial').text,/Seal · Ward|封手 · 不倒/);
+  if (name === 'draw') eq([...all('coins'),...all('overkill')],[]);
+  if (name === 'judgement-peek') assert.ok(keys('vessel').includes('brew-hecate'));
+  if (name === 'fool-shove') assert.ok(visible.some(v => v.text.includes('+12')));
+  if (name === 'moon-frost') eq(all('ice').length,3);
+}
+
+async function actions(p,evidence,mode,shots) {
+  const time = (s,f) => mode === 'fast' ? f : s;
+  for (const locale of ['zh-CN','en']) for (const [i,[name,id,stamp,expected]] of shots.entries()) {
+    const e = ritualEvents[id] ?? events[id], plan = planPantheon(e,e.after,mode);
+    const times = e.command[0] === 'mg-cup-take' ? acts(plan) : {};
+    const t = typeof stamp === 'number' ? stamp : Math.round(stamp({ ...times,time }));
     const bytes = await load(p,e.state,locale);
     await idleArt(p);
-    const rects = await targets(p,false);
+    const rects = await targets(p,false), count = requests(p).length;
+    let saved = bytes;
     if (!expected) {
       await p.tap(slot(0));
-      await sleep(t + 30);
+      await sleep(t);
       assert.ok(await p.evaluate(() => {
         const box = document.querySelector('[data-art-box="0"]');
         return box.nextElementSibling.ariaPressed === 'true' && getComputedStyle(box.firstChild).transform !== 'none' &&
           getComputedStyle(box).backgroundImage !== getComputedStyle(document.querySelector('[data-art-box="1"]')).backgroundImage;
       }));
-      eq(await raw(p,key), bytes);
     } else {
       await activate(p,e);
-      await p.until(() => !!document.querySelector('[data-pantheon-fx]'));
-      const visible = await p.evaluate(t => {
-        const layer = document.querySelector('[data-pantheon-fx]');
-        for (const a of layer.getAnimations({ subtree: true })) { a.pause(); a.currentTime = t; }
-        return [...layer.querySelectorAll('[data-fx]')].filter(el =>
-          el.checkVisibility({ opacityProperty: true, visibilityProperty: true })).map(el =>
-          [el.dataset.fx, el.dataset.artKey, el.textContent]);
-      },t);
-      for (const prop of expected.split(' ')) assert.ok(visible.some(v => v[0] === prop), name + ' ' + prop);
-      if (id === 'judgement') assert.ok(visible.some(v => v[1] === 'brew-hecate'));
-      if (name === 'fool-shove') assert.ok(visible.some(v => v[2].includes('+12')));
-      if (id === 'moon') eq(visible.filter(v => v[0] === 'ice').length, 3);
+      await started(p);
+      const visible = await p.evaluate(seek,t);
+      verifyFrame(visible,name,expected,e,locale);
+      saved = await raw(p,key);
       eq(await read(p),e.next);
     }
-    const after = expected ? snapshot(e.next) : before;
-    await png(p,evidence,`360x640-${locale}-action-${String(i+1).padStart(2,'0')}-${name}`,360,640,
-      { ...after, before, after, motionMode: 'standard', timestampMs: t, rects });
-    if (expected) await p.tap(button('skip'));
+    eq(requests(p).length,count);
+    const label = shots === frames ? 'action' : 'ritual-'+mode;
+    await png(p,evidence,`360x640-${locale}-${label}-${String(i+1).padStart(2,'0')}-${name}`,360,640,
+      { locale,fixture:id,seed:e.state.active.seed,command:expected ? e.command : null,pace:mode,
+        before:e.before,after:expected ? e.after : e.before,motionMode:mode,timestampMs:t,rects });
+    if (expected) {
+      await p.tap(button('skip'));
+      await settled(p,e.next);
+    }
+    eq(await raw(p,key),saved);
   }
-  await p.command('Animation.disable');
-  eq(evidence.length,30);
 }
 
 function protect() {
@@ -673,6 +969,8 @@ async function interrupt(p, gate, how) {
   const e = events.overkill;
   await load(p,e.state);
   await observeTurns(p,false,key);
+  const { duration } = planPantheon(e,e.after);
+  if (how === 'watchdog') await p.evaluate(() => { trace.loseFinish = true; });
   if (how === 'throw') await p.evaluate(() => {
     Element.prototype.animate = () => { window.attempted = true; throw Error('WAAPI unavailable'); };
   });
@@ -681,23 +979,54 @@ async function interrupt(p, gate, how) {
   if (typeof how === 'number') {
     await p.evaluate(ms => new Promise(resolve => setTimeout(resolve,
       Math.max(0, trace.runs[0].start + ms - performance.now()))), how);
+    await p.evaluate(() => addEventListener('click', () => { trace.skip = performance.now(); }, { capture:true, once:true }));
     await p.tap(button('skip'));
     await ready(p);
+    assert.ok(await p.evaluate(() => trace.runs[0].end - trace.skip <= 2000/60));
     const elapsed = await p.evaluate(() => trace.runs[0].end - trace.runs[0].start);
     assert.ok(elapsed >= how - 2 && elapsed < how + 110, String(elapsed));
-  } else if (how === 'hold' || how === 'double') {
+  } else if (['hold','double','watchdog','lost','two'].includes(how)) {
     const point = await p.evaluate((s,hold) => {
       const r = document.querySelector(s).getBoundingClientRect();
       const x = hold ? r.x+r.width/2 : innerWidth/2, y = hold ? r.y+r.height/2 : innerHeight/2;
       if (document.elementFromPoint(x,y)?.closest('button')?.dataset.control !== 'pantheon-skip') throw Error('uncovered');
       return { x,y };
-    },button('gold'),how === 'hold');
+    },button('gold'),how !== 'double');
+    await p.evaluate(() => addEventListener('pointerdown', e => { trace.pointer = e.pointerId; }, { capture:true, once:true }));
     await touch(p,'touchStart',point);
-    if (how === 'hold') {
-      await p.until(() => trace.runs[0].finished && !document.querySelector('[data-pantheon-fx]').getAnimations({ subtree:true }).length);
+    if (how === 'watchdog') {
+      await ready(p);
+      const [lost, elapsed, announcements] = await p.evaluate(() =>
+        [trace.suppressed, trace.runs[0].end-trace.runs[0].start, trace.announcements.length]);
+      eq([lost, announcements], [true,1]);
+      assert.ok(Math.abs(elapsed-duration-250) <= 2000/60, String(elapsed));
+      await silence(p);
+      await settled(p,e.next);
+      await p.evaluate(s => document.querySelector(s).focus(),button('rules'));
+      await p.key('Enter',13);
+      await p.until(() => !!document.querySelector('dialog[open]'));
+      await p.key('Escape');
+      await p.evaluate(() => {
+        trace.leaks = [];
+        for (const kind of ['pointerup','click']) document.addEventListener(kind, e => {
+          if (e.pointerId === trace.pointer) trace.leaks.push(kind);
+        },true);
+      });
+    } else if (how === 'two') {
+      await touch(p,'touchStart',{ ...point,id:0 },{ x:80,y:80,id:1 });
+      await touch(p,'touchEnd',{ ...point,id:0 });
+      await started(p);
+    } else if (how === 'lost') {
+      await p.evaluate(s => document.querySelector(s).releasePointerCapture(trace.pointer),button('skip'));
+      await touch(p,'touchMove',{ ...point,x:point.x+1 });
+      await p.key('Escape');
+    } else if (how === 'hold') {
+      await waitTurn(p, () => trace.runs[0].finished && !document.querySelector('[data-pantheon-fx]')?.getAnimations({ subtree:true }).length);
       await silence(p);
     }
     await touch(p,'touchEnd');
+    if (how === 'watchdog') eq(await p.evaluate(() => trace.leaks),[]);
+    if (how === 'two') await p.key('Escape');
     if (how === 'double') {
       await touch(p,'touchStart',point);
       await touch(p,'touchEnd');
@@ -739,7 +1068,7 @@ async function interrupt(p, gate, how) {
   eq(await p.evaluate(() => race.writes.length),1);
   if (how !== 'throw') {
     const [run] = await p.evaluate(() => trace.runs);
-    assert.ok(run.end && (how === 'hold' || run.end - run.start < 1100), String(how));
+    assert.ok(run.end && (['hold','watchdog'].includes(how) || run.end - run.start < duration), String(how));
   }
   await p.tap(button('rules'));
   await p.until(() => !!document.querySelector('dialog[open]'));
@@ -761,7 +1090,8 @@ async function storage(p) {
     await p.tap(button('sound'));
     for (const refresh of [false,true]) await barrier(p,gate,refresh);
     await races(p,gate);
-    for (const how of [80,450,740,940,'hold','double','Enter',' ','Escape','hide','hash','resize','throw','pace']) {
+    const { T1,T2,T3 } = acts(planPantheon(events.overkill,events.overkill.after));
+    for (const how of [0,T1+50,T2+50,T3+50,'hold','watchdog','lost','two','double','Enter',' ','Escape','hide','hash','resize','throw','pace']) {
       await interrupt(p,gate,how);
     }
     await gate.evaluate(k => localStorage.setItem(k,'standard'),COMBAT_PACE_KEY);
@@ -904,56 +1234,72 @@ async function audio(p) {
   }
   const rival = await other(p,'audio');
   try {
-    for (const how of ['skip','cancel','mute']) {
-      const e = how === 'skip' ? events.lock : events.overkill;
-      await load(p,e.state);
-      await activate(p,e);
-      await started(p);
-      const log = await p.evaluate(() => soundLog);
-      assert.ok(log.contexts === 1 && log.peak > 0 && log.peak <= 8);
-      const plan = planPantheon(e,e.after,'standard',false);
-      const first = { slam:'noise',slide:'noise',lid:620,clink:980,pour:'noise',gulp:160,deal:'noise',bell:146 };
-      let last = -1;
-      for (const cue of plan.audio) {
-        const index = log.voices.findIndex((v,i) => i > last && v.hz === first[cue.id] &&
-          Math.abs((v.at - v.scheduled)*1000 - cue.at) < 8);
-        assert.ok(index > last, JSON.stringify({ cue, log }));
-        last = index;
+    for (const mode of ['standard','fast']) {
+      if (mode === 'fast') await pace(p,mode);
+      for (const [how,e] of [['skip',events.lock],['cancel',events.overkill],['mute',events.overkill],
+        ['skip',ritualEvents.overflow],['skip',ritualEvents.reverseGift],['skip',ritualEvents.solo],
+        ['skip',events.toast],['skip',events.critical]]) {
+        await load(p,e.state);
+        await activate(p,e);
+        await started(p);
+        const log = await p.evaluate(() => soundLog);
+        assert.ok(log.contexts === 1 && log.peak > 0 && log.peak <= 8);
+        const plan = planPantheon(e,e.after,mode);
+        const first = { slam:'noise',slide:'noise',lid:620,clink:980,pour:'noise',gulp:160,deal:'noise',bell:146,
+          throb:114,cool:880,condense:330,flip:'noise',burn:'noise',pulse:76,crash:95,tether:440,ward:330,seal:110 };
+        if (e === ritualEvents.overflow) {
+          eq(plan.audio.filter(c => ['cool','condense','burn','flip'].includes(c.id)).map(c => [c.id,c.at]),
+            mode === 'fast' ? [['cool',410],['condense',580],['burn',580],['flip',670]] :
+              [['cool',1400],['condense',1960],['burn',1960],['flip',2250],['flip',2400]]);
+        }
+        let last = -1;
+        for (const cue of plan.audio) {
+          const index = log.voices.findIndex((v,i) => i > last && v.hz === first[cue.id] &&
+            Math.abs((v.at - v.scheduled)*1000 - cue.at) < 8);
+          assert.ok(index > last, JSON.stringify({ cue, log }));
+          last = index;
+        }
+        if (how === 'skip') await p.tap(button('skip'));
+        if (how === 'cancel') await viewport(p,...(mode === 'fast' ? [390,844] : [360,640]));
+        if (how === 'mute') {
+          await rival.evaluate(k => localStorage.setItem(k,'0'),sound);
+          await p.until(s => document.querySelector(s)?.ariaPressed === 'false',button('sound'));
+        }
+        await silence(p);
+        const voices = await p.evaluate(() => soundLog.voices);
+        const future = voices.filter(v => v.at > v.cancelled);
+        assert.ok(future.length && future.every(v => v.end <= v.at && v.disconnected));
+        if (how === 'mute') {
+          await rival.evaluate(k => localStorage.setItem(k,'1'),sound);
+          await p.until(s => document.querySelector(s)?.ariaPressed === 'true',button('sound'));
+          eq(await counts(p),[1,voices.length]);
+        }
+        await settled(p,e.next);
       }
-      if (how === 'skip') await p.tap(button('skip'));
-      if (how === 'cancel') await viewport(p,360,640);
-      if (how === 'mute') {
-        await rival.evaluate(k => localStorage.setItem(k,'0'),sound);
-        await p.until(s => document.querySelector(s)?.ariaPressed === 'false',button('sound'));
-      }
-      await silence(p);
+      await media(p,true);
+      await load(p,events.overkill.state);
+      await activate(p,events.overkill);
+      await settled(p,states.claim);
       const voices = await p.evaluate(() => soundLog.voices);
-      const future = voices.filter(v => v.at > v.cancelled);
-      assert.ok(future.length && future.every(v => v.end <= v.at && v.disconnected));
-      if (how === 'mute') {
-        await rival.evaluate(k => localStorage.setItem(k,'1'),sound);
-        await p.until(s => document.querySelector(s)?.ariaPressed === 'true',button('sound'));
-        eq(await counts(p),[1,voices.length]);
-      }
-      await settled(p,e.next);
+      assert.ok(voices.length === 1 && voices[0].end - voices[0].at <= .09);
+      await media(p,false);
     }
-    await media(p,true);
-    await load(p,events.overkill.state);
-    await activate(p,events.overkill);
-    await settled(p,states.claim);
-    const voices = await p.evaluate(() => soundLog.voices);
-    assert.ok(voices.length === 1 && voices[0].end - voices[0].at <= .09);
-    await media(p,false);
+    await pace(p,'standard');
     await restore(p,rival,false);
     eq(rival.errors,[]);
   } finally { await rival.closePage(); }
 }
 
 async function secrecy(p,e) {
+  // Both permutations must start with the same cache (claim warmed keeper-ko).
+  await p.command('Network.clearBrowserCache');
   const start = requests(p).length;
   await load(p,e.state);
   await idleArt(p);
+  const warm = requests(p).length;
   await activate(p,e);
+  await started(p);
+  eq(requests(p).length,warm);
   await settled(p,e.next);
   await idleArt(p);
   const board = () => p.evaluate(() => [...document.querySelectorAll('[data-cup-slot],[data-art-box]')].map(el =>
@@ -984,7 +1330,7 @@ async function faults(p, mode) {
   const failed = new Set(), pending = [];
   const off = p.on('Fetch.requestPaused', ({ requestId,request }) => {
     failed.add(request.url);
-    pending.push(mode === 'late' ? p.command('Fetch.continueRequest',{ requestId }) :
+    pending.push(['late','abort','repeat'].includes(mode) ? p.command('Fetch.continueRequest',{ requestId }) :
       p.command('Fetch.fulfillRequest',{ requestId, responseCode: mode === '404' ? 404 : 200,
         responseHeaders:[{ name:'Content-Type',value:'image/webp' }], body:Buffer.from('bad webp').toString('base64') }));
   });
@@ -997,9 +1343,9 @@ async function faults(p, mode) {
       if (!this.src.includes(path)) return decode.call(this);
       try { await decode.call(this); }
       finally { decoded.push(this.src); }
-      if (mode === 'late') {
+      if (mode === 'abort' || mode === 'late') {
         await delay;
-        if (this.src.endsWith('/cup-smashed.webp')) await wreck;
+        if (this.src.endsWith('/'+window.holdKey+'.webp')) await wreck;
       }
     };
   },artPath,mode);
@@ -1012,53 +1358,92 @@ async function faults(p, mode) {
       return [x,y,width,height];
     });
     return { rects, keys:boxes.map(b => b.dataset.artKey),
-      fallback:boxes.every(b => b.querySelector(':scope > svg')?.checkVisibility({ visibilityProperty:true, opacityProperty:true })),
+      fallback:boxes.every(b => {
+        const svg = b.querySelector(':scope > svg');
+        return svg && (b.hasAttribute('data-mini-slot') || svg.checkVisibility({ visibilityProperty:true, opacityProperty:true }));
+      }),
       broken:[...document.images].some(n => !n.naturalWidth) };
   });
   try {
-    for (const e of [events.lock,events.smash]) {
+    for (const e of [events.lock, events.smash, events.toast, events.strength]) {
       await load(p,e.state);
+      const held = e === events.smash ? 'cup-smashed' : e === events.toast ? 'tarot-back' : null;
+      await p.evaluate(key => { window.holdKey = key; },held);
+      await p.until(n => document.querySelectorAll('[data-mini-slot]').length === n,e.before.hand.length);
       const before = await audit();
-      eq(before.keys.length,5);
-      assert.ok(before.fallback && !before.broken);
-      if (mode === 'late') {
+      eq(before.keys.length,5 + 2*e.before.hand.length);
+      if (mode === 'repeat') {
+        await idleArt(p);
+        await p.evaluate(async () => {
+          const img = new Image();
+          img.src = './assets/art/pantheon/tarot-back.webp';
+          await img.decode();
+        });
+        await p.until(() => performance.getEntriesByType('resource').filter(r =>
+          r.name.endsWith('/tarot-back.webp') && r.transferSize > 0).length > 1);
+      } else assert.ok(before.fallback && !before.broken,mode);
+      if (mode === 'late' || mode === 'abort') {
         await p.until(() => decoded.length === 3);
         eq(await audit(),before);
+        if (mode === 'abort') {
+          await activate(p,e);
+          await started(p);
+          await p.evaluate(() => { releaseDecode(); releaseWreck(); });
+          await sleep(70);
+          eq(await p.evaluate(() => decoded.length),3);
+          await p.tap(button('skip'));
+          await settled(p,e.next);
+          await idleArt(p);
+          continue;
+        }
         await p.evaluate(() => releaseDecode());
-        if (e === events.lock) {
-          await p.evaluate(() => releaseWreck());
+        if (!held) {
           await idleArt(p);
           const after = await audit();
           eq(after.rects,before.rects);
           assert.ok(!after.broken && !after.fallback);
-        } else {
-          await p.until(() => new Set(decoded).size === 14);
-          eq((await audit()).rects,before.rects);
-          await activate(p,e);
-          await started(p);
-          await p.until(() => document.querySelector('[data-fx="cup-smashed"] > svg')
-            ?.checkVisibility({ visibilityProperty:true, opacityProperty:true }));
-          await p.evaluate(() => releaseWreck());
-          await sleep(80);
-          assert.ok(await p.evaluate(() => !!document.querySelector('[data-fx="cup-smashed"] > svg')));
-          await settled(p,e.next);
+          continue;
         }
-      } else {
-        await p.until(() => new Set(decoded).size === 14);
+        // Let all other requests in this mount finish before measuring FX traffic.
+        const batch = new Set(['table-backdrop','keeper-'+keeperPose(e.before.keeperTipsy),'cup-cloche',
+          ...e.before.tray.map(id => 'brew-'+id),...e.before.hand.map(c => 'tarot-'+c.id),
+          'tarot-back',...e.before.tray.map(id => 'tarot-'+id)]);
+        await p.until(n => new Set(decoded).size === n,held === 'tarot-back' ? batch.size : 22);
+        await p.until(key => decoded.some(url => url.endsWith('/'+key+'.webp')),held);
+      } else if (mode !== 'repeat') {
+        await p.until(() => new Set(decoded).size === 22);
+        await sleep(100);
+        eq(await p.evaluate(() => decoded.length),22);
         eq(await audit(),before);
-        if (e === events.smash) {
-          await activate(p,e);
-          await started(p);
-          await p.until(() => document.querySelector('[data-fx="cup-smashed"] > svg')
-            ?.checkVisibility({ visibilityProperty:true, opacityProperty:true }));
-          eq(await p.evaluate(() => [...document.images].some(img => !img.naturalWidth)),false);
-          await settled(p,e.next);
-          // The newly published tray mounts its own batch after a failed decode.
-          await p.until(() => new Set(decoded.slice(14)).size === 14);
+        if (e === events.strength) {
+          await p.tap(tarot(1));
+          assert.ok(await p.evaluate(() => document.querySelector('[data-mini-slot="1"] svg')
+            .checkVisibility({ visibilityProperty:true,opacityProperty:true })));
+          await p.tap(tarot(1));
         }
       }
+      if (!held) continue;
+      const count = requests(p).length;
+      await activate(p,e);
+      await started(p);
+      const selector = '[data-pantheon-fx] [data-art-key="'+held+'"] > svg';
+      await p.until(s => document.querySelector(s)?.checkVisibility({ visibilityProperty:true, opacityProperty:true }),selector);
+      await p.evaluate(s => { window.lateSVG = document.querySelector(s); releaseWreck(); },selector);
+      await sleep(80);
+      assert.ok(await p.evaluate(s => lateSVG.isConnected && lateSVG === document.querySelector(s),selector));
+      if (mode !== 'late') assert.ok(await p.evaluate(() =>
+        [...document.querySelectorAll('[data-pantheon-fx] [data-art-key]')].every(b => b.firstElementChild.matches('svg'))));
+      eq(await p.evaluate(() => [...document.images].some(img => !img.naturalWidth)),false);
+      eq(requests(p).slice(count),[],mode+' '+held+' '+requests(p).slice(count));
+      await p.tap(button('skip'));
+      await settled(p,e.next);
+      if (['404','corrupt'].includes(mode)) {
+        await p.until(() => new Set(decoded.slice(22)).size === 22);
+        await sleep(100);
+        eq(await p.evaluate(() => decoded.length),44);
+      }
     }
-    eq(failed.size,14);
+    eq(failed.size,22);
     await Promise.all(pending);
     // Only a network error from a deliberately missing WebP is expected.
     for (const error of p.errors.splice(0)) {
@@ -1112,16 +1497,18 @@ async function customAudit(p, mount, origin) {
 
 async function art(p, evidence, origin) {
   const { entries } = JSON.parse(await readFile(new URL('../../assets/art/pantheon/ledger.json', import.meta.url)));
-  eq(entries.length,14);
+  eq(entries.length,22);
   eq(entries.map(e => e.key),Object.keys(PANTHEON_ART));
   for (const mount of ['/','/sgstory/']) {
     const start = requests(p).length;
-    for (const url of ['', 'worlds.html']) {
+    for (const url of ['', 'index.html', 'worlds.html']) {
       await navigate(p,mount+url);
       // The launcher replaces itself with ./worlds.html#start on both mounts.
       await p.until(path => location.pathname === path && document.readyState === 'complete',mount+'worlds.html');
     }
     await customAudit(p,mount,origin);
+    await navigate(p,mount+'kiln.html');
+    await p.until(path => location.pathname === path && document.readyState === 'complete',mount+'kiln.html');
     await go(p,mount+'tavern.html');
     await press(p,control('rules-2'));
     await p.until(() => !!document.querySelector('dialog[open] [data-pantheon]'));
@@ -1137,9 +1524,18 @@ async function art(p, evidence, origin) {
       await ready(p,lobby);
     }
     eq(requests(p).length,start);
-    const first = await secrecy(p,parity[0]);
-    eq(await secrecy(p,parity[1]),first);
-    eq([...new Set(first.sequence)].sort(),entries.map(e => mount+e.path).sort());
+    for (const state of [states.claim,states.result]) {
+      await load(p,state);
+      await p.until(() => document.querySelectorAll('[data-cinema] img').length === 2);
+      await sleep(120);
+      eq(requests(p).slice(start).filter(r => r.includes('/tarot-')),[]);
+    }
+    for (const mode of ['standard','fast']) {
+      if (mode === 'fast') await pace(p,mode);
+      const first = await secrecy(p,parity[0]);
+      eq(await secrecy(p,parity[1]),first);
+      eq([...new Set(first.sequence)].sort(),entries.map(e => mount+e.path).sort());
+    }
     const dimensions = await p.evaluate(async paths => Promise.all(paths.map(async path => {
       const img = new Image();
       img.src = path;
@@ -1148,8 +1544,9 @@ async function art(p, evidence, origin) {
     })),entries.map(e => mount+e.path));
     eq(dimensions,entries.map(e => e.canvas));
     eq(p.errors,[]);
+    await pace(p,'standard');
   }
-  for (const mode of ['404','corrupt','late']) await faults(p,mode);
+  for (const mode of ['404','corrupt','late','abort','repeat']) await faults(p,mode);
 }
 
 for (const name of selected ? [selected] : Object.keys(cases)) {
@@ -1160,6 +1557,7 @@ for (const name of selected ? [selected] : Object.keys(cases)) {
     p = await openChromium(bin,{ url:origin.url, touchPoints:2 });
     const browser = (await p.command('Browser.getVersion')).product;
     const font = execFileSync('fc-match',['-f','%{family} v%{fontversion} (%{file})','sans-serif:lang=zh-cn'],{ encoding:'utf8' });
+    p.environment = { browser,font };
     const header = ['HEAD '+baseline[0],'Tree '+baseline[1],'Browser '+browser,'Font '+font];
     console.log(name,...header);
     await instrument(p,name);
@@ -1167,8 +1565,9 @@ for (const name of selected ? [selected] : Object.keys(cases)) {
     eq(p.errors,[]);
     if (dir) {
       eq(pin(),baseline);
-      const file = name === 'motion' ? 'paths.txt' : name+'.txt';
+      const file = evidence.length ? 'paths.txt' : name+'.txt';
       await writeFile(join(dir,file),[...header,...evidence.flat(),''].join('\n'),{ flag:'wx' });
+      eq(pin(),baseline);
     }
   } finally {
     await p?.close();

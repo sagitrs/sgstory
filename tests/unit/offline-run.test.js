@@ -246,6 +246,10 @@ test('offline missing and build chooser pages match the navigation language and 
     assert.ok((await send('PREPARE', release, client)).ok);
   }
   faults.offline = true;
+  const guidance = {
+    'zh-CN': '此离线包尚未缓存到当前设备。请联网后重新下载，或从下方选择已缓存的可用入口。',
+    en: 'This offline package is not cached on this device. Connect to the network to download it or choose an available entry below.',
+  };
   for (const lang of ['zh-CN', 'en']) {
     const headers = new Headers({ 'Accept-Language': lang });
     for (const [path, status, title] of [
@@ -257,6 +261,7 @@ test('offline missing and build chooser pages match the navigation language and 
       const page = await result.text();
       assert.ok(page.startsWith(`<!doctype html><html lang="${lang}"><head>`));
       assert.ok(page.includes('width=device-width,initial-scale=1,viewport-fit=cover'));
+      assert.deepEqual(page.match(/<p>.*?<\/p>/g), [`<p>${guidance[lang]}</p>`]);
       for (const text of [title, '可用入口 / Available entries', '首页 / Home', '返回 / Back', '重试 / Retry']) {
         assert.ok(page.includes(text), text);
       }

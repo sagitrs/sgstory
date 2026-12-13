@@ -67,7 +67,9 @@ function unavailable(options = [], choose = false, request = null) {
       li{min-width:0;font-size:.875rem}
       li a{color:#b6defc}
     </style></head><body>
-    <h1>${title}</h1><nav>
+    <h1>${title}</h1>
+    <p>${lang === 'en' ? 'This offline package is not cached on this device. Connect to the network to download it or choose an available entry below.' : '此离线包尚未缓存到当前设备。请联网后重新下载，或从下方选择已缓存的可用入口。'}</p>
+    <nav>
     <a href="${base}">首页 / Home</a>
     <button onclick="history.back()">返回 / Back</button>
     <button onclick="location.reload()">重试 / Retry</button></nav>

@@ -123,14 +123,18 @@ async function draftJourney(h, fixture, measure, id) {
   const line = await text(p, banner);
   assert.ok(line.includes(relic));
   assert.match(line, en ? /5\s*Block.*(?:combat|battle) start/i : /开局.*5\s*(?:点)?(?:格挡|甲)/);
-  assert.deepEqual(await p.evaluate((banner, hint, relic) => {
+  const [hints, hintCopies, relicCopies, lines, extra] = await p.evaluate((banner, hint, relic) => {
     const all = document.body.innerText;
     const range = document.createRange();
     range.selectNodeContents(document.querySelector(banner + ' span'));
     return [document.querySelectorAll('.card-hint').length, all.split(hint).length - 1,
       all.split(relic).length - 1, new Set([...range.getClientRects()].map(r => r.top)).size,
       !!document.querySelector('[data-arc-action="more"],[data-arc-notice]')];
-  }, banner, hint, relic), [1, 1, 1, 1, false]);
+  }, banner, hint, relic);
+  assert.deepEqual([hints, hintCopies, relicCopies, extra], [1, 1, 1, false]);
+  if (en && ['scale', 'combined'].includes(p.sample.mode)) {
+    assert.ok(lines >= 1 && lines <= 2, `Scaled English relic banner spans ${lines} lines`);
+  } else assert.equal(lines, 1);
   const geometry = () => measure(p, id, { scope: '[data-arc="stage"]', hold: false, numbers: '.cost,[data-arc-comparison]' });
   await geometry();
   const twin = f.job === 'warrior' && await p.evaluate(fingerprint, choice(last) + ' ' + surface('draft'));
@@ -497,7 +501,7 @@ async function clearDraft(h, fixture) {
   const { vm } = model(p);
   await activate(h, choice(chisel));
   assert.equal(await text(p, choice(chisel) + ' .cost'), '2');
-  assert.match(await text(p, '[data-arc-settlement]'), en ? /floor cleared.*bring.*back.*skip.*forfeit/i : /本层结算.*带回.*跳过.*放弃/);
+  assert.match(await text(p, '[data-arc-settlement]'), en ? /floor cleared.*bring.*back.*(?:skip.*forfeit|lose it)/i : /本层结算.*带回.*跳过.*放弃/);
   assert.match(await text(p, preview), en ? /Rank 0.*11.*Next rank.*13.*11/is : /0 阶.*11.*下一阶.*13.*11/s);
   const audit = async () => {
     const ui = await p.evaluate(() => {

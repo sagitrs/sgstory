@@ -82,9 +82,17 @@ export function dropStates(gesture, { cards }) {
 // with data-confirm-card, data-confirm-target and data-confirm-token (alias
 // data-revision). Without a live token only press-to-release stability is known.
 export function bindInteraction(root, { getContext, onChange, onAction, onReject, onInspectActor, onUnavailableTarget,
-  cancelOnSecondContact, isBlocked, inputBlocked = isBlocked, getQuickTarget, getSessionToken, getRevisionToken = getSessionToken }) {
+  cancelOnSecondContact, isBlocked, inputBlocked = isBlocked, getQuickTarget, getSessionToken, getRevisionToken = getSessionToken, signal }) {
+  let disposed = !!signal?.aborted;
+  const removers = [];
+  function listen(target, type, handler, capture = false) {
+    if (disposed) return;
+    target.addEventListener(type, handler, capture);
+    removers.push(() => target.removeEventListener(type, handler, { capture }));
+  }
   let gesture = idleGesture();
   let capturedCard = null;
+  let capturedId;
   let suppressClick = false;
   let buttonPress = null;
   let activatingConfirm = null;
@@ -120,6 +128,7 @@ export function bindInteraction(root, { getContext, onChange, onAction, onReject
       gesture = next.gesture;
       onChange(gesture);
     }
+    if (disposed) return;
     if (next.rejectedId) onReject?.(next.rejectedId);
     if (next.action) onAction(next.action);
   };
@@ -140,7 +149,7 @@ export function bindInteraction(root, { getContext, onChange, onAction, onReject
     buttonPress = null;
     suppressClick = true;
   };
-  doc.addEventListener('pointerdown', event => {
+  listen(doc, 'pointerdown', event => {
     if (buttonPress?.confirm && event.pointerId !== buttonPress.pointerId) {
       cancelConfirm();
       return;
@@ -152,7 +161,7 @@ export function bindInteraction(root, { getContext, onChange, onAction, onReject
       suppressClick = root.contains(event.target) && !!inputBlocked?.();
     }
   }, true);
-  root.addEventListener('pointerdown', event => {
+  listen(root, 'pointerdown', event => {
     if (!event.isPrimary || event.button !== 0 || gesture.mode !== 'idle') return;
     const confirm = event.target.closest(confirmSelector);
     if (confirm) {
@@ -170,12 +179,13 @@ export function bindInteraction(root, { getContext, onChange, onAction, onReject
     lastEndTurnTap = null;
     card.setPointerCapture(event.pointerId);
     capturedCard = card;
+    capturedId = event.pointerId;
     run({ type: 'down', cardId: card.dataset.cardId, ...point(event) });
   });
   const release = () => {
     const card = capturedCard;
     capturedCard = null;
-    if (card?.hasPointerCapture(gesture.pointerId)) card.releasePointerCapture(gesture.pointerId);
+    if (card?.hasPointerCapture(capturedId)) card.releasePointerCapture(capturedId);
   };
   const track = (event, type) => {
     if (gesture.mode === 'idle' || event.pointerId !== gesture.pointerId) return;
@@ -201,21 +211,21 @@ export function bindInteraction(root, { getContext, onChange, onAction, onReject
   // Mouse pointers can leave the root without implicit capture. Once a
   // sample leaves the control, coming back cannot restore the press.
   if (getQuickTarget) {
-    doc.addEventListener('pointermove', event => {
+    listen(doc, 'pointermove', event => {
       const press = buttonPress;
       if (press?.confirm && press.pointerId === event.pointerId &&
           (!withinPress(event, press) || hitAt(event)?.closest(confirmSelector) !== press.button ||
            !resolveConfirm(press.button, press.confirm))) cancelConfirm();
     }, true);
-    doc.addEventListener('pointerup', event => {
+    listen(doc, 'pointerup', event => {
       if (buttonPress?.confirm && buttonPress.pointerId === event.pointerId && !root.contains(event.target)) cancelConfirm();
     }, true);
-    doc.addEventListener('pointercancel', event => {
+    listen(doc, 'pointercancel', event => {
       if (buttonPress?.confirm && buttonPress.pointerId === event.pointerId) cancelConfirm();
     }, true);
   }
-  root.addEventListener('pointermove', event => track(event, 'move'));
-  root.addEventListener('pointerup', event => {
+  listen(root, 'pointermove', event => track(event, 'move'));
+  listen(root, 'pointerup', event => {
     if (gesture.mode !== 'idle') return track(event, 'up');
     const press = buttonPress;
     if (press?.pointerId !== event.pointerId) return;
@@ -240,20 +250,20 @@ export function bindInteraction(root, { getContext, onChange, onAction, onReject
       finally { activatingConfirm = null; }
     }
   });
-  root.addEventListener('pointercancel', event => {
+  listen(root, 'pointercancel', event => {
     if (buttonPress?.pointerId === event.pointerId) buttonPress = null;
     track(event, 'cancel');
   });
-  doc.addEventListener('lostpointercapture', event => {
+  listen(doc, 'lostpointercapture', event => {
     if (buttonPress?.confirm && buttonPress.pointerId === event.pointerId) cancelConfirm();
     if (capturedCard === event.target) track(event, 'cancel');
   });
-  doc.addEventListener('mousedown', event => {
+  listen(doc, 'mousedown', event => {
     // A compatibility mouse event after a committed touch must not steal
     // focus from the newly opened modal, even if its click is suppressed.
     if (suppressClick) event.preventDefault();
   }, true);
-  doc.addEventListener('click', event => {
+  listen(doc, 'click', event => {
     // Pointer-up may have replaced the target or opened a dialog beneath the finger.
     // Prevent repeat actions, including default activation of a retargeted button.
     if (event.detail > 0 && suppressClick) {
@@ -262,7 +272,7 @@ export function bindInteraction(root, { getContext, onChange, onAction, onReject
       event.stopImmediatePropagation();
     }
   }, true);
-  root.addEventListener('click', event => {
+  listen(root, 'click', event => {
     const confirm = event.target.closest(confirmSelector);
     if (confirm) {
       // Physical clicks require a validated pointerup. Both button.click()
@@ -285,25 +295,36 @@ export function bindInteraction(root, { getContext, onChange, onAction, onReject
     }
   });
   function clear() {
+    if (disposed) return;
     if (capturedCard || buttonPress) suppressClick = true;
     buttonPress = null;
     release();
     run({ type: 'clear' });
   }
-  doc.addEventListener('click', event => {
+  listen(doc, 'click', event => {
     // A control may have replaced itself during this same bubbling click.
     if (!event.composedPath().includes(root) && (gesture.selectedId || gesture.mode !== 'idle')) clear();
   });
   const cancelPointer = () => { if (capturedCard || buttonPress) clear(); };
-  doc.addEventListener('visibilitychange', () => { if (doc.hidden) cancelPointer(); });
-  doc.addEventListener('freeze', cancelPointer);
-  doc.defaultView.addEventListener('blur', cancelPointer);
-  doc.addEventListener('keydown', event => {
+  listen(doc, 'visibilitychange', () => { if (doc.hidden) cancelPointer(); });
+  listen(doc, 'freeze', cancelPointer);
+  listen(doc.defaultView, 'blur', cancelPointer);
+  listen(doc, 'keydown', event => {
     if (event.key === 'Enter' && event.repeat && root.contains(event.target)) event.preventDefault();
     if (event.key === 'Escape' && !event.defaultPrevented && !root.querySelector('dialog[open]') && (gesture.selectedId || gesture.mode !== 'idle')) {
       event.preventDefault();
       clear();
     }
   });
-  return { clear, cancelCapture: () => { if (capturedCard || buttonPress?.confirm) clear(); } };
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    signal?.removeEventListener('abort', dispose);
+    for (const remove of removers.splice(0)) remove();
+    buttonPress = activatingConfirm = null;
+    release();
+    gesture = idleGesture();
+  }
+  if (!disposed) signal?.addEventListener('abort', dispose, { once: true });
+  return { clear, dispose, cancelCapture: () => { if (capturedCard || buttonPress?.confirm) clear(); } };
 }

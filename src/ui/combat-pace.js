@@ -2,14 +2,15 @@ export const COMBAT_PACE_KEY = 'sgstory.combat.pace.v1';
 export const COMBAT_PACES = Object.freeze(['standard', 'fast']);
 export const normalizeCombatPace = value => value === 'fast' ? 'fast' : 'standard';
 
-export function mountCombatPace(storage, events, onChange) {
+export function mountCombatPace(storage, events, onChange, { signal } = {}) {
+  let disposed = !!signal?.aborted;
   const read = () => {
     try { return normalizeCombatPace(storage?.getItem(COMBAT_PACE_KEY)); }
     catch { return 'standard'; }
   };
-  let pace = read(), pageOnly = false;
+  let pace = disposed ? 'standard' : read(), pageOnly = false;
   function update(next, local) {
-    if (next === pace && local) return;
+    if (disposed || (next === pace && local)) return;
     const previous = pace, wasPageOnly = pageOnly;
     pace = next;
     pageOnly = false;
@@ -19,12 +20,27 @@ export function mountCombatPace(storage, events, onChange) {
     }
     if (previous !== pace || wasPageOnly !== pageOnly) onChange();
   }
-  events.addEventListener('storage', event => {
+  function onStorage(event) {
     if ((event.key === COMBAT_PACE_KEY || event.key === null) &&
         (!event.storageArea || event.storageArea === storage)) update(read(), false);
-  });
-  events.addEventListener('pageshow', event => { if (event.persisted) update(read(), false); });
+  }
+  function onPageShow(event) {
+    if (event.persisted) update(read(), false);
+  }
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    signal?.removeEventListener('abort', dispose);
+    events.removeEventListener('storage', onStorage);
+    events.removeEventListener('pageshow', onPageShow);
+  }
+  if (!disposed) {
+    events.addEventListener('storage', onStorage);
+    events.addEventListener('pageshow', onPageShow);
+    signal?.addEventListener('abort', dispose, { once: true });
+  }
   return {
+    dispose,
     get pace() { return pace; },
     get pageOnly() { return pageOnly; },
     select(value) { if (COMBAT_PACES.includes(value)) update(value, true); },

@@ -179,7 +179,7 @@ async function draft(h, state, check) {
   else includes(hint, /Twin Cut|双斩/i, /(?:\+|多)\s*4/);
   assert.ok((await readText(p, relic)).length);
   if (!rogue) {
-    includes(await readText(p, relic), /炉裙|Slag Apron/i, /5\s*(甲|格挡|Block)/i);
+    includes(await readText(p, relic), /炉裙|Slag Apron/i, /5\s*点?\s*(甲|格挡|Block)/i);
     assert.ok(await p.evaluate(s => {
       const range = document.createRange();
       range.selectNodeContents(document.querySelector(s));

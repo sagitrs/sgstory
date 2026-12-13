@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DRAG_THRESHOLD, dropStates, idleGesture, QUICK_COMMIT_THRESHOLD, stepGesture } from '../../src/ui/interaction.js';
+import { bindInteraction, DRAG_THRESHOLD, dropStates, idleGesture, QUICK_COMMIT_THRESHOLD, stepGesture } from '../../src/ui/interaction.js';
 import { placeForecast } from '../../src/ui/overlay-arrow.js';
 import { buildViewModel } from '../../src/ui/viewmodel.js';
 import { createRun, dispatch } from '../../src/engine/run.js';
@@ -324,4 +324,263 @@ test('dragging a null-cost card signals rejection once, inspects it, and never a
   const release = stepGesture(reject.gesture, { type: 'up', ...coords(100, 120) }, context);
   assert.deepEqual(release, { gesture: { ...idleGesture(), selectedId: 'burn' }, action: null });
   assert.equal(stepGesture(start, { type: 'up', ...coords(100, 120) }, context).rejectedId, 'burn');
+});
+
+// Dispatch through document capture, root capture and bubble in browser order.
+// Keep hit testing independent of the event target to model pointer capture.
+function interactionFixture(options = {}) {
+  const listeners = [];
+  const hub = () => ({
+    addEventListener(type, fn, capture = false) { listeners.push({ node: this, type, fn, capture }); },
+  });
+  const doc = { ...hub(), defaultView: hub(), elementFromPoint: () => state.hit };
+  const root = { ...hub(), ownerDocument: doc, querySelector: () => null,
+    contains: node => node === root || node.parent && root.contains(node.parent),
+    closest: () => null };
+  function emit(type, target, props = {}) {
+    const path = target === doc.defaultView ? [target] : root.contains(target) ? [root, doc] : [doc];
+    const event = { type, target, detail: 0, button: 0, isPrimary: true, pointerId: 1, clientX: 100, clientY: 100,
+      composedPath: () => path, preventDefault() { this.defaultPrevented = true; },
+      stopImmediatePropagation() { this.stopped = true; }, ...props };
+    for (const capture of [true, false]) {
+      for (const node of capture ? [...path].reverse() : path) {
+        for (const l of listeners) {
+          if (!event.stopped && l.type === type && l.node === node && l.capture === capture) l.fn(event);
+        }
+      }
+    }
+    return event;
+  }
+  const element = (dataset, parent = root) => ({
+    dataset, parent, isConnected: true,
+    matches(selector) {
+      if (selector === ':disabled, [aria-disabled="true"]') return this.disabled || this.ariaDisabled;
+      if (selector.startsWith('button:is')) return !this.disabled && (dataset.control || dataset.targetId);
+      return selector === '[data-control="confirm-target"]' && dataset.control === 'confirm-target' ||
+        selector === '[data-control]' && dataset.control || selector === '[data-card-id]' && dataset.cardId ||
+        selector === '[data-target-id]' && dataset.targetId;
+    },
+    closest(selector) { return this.matches(selector) ? this : this.parent?.closest(selector); },
+    click() { emit('click', this); },
+    setPointerCapture(id) { this.captured = id; },
+    hasPointerCapture(id) { return this.captured === id; },
+    releasePointerCapture() { this.captured = null; },
+    getBoundingClientRect: () => ({ left: 80, right: 120, top: 80, bottom: 120 }),
+  });
+  const card = element({ cardId: 'strike' });
+  const button = element({ control: 'confirm-target', confirmCard: 'strike', confirmTarget: 'enemy-1', confirmToken: 'A/1' });
+  const icon = element({}, button);
+  const state = { root, doc, element, emit, button, icon, card, hit: icon, actions: [], clicks: [], token: 'A/1',
+    selected: { ...cards[0], legalTargets: ['enemy-1'] }, target: 'enemy-1',
+    press: (props, node = icon) => emit('pointerdown', node, props),
+    up: (props, node = icon) => emit('pointerup', node, props) };
+  root.addEventListener('click', event => {
+    const control = event.target.closest('[data-control]')?.dataset.control;
+    if (control) state.clicks.push(control);
+    if (control === 'end-turn') event.stopImmediatePropagation();
+  }, true);
+  state.input = bindInteraction(root, {
+    getContext: () => ({ cards: [state.selected] }),
+    getQuickTarget: selected => selected === state.selected ? state.target : null,
+    getRevisionToken: () => state.token,
+    inputBlocked: () => state.blocked,
+    onChange: gesture => { state.gesture = gesture; },
+    onAction: action => state.actions.push(action),
+    ...options,
+  });
+  card.click();
+  return state;
+}
+
+test('confirm presses include 24px, activate once and suppress the compatibility click even after reselection', () => {
+  const f = interactionFixture();
+  f.press();
+  assert.equal(f.gesture.mode, 'idle');
+  assert.deepEqual(f.actions, []);
+  f.up({ clientX: 124 });
+  assert.deepEqual(f.gesture, idleGesture());
+  f.card.click();
+  assert.ok(f.emit('click', f.button, { detail: 1 }).defaultPrevented);
+  assert.deepEqual(f.clicks, ['confirm-target']);
+  assert.deepEqual(f.actions, [command('strike', 'enemy-1')]);
+  f.token = f.button.dataset.confirmToken = 'A/2';
+  delete f.doc.elementFromPoint;
+  f.press();
+  f.up();
+  assert.equal(f.actions.length, 2);
+});
+
+test('keyboard and assistive clicks use native activation, with repeated Enter prevented', () => {
+  for (const key of ['Enter', ' ', null]) {
+    const f = interactionFixture();
+    if (key) {
+      assert.ok(!f.emit('keydown', f.button, { key }).defaultPrevented);
+      if (key === ' ') f.emit('keyup', f.button, { key });
+    }
+    f.button.click();
+    f.card.click();
+    assert.ok(f.emit('keydown', f.button, { key: 'Enter', repeat: true }).defaultPrevented);
+    assert.deepEqual(f.actions, [command('strike', 'enemy-1')]);
+  }
+});
+
+test('confirm cannot recover from cancellation, a second contact or sliding out and back', () => {
+  for (const cancel of [
+    f => f.press({ pointerId: 2, isPrimary: false }, f.root),
+    f => f.press({ pointerId: 2 }),
+    f => f.emit('pointercancel', f.icon),
+    f => f.emit('lostpointercapture', f.icon),
+    f => f.emit('blur', f.doc.defaultView),
+    f => f.emit('pointermove', f.icon, { clientX: 125 }),
+    f => { f.hit = f.root; f.emit('pointermove', f.icon); f.hit = f.icon; },
+    f => f.input.clear(),
+    f => f.input.cancelCapture(),
+  ]) {
+    const f = interactionFixture();
+    f.press();
+    cancel(f);
+    f.up();
+    f.up({ pointerId: 2 });
+    f.emit('click', f.button, { detail: 1 });
+    assert.deepEqual(f.actions, [], String(cancel));
+    assert.deepEqual(f.clicks, [], String(cancel));
+  }
+});
+
+test('confirm requires primary down, matching pointer, same final hit and live presentation on up', () => {
+  for (const change of [
+    f => { f.hit = f.root; },
+    f => { f.hit = null; },
+    f => { f.hit = f.element({ ...f.button.dataset }); },
+    f => { f.button.isConnected = false; },
+    f => { f.button.parent = null; },
+    f => { f.button.disabled = true; },
+    f => { f.blocked = true; },
+    f => { f.token = f.button.dataset.confirmToken = 'A/2'; },
+    f => { f.token = f.button.dataset.confirmToken = 'B/1'; },
+    f => { f.selected.legalTargets = [f.target = f.button.dataset.confirmTarget = 'enemy-2']; },
+  ]) {
+    const f = interactionFixture();
+    f.press();
+    change(f);
+    f.up();
+    assert.deepEqual(f.clicks, [], String(change));
+    assert.deepEqual(f.actions, [], String(change));
+  }
+  for (const [start, end] of [[{ button: 2 }], [{ isPrimary: false }], [{}, { pointerId: 2 }], [{}, { clientY: 125 }]]) {
+    const f = interactionFixture();
+    f.press(start);
+    f.up(end);
+    assert.deepEqual(f.clicks, []);
+  }
+});
+
+test('blocked or disabled down never becomes valid after saving or enabling', () => {
+  for (const [node, field] of [['button', 'disabled'], ['button', 'ariaDisabled'], [null, 'blocked']]) {
+    const f = interactionFixture();
+    const owner = node ? f[node] : f;
+    owner[field] = true;
+    f.press();
+    owner[field] = false;
+    f.up();
+    f.emit('click', f.button, { detail: 1 });
+    assert.deepEqual(f.actions, []);
+  }
+});
+
+test('direct confirm click rechecks selection, live target, availability and campaign/revision', () => {
+  for (const invalidate of [
+    f => f.input.clear(),
+    f => { f.button.dataset.cardId = 'strike'; },
+    f => { f.button.dataset.targetId = 'enemy-1'; },
+    f => { f.button.dataset.confirmCard = 'other'; },
+    f => { f.button.dataset.confirmTarget = 'other'; },
+    f => { f.token = 'B/1'; },
+    f => { f.button.dataset.revision = 'A/2'; },
+    f => { f.target = null; },
+    f => { f.selected.legalTargets.push('enemy-2'); },
+    f => { f.selected.playable = false; },
+    f => { f.blocked = true; },
+    f => { f.button.ariaDisabled = true; },
+    f => { f.button.isConnected = false; },
+  ]) {
+    const f = interactionFixture();
+    invalidate(f);
+    f.button.click();
+    assert.deepEqual(f.actions, [], String(invalidate));
+  }
+});
+
+test('confirm accepts token from resolver or session callback and stays inert without opt-in', () => {
+  for (const options of [{ getQuickTarget: () => ({ targetId: 'enemy-1', token: 'A/1' }) },
+    { getSessionToken: () => 'A/1' }]) {
+    const f = interactionFixture({ ...options, getRevisionToken: undefined });
+    delete f.button.dataset.confirmToken;
+    f.button.dataset.revision = 'B/1';
+    f.button.click();
+    assert.deepEqual(f.actions, []);
+    f.button.dataset.revision = 'A/1';
+    f.button.click();
+    assert.deepEqual(f.actions, [command('strike', 'enemy-1')]);
+  }
+  const f = interactionFixture({ getQuickTarget: undefined });
+  f.press();
+  f.up();
+  f.button.click();
+  assert.equal(f.gesture.selectedId, 'strike');
+  assert.deepEqual(f.actions, []);
+});
+
+test('drag onto confirm strip cancels even a quick flick, while a real target still accepts a drop', () => {
+  for (const explicitTarget of [true, false]) {
+    for (const real of [true, false]) {
+      const f = interactionFixture();
+      f.selected.explicitTarget = explicitTarget;
+      f.press({}, f.card);
+      if (real) f.hit = f.element({ targetId: 'enemy-1' });
+      f.emit('pointermove', f.card, { clientY: 40 });
+      assert.equal(f.gesture.armed, real);
+      f.button.click();
+      assert.deepEqual(f.actions, []);
+      f.up({ clientY: 40 }, f.card);
+      assert.deepEqual(f.actions, real ? [command('strike', 'enemy-1')] : []);
+    }
+  }
+});
+
+test('End Turn capture owns its click and leaves selection available for separate confirmation', () => {
+  const f = interactionFixture();
+  f.hit = f.element({ control: 'end-turn' });
+  f.press({}, f.hit);
+  f.up({}, f.hit);
+  assert.equal(f.gesture.selectedId, 'strike');
+  assert.deepEqual(f.actions, []);
+  f.hit = f.icon;
+  f.press();
+  f.up();
+  assert.deepEqual(f.clicks, ['end-turn', 'confirm-target']);
+  assert.deepEqual(f.actions, [command('strike', 'enemy-1')]);
+});
+
+test('Escape and blank clicks clear pending confirmation and selection without action', () => {
+  for (const escape of [false, true]) {
+    const f = interactionFixture();
+    f.press();
+    if (escape) f.emit('keydown', f.button, { key: 'Escape' });
+    else f.emit('click', f.root);
+    f.up();
+    assert.deepEqual(f.gesture, idleGesture());
+    assert.deepEqual(f.actions, []);
+  }
+});
+
+test('a new presentation during click capture cannot inherit the validated pointer release', () => {
+  const f = interactionFixture();
+  f.root.addEventListener('click', () => { f.token = f.button.dataset.confirmToken = 'A/2'; }, true);
+  f.press();
+  f.up();
+  assert.deepEqual(f.clicks, ['confirm-target']);
+  assert.deepEqual(f.actions, []);
+  f.button.click();
+  assert.deepEqual(f.actions, [command('strike', 'enemy-1')]);
 });

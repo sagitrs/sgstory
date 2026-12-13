@@ -785,6 +785,10 @@
 .worlds[data-portal-camp] button, .portal-shell :is(button, a[href], input:not([type="hidden"]), select), .camp-building-sheet button {
   min-width: 44px; min-height: 44px;
 }
+/* Hero CTA keeps its 56px floor over the 44px camp-wide minimum above. */
+.worlds[data-portal-camp] .camp-hero :is(button, a).camp-hero-action {
+  min-width: 44px; min-height: 56px;
+}
 .portal-shell a:focus-visible, .camp-sandbox:focus-visible { outline: 2px solid #fff2b8; outline-offset: 2px; }
 .portal-returns, .portal-returns .returns-group, .camp-building-sheet { display: grid; gap: 8px; }
 .portal-returns .returns-group h3 { margin: 0; color: var(--target); }

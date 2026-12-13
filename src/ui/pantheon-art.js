@@ -21,6 +21,14 @@ export const PANTHEON_ART = Object.freeze(Object.fromEntries([
   asset('brew-cupid', 320, 384, [0.49911028119507905, 0.266961396208969], [0.49911028119507905, 0.890625]),
   asset('cup-cloche', 384, 384, [0.5, 0.10776672604908948], [0.5, 0.890625]),
   asset('cup-smashed', 448, 320, [0.49444709778185375, 0.636953339465449], [0.45982142857142855, 0.909375]),
+  asset('tarot-hermes', 256, 384, [.5, .4375], [.5, .96875]),
+  asset('tarot-hecate', 256, 384, [.5, .4375], [.5, .96875]),
+  asset('tarot-dionysus', 256, 384, [.5, .4375], [.5, .96875]),
+  asset('tarot-ares', 256, 384, [.5, .4375], [.5, .96875]),
+  asset('tarot-heracles', 256, 384, [.5, .4375], [.5, .96875]),
+  asset('tarot-zeus', 256, 384, [.5, .4375], [.5, .96875]),
+  asset('tarot-cupid', 256, 384, [.5, .4375], [.5, .96875]),
+  asset('tarot-back', 256, 384, [.5, .4375], [.5, .96875]),
 ]));
 
 export function keeperPose(k) {
@@ -163,12 +171,101 @@ const smashed = `<path fill="#441e26" d="M28 223Q18 182 110 182T308 186Q447 184 
     <path fill="none" stroke="#e5a259" stroke-width="14" d="M47 163L102 103L145 120M339 154L393 191L379 227M135 234Q210 262 288 234"/>
   </g>`;
 
+function mirror(shape) {
+  return shape + `<g transform="translate(256 0) scale(-1 1)">${shape}</g>`;
+}
+
+function radial(count, y, shape) {
+  return Array.from({ length: count }, (_, i) =>
+    `<g transform="rotate(${360 * i / count} 128 ${y})">${shape}</g>`).join('');
+}
+
+const tarotFrame = `
+  <rect x="4" y="6" width="248" height="372" rx="14" fill="#87502e"/>
+  <rect x="10" y="12" width="236" height="360" rx="10" fill="#27171b" stroke="#d8aa63" stroke-width="5"/>
+  <rect x="17" y="19" width="222" height="346" rx="7" fill="none" stroke="#ac7844" stroke-width="2"/>
+  ${radial(2, 192, mirror(`
+    <path fill="#694028" stroke="#d8aa63" stroke-width="2" d="M17 19H84L48 25Q25 25 23 54L17 81Z"/>
+    <circle cx="26" cy="28" r="5" fill="#ffda89" stroke="#553222" stroke-width="2"/>
+    <path stroke="#ffe299" stroke-width="2" d="M10 90V147M10 155V168M95 12H122"/>
+    <path fill="#ad7943" d="M68 30L111 27L128 21V37L111 31Z"/>`))}`;
+
+const emblems = {
+  hermes: `
+    ${mirror(`<path fill="#ad6637" stroke="#f3c17a" stroke-width="4" d="M121 153Q106 103 43 86L54 118L78 131L56 128L73 151L96 159L76 161L98 181Z"/>`)}
+    <path fill="#68decb" d="M128 151L158 241L128 221L98 241Z"/>
+    <path fill="#aa6131" stroke="#f1bf72" stroke-width="6" d="M44 156H99Q154 156 191 122V198Q154 168 99 168H44ZM46 146V178M199 115V205"/>
+    <path fill="#acfff0" stroke="#8e5028" stroke-width="6" d="M68 161Q128 99 188 161Q128 223 68 161Z"/>
+    <circle cx="128" cy="161" r="21" fill="#174345" stroke="#68decb" stroke-width="7"/>
+    <circle cx="134" cy="153" r="6" fill="#fffbea"/>`,
+  hecate: `
+    <circle cx="128" cy="161" r="78" fill="#302957"/>
+    <path fill="#cee6fa" stroke="#f5ffff" stroke-width="4" d="M137 85A77 77 0 1 0 204 184A62 62 0 0 1 137 85Z"/>
+    <path fill="#99d8ff" stroke="#302957" stroke-width="6" d="M148 106Q91 184 148 191Q205 184 148 106Z"/>
+    <path fill="#eefaff" d="M148 112L125 165L148 152Z"/>
+    <path fill="#5286cc" d="M125 165L148 152V189Z"/>
+    <path fill="#345698" d="M148 152L171 165L148 189Z"/>`,
+  dionysus: `
+    ${mirror(`
+      <path fill="none" stroke="#a38841" stroke-width="5" d="M128 238Q24 220 56 115"/>
+      <path fill="#839047" d="M79 212L45 197L57 193L42 168L68 178L76 161ZM114 234L78 239L79 230L56 221L84 216L95 204Z"/>
+      <g transform="rotate(-25 84 125)" stroke="#f7c577" stroke-width="5">
+        <path fill="#753690" d="M56 96H112Q111 143 84 143Q57 143 56 96ZM84 143V164M65 164H103"/>
+        <path stroke="#b47ae1" stroke-width="9" d="M61 106H107"/>
+      </g>
+      <path fill="none" stroke="#b47ae1" stroke-width="8" d="M98 88C154 115 69 141 123 177"/>`)}
+    <path fill="#b47ae1" stroke="#f6c475" stroke-width="4" d="M86 158L128 171L170 158Q168 212 128 224Q88 212 86 158Z"/>
+    <path fill="#341535" d="M97 176L122 183Q105 197 97 176M159 176L134 183Q151 197 159 176M110 198H146Q128 220 110 198"/>`,
+  ares: `
+    <path fill="#b14c2c" stroke="#ffa568" stroke-width="5" d="M70 178H115L100 202L125 231H90ZM158 180H201L176 235H140L163 211L143 202ZM52 198L73 217L46 224ZM199 212L212 195L211 222Z"/>
+    <circle cx="128" cy="145" r="59" fill="#48211e" stroke="#ba6337" stroke-width="16"/>
+    <circle cx="128" cy="145" r="64" fill="none" stroke="#ffba6e" stroke-width="4"/>
+    ${radial(8, 145, '<path fill="#f0643c" d="M120 94H136L132 145H124Z"/>')}
+    <circle cx="128" cy="145" r="17" fill="#843722" stroke="#ffd38b" stroke-width="8"/>
+    <path fill="#ffd390" d="M127 200L137 217L120 240L125 221L117 212Z"/>`,
+  heracles: `
+    <circle cx="128" cy="162" r="75" fill="#542b1d" stroke="#c47a39" stroke-width="9"/>
+    ${mirror(`<path fill="#ffb739" d="M43 86L110 129L100 157Z"/>`)}
+    ${radial(12, 162, '<path fill="#944a1e" stroke="#e49639" stroke-width="3" d="M106 110L128 87L150 110L128 141Z"/>')}
+    <path fill="#e6a348" stroke="#68331f" stroke-width="5" d="M80 144Q62 103 106 123L128 115L150 123Q194 103 176 144L167 185L128 220L89 185Z"/>
+    <path fill="#ffcd78" d="M128 125L141 163C176 172 150 212 128 191C106 212 80 172 115 163Z"/>
+    <path fill="#442021" d="M89 141L118 151L107 161ZM167 141L138 151L149 161ZM112 172H144L128 188Z"/>`,
+  zeus: `
+    <circle cx="128" cy="162" r="65" fill="#173878" stroke="#538cf4" stroke-width="6"/>
+    <g fill="none" stroke="#538cf4" stroke-width="4">
+      <ellipse cx="128" cy="162" rx="30" ry="64"/>
+      <ellipse cx="128" cy="162" rx="64" ry="23"/>
+    </g>
+    ${mirror('<ellipse cx="128" cy="162" rx="95" ry="33" transform="rotate(48 128 162)" fill="none" stroke="#efba5a" stroke-width="8"/>')}
+    ${[96, 128, 160].map(x => `<path transform="translate(${x} 162)" fill="#ffedac" stroke="#173878" stroke-width="2" d="M0 -20L5 -5L17 0L5 5L0 20L-5 5L-17 0L-5 -5Z"/>`).join('')}`,
+  cupid: `
+    ${mirror('<path fill="#bd2446" d="M128 159Q73 164 46 234L73 220L83 241Q84 195 128 182Z"/>')}
+    <g fill="none" stroke-width="14">
+      <circle cx="96" cy="154" r="46" stroke="#ffba8c"/>
+      <circle cx="160" cy="154" r="46" stroke="#e88b78"/>
+      <path stroke="#ffba8c" d="M110 110A46 46 0 0 1 141 143"/>
+    </g>
+    <path fill="#b31543" stroke="#ffb3a3" stroke-width="4" d="M128 151C104 119 75 157 105 179L128 198L151 179C181 157 152 119 128 151Z"/>
+    <path fill="#f45f89" d="M106 154L128 158L150 154L128 188Z"/>`,
+  back: `
+    <g fill="none" stroke="#b76b3e" stroke-width="9">
+      <circle cx="128" cy="192" r="91"/>
+      <circle cx="128" cy="192" r="73"/>
+      <circle cx="128" cy="192" r="36"/>
+    </g>
+    ${radial(12, 192, `
+      <path fill="#ad5936" stroke="#d8aa63" stroke-width="3" d="M128 121Q100 149 128 156Q156 149 128 121Z"/>
+      <path fill="#f2c884" d="M122 101L128 95L134 101L128 107ZM123 119L128 114L133 119L128 124Z"/>`)}
+    <path fill="#110f16" stroke="#d8aa63" stroke-width="5" d="M128 161L151 192L128 223L105 192Z"/>`,
+};
+
 function fallback(key) {
   const { w, h } = PANTHEON_ART[key];
-  const drawing = key === 'table-backdrop' ? backdrop :
+  const tarot = key.startsWith('tarot-');
+  const drawing = tarot ? tarotFrame + emblems[key.slice(6)] : key === 'table-backdrop' ? backdrop :
     key === 'cup-cloche' ? cloche : key === 'cup-smashed' ? smashed :
     key.startsWith('keeper-') ? keeper(key.slice(7)) : brew(key.slice(5));
-  const align = key === 'table-backdrop' ? 'xMidYMid slice' : 'xMidYMax meet';
+  const align = tarot ? 'xMidYMid meet' : key === 'table-backdrop' ? 'xMidYMid slice' : 'xMidYMax meet';
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="${align}"
     aria-hidden="true" draggable="false" style="pointer-events:none;display:block;width:100%;height:100%">${drawing}</svg>`;
 }
@@ -233,9 +330,30 @@ function request(key, current) {
 const mounts = new WeakMap();
 const paintings = new WeakMap();
 
+function paintTarot(image, box) {
+  const [w, h] = box.dataset.miniSlot !== undefined ? [48, 72] :
+    box.dataset.tarotArtSlot !== undefined ? [128, 192] : [256, 384];
+  try {
+    const canvas = (box.ownerDocument ?? document).createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    canvas.style.cssText = 'pointer-events:none;display:block;width:100%;height:100%;object-fit:contain';
+    canvas.setAttribute('aria-hidden', 'true');
+    canvas.draggable = false;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(image, 0, 0, w, h);
+    canvas.dataset.painted = 'true';
+    box.replaceChildren(canvas);
+    box.dataset.painted = 'true';
+  } catch { /* Keep the inline card if canvas drawing is unavailable. */ }
+}
+
 function prepare(key, box, current) {
   const token = {};
   paintings.set(box, token);
+  delete box.dataset.painted;
   box.dataset.artKey = key;
   box.style.pointerEvents = 'none';
   box.setAttribute('aria-hidden', 'true');
@@ -244,7 +362,8 @@ function prepare(key, box, current) {
   const reveal = image => {
     if (image && current() && paintings.get(box) === token && box.isConnected &&
         box.dataset.artKey === key && image.naturalWidth > 0 && image.naturalHeight > 0) {
-      box.replaceChildren(image.cloneNode());
+      if (key.startsWith('tarot-')) paintTarot(image, box);
+      else box.replaceChildren(image.cloneNode());
     }
   };
   reveal(ready.get(key));
@@ -279,6 +398,13 @@ export function mountPantheonArt(root, data, signal) {
   for (const id of tray) {
     if (Object.hasOwn(vessels, id)) first.add('brew-' + id);
   }
+  const table = tray.length || cups.length;
+  const hand = table ? [...(data.hand ?? [])].sort((a, b) => a.slot - b.slot) : [];
+  if (table) {
+    for (const { id } of hand) if (Object.hasOwn(vessels, id)) first.add('tarot-' + id);
+    first.add('tarot-back');
+    for (const id of tray) if (Object.hasOwn(vessels, id)) first.add('tarot-' + id);
+  }
 
   // Prepare every drawing before starting requests. DOM traversal and revealed
   // slot order must never determine the order of the public menu downloads.
@@ -293,12 +419,26 @@ export function mountPantheonArt(root, data, signal) {
     const id = cups.length ? cups.find(cup => cup.slot === slot)?.id : tray[slot];
     draw(box, id ? 'brew-' + id : 'cup-cloche');
   }
+  for (const box of root.querySelectorAll('[data-tarot-art-slot]')) {
+    const card = hand.find(card => card.slot === Number(box.dataset.tarotArtSlot));
+    if (card) draw(box, 'tarot-' + card.id);
+  }
+  const mini = root.querySelector('.feedback .mini');
+  if (mini) {
+    mini.replaceChildren();
+    for (const { id, slot } of hand) {
+      const box = (mini.ownerDocument ?? document).createElement('i');
+      box.dataset.miniSlot = String(slot);
+      mini.appendChild(box);
+      draw(box, 'tarot-' + id);
+    }
+  }
 
   const batch = new Map([...first].map(key => [key, request(key, current)]));
   for (const [key, reveal] of targets) {
     if (!ready.has(key)) batch.get(key).then(reveal);
   }
-  if (!tray.length && !cups.length) return;
+  if (!table) return;
   Promise.all(batch.values()).then(() => {
     if (!current()) return;
     idle(() => {

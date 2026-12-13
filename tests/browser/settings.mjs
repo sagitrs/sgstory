@@ -109,12 +109,8 @@ async function checkInstall(expected, source, history) {
   return data;
 }
 
-// Measured before edits at 1a34fa7, using this same binary and FONTCONFIG_FILE.
-const navBaseline = {
-  '350x740': { zh: 135.140625, en: 149.375 },
-  '390x700': { zh: 161.59375, en: 177.828125 },
-  '390x844': { zh: 161.59375, en: 177.828125 },
-};
+// Four 44px targets with three 2px gaps in the legacy HUD.
+const navWidth = 4 * 44 + 3 * 2;
 const longSeed = '0123456789abcdef'.repeat(4);
 const visuals = proportionsFixtures().states;
 
@@ -137,7 +133,14 @@ async function verifyVisual(width, height, locale) {
   const nav = await rect('.hud nav');
   const gearRect = await rect(gear);
   const hud = await rect('.hud');
-  assert.ok(nav.width <= navBaseline[size][locale], `${locale} ${size}: ${nav.width} > ${navBaseline[size][locale]}`);
+  assert.equal(nav.width, navWidth, `${locale} ${size}`);
+  const banner = await rect('.legacy-banner');
+  assert.equal(banner.height, 48);
+  assert.equal(hud.top, banner.bottom);
+  assert.deepEqual(await evaluate(() => [...document.querySelectorAll('.hud nav button')].map(button => {
+    const { width, height } = button.getBoundingClientRect();
+    return [width, height];
+  })), Array(4).fill([44, 44]));
   assert.deepEqual([gearRect.width, gearRect.height], [44, 44]);
   assert.ok(gearRect.top >= hud.top && gearRect.bottom <= hud.bottom && nav.right <= hud.right);
   assert.deepEqual(await evaluate(sel => [document.querySelector(sel).ariaLabel, document.querySelector(sel).ariaHasPopup,
@@ -287,7 +290,7 @@ async function verifyVisual(width, height, locale) {
   await choose('new');
   assert.equal(await evaluate(() => document.querySelector('#seed').value), '');
   await choose('close');
-  console.log(`${locale} ${size}: nav ${nav.width}px ≤ ${navBaseline[size][locale]}px; keyboard card/target shift ${maxShift.toFixed(2)}px; layout, clipboard, focus, drag, double-tap and key-repeat passed.`);
+  console.log(`${locale} ${size}: nav ${nav.width}px; keyboard card/target shift ${maxShift.toFixed(2)}px; layout, clipboard, focus, drag, double-tap and key-repeat passed.`);
 }
 
 async function verifyLifecycle() {

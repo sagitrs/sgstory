@@ -66,11 +66,41 @@ export const parity = [220, 226].map(seed => path(seed, 'L')[0]);
 export const states = { result, full: events.full.next, trial: events.trial.next,
   read: openCup(readCup), double: openCup(double), claim: openCup(claim) };
 
+export const ritualEvents = {
+  hecate: path(0, 'A L T2').at(-1),
+  chilled: path(3, 'A A L C10 T0').at(-1),
+  critical: events.critical,
+  kept: path(0, 'A A A A L C0x T2').at(-1),
+  overflow: path(0, 'A A A A L C1x T0').at(-1),
+  reverseGift: path(1, 'A A L C2x T0').at(-1),
+  passout: path(14, 'A A L C0x T0').at(-1),
+  solo: path(109, 'A A A A A L C2x T1').at(-1),
+};
+export const fullHands = [states.trial, ...[20, 0].map(seed =>
+  openCup({ seed, commands: cupCommands('A A A A L') }, states.result))];
+
 function verify() {
   const eq = assert.deepEqual;
   for (const { state, next } of [...Object.values(events), ...parity]) {
     for (const s of [state, next]) eq(tavernCodec.decode(tavernCodec.encode(s)).run.state, s);
   }
+  eq(Object.keys(events).length, 26);
+  const { hecate, chilled, kept, overflow, reverseGift, passout, solo } = ritualEvents;
+  eq(Object.values(ritualEvents).map(({ before, after: { last } }) =>
+    [before.playerTipsy, last.playerTipsy, last.received, last.discarded]), [
+    [1, 0, ['hecate'], []], [5, 2, ['zeus'], []], [8, 12, ['cupid'], ['ares']],
+    [12, 10, ['hecate'], []], [12, 11, ['ares', 'hecate'], ['cupid']],
+    [10, 10, ['zeus'], []], [8, 17, ['dionysus', 'zeus'], ['heracles']], [12, 12, [], []],
+  ]);
+  eq([hecate.after.last.faces[2].value, chilled.after.last.faces[0].value, chilled.after.last.tax,
+    kept.before.finisher, kept.after.last.transfer, overflow.before.hand[0].id], [-2, -3, 1, 'cupid', 0, 'cupid']);
+  eq([reverseGift.after.last.trialIds, reverseGift.before.keeperTipsy, reverseGift.after.keeperTipsy,
+    reverseGift.after.last.transfer], [['reverse', 'toll'], 7, 9, 6]);
+  eq(['standard', 'fast'].map(mode => planPantheon(passout, passout.after, mode).duration), [3960, 1100]);
+  eq([passout.after.outcome, solo.before.keeperTipsy, solo.after.keeperTipsy, solo.after.outcome,
+    solo.after.overkill, solo.after.last.trialIds.includes('ward')], ['passout', 14, 19, 'win', true, true]);
+  const red = view(fullHands[1]);
+  eq([red.level, red.playerTipsy, red.playerMaxTipsy, red.hand[2].id], [4, 18, 21, 'heracles']);
   eq(states.trial, openCup(trial, result));
   eq(states.read, events.judgement.next);
   eq(states.double, events.fool.next);

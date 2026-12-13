@@ -3,7 +3,7 @@ import { formatRelicRules } from './relic-format.js';
 import { currentCustomEvent, currentCustomNode, customCache, customDraft, customMap, customMinigameEntry, customQuotes, customStock, isInstantPlaytest,
   resolveCustomDiscovery, resolveCustomOp } from '../engine/custom-run.js';
 import { resolveFloorCard } from '../engine/floor-pack-deal.js';
-import { floorCardPack } from '../worlds/floor-card-packs.js';
+import { MINIGAME_PRINTINGS } from '../worlds/minigame-printings.js';
 import { resolveEncounterPrinting } from '../worlds/encounter-catalog.js';
 import { EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
 import { TRAVELER_JOBS } from '../worlds/traveler-jobs.js';
@@ -11,13 +11,15 @@ import { ERA_ROW_FIXTURES } from '../worlds/era-rules.js';
 import { art, cardTile, esc, icon } from './components/primitives.js';
 import { battleStage } from './battle-stage-view.js';
 import { portalTranslator } from './portal-copy.js';
-import { portalMarkup } from './portal-view.js';
+import { CAMP_HREF } from './portal-routes.js';
+import { SANDBOX_LANES } from './sandbox-lanes.js';
 import { customCustodyMicro, customTranslator } from './custom-copy.js';
-import { floorPackButton, packTitle, printingBadge, sourceBadge } from './floor-pack-view.js';
+import { floorPackButton, sourceBadge } from './floor-pack-view.js';
 import { artSlot } from './viewmodel.js';
 import { labTranslator } from './lab-copy.js';
-import { labBattleCues, labBattleModel, labConfigText, labDrawer } from './lab-view.js';
+import { labBattleCues, labBattleModel, labDrawer } from './lab-view.js';
 import { encounterPicker, mixPicker, poolFooter, runPoolButton } from './sandbox-pool-view.js';
+import { formatSourceLine } from './sandbox-source.js';
 import { endpointTargetName, sandboxText, sandboxTranslator } from './sandbox-pool-copy.js';
 import { endpointLines, endpointPanel, isSandboxRun, sandboxBattle, sandboxFormatting, sandboxPalette } from './sandbox-run-view.js';
 import { towerTranslator } from './tower-copy.js';
@@ -35,24 +37,57 @@ export const customPicker = (state, locale, verb, entity, selection) => eraPicke
   resolve: (s, id, target, pick) => resolveCustomOp(s, id === 'rest' ? ['rest', pick] : ['choice', id, target, pick]),
 });
 
-export function customSetup(locale, { pool, hero, seed, panel, state, failed, lab, drawerOpen, mix }) {
-  const t = customTranslator(locale), pt = portalTranslator(locale), lt = labTranslator(locale);
-  const labSummary = state?.lab && button('lab-summary', esc(lt(panel === 'resume' ? 'summary' : 'lastSummary')), 'aria-haspopup="dialog"');
-  const body = `${panel === 'resume' ? `<section class="portal-resume">${p(pt('savedExpedition', t(state.heroId), state.scene.r))}
-      ${state.lab ? p(`${pt('seed')}: ${state.seed}${state.packIds ? ` · ${pt('floorPacks')}: ${state.packIds.map(id => packTitle(floorCardPack(id), locale)).join(' / ')}` : ''}`) +
-        p(labConfigText(state.lab, locale)) : ''}
-      ${button('resume-custom', esc(pt('resumeExpedition')))}${labSummary || ''}</section>` :
-      labSummary ? `<section class="portal-resume">${labSummary}</section>` : ''}
-    ${panel === 'recovery' && !failed ? p(t('corrupt')) : ''}
-    <section class="portal-custom-form"><h2>${esc(pt('configureExpedition'))}</h2>
-      <div class="custom-fields"><label>${esc(sandboxTranslator(locale)('startingJob'))}<select id="custom-hero">
+export const separateSave = locale => locale === 'zh' ? '独立存档 · 不推进故事进度' : 'Separate save · No Story progress';
+
+export function customSetup(locale, { draft, practice = draft, panel, state, failed, expertOpen, drawerOpen }) {
+  if (locale === 'zh-CN') locale = 'zh';
+  const t = customTranslator(locale), pt = portalTranslator(locale), zh = locale === 'zh';
+  const resume = panel === 'resume';
+  const lanes = SANDBOX_LANES.map(({ id, title, example, shortExample }) => {
+    const active = draft.lane === id, name = sandboxText(title, locale);
+    const label = zh ? '开玩' : 'Play';
+    const sample = id === 'practice-encounter' ? MINIGAME_PRINTINGS.find(p => p.id === practice.printingId)?.title : null;
+    return `<div class="sandbox-lane" data-lane="${id}">
+      ${button(`select-${id}`, `<span aria-hidden="true">${active ? '✓' : '○'}</span>
+        <strong>${esc(name)}</strong><small>${esc(sandboxText(sample ?? example, locale))}</small>
+        <small class="short-example">${esc(sandboxText(sample ?? shortExample, locale))}</small>`,
+        `data-select-lane="${id}" aria-pressed="${active}"`)}
+      ${button(`play-${id}`, label, `data-play-lane="${id}" aria-label="${esc(label + (zh ? '：' : ': ') + name)}"`)}
+    </div>`;
+  }).join('');
+  return `<div class="portal-shell sandbox-entry" data-portal-section="custom">
+    <nav class="portal-header"><a class="portal-back" data-focus-key="camp" href="${CAMP_HREF}">${zh ? '回营' : 'Back to Camp'}</a>
+      ${button('settings', esc(t('settings')), 'aria-haspopup="dialog"')}</nav>
+    <main class="portal-body" data-panel-key="sandbox">
+      <header><h1>${zh ? '沙盘' : 'Sandbox'}</h1><p>${separateSave(locale)}</p></header>
+      ${resume ? `<section class="portal-resume">${button('resume-custom', esc(pt('resumeExpedition')))}
+        ${p(pt('savedExpedition', t(state.heroId), state.scene.r))}</section>` : ''}
+      ${panel === 'recovery' && !failed ? p(t('corrupt')) : ''}
+      ${lanes}
+      <details class="sandbox-expert" data-expand-key="expert"${expertOpen ? ' open' : ''}>
+        <summary data-focus-key="expert">${zh ? '专家设置' : 'Expert settings'}</summary>
+        ${expertOpen ? expertMarkup(locale, draft, drawerOpen) : ''}
+      </details>
+      ${state?.lab ? button('lab-summary', esc(labTranslator(locale)(resume ? 'summary' : 'lastSummary')), 'aria-haspopup="dialog"') : ''}
+    </main>
+    <footer class="portal-footer">${poolFooter()}</footer></div>`;
+}
+
+export function expertMarkup(locale, { hero, seedText, pool, lab, mix, printingId }, drawerOpen) {
+  if (locale === 'zh-CN') locale = 'zh';
+  const pt = portalTranslator(locale);
+  return `<section class="portal-custom-form"><h2>${esc(pt('configureExpedition'))}</h2>
+      <div class="custom-fields"><label>${esc(sandboxTranslator(locale)('startingJob'))}<select id="custom-hero" data-focus-key="hero">
         ${TRAVELER_JOBS.map(({ id, name }) => `<option value="${esc(id)}"${hero === id ? ' selected' : ''}>${esc(sandboxText(name, locale))}</option>`).join('')}
-        </select></label><label>${esc(pt('seed'))}<input id="custom-seed" maxlength="128" value="${esc(seed)}" autocomplete="off"></label></div>
+        </select></label><label>${esc(pt('seed'))}<input id="custom-seed" data-focus-key="seed" maxlength="128" value="${esc(seedText)}" autocomplete="off"></label></div>
+      ${printingId ? `<label>${locale === 'zh' ? '练习场次' : 'Practice encounter'}<select id="custom-printing" data-focus-key="practice">
+        ${MINIGAME_PRINTINGS.map(({ id, title }) => `<option value="${esc(id)}"${printingId === id ? ' selected' : ''}>${esc(sandboxText(title, locale))}</option>`).join('')}
+      </select></label>` : ''}
       ${mixPicker(mix, locale)}
+      <p class="sandbox-layers">${esc(sandboxTranslator(locale)('layers'))}</p>
       ${labDrawer(lab, locale, drawerOpen)}
       ${encounterPicker(pool, locale)}
     </section>`;
-  return portalMarkup({ activeSection: 'sandbox', locale, body, footer: poolFooter(locale) });
 }
 
 export function deliveryText(state, t) {
@@ -172,7 +207,7 @@ export function customMarkup(state, vm, { page, narrative }) {
   narrative = state.minigameReceipt ? minigameReceiptText(state.minigameReceipt, locale) : narrative;
   const hud = worldsHud(state, vm, vm.sandbox ? (key, ...args) => key === 'floorChip' ? vm.stop : t(key, ...args) : t);
   const poolButton = vm.sandbox ? runPoolButton(locale) : floorPackButton(locale);
-  const badge = vm.sandbox ? (vm.card ? `<span class="floor-pack-badge">${esc(printingBadge(vm.card))}</span>` : '') : sourceBadge(vm.card?.sourcePackId);
+  const badge = vm.sandbox ? (vm.card ? `<span class="floor-pack-badge">${esc(formatSourceLine(vm.card, locale, { expert: false }))}</span>` : '') : sourceBadge(vm.card?.sourcePackId);
   const stop = vm.stop || t('climbRow', state.scene.r);
   const arrival = `<div class="climb-arrival worlds-arrival" data-testid="worlds-arrival"><span>${esc(stop)}</span>
     <span>${vm.card?.site === 'peaceful' ? `<strong class="custom-peaceful">${esc(t('peaceful'))}</strong> ` : ''}${badge}</span></div>`;

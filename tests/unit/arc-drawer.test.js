@@ -94,8 +94,11 @@ test('all five tabs stay visible with localized unavailable piles and no false c
     assert.deepEqual(tabs(d.html).map(match => match[1]), ids);
     assert.ok(tabs(d.html).every(match => !match[2].includes('disabled')));
     d.vm.inspectorZones[2].available = false;
+    d.vm.inspectorZones[2].disabledReason = 'Locked <draw> & "wait"';
     d.controller.refreshLocale();
     assert.match(tabs(d.html)[1][2], /disabled/);
+    assert.match(tabs(d.html)[1][3], /Locked &lt;draw&gt; &amp; &quot;wait&quot;/);
+    delete d.vm.inspectorZones[2].disabledReason;
     d.click('zone', 'drawPile');
     assert.match(d.html, pressed('zone', 'run'));
     for (const missing of [false, true]) {
@@ -106,8 +109,9 @@ test('all five tabs stay visible with localized unavailable piles and no false c
       for (const [, id, attrs, label] of tabs(d.html)) {
         const pile = id.endsWith('Pile');
         assert.equal(attrs.includes('disabled'), pile);
-        assert.equal(label.includes(locale === 'zh' ? '仅战斗中' : 'In battle only'), pile);
-        assert.doesNotMatch(label, /\d/);
+        assert.equal(label.includes(locale === 'zh' ? '仅战斗中' : 'Combat only'), pile);
+        if (pile) assert.match(label, /<small style="font-size: 12px">/);
+        assert.doesNotMatch(label.replace(/<[^>]+>/g, ''), /\d/);
       }
     }
   }

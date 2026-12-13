@@ -89,8 +89,10 @@ const storyZones = {
 function zoneTabs(model, locale) {
   const zh = locale === 'zh';
   return Object.entries(storyZones).map(([id, names]) => {
-    const available = model.zones.some(zone => zone.id === id && zone.available !== false);
-    const note = available ? '' : `<br><small>${zh ? '仅战斗中' : 'In battle only'}</small>`;
+    const zone = model.zones.find(zone => zone.id === id);
+    const available = zone && zone.available !== false;
+    const reason = zone?.disabledReason ?? (zh ? '仅战斗中' : 'Combat only');
+    const note = available ? '' : `<br><small style="font-size: 12px">${esc(reason)}</small>`;
     return `<button type="button" data-inspector-action="zone" data-value="${id}" aria-pressed="${model.query.zone === id}"${available ? '' : ' disabled'}
       style="flex:1 1 0;min-width:0;padding-inline:1px;white-space:normal;overflow-wrap:anywhere">${names[zh ? 1 : 0]}${note}</button>`;
   }).join('');
@@ -171,7 +173,8 @@ export function mountInspector(dialog, getViewModel, restoreOpener, options = {}
   function render(query, { scroll = 0, chipScroll = chips()?.scrollLeft ?? 0, opening = false } = {}) {
     const vm = getViewModel();
     story = storyFor(vm);
-    model = queryInspector(zonesFor(vm), query, vm.locale);
+    const available = zonesFor(vm);
+    model = queryInspector(available, query, vm.locale);
     // The filter and sort panels edit the query while the grid is unmounted.
     if (story && panel !== 'grid') saved.get(query.zone).query = model.query;
     if (story && panel === 'detail' && !model.stacks.some(stack => stack.stackKey === stackKey)) {
@@ -179,7 +182,11 @@ export function mountInspector(dialog, getViewModel, restoreOpener, options = {}
       stackKey = null;
       scroll = saved.get(model.query.zone)?.scrollTop ?? 0;
     }
-    dialog.innerHTML = inspectorMarkup(model, vm.locale, panel, stackKey, story);
+    // Keep disabled reasons in the tab strip without making those zones selectable.
+    const display = story ? { ...model, zones: vm.inspectorZones.map(zone => ({
+      id: zone.id, available: available.includes(zone), disabledReason: zone.disabledReason,
+    })) } : model;
+    dialog.innerHTML = inspectorMarkup(display, vm.locale, panel, stackKey, story);
     // A closed dialog has no layout metrics.
     if (opening && story) dialog.showModal();
     if (story && panel === 'grid') restoreGrid(body(), scroll);

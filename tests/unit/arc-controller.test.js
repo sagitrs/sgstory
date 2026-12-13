@@ -38,7 +38,8 @@ function campaign(n, name = 'legacy') {
   const { init, commands } = campaignCase(name);
   return commands.slice(0, n).reduce((state, cmd) => engine.stepArc(state, cmd).state, engine.createArc(init));
 }
-async function mount(t, { raw = null, pending = null, enabled = true, coordinator = true, legacy = false, real, fresh = false, preference = null, sound = null } = {}) {
+async function mount(t, { raw = null, pending = null, enabled = true, coordinator = true, legacy = false,
+  real, fresh = false, preference = null, sound = null, unknownRisk = false } = {}) {
   const writes = [], commits = [], quotes = [];
   const projections = [], batches = [], sounds = [];
   observeCommit = event => projections.push(event);
@@ -182,6 +183,15 @@ async function mount(t, { raw = null, pending = null, enabled = true, coordinato
   // Observe the private, page-local consumer without adding a production event channel.
   let host;
   const hook = registerHooks({ load(url, context, next) {
+    if (url.endsWith('/tower-view.js?unknown-risk')) {
+      return { format: 'module', shortCircuit: true, source: `
+        export * from './tower-view.js';
+        import { endRisk as original } from './tower-view.js';
+        export function endRisk(input) {
+          window.guardCandidate = input.candidate ?? null;
+          return window.fallback = original({ ...input, candidate: {} });
+        }` };
+    }
     const result = next(url, context);
     if (!url.includes('/worlds-app.js?')) return result;
     return { ...result, source: result.source + `\nimport { observeCommit } from '${import.meta.url}';
@@ -197,6 +207,9 @@ async function mount(t, { raw = null, pending = null, enabled = true, coordinato
           };
         } };` };
   }, resolve(specifier, context, next) {
+    if (unknownRisk && context.parentURL?.includes('/worlds-app.js?') && specifier === './tower-view.js') {
+      return next('./tower-view.js?unknown-risk', context);
+    }
     if (context.parentURL?.includes('/worlds-app.js?') && ['./arc-link.js', './storage.js', './traveler-storage.js'].includes(specifier)) {
       return { url: import.meta.url, shortCircuit: true };
     }
@@ -439,6 +452,27 @@ test('incoming v9 and minigame events keep the barrier even if storage has alrea
 });
 
 const escape = () => document.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' }));
+
+test('End Turn asks tower-view for current risk and announces an unsupported projection without saving', async t => {
+  const p = await mount(t, { real: campaign(0), unknownRisk: true });
+  for (const [language, label] of [['en', 'Risk varies'], ['zh-CN', '受伤不定']]) {
+    p.install(arcRoot, language);
+    await settled();
+    p.card('card-9');
+    assert.equal(window.fallback, undefined);
+    p.click('end-turn', true, 0);
+    assert.deepEqual(window.fallback, { kind: 'unknown', hpLoss: null, min: null, max: null, blocked: null,
+      remainingBlock: null, reason: 'candidate-unsupported' });
+    assert.equal(window.guardCandidate, null);
+    assert.equal(p.end.dataset.endArmed, '');
+    assert.ok(p.end.textContent.includes(label));
+    assert.ok(p.end.getAttribute('aria-label').includes(label));
+    assert.equal(p.elements.get('[data-testid="story-live"]').textContent, p.end.getAttribute('aria-label'));
+    escape();
+    delete window.fallback;
+  }
+  assert.deepEqual([p.quotes, p.commits, p.writes, p.projections, p.sounds], [[], [], [], [], []]);
+});
 
 test('real unused turn arms in place, ignores repeats, then submits exactly once at 300ms', async t => {
   const p = await mount(t, { real: campaign(0) });

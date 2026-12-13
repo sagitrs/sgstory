@@ -41,7 +41,7 @@ import { combatPaceMarkup, mountCombatPace, paintCombatPacePreferences } from '.
 import { appearanceMarkup, paintTravelerPreferences, travelerIdentity, travelerTranslator } from './traveler-copy.js';
 import { jobLockLabel, travelerJobSheet } from './traveler-view.js';
 import { towerTranslator } from './tower-copy.js';
-import { embarkQuote, endGuardCopy, needsEndGuard, storyForecast, towerCombatPreview, towerDestinationMarkup, towerForecast, towerLoadoutMarkup, towerMarkup, towerModel,
+import { embarkQuote, endGuardCopy, endRisk, needsEndGuard, storyForecast, towerCombatPreview, towerDestinationMarkup, towerForecast, towerLoadoutMarkup, towerMarkup, towerModel,
   towerOutcome, towerPackMarkup, towerPicker, towerRecallSheet, towerVaultMarkup } from './tower-view.js';
 import { hamletTranslator } from './hamlet-copy.js';
 import { buildingSheet, destinationMarkup, hamletForecast, hamletMarkup, hamletModel, hamletOutcome, hamletPackInfo,
@@ -455,10 +455,12 @@ root.addEventListener('click', event => {
   if (armedEnd && (armedEnd.button !== node || armedEnd.campaignId !== campaignId || armedEnd.revision !== revision ||
       armedEnd.legId !== legId || armedEnd.turn !== turn || armedEnd.sceneIdentity !== fight ||
       armedEnd.selectedId !== selectedId)) return disarmEnd();
-  if (!armedEnd && needsEndGuard({ fight, selectedId, aimed, enabled: guardEnabled })) {
+  // Ending the turn discards any selected card's hypothetical effects.
+  const risk = !armedEnd && guardEnabled ? endRisk({ fight, candidate: null }) : null;
+  if (!armedEnd && needsEndGuard({ fight, selectedId, aimed, enabled: guardEnabled, risk })) {
     armedEnd = { campaignId, revision, legId, turn, sceneIdentity: fight, selectedId, button: node, armedAt: now };
     const original = node.textContent, label = node.getAttribute('aria-label');
-    const { text, ariaLabel } = endGuardCopy(forecastFor().now, locale, fight);
+    const { text, ariaLabel } = endGuardCopy(risk, locale, fight);
     restoreEnd = () => {
       node.textContent = original;
       if (label === null) node.removeAttribute('aria-label');

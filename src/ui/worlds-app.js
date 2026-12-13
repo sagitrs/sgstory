@@ -161,7 +161,8 @@ let lastEcho, announced, described;
 const echoText = lang => [storyText(lastEcho?.key, lang, lastEcho?.healed), lastEcho?.eraText?.[lang],
   ...(lastEcho?.announcements ?? []).map(key => eraTranslator(lang === 'zh-CN' ? 'zh' : 'en')(key))].filter(Boolean).join(' ');
 const previews = new Map(), forecasts = new Map();
-let firstCampaign, hintCard, comboCampaign, comboEcho;
+const shownCombo = new Set();
+let firstCampaign, hintCard, comboEcho;
 let seenStory = false;
 function forecastFor(cardInstanceId, targetId = null) {
   if (!cardInstanceId) return vm.storyBattle.forecast;
@@ -330,7 +331,6 @@ function reverify({ force = false, localeChanged = false, turn, raw } = {}) {
   root.querySelector('.inspector').close();
   offer = opener = null;
   if (arc && (changed || renderedHash !== location.hash)) {
-    comboCampaign = undefined;
     local = freshLocal();
     recallContext = null;
   }
@@ -802,9 +802,9 @@ function onArcCommit(event, pending, receipts, facts) {
     audio.play(id, { delayMs: ms, signal, reduced, pan, short, act });
   }
   if (plan.summary) lastEcho.combat = plan.summary;
-  if (evidence.combo && vm.storyBattle && comboCampaign === afterPublic.campaignId) {
+  if (evidence.combo && vm.storyBattle && !shownCombo.has(afterPublic.campaignId)) {
+    shownCombo.add(afterPublic.campaignId);
     comboEcho = evidence.combo;
-    comboCampaign = undefined;
     paint(gestureState);
   }
   offer = recallContext = null;
@@ -896,7 +896,7 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [], ol
     if (quickStart && !document.hidden &&
         view?.campaignId === init.campaignId && view.revision === 0 && view.depth === 'tower:21' &&
         view.row === 1 && vm.storyBattle && !session.activeLeg.scene.inputs.length) {
-      firstCampaign = comboCampaign = init.campaignId;
+      firstCampaign = init.campaignId;
     }
     const decisionFocus = finishProjection(projection, result);
     const same = [...bands.querySelectorAll('[data-control], [data-target-id], [data-card-id]')].find(node =>

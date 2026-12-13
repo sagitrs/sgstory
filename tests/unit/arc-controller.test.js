@@ -891,6 +891,38 @@ test('fresh quick guidance is consumed by switch, cancel or panel, Smoke Step ec
   assert.doesNotMatch(summary(resumed), /Tap portrait/);
 });
 
+test('a loaded F21 campaign echoes Grit on Twin Cut+ only once across verified combos', async t => {
+  const p = await mount(t, { real: campaign(24) });
+  const source = '+2 STR on both hits';
+  p.card('card-13');
+  p.card('card-13');
+  await settled();
+  assert.equal(p.host.vm.player.statuses.find(s => s.id === 'strength')?.amount, 2);
+  async function twinCut() {
+    p.card('card-11');
+    assert.doesNotMatch(summary(p), /Tap portrait/);
+    confirmTarget(p, 'card-11');
+    await settled();
+    assert.equal(p.batches.at(-1).combo, source);
+    assert.deepEqual(p.batches.at(-1).contacts.map(c => c.raw), [8, 8]);
+  }
+  await twinCut();
+  assert.equal(p.host.vm.enemies[0].hp, 14);
+  assert.equal(summary(p), source);
+  p.card('card-4');
+  assert.notEqual(summary(p), source);
+  escape();
+  // Wait for a redraw against 7 Block so both hits land and the fight stays open.
+  for (let i = 0; i < 5; i++) {
+    p.host.commit({ type: 'END_TURN' });
+    await settled();
+  }
+  await twinCut();
+  assert.equal(p.host.vm.phase, 'combat');
+  assert.notEqual(summary(p), source);
+  assert.deepEqual(p.writes, Array(8).fill(WORLDS_SAVE_KEY));
+});
+
 test('later acts close both enemy chains, Rite, Doubt and two actual Horn Vigil contacts', async t => {
   for (const [floor, damage] of [['f24', [5, 7]], ['f27', [0, 9]], ['f29', [0, 10]]]) {
     const { init, commands } = campaignCase(floor);

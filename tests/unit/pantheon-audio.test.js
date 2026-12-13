@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { GAME_SOUND_KEY, mountGameAudio } from '../../src/ui/audio-bus.js';
 import { mountPantheonAudio, PANTHEON_SOUND_KEY as key } from '../../src/ui/pantheon-audio.js';
 
 const click = { isTrusted: true };
@@ -61,16 +62,24 @@ function context() {
 function setup(value, options = {}) {
   const ctx = context(), events = new EventTarget(), writes = [], reads = [];
   const log = { opens: 0, changes: 0, ms: 0 };
+  const values = new Map(value == null ? [] : [[key, value]]);
   const storage = {
-    getItem(k) { reads.push(k); return value; },
-    setItem(...args) { writes.push(args); },
+    getItem(k) { reads.push(k); return values.get(k) ?? null; },
+    setItem(k, v) { writes.push([k, v]); values.set(k, v); },
   };
   const opts = {
     storage, events, createContext() { log.opens++; return ctx; },
     onChange() { log.changes++; }, now: () => log.ms, ...options,
   };
   const audio = mountPantheonAudio(opts);
-  const emit = (name, data) => events.dispatchEvent(Object.assign(new Event(name), data));
+  function emit(name, data) {
+    if (name === 'storage') {
+      if (data.key === null) values.clear();
+      else if (data.newValue === null) values.delete(data.key);
+      else values.set(data.key, data.newValue);
+    }
+    events.dispatchEvent(Object.assign(new Event(name), data));
+  }
   return { ctx, audio, log, events, emit, writes, reads, opts, sources: ctx.sources };
 }
 
@@ -105,17 +114,17 @@ test('import is inert, missing AudioContext is silent and playback makes no exte
   }
 });
 
-test('one preference read, explicit writes only, denied storage remains usable', () => {
+test('legacy preference fallback, explicit writes only, denied storage remains usable', () => {
   assert.equal(key, 'sgstory.pantheon.sound.v1');
   for (const value of [null, '1', '0', 'corrupt']) {
     const { audio, reads, writes, log } = setup(value);
     assert.equal(audio.enabled, value !== '0');
-    assert.deepEqual(reads, [key]);
+    assert.deepEqual(reads, [GAME_SOUND_KEY, key]);
     assert.deepEqual(writes, []);
     audio.setEnabled(false);
     audio.setEnabled(true);
-    assert.deepEqual(writes, [[key, '0'], [key, '1']]);
-    assert.equal(log.changes, 2);
+    assert.deepEqual(writes, (value === '0' ? ['1'] : ['0', '1']).map(v => [GAME_SOUND_KEY, v]));
+    assert.equal(log.changes, writes.length);
     assert.equal(audio.pageOnly, false);
     audio.dispose();
   }
@@ -129,6 +138,23 @@ test('one preference read, explicit writes only, denied storage remains usable',
     assert.equal(log.changes, 1);
     audio.dispose();
   }
+});
+
+test('adapter shares the game bus and preserves the reduced Pantheon paper tap', () => {
+  const { audio, opts, log, sources } = setup('1');
+  const story = mountGameAudio(opts);
+  story.unlock(click);
+  audio.unlock(click);
+  assert.equal(log.opens, 1);
+  audio.play('deal', { signal: new AbortController().signal });
+  assert.equal(sources.length, 1);
+  assert.equal(sources[0].kind, 'noise');
+  near(sources[0].end - sources[0].startAt, .046);
+  story.setEnabled(false);
+  assert.equal(audio.enabled, false);
+  assert.equal(sources[0].next, null);
+  audio.dispose();
+  story.dispose();
 });
 
 test('trusted activation shares a silent context, never replays dropped calls', () => {
@@ -345,7 +371,7 @@ test('reduced action gets one quiet short confirmation and no pulse', () => {
   audio.dispose();
 });
 
-test('stop, blur, abort and mute fade live voices and remove pending voices without timers', t => {
+test('stop and abort fade, page clearing and disposal immediately silence all voices without timers', t => {
   const timer = t.mock.method(globalThis, 'setTimeout');
   for (const action of ['stop', 'blur', 'abort', 'storage', 'mute', 'dispose']) {
     const { audio, sources, ctx, emit, log, writes } = setup();
@@ -371,8 +397,13 @@ test('stop, blur, abort and mute fade live voices and remove pending voices with
       assert.equal(log.changes, 2);
       assert.deepEqual(writes, []);
     }
-    near(sources[0].end, ctx.currentTime + .012);
-    assert.deepEqual(sources[0].next.gain.calls.at(-1), ['linear', 0, sources[0].end]);
+    if (action === 'stop' || action === 'abort') {
+      near(sources[0].end, ctx.currentTime + .012);
+      assert.deepEqual(sources[0].next.gain.calls.at(-1), ['linear', 0, sources[0].end]);
+    } else {
+      near(sources[0].end, ctx.currentTime);
+      assert.equal(sources[0].next, null);
+    }
     assert.ok(sources.slice(1).every(s => !s.next && s.end < s.startAt));
     ctx.advance(.013);
     if (action === 'dispose') assert.equal(ctx.state, 'closed');

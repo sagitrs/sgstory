@@ -9,7 +9,8 @@ import { cupTier, PANTHEON_PAIRS } from '../../src/engine/pantheon-cup-duel.js';
 import { tavernRules } from '../../src/engine/tavern.js';
 import { COMBAT_PACE_KEY } from '../../src/ui/combat-pace.js';
 import { PANTHEON_ART, drunkTier, keeperPose } from '../../src/ui/pantheon-art.js';
-import { PANTHEON_SOUND_KEY as sound } from '../../src/ui/pantheon-audio.js';
+import { GAME_SOUND_KEY as sound } from '../../src/ui/audio-bus.js';
+import { PANTHEON_SOUND_KEY as legacySound } from '../../src/ui/pantheon-audio.js';
 import { planPantheon } from '../../src/ui/pantheon-fx.js';
 import { TAVERN_KEY as key, tavernCodec } from '../../src/ui/tavern-storage.js';
 import { cycles, events, fullHands, ritualEvents, parity, states, view } from '../fixtures/pantheon-feel.js';
@@ -1169,7 +1170,7 @@ async function offline(p) {
       return typeof value === 'function' ? value.bind(target) : value;
     } });
     const bus = mountPantheonAudio({ events:new EventTarget(), createContext: () => adapter });
-    bus.unlock({});
+    bus.unlock({ isTrusted:true });
     const cues = ['slam','slide','clink','pour','gulp','crash','bell','pulse'];
     for (const [i,id] of cues.entries()) bus.play(id,{ delayMs:[0,55,220,260,355,500,600,1050][i], pan: i%2 ? .28 : -.28 });
     const buffer = await ctx.startRendering();
@@ -1209,6 +1210,16 @@ async function audio(p) {
   await p.tap(button('sound'));
   eq(await raw(p,sound),'1');
   await offline(p);
+  await p.evaluate((current,legacy) => {
+    localStorage.removeItem(current);
+    localStorage.setItem(legacy,'0');
+  },sound,legacySound);
+  await load(p,events.lock.state);
+  eq(await p.evaluate(s => document.querySelector(s).ariaPressed,button('sound')),'false');
+  eq(await raw(p,sound),null);
+  await p.tap(button('sound'));
+  eq(await raw(p,sound),'1');
+  eq(await raw(p,legacySound),'0');
   for (const fault of ['missing','reject','pageOnly']) {
     await load(p,events.lock.state);
     await p.evaluate((fault,k) => {

@@ -1,3 +1,5 @@
+import { keeperPose, paintPantheonArt, PANTHEON_ART } from './pantheon-art.js';
+
 // Presentation only. The host retains ownership of publication, masking and focus restoration.
 const slots = [0, 1, 2];
 const cardTimes = {
@@ -379,11 +381,11 @@ function stage(layer, shot, after, plan, animate, signal, paintArt) {
     animate(bg, c.kind === 'jolt' ? [still, move(3), move(-2), still] : [still, move(0, 1), still],
       { delay: c.at, duration: c.duration });
   }
-  const pose = k => k >= 10 ? 'reeling' : k >= 5 ? 'flushed' : 'calm';
-  const change = item('ko') ? at('ko') : item('keeperSweep') && pose(before.keeperTipsy) !== pose(after.keeperTipsy)
+  const fromPose = keeperPose(before.keeperTipsy), toPose = keeperPose(after.keeperTipsy);
+  const change = item('ko') ? at('ko') : item('keeperSweep') && fromPose !== toPose
     ? at('keeperSweep') + item('keeperSweep').duration : end;
-  show(art('keeper-' + pose(before.keeperTipsy), keeper), 0, change);
-  if (change < end && !item('ko')) show(art('keeper-' + pose(after.keeperTipsy), keeper), change, end);
+  show(art('keeper-' + fromPose, keeper), 0, change);
+  if (change < end && !item('ko')) show(art('keeper-' + toPose, keeper), change, end);
   for (const [side, b, max] of [['player', playerMeter, before.playerMaxTipsy], ['keeper', keeperMeter, 15]]) {
     const old = before[side + 'Tipsy'], next = after[side + 'Tipsy'];
     const sweep = item(side + 'Sweep') ?? (side === 'player' && item('toll'));
@@ -702,7 +704,16 @@ function stage(layer, shot, after, plan, animate, signal, paintArt) {
   }
 }
 
-export function playPantheon({ shot, after, overlay, pace, reduced, audio, signal, onFinish, paintArt }) {
+// With no-store, Chrome can transfer the same WebP again even for cloneNode().
+// If the stage already saw repeated transfers, paint the batch off-document:
+// B1 then supplies its complete SVGs without attempting connected image clones.
+function repeatedArtTransfers(doc) {
+  const timing = doc.defaultView?.performance;
+  return !!timing?.getEntriesByName && Object.values(PANTHEON_ART).some(({ src }) =>
+    timing.getEntriesByName(src, 'resource').filter(e => e.initiatorType === 'img' && e.transferSize > 0).length > 1);
+}
+
+export function playPantheon({ shot, after, overlay, pace, reduced, audio, signal, onFinish, paintArt = paintPantheonArt }) {
   const plan = planPantheon(shot, after, pace, reduced);
   const batch = new AbortController(), animations = [], held = new Set();
   let active = true, layer, watchdog, release, waiting = false;
@@ -797,17 +808,24 @@ export function playPantheon({ shot, after, overlay, pace, reduced, audio, signa
     signal?.addEventListener('abort', flow.cancel, { once: true });
     try {
       const { x, y, w, h } = shot.rects.board;
-      layer = element(overlay, 'div', { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px',
+      const doc = overlay.ownerDocument;
+      const parent = paintArt === paintPantheonArt && repeatedArtTransfers(doc) ? doc.createDocumentFragment() : overlay;
+      layer = element(parent, 'div', { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px',
         overflow: 'hidden', isolation: 'isolate', pointerEvents: 'none', zIndex: '20' }, false);
       layer.dataset.pantheonFx = '';
       stage(layer, shot, after, plan, animate, batch.signal, paintArt);
+      if (parent !== overlay) overlay.appendChild(layer);
       controls();
       // A common timeline ends even when the final visible cue finishes early.
       const clock = animate(layer, [{ opacity: 1 }, { opacity: 1 }], { duration: plan.duration });
       clock.onfinish = () => finish('done');
       watchdog = setTimeout(() => finish('done'), plan.duration + 120);
       for (const { id, at, pan } of plan.audio) {
-        try { audio?.play(id, { delayMs: at, pan, signal: batch.signal }); } catch { /* Continue silently. */ }
+        try {
+          const options = { delayMs: at, pan, signal: batch.signal };
+          if (id === 'bell' && after.overkill === true) options.overkill = true;
+          audio?.play(id, options);
+        } catch { /* Continue silently. */ }
       }
     } catch {
       finish('done');

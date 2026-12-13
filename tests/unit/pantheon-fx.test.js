@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { capturePantheon, planPantheon, playPantheon } from '../../src/ui/pantheon-fx.js';
+import { paintPantheonArt, PANTHEON_ART } from '../../src/ui/pantheon-art.js';
+import { mountPantheonAudio } from '../../src/ui/pantheon-audio.js';
 import { tavernCodec } from '../../src/ui/tavern-storage.js';
 import { tavernRules } from '../../src/engine/tavern.js';
 import { cupCommands, double, claim, trial } from '../fixtures/pantheon-cup.js';
@@ -263,9 +265,19 @@ function harness(t) {
       if (failure === 'missing') this.animate = undefined;
     }
     get firstChild() { return this.children[0]; }
+    get isConnected() { return this.tag === 'overlay' || !!this.parent?.isConnected; }
     appendChild(el) { el.parent = this; this.children.push(el); }
-    remove() { this.parent.children.splice(this.parent.children.indexOf(this), 1); }
-    set innerHTML(markup) { this.appendChild(new Node('svg')); this.markup = markup; }
+    remove() { this.parent.children.splice(this.parent.children.indexOf(this), 1); this.parent = null; }
+    replaceChildren(child) {
+      for (const el of this.children) el.parent = null;
+      this.children = [];
+      this.appendChild(child);
+    }
+    set innerHTML(markup) {
+      const svg = new Node('svg');
+      svg.markup = markup;
+      this.replaceChildren(svg);
+    }
     setAttribute(name, value) { this[name] = value; }
     addEventListener(name, fn) { this.events[name] = fn; }
     focus() { this.events.focus(); }
@@ -398,4 +410,154 @@ test('missing or throwing WAAPI and pre-abort clean up immediately, reduced play
   assert.deepEqual(h.finished, ['done', 'done', 'cancel', 'done']);
   assert.deepEqual(h.sounds.map(s => s.id), ['deal']);
   h.clean(4);
+});
+
+test('default painter uses B1 SVG cold and independent decoded clones warm without requesting art during playback', async t => {
+  const h = harness(t), action = play(0, 'L');
+  const requests = [], decoded = new Set();
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'Image');
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'Image', original);
+    else delete globalThis.Image;
+  });
+  globalThis.Image = class {
+    style = {};
+    setAttribute(name, value) { this[name] = value; }
+    set src(url) { this.url = url; requests.push(url); }
+    async decode() {
+      this.naturalWidth = 320;
+      this.naturalHeight = 384;
+      decoded.add(this);
+    }
+    cloneNode() { return { tag: 'img', source: this }; }
+  };
+
+  const keys = ['table-backdrop', 'keeper-calm', ...action.shot.before.tray.map(id => 'brew-' + id), 'cup-cloche'];
+  const boxes = () => h.overlay.firstChild.children.filter(e => e.dataset.artKey);
+  const cold = h.start(action);
+  assert.ok(cold.active);
+  assert.deepEqual([...new Set(boxes().map(e => e.dataset.artKey))], keys);
+  for (const box of boxes()) {
+    const { w, h } = PANTHEON_ART[box.dataset.artKey];
+    assert.equal(box.firstChild.tag, 'svg');
+    assert.ok(box.firstChild.markup.includes(`viewBox="0 0 ${w} ${h}"`));
+    assert.match(box.firstChild.markup, /preserveAspectRatio="xMidY(Mid slice|Max meet)"/);
+  }
+  assert.deepEqual(requests, []);
+  // Prime the same module cache through a separate mount while the cold batch is live.
+  const host = h.overlay.ownerDocument.createElement('div');
+  h.overlay.appendChild(host);
+  for (const key of keys) {
+    const box = host.ownerDocument.createElement('div');
+    host.appendChild(box);
+    paintPantheonArt(key, box);
+  }
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(decoded.size, keys.length);
+  assert.deepEqual(requests, keys.map(key => PANTHEON_ART[key].src));
+  assert.ok(host.children.every(e => e.firstChild.tag === 'img'));
+  assert.ok(boxes().every(e => e.firstChild.tag === 'svg'));
+  host.remove();
+  cold.skip();
+  h.clean();
+
+  const warm = h.start(action);
+  assert.ok(warm.active);
+  const clones = boxes().map(e => e.firstChild);
+  assert.ok(clones.length > keys.length);
+  assert.equal(new Set(clones).size, clones.length);
+  for (const box of boxes()) {
+    assert.equal(box.children.length, 1);
+    assert.equal(box.firstChild.tag, 'img');
+    assert.ok(decoded.has(box.firstChild.source));
+    assert.equal(box.firstChild.source.url, PANTHEON_ART[box.dataset.artKey].src);
+  }
+  assert.equal(requests.length, keys.length);
+  warm.cancel();
+  h.clean(2);
+
+  // Chrome may re-fetch cloned images on a no-store origin. A detached paint
+  // preserves the B1 SVGs when the page has already observed that behavior.
+  const doc = h.overlay.ownerDocument;
+  doc.defaultView = { performance: {
+    getEntriesByName: src => src === requests[0] ? Array(2).fill({ initiatorType: 'img', transferSize: 64000 }) : [],
+  } };
+  doc.createDocumentFragment = () => doc.createElement('fragment');
+  const noStore = h.start(action);
+  assert.ok(noStore.active);
+  assert.equal(boxes().length, clones.length);
+  assert.ok(boxes().every(e => e.isConnected && e.firstChild.tag === 'svg'));
+  assert.equal(requests.length, keys.length);
+  noStore.skip();
+  h.clean(3);
+});
+
+function audioContext() {
+  const sources = [], nodes = [];
+  function param() {
+    return { setValueAtTime(hz) { this.initial = hz; }, linearRampToValueAtTime() {},
+      exponentialRampToValueAtTime() {}, cancelAndHoldAtTime() {} };
+  }
+  function node(props) {
+    const n = { ...props, connect(next) { this.next = next; }, disconnect() { this.next = null; } };
+    nodes.push(n);
+    return n;
+  }
+  function source() {
+    const n = node({ frequency: param(), start(at) { this.at = at; }, stop(at) { this.end = at; } });
+    sources.push(n);
+    return n;
+  }
+  return {
+    sources, nodes, state: 'suspended', currentTime: 1, destination: {}, sampleRate: 48000,
+    resume() { this.state = 'running'; },
+    close() { this.state = 'closed'; },
+    createGain: () => node({ gain: param() }),
+    createDynamicsCompressor: () => node({ threshold: {}, knee: {}, ratio: {}, attack: {}, release: {} }),
+    createBuffer: (_, size) => ({ getChannelData: () => new Float32Array(size) }),
+    createBiquadFilter: () => node({ frequency: param(), Q: {} }),
+    createStereoPanner: () => node({ pan: {} }),
+    createBufferSource: source, createOscillator: source,
+  };
+}
+
+test('real B2 schedules lock and Overkill voices, skip and cancel release current and future sources', t => {
+  const h = harness(t), ctx = audioContext();
+  const audio = mountPantheonAudio({ events: new EventTarget(), createContext: () => ctx });
+  audio.unlock({ isTrusted: true });
+  const calls = t.mock.method(audio, 'play');
+  const stop = t.mock.method(audio, 'stop');
+  for (const [i, [action, reason]] of [[play(0, 'L'), 'skip'], [play(499, claim.commands), 'cancel']].entries()) {
+    const offset = ctx.sources.length, base = ctx.currentTime, firstCall = calls.mock.callCount();
+    const flow = h.start(action, { audio });
+    const actual = calls.mock.calls.slice(firstCall).map(({ arguments: [id, opts] }) =>
+      ({ id, at: opts.delayMs, pan: opts.pan }));
+    assert.deepEqual(actual, plan(action).audio);
+    const sources = ctx.sources.slice(offset);
+    const starts = hz => sources.filter(s => s.frequency.initial === hz).map(s => Math.round((s.at - base) * 1000));
+    if (reason === 'skip') {
+      assert.deepEqual(starts(145), [110]);
+      assert.deepEqual(starts(340), [155, 335, 500, 650]);
+      ctx.currentTime += .12;
+    } else {
+      assert.deepEqual(starts(620), [0, 220]);
+      assert.deepEqual(starts(980), [415]);
+      assert.deepEqual(starts(160), [535, 605]);
+      assert.deepEqual(starts(146), [922]);
+      assert.deepEqual(starts(1175), [970]);
+      ctx.currentTime += .025;
+    }
+    flow[reason]();
+    assert.equal(stop.mock.callCount(), i + 1);
+    assert.ok(sources.every(s => s.end <= ctx.currentTime + .012));
+    assert.ok(sources.filter(s => s.at > ctx.currentTime).every(s => !s.next));
+    ctx.currentTime += .02;
+    for (const s of sources) s.onended?.();
+    assert.ok(sources.every(s => !s.next && !s.onended));
+    assert.equal(h.animations.size + h.timers.size + h.overlay.children.length, 0);
+  }
+  assert.deepEqual(h.finished, ['skip', 'cancel']);
+  audio.dispose();
+  assert.ok(ctx.nodes.every(n => !n.next));
+  assert.equal(ctx.state, 'closed');
 });

@@ -234,13 +234,14 @@ const publicSounds = new Map(['map.door', 'shop.pay', 'reward.take', 'combat.dra
 
 // changes entries carry public before/after pairs, independent of the trace.
 // Never use a failed trace to manufacture intermediate values or causes.
-function netFrames(changes) {
+function netFrames(changes, rivet) {
   const frames = [];
   for (const { targetId, hp0, hp1, b0, b1 } of changes) {
     const hp = Number.isFinite(hp0) && Number.isFinite(hp1);
     const block = Number.isFinite(b0) && Number.isFinite(b1);
     const delta = hp && hp1 - hp0;
-    const gain = block && b1 - b0;
+    let gain = block && b1 - b0;
+    if (rivet && targetId === 'player' && gain > 0) gain = Math.max(0, gain - rivet.amount);
     if (!targetId || (!delta && !gain)) continue;
     const signed = n => (n > 0 ? '+' : '−') + Math.abs(n);
     const label = delta ? signed(delta) + ' HP' : signed(gain) + ' Block';
@@ -279,8 +280,21 @@ export function deriveStoryImpact({ event = {}, evidence = {}, pace, reduced = f
   }
   let lastStart = 0;
   if (play) sound('combat.play');
+  // H verifies the committed refit fact independently of the preview trace.
+  // The beforePlay hook can itself cause that trace to fail reconciliation.
+  const rivet = play && action.cardInstanceId && cues.find(c => c.kind === 'rivet' &&
+    c.cardInstanceId === action.cardInstanceId && c.targetId === 'player' && c.amount === 3);
+  const initialBlock = rivet && evidence.verified !== false && changes.find(c => c.targetId === 'player')?.b0;
+  if (rivet) {
+    const frame = storyFrame(0, 'rivet', 'player', 'Rivet +3 Block', '铆钉 +3 甲', {
+      ordinal: -1, amount: rivet.amount, cardInstanceId: rivet.cardInstanceId, durationMs: fast ? 80 : 160,
+      block: Number.isFinite(initialBlock) ? initialBlock + rivet.amount : null,
+    });
+    frames.push(frame);
+    sound('legacy.rivet', frame.ms);
+  }
   if (evidence.verified === false) {
-    frames.push(...netFrames(changes));
+    frames.push(...netFrames(changes, rivet));
   } else {
     const smoke = play && [...cues, action].find(c => c.cardId === 'smoke-step');
     const targetId = action?.targetId ?? smoke?.targetId ?? contacts.find(c => c.kind === 'attack')?.targetId;
@@ -308,6 +322,18 @@ export function deriveStoryImpact({ event = {}, evidence = {}, pace, reduced = f
     }
 
     const observed = [...contacts];
+    // A gain measured from the pre-play shield includes the hook. Card-only
+    // contacts start after it, even when the card also grants exactly three.
+    if (rivet) {
+      const i = observed.findIndex(c => c.kind === 'block' && c.targetId === 'player');
+      const gain = observed[i];
+      if (gain && (gain.sourceId === 'refit' || (gain.source?.kind === 'arc' && gain.source.id === 'refit') ||
+          (Number.isFinite(initialBlock) && gain.b0 === initialBlock))) {
+        const b0 = gain.b0 + rivet.amount;
+        if (gain.b1 === b0) observed.splice(i, 1);
+        else if (gain.b1 > b0) observed[i] = { ...gain, b0 };
+      }
+    }
     // Guard has no card preview. Accept only an actual public block gain.
     if (action?.type === 'ARC' && action.op === 'guard' && !contacts.length) {
       const gain = changes.find(c => c.targetId === 'player' && Number.isFinite(c.b0) && c.b1 > c.b0);

@@ -209,7 +209,10 @@ export async function mountEntryShell(options) {
       }
       generation = read.generation;
       render();
-      void preload().catch(() => {});
+      // Let the class picker paint first. A click can still start loading immediately.
+      shell.raf(() => shell.raf(() => {
+        if (!signal.aborted && !intent && panel && turn === epoch) void preload().catch(() => {});
+      }));
     } catch (error) {
       if (signal.aborted) throw error;
       recovery();

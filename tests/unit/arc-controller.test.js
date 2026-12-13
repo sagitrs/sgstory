@@ -1306,3 +1306,32 @@ test('a frozen local detail action can only open a newly gained relic and restor
   assert.equal(document.activeElement, opener);
   assert.deepEqual([p.writes, p.sounds], [[], []]);
 });
+
+test('cancelling Work restores the initiating button even when the press did not focus it', async t => {
+  const p = await mount(t, { real: prefix(44) });
+  const modal = p.elements.get('.worlds-sheet');
+  p.elements.get('h1').focus();
+  const work = clickChoice(p, 'work/-/-');
+  assert.equal(modal.dataset.sheet, 'arc-confirm');
+  assert.equal(modal.open, true);
+  modal.focus();
+  p.click('close-sheet', true);
+  assert.equal(modal.open, false);
+  modal.dispatchEvent(new Event('close'));
+  assert.equal(document.activeElement, work);
+  assert.deepEqual([p.commits, p.writes], [[], []]);
+});
+
+test('a failed art image reveals its emblem without changing the image source', async t => {
+  const p = await mount(t, { real: prefix(5) });
+  const frame = p.element();
+  frame.dataset.hasArt = 'true';
+  const image = Object.assign(p.element(), { tagName: 'IMG', hidden: false, src: 'broken.webp',
+    closest: selector => selector === '.art[data-has-art="true"]' ? frame : null });
+  const error = new Event('error');
+  Object.defineProperty(error, 'target', { value: image });
+  p.elements.get('#game').dispatchEvent(error);
+  assert.equal(frame.dataset.hasArt, 'false');
+  assert.equal(image.hidden, true);
+  assert.equal(image.src, 'broken.webp');
+});

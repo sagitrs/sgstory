@@ -59,6 +59,14 @@ import { CAMP_HREF, PORTAL_HREFS, SANDBOX_HREF, TAVERN_HREF, WORLDS_HREF, campId
 import { campBuildingSheetMarkup, campMarkup, portalMarkup, returnsSheetMarkup } from './portal-view.js';
 
 const root = document.querySelector('#game');
+// Image errors do not bubble. Capture failures in the board and both drawers.
+root.addEventListener('error', ({ target }) => {
+  if (target?.tagName !== 'IMG') return;
+  const frame = target.closest('.art[data-has-art="true"]');
+  if (!frame) return;
+  frame.dataset.hasArt = 'false';
+  target.hidden = true;
+}, true);
 let storage;
 try { storage = window.localStorage; } catch { /* Report unavailable storage below. */ }
 function readBytes(key = WORLDS_SAVE_KEY) {
@@ -1067,7 +1075,7 @@ function quote(intent) {
   } catch { return denied; }
 }
 
-function commit(action, confirmed = false, label) {
+function commit(action, confirmed = false, label, origin) {
   if (!action || blocked() || location.hash !== renderedHash) return;
   if (isArc(snapshot)) {
     const { campaignId, revision, stamp, confirmed: ignored, ...intent } = action;
@@ -1094,7 +1102,7 @@ function commit(action, confirmed = false, label) {
     if (result.requiresConfirm && !confirmed) {
       offer = { command: result.command, screen, params: result.params };
       return sheet('arc-confirm', t('confirm'), paragraph(label || t('confirm')),
-        closeButton('cancel') + confirmButton());
+        closeButton('cancel') + confirmButton(), origin);
     }
     action = result.command;
     if (confirmed) action = { ...action, confirmed: true };
@@ -1839,11 +1847,11 @@ function activateArc(node) {
   if (!intent) return;
   if (intent.op === 'refit' && !view.choices.some(c => c.enabled && c.intent?.op === 'refit' && c.intent.id === intent.id)) return;
   if (intent.op === 'legacy' && !intent.pairs.length && screen.legacyDraft?.chosenIds.length) {
-    return commit(intent, false, locale === 'zh' ? '跳过将放弃已选原件' : 'Skipping discards your selection');
+    return commit(intent, false, locale === 'zh' ? '跳过将放弃已选原件' : 'Skipping discards your selection', node);
   }
   if (intent.type === 'RETURN') return openRecall(node);
   if (intent.type === 'VERB') return connectEra(intent.verbId, intent.entityId, node, intent.selection, title);
-  commit(intent, false, title);
+  commit(intent, false, title, node);
 }
 
 bands.addEventListener('input', ({ target }) => {

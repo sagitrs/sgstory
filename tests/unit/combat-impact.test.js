@@ -526,3 +526,40 @@ test('rivet corner fallback clears on the next play and on a failed pill render'
   assert.equal(fx.host.children.length, 0);
   assert.ok(fx.animations.every(a => a.cancelled));
 });
+
+for (const pace of ['standard', 'fast']) test(pace + ' lethal reward controls allow only the committed rivet', t => {
+  const fast = pace === 'fast';
+  const fx = rivetStage(t, fast ? 'en' : 'zh-CN', pace);
+  const old = fx.capture(fast ? null : play.cardInstanceId);
+  delete fx.root['.battlefield'];
+  delete fx.root['.battle-tray [data-card-id]'];
+  fx.root['button, a, input, [role="button"]'] = [{
+    getBoundingClientRect: () => ({ left: 30, top: 100, right: 330, bottom: 200 }),
+  }];
+  function finish(cues) {
+    const plan = story([hit(0, 2)], { terminal: true, pace, cues });
+    assert.equal(attacks(plan)[0].hp, 0);
+    fx.play(null, old, null, play.targetId, { plan });
+  }
+  finish([]);
+  assert.equal(fx.host.children.length, 0);
+  fx.advance(150);
+  assert.equal(fx.host.children.length, 0);
+
+  finish([rivet]);
+  const duration = fast ? 80 : 160;
+  fx.advance(duration - 1);
+  assert.deepEqual(fx.host.children.map(n => n.dataset.impactKind), ['rivet', 'rivet']);
+  const [flash, pill] = fx.host.children;
+  assert.equal(flash.dataset.rivetFlash, '');
+  assert.equal(flash.style.top, fast ? '250px' : '464px');
+  assert.equal(fx.host.style.clipPath, '');
+  assert.equal(pill.className, 'impact-pill');
+  assert.equal(pill.textContent, fast ? 'Rivet +3 Block' : '铆钉 +3 甲');
+  assert.ok(fx.host.children.every(n => n.style.pointerEvents === 'none'));
+  assert.equal(fx.calls.filter(([id]) => id === 'legacy.rivet').length, 1);
+  assert.deepEqual(fx.animations.map(a => a.options.duration), [duration]);
+  fx.advance(1);
+  assert.equal(fx.host.children.length, 0);
+  assert.ok(fx.animations[0].cancelled);
+});

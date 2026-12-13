@@ -574,7 +574,7 @@ function storyBatch({ root, host, audio, signal, plan, old, targetId, done }) {
     handle.startTime = epoch;
   }
   function start(live, pace, reduced) {
-    const { frames, sounds, durationMs } = plan;
+    const { sounds, durationMs } = plan;
     const fast = pace === 'fast';
     const zh = document.documentElement?.lang?.startsWith('zh');
     const label = f => zh ? f.zh ?? f.label : f.label;
@@ -588,17 +588,20 @@ function storyBatch({ root, host, audio, signal, plan, old, targetId, done }) {
           signal: signal ?? local.signal, reduced: quiet, short: s.short, act: s.act })?.catch?.(() => {});
       } catch { /* A denied audio context must not affect visual timing. */ }
     }
-    if (finished || !old || !frames.length || !shown(old.rect) || (!quiet && !host.animate)) return dispose(false);
+    if (finished || !old || !plan.frames.length || !shown(old.rect) || (!quiet && !host.animate)) return dispose(false);
     const game = root.getBoundingClientRect();
     const bounds = live?.rect ?? old.rect;
     if (!shown(bounds)) return dispose(false);
-    // On a screen change only replay in an unobstructed former battlefield.
-    if (!live && [...root.querySelectorAll('button, a, input, [role="button"]')].some(node => {
+    // Reward controls replace the battlefield. Only the committed rivet
+    // can still play here, using captured geometry without actor ghosts.
+    const obstructed = !live && [...root.querySelectorAll('button, a, input, [role="button"]')].some(node => {
       const r = node.getBoundingClientRect();
       return shown(intersect(bounds, { left: r.left - game.left, top: r.top - game.top,
         right: r.right - game.left, bottom: r.bottom - game.top }));
-    })) return dispose(false);
-    if (!live) host.style.clipPath = `inset(${bounds.top}px ${game.width - bounds.right}px ${game.height - bounds.bottom}px ${bounds.left}px)`;
+    });
+    const frames = obstructed ? plan.frames.filter(f => f.kind === 'rivet') : plan.frames;
+    if (!frames.length) return dispose(false);
+    if (!live && !obstructed) host.style.clipPath = `inset(${bounds.top}px ${game.width - bounds.right}px ${game.height - bounds.bottom}px ${bounds.left}px)`;
     host.toggleAttribute('data-stage-impact', true);
     place(host, 0, 0);
     size(host, game.width, game.height);
@@ -607,7 +610,8 @@ function storyBatch({ root, host, audio, signal, plan, old, targetId, done }) {
     const tracks = new Map();
     const bells = new Map();
     const actor = id => actors.get(id);
-    const expire = Math.max(0, durationMs - (fast ? 95 : 375)) + (fast ? 240 : 460);
+    const expire = obstructed ? Math.max(...frames.map(f => f.ms + f.durationMs)) :
+      Math.max(0, durationMs - (fast ? 95 : 375)) + (fast ? 240 : 460);
     function fx(kind, point, f, className = '') {
       const node = document.createElement('span');
       node.className = className;
@@ -632,7 +636,7 @@ function storyBatch({ root, host, audio, signal, plan, old, targetId, done }) {
         clamp(point[1], area.top + 15, area.bottom - 15));
       return node;
     }
-    for (const [id, tile] of old.actors) {
+    for (const [id, tile] of obstructed ? [] : old.actors) {
       if (!frames.some(f => f.targetId === id || f.sourceId === id)) continue;
       if (!actor(id)) {
         const ghost = fx('ghost', center(tile.rect), null, 'impact-silhouette');
@@ -770,10 +774,9 @@ function storyBatch({ root, host, audio, signal, plan, old, targetId, done }) {
       animate(node, [{ opacity: 1 }, { opacity: .95, offset: .45 }, { opacity: 0 }], duration, f.ms);
     }
     function rivet(f) {
-      // The hand lies outside the battlefield. After a screen change keep
-      // both cues inside the unobstructed former battlefield instead.
-      const card = live && old.playedCard;
-      const tile = actor(f.targetId);
+      // Only the clipped battlefield replay must stay at the old shield.
+      const card = (live || obstructed) && old.playedCard;
+      const tile = actor(f.targetId) ?? old.actors.get(f.targetId);
       if (!card && !tile) return;
       const area = card ? { left: 0, top: 0, right: game.width, bottom: game.height } : bounds;
       const dot = card ? card.rivet : tile.shieldRect;

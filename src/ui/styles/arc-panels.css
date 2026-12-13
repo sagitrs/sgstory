@@ -101,8 +101,10 @@
   flex: 0 0 auto; width: 14px; height: 14px; fill: none; stroke: currentColor;
   stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; color: var(--arc-accent);
 }
+/* 14px is inside the Spec §6.4 14–16px key-number band and keeps the longest
+   English formula ("8 → 6 · Block all") on one line even on a 350px card. */
 [data-arc] .arc-example-formula {
-  font-size: 15px; font-weight: 800; line-height: 18px; color: var(--arc-text);
+  font-size: 14px; font-weight: 800; line-height: 18px; color: var(--arc-text);
   font-variant-numeric: tabular-nums; letter-spacing: .01em; text-wrap: balance;
 }
 [data-arc] .arc-cta { width: 100%; }
@@ -118,11 +120,26 @@
 [data-arc] .arc-start-extras { display: flex; flex-wrap: wrap; align-items: center; gap: var(--arc-gap); }
 [data-arc] .arc-links { display: flex; flex-wrap: wrap; gap: 6px; margin-inline-start: auto; }
 [data-arc] .arc-links .arc-link { font-size: .8125rem; padding: 8px 10px; }
-/* The start panel keeps its secondary links on one row beside "Advanced" so
-   both entry buttons stay inside the first screen at 350 and 360 widths. */
+/* The start panel is the only first-screen panel: it must fit 360x640 in both
+   locales, with the safe-area insets, and at 125% text scale. Tighten its
+   vertical rhythm with fixed px inside this scope only; every other panel
+   keeps the roomier default rhythm. All controls stay >= 44x44 with the
+   Spec §6.4 5px hit corner.
+   The example box stays 88px: at 350/360 the English action wraps once and
+   the formula fits, so 3 rows + 8px padding never clip in either locale. */
+[data-arc][data-arc="start"] { padding: 8px 10px; gap: 6px; }
+[data-arc][data-arc="start"] .arc-head { gap: 2px; }
+[data-arc][data-arc="start"] .arc-jobs { gap: 6px; }
+[data-arc][data-arc="start"] .arc-job { padding: 8px; gap: 4px; }
+[data-arc][data-arc="start"] .arc-standee { height: clamp(78px, 18cqh, 168px); }
+[data-arc][data-arc="start"] .arc-job-name { font: 700 16px/1.2 Georgia, system-ui, serif; }
+[data-arc][data-arc="start"] .arc-job-tag { font-size: 12px; line-height: 1.25; }
+[data-arc][data-arc="start"] .arc-job-example { height: 88px; padding: 4px 6px; }
+[data-arc][data-arc="start"] :is(.arc-example-label, .arc-example-action) { line-height: 14px; }
+[data-arc][data-arc="start"] .arc-start-extras { gap: 6px; }
 [data-arc][data-arc="start"] .arc-links { flex-wrap: nowrap; gap: 4px; }
 [data-arc][data-arc="start"] .arc-links .arc-link {
-  padding: 8px; font-size: .75rem; min-width: var(--arc-control-min);
+  padding: 8px; font-size: 12px; min-width: var(--arc-control-min);
 }
 
 [data-arc] .arc-advanced { display: flex; flex-direction: column; gap: 8px; }

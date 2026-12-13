@@ -461,6 +461,29 @@ test('interactive controls keep the Spec §6.4 5px hit corner radius', () => {
   assert.match(CSS, /--arc-radius: 12px;/);
 });
 
+test('the start panel keeps a compact first-screen rhythm scoped to itself', () => {
+  // 360x640 at 125% text scale must still fit the whole start panel, so the
+  // vertical rhythm is tightened strictly under [data-arc="start"].
+  const startRules = CSS.split('\n').filter(line => line.includes('[data-arc][data-arc="start"]'));
+  assert.ok(startRules.some(rule => /\.arc-job-example \{[^}]*height: 88px; padding: 4px 6px;/.test(rule)),
+    'start example box is 88px with tight padding');
+  assert.ok(startRules.some(rule => /\.arc-standee \{ height: clamp\(78px, 18cqh, 168px\);/.test(rule)),
+    'start standee has a shorter clamp');
+  assert.ok(startRules.some(rule => /\.arc-job \{ padding: 8px; gap: 4px;/.test(rule)),
+    'start job card is compact');
+  // The compact declarations must never leak to the base (non-start) selectors.
+  for (const declaration of ['height: clamp(78px, 18cqh, 168px)', 'height: 88px; padding: 4px 6px', 'padding: 8px; gap: 4px']) {
+    for (const line of CSS.split('\n')) {
+      if (!line.includes(declaration)) continue;
+      assert.ok(line.includes('[data-arc][data-arc="start"]'), `compact declaration must be start-scoped: ${line.trim()}`);
+    }
+  }
+  // The example formula stays inside the Spec §6.4 14–16px key-number band.
+  const formula = CSS.match(/\.arc-example-formula \{[^}]*\}/)?.[0] ?? '';
+  const size = Number(formula.match(/font-size: (\d+)px/)?.[1]);
+  assert.ok(size >= 14 && size <= 16, `formula font-size ${size}px is outside 14–16px`);
+});
+
 test('buttons use safe semantics and focusable controls are labelled', () => {
   for (const { panel: name, case: caseName } of STATES) {
     const screen = arcPanel({ name, ...panelCase(caseName, 'en') });

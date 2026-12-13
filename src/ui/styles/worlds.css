@@ -1079,6 +1079,7 @@
   & .inspector-tile:has(.card-face) .inspector-count { position: absolute; top: 7px; right: 7px; z-index: 1; }
   & .card-face[data-surface="inspector"] {
     width: 100%; height: auto; gap: 6px; padding: 0; background: none; border: none; box-shadow: none;
+    &::before, &::after { content: none; }
     & .card-visual { flex: none; }
     & .card-head { padding-inline-end: 34px; min-height: 24px; justify-content: start; flex-wrap: wrap; }
     & .art { flex: 0 0 105px; height: 105px; aspect-ratio: 1; max-width: 100%; overflow: hidden; }

@@ -90,7 +90,7 @@ export const rarityGem = card => Object.hasOwn(gemPaths, card.displayRarity) ?
 export const printedName = card => card.upgraded ?
   `${esc(card.name.slice(0, -1))}<span class="upgrade-mark">+</span>` : esc(card.name);
 
-export function cardTile(card, { locale = 'en', lod = 'compact', microOnly = false, slot = '', staticRow = false } = {}) {
+export function cardTile(card, { locale = 'en', lod = 'compact', microOnly = false, slot = '', staticRow = false, renderFace } = {}) {
   const t = translator(locale);
   const grant = card.grantedCards?.[0];
   const gem = rarityGem(card);
@@ -101,8 +101,11 @@ export function cardTile(card, { locale = 'en', lod = 'compact', microOnly = fal
       aria-label="${esc([card.name, card.cost != null ? t('energyAmount', card.cost) : '', card.price != null ? t('gold', card.price) : '',
         card.rarityType, card.origin?.full, card.rules, ...card.keywords, card.unplayable ?? card.disabledReason].filter(Boolean).join(locale === 'zh' ? '；' : '. '))}"
       aria-pressed="false"${card.playable ? '' : ' aria-disabled="true"'}>`;
-  return `${open}
-    <span class="card-face">${lod === 'action' ? price :
+  // A caller may supply a non-interactive .card-face renderer.
+  // When it is absent the legacy face below is emitted byte for byte as before;
+  // primitives.js never imports the renderer, keeping the dependency one-way.
+  const renderedFace = typeof renderFace === 'function' ? renderFace(card, { locale, lod, microOnly }) : null;
+  const face = typeof renderedFace === 'string' ? renderedFace : `<span class="card-face">${lod === 'action' ? price :
       `<span class="card-visual"><span class="card-head">${card.cost === undefined ? '' : `<span class="cost"${card.cost === null ? ' data-unplayable' : ''}>${card.cost ?? '×'}</span>`}${gem}${lod === 'relic' ? '' : price}</span>${art(card)}</span>`}
     <span class="card-copy"><span class="card-name">${printedName(card)}</span>${lod === 'relic' ? price : ''}
     ${grant ? `<span class="card-grant">${printedName(grant)}</span>` : ''}
@@ -110,7 +113,9 @@ export function cardTile(card, { locale = 'en', lod = 'compact', microOnly = fal
     ${lod === 'compact' && card.micro ? `<span class="card-micro">${esc(card.micro)}</span>` : ''}
     ${card.embark ? `<span class="embark-hp">${esc(card.embark.hp)}</span>
     <span class="card-rule">${esc(card.embark.archetype)}</span>` : lod !== 'action' && lod !== 'relic' && !microOnly ?
-    `<span class="card-rule">${esc(card.rules)}</span>` : ''}</span></span>${staticRow ? '</article>' : '</button>'}`;
+    `<span class="card-rule">${esc(card.rules)}</span>` : ''}</span></span>`;
+  return `${open}
+    ${face}${staticRow ? '</article>' : '</button>'}`;
 }
 
 export function cardDetail(card, compactOrigin = false, extra = '') {

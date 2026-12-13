@@ -1,3 +1,4 @@
+import { assetUrl } from '../asset-url.js';
 import { modeNames, translator } from '../i18n.js';
 
 export const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({
@@ -60,9 +61,10 @@ export function icon(name) {
 }
 
 export function art(view, className = '') {
-  return `<span class="art ${className}" aria-hidden="true" data-has-art="${view.hasArt}">
+  const src = view.hasArt && assetUrl(view.artPath);
+  return `<span class="art ${className}" aria-hidden="true" data-has-art="${!!src}">
     <span class="emblem">${icon(view.fallbackIcon)}</span>
-    ${view.hasArt ? `<img src="${esc(view.artPath)}" alt="" draggable="false">` : ''}</span>`;
+    ${src ? `<img src="${esc(src)}" alt="" draggable="false">` : ''}</span>`;
 }
 
 export const tag = (text, kind = '') => `<span class="chip ${kind}">${esc(text)}</span>`;

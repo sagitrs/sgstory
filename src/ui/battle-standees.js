@@ -1,3 +1,4 @@
+import { assetUrl } from './asset-url.js';
 import { esc } from './components/primitives.js';
 
 /**
@@ -192,6 +193,8 @@ export function standee(actor, travelerJob, persona = 'male', override = null) {
   const artKey = travelerJob ? `traveler-${persona}-${travelerJob}` : key;
   const facing = travelerJob ? 'right' : 'left';
   const art = Object.hasOwn(StandeeArt, artKey) ? StandeeArt[artKey] : null;
+  const artSrc = !travelerJob && assetUrl(art?.src);
+  const portraitSrc = !travelerJob && actor.hasArt && assetUrl(actor.artPath);
   let drawing, aim = [52, 49], feet = [50, 93], alpha = '', artStyle = '';
   if (travelerJob) {
     const rogue = travelerJob === 'rogue';
@@ -209,21 +212,21 @@ export function standee(actor, travelerJob, persona = 'male', override = null) {
   } else if (override) {
     drawing = override.svg;
     aim = override.aim;
-  } else if (art) {
+  } else if (artSrc) {
     const mirror = art.facing !== facing;
     aim = artPoint(art.aim, mirror);
     feet = artPoint(art.feet, mirror);
     artStyle = `--art-ratio:${art.canvas[0]} / ${art.canvas[1]};`;
-    drawing = `<img src="${esc(art.src)}" alt="" draggable="false"${mirror ? ' data-mirror' : ''}>`;
+    drawing = `<img src="${esc(artSrc)}" alt="" draggable="false"${mirror ? ' data-mirror' : ''}>`;
   } else if (Object.hasOwn(palettes, actor.faction ?? '')) {
     drawing = authoredStandee(key, actor.faction);
     aim = [55, 48];
-  } else if (actor.hasArt) {
+  } else if (portraitSrc) {
     const file = actor.artPath.split('/').at(-1).split('.')[0];
     const [x, y, rx, ry, mirror] = portraits[file] ?? [50, 47, 52, 54];
     aim = [mirror ? 100 - x : x, Math.max(34, y - 4)];
     alpha = ' data-feather';
-    drawing = `<img src="${esc(actor.artPath)}" alt="" draggable="false"${mirror ? ' data-mirror' : ''}
+    drawing = `<img src="${esc(portraitSrc)}" alt="" draggable="false"${mirror ? ' data-mirror' : ''}
       style="--focus-x:${x}%;--focus-y:${y}%;--radius-x:${rx}%;--radius-y:${ry}%">`;
   } else {
     drawing = authoredStandee('well-listener', 'old-gods');
@@ -242,6 +245,15 @@ export async function mountTravelerArt(node, catalog = StandeeArt) {
   if (!node.isConnected || requestedArt.has(node) || !Object.hasOwn(catalog, key)) return;
   requestedArt.add(node);
   const art = catalog[key];
+  // A supplied catalog can register the matching short filename for a local
+  // preview. Production always resolves the canonical StandeeArt entry.
+  const canonical = StandeeArt[key]?.src;
+  const mapped = assetUrl(canonical);
+  if (!mapped) return;
+  const shortName = key.slice('traveler-'.length) + '.webp';
+  const preview = catalog !== StandeeArt && art?.src === shortName;
+  if (!preview && art?.src !== canonical) return;
+  const src = preview && mapped === canonical ? shortName : mapped;
   const image = node.ownerDocument.createElement('img');
   image.alt = '';
   image.draggable = false;
@@ -250,7 +262,7 @@ export async function mountTravelerArt(node, catalog = StandeeArt) {
   if (art.facing !== node.dataset.facing) image.dataset.mirror = '';
   node.append(image);
   try {
-    image.src = art.src;
+    image.src = src;
     await image.decode();
     if (node.isConnected && node.dataset.artKey === key && image.parentNode === node) {
       image.hidden = false;

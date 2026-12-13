@@ -1,0 +1,144 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { PANTHEON_PAIRS } from '../../src/engine/pantheon-cup-duel.js';
+import { pantheonMarkup } from '../../src/ui/pantheon-cup-view.js';
+import { claim, cupReplay, double, trial } from '../fixtures/pantheon-cup.js';
+
+const views = [{ seed: 1 }, trial, double, claim].map(options => cupReplay(options).scene.view);
+const [tray, play, pick, win] = views;
+const receipt = cupReplay({ ...claim, commands: [...claim.commands, ['mg-claim', 'gold']] }).plan.receipt;
+const locales = ['en', 'zh-CN'];
+const host = { kind: 'tavern', cinema: { soundOn: true } };
+
+// SHA-256 of the ordered UTF-8 templates from 75a2c60b, including whitespace.
+const snapshots = {
+  tavern: 'b5aa23210ce44b736cb006f1f688554747623a99f4a9f321f2a217be0674ab11',
+  story: '1f9ef6a458678190e83ddd7cc484655ad82d8969902a9121d94e907316d2f5ef',
+  sandbox: '47741e46037fc444cbda86fa27309c2435c8f463adf6ca25da357a0aca61161e',
+};
+for (const [kind, expected] of Object.entries(snapshots)) {
+  test(`${kind} keeps the original bilingual table and receipt bytes`, () => {
+    for (const cinema of [undefined, kind === 'tavern' ? false : host.cinema]) {
+      const opts = { host: { kind, cinema }, story: kind === 'story' };
+      const templates = locales.flatMap(locale => [
+        ...views.map(view => pantheonMarkup(view, locale, opts)),
+        pantheonMarkup(null, locale, { ...opts, receipt }),
+      ]);
+      assert.equal(createHash('sha256').update(JSON.stringify(templates)).digest('hex'), expected);
+    }
+  });
+}
+
+test('shared view has no dependency on Tavern media modules', () => {
+  const source = readFileSync(new URL('../../src/ui/pantheon-cup-view.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /pantheon-(art|audio|fx)\.js/);
+});
+
+for (const locale of locales) {
+  const zh = locale === 'zh-CN';
+  const render = view => pantheonMarkup(view, locale, { host });
+  test(`${locale} · cinema anchors, public order and phase-specific controls`, () => {
+    for (const view of [...views, { ...win, phase: 'terminal' }]) {
+      const html = render(view);
+      assert.match(html, /^<section class="minigame-scene pantheon-scene" data-pantheon data-cinema/);
+      for (const token of ['class="pantheon-bg" aria-hidden="true"', 'data-stage', 'data-meter="player"',
+        'data-meter="keeper"', 'data-art-slot="keeper"', 'data-tolerance', 'data-control="settings"']) {
+        assert.ok(html.includes(token), token);
+      }
+      assert.ok(html.includes(`data-testid="pantheon-${view.phase === 'terminal' ? 'receipt' : 'table'}"`));
+      if (view.last) assert.match(html, /data-control="pantheon-recap"/);
+      if (view.outcome) {
+        assert.doesNotMatch(html, /data-cup-slot|data-tarot-slot/);
+        continue;
+      }
+      assert.match(html, /data-trial/);
+      assert.match(html, /class="feedback"><p aria-live="polite"/);
+      assert.match(html, /class="tarot" data-rail/);
+      assert.equal((html.match(/data-tarot-slot=|<span aria-hidden="true"><\/span>/g) ?? []).length, 5);
+      assert.deepEqual([...html.matchAll(/data-art-box="(\d)"/g)].map(m => m[1]), ['0', '1', '2']);
+      assert.equal((html.match(/data-cup-slot=/g) ?? []).length, view.phase === 'tray' ? 0 : 3);
+      let menu = html.split('class="menu"')[1].split('class="cups"')[0];
+      for (const id of view.tray) {
+        const name = PANTHEON_PAIRS.find(pair => pair.id === id).drink[locale];
+        assert.ok(menu.includes(name));
+        menu = menu.slice(menu.indexOf(name) + name.length);
+      }
+    }
+    assert.equal(render(play).match(/data-sealed/g).length, 4);
+    assert.doesNotMatch(render(play), / · ×<|data-playable="high"/);
+    assert.match(render(pick), /\+6 → \+12/);
+    assert.match(render(win), zh ? /职业牌 \+6G/ : /Class Card \+6G/);
+    assert.match(render(win), /12G \+ 6G = 18G/);
+    const result = pantheonMarkup(null, locale, { host, receipt: { ...receipt, xpStart: 85, xpGain: 15, xpEnd: 100 } });
+    assert.match(result, /data-keeper-pose="ko".*pantheon-receipt/);
+    assert.match(result, /8\/19/);
+    assert.match(result, /22\/15/);
+    assert.match(result, /data-tolerance="4"/);
+    assert.match(result, /XP 85 → 100 .*Lv3 → Lv4.*21.*5/);
+    assert.match(result, /pantheon-recap/);
+  });
+
+  test(`${locale} · sound state and deterministic Keeper lines, including trial and KO precedence`, () => {
+    for (const soundOn of [false, true]) {
+      const html = pantheonMarkup(tray, locale, { host: { kind: 'tavern', cinema: { soundOn } } });
+      const sound = html.match(/<button [^>]*data-control="pantheon-sound".*?<\/button>/s)[0];
+      assert.ok(sound.includes(`aria-label="${zh ? '酒桌声音' : 'Table sound'}" aria-pressed="${soundOn}"`));
+      assert.match(sound, /<svg/);
+    }
+    for (const [keeperTipsy, pose, en, cn] of [
+      [4, 'calm', 'Your pick.', '你先挑。'], [5, 'flushed', 'One more!', '再来一杯！'],
+      [9, 'flushed', 'One more!', '再来一杯！'], [10, 'reeling', "Table's tilting.", '桌子在转。'],
+      [14, 'reeling', "Table's tilting.", '桌子在转。'], [15, 'ko', '…', '……'],
+    ]) {
+      for (const trialIds of [[], ['seal', 'ward']]) {
+        const view = { ...tray, keeperTipsy, trialIds };
+        const html = render(view), wax = trialIds.length > 0 && pose !== 'ko';
+        assert.equal(html, render(view));
+        assert.ok(html.includes(`data-keeper-pose="${pose}"`));
+        assert.equal(html.includes('data-wax'), wax);
+        assert.ok(html.includes(`<small>${wax ? (zh ? '轮到我了。' : 'My turn.') : (zh ? cn : en)}</small>`));
+      }
+    }
+  });
+
+  test(`${locale} · exact Tipsy boundaries and risk badges`, () => {
+    for (const [max, values] of [[100, [0, 35, 36, 65, 66, 84, 85, 105]], [21, [0, 7, 8, 13, 14, 17, 18, 22]]]) {
+      values.forEach((playerTipsy, i) => {
+        const html = render({ ...play, playerTipsy, playerMaxTipsy: max });
+        assert.ok(html.includes(`data-drunk-tier="${Math.floor(i / 2)}"`));
+        assert.ok(html.includes(`<b>${playerTipsy}/${max}</b>`));
+        assert.equal(html.includes(zh ? '危险' : 'At risk'), i >= 6);
+        assert.equal(html.includes(zh ? '酣醉' : 'Reeling'), i === 4 || i === 5);
+      });
+    }
+  });
+
+  test(`${locale} · covered buttons reveal only public marks`, () => {
+    const cups = play.cups.map((cup, i) => ({ ...cup, mark: ['base', 'double', 'moon'][i] }));
+    const buttons = render({ ...play, cups }).match(/<button [^>]*data-cup-slot[^>]*>.*?<\/button>/g);
+    assert.equal(buttons.length, 3);
+    buttons.forEach((button, i) => {
+      const mark = ['', ' ×2', ' −3'][i];
+      assert.ok(button.includes(`aria-label="${i + 1} · ${zh ? '暗杯' : 'Covered cup'}${mark}"`));
+      assert.equal(button.replace(/<[^>]*>/g, ''), `${i + 1}${mark}?`);
+      assert.doesNotMatch(button, /<svg|<img|src=|url\(|https?:|assets\/|data-value|\+\d|\.webp/);
+      for (const pair of PANTHEON_PAIRS) {
+        for (const secret of [pair.id, ...Object.values(pair.drink), ...Object.values(pair.tarot)]) {
+          assert.ok(!button.includes(secret), secret);
+        }
+      }
+    });
+  });
+}
+
+test('high threshold highlight requires an unlocked play with a legal target', () => {
+  const hand = [{ ...play.hand[3], slot: 0, locked: false, why: null }];
+  const render = changes => pantheonMarkup({ ...play, hand, ...changes }, 'en', { host });
+  assert.match(render({}), /data-playable="high"/);
+  assert.doesNotMatch(render({ choices: {} }), /data-playable/);
+  assert.doesNotMatch(render({ phase: 'tray' }), /data-playable/);
+  assert.doesNotMatch(render({ phase: 'pick' }), /data-playable/);
+  assert.doesNotMatch(render({ hand: [{ ...hand[0], locked: true, why: 'seal' }] }), /data-playable/);
+});

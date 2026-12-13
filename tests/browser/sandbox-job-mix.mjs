@@ -1,4 +1,5 @@
 // CHROMIUM_BIN=... FONTCONFIG_FILE=... [SANDBOX_MIX_SHOTS_DIR=/external/dir] node tests/browser/sandbox-job-mix.mjs [--audit-only]
+import { expandExpert } from './e4-sandbox.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, realpath, lstat, writeFile } from 'node:fs/promises';
@@ -83,6 +84,7 @@ async function open(p, state, locale) {
     history.replaceState(null, '', url);
   }, KEY, state ? customCodec.encode(state) : null, LOCALE_KEY, locale, state ? path : `${path}#sandbox`);
   await reload(p, state?.scene.kind === 'fight' ? 'combat' : state?.scene.kind ?? 'setup');
+  if (!state) await expandExpert(p);
   await clean(p);
 }
 

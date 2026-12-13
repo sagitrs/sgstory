@@ -27,7 +27,7 @@ on:
         description: Latest successful Pages release run (required after bootstrap)
         type: string
       include_legacy_snapshot:
-        description: Preserve the approved E3 runtime on first cutover
+        description: Preserve the live legacy main runtime on first cutover
         type: boolean
         default: false
 
@@ -128,7 +128,7 @@ jobs:
                 --out "$archive/site" --report "$archive/publish-report.json")
           if [[ "$LEGACY" == true ]]; then
             mkdir -p "$keep" "$RUNNER_TEMP/legacy"
-            git archive eed98feebe973d5ee7fae1d0e4ba84cf91b33faf src assets | tar -x -C "$RUNNER_TEMP/legacy"
+            git archive 6f556a8e7f7e915f91d8dcd21c3c2da411babde1 src assets | tar -x -C "$RUNNER_TEMP/legacy"
             args+=(--legacy-snapshot "$RUNNER_TEMP/legacy")
           else
             node tools/experience/audit.mjs --root "$keep" --all --prefix / --prefix /sgstory/ --report "$archive/prior.json"
@@ -202,7 +202,7 @@ jobs:
           set -euo pipefail
           archive="$RUNNER_TEMP/archive"
           report="$archive/publish-report.json"
-          gh api "repos/$GITHUB_REPOSITORY/pages/deployments/$GITHUB_SHA" > "$RUNNER_TEMP/status.json"
+          gh api "repos/$GITHUB_REPOSITORY/pages/deployments/$GITHUB_SHA" > "$RUNNER_TEMP/status.json" 2>/dev/null || echo '{}' > "$RUNNER_TEMP/status.json"
           jq -c --arg url "$BASE" --arg run "$GITHUB_RUN_ID" --arg version "$GITHUB_SHA" \
             --slurpfile status "$RUNNER_TEMP/status.json" \
             '. + {deploymentUrl:$url, deploymentId:($status[0].id // $version), runId:$run}' "$report" \

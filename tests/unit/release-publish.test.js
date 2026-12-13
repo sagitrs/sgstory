@@ -16,6 +16,7 @@ const promotion = { phase: 'promote', commit, targetBuildId: id, expectedCurrent
   historyIndexSha256: digest, historyArtifactRunId: '123' };
 const initial = { phase: 'stage', commit, expectedCurrent: 'initial', historyIndexSha256: 'initial',
   legacySnapshot: 'legacy' };
+const legacyCommit = '6f556a8e7f7e915f91d8dcd21c3c2da411babde1';
 const workflow = readFileSync(join(ROOT, '.github/workflows/pages.yml'), 'utf8');
 
 function workspace(t) {
@@ -96,6 +97,8 @@ test('official action pins, safe checkout and build gates precede site upload', 
     sha(readFileSync(join(ROOT, 'tools/experience/package-lock.json'))), 'sha256sum -c -',
     'npm ci --prefix tools/experience --ignore-scripts', 'publish.mjs "$PHASE"',
     'audit.mjs --root "$archive/site" --all --prefix / --prefix /sgstory/']) assert(gate.includes(check), check);
+  assert(gate.includes(`git archive ${legacyCommit} src assets |`));
+  assert(workflow.includes(`gh api "repos/$GITHUB_REPOSITORY/pages/deployments/$GITHUB_SHA" > "$RUNNER_TEMP/status.json" 2>/dev/null || echo '{}' > "$RUNNER_TEMP/status.json"`));
   assert.match(workflow, /deploy-pages@[\s\S]+publish.mjs verify-live/);
 });
 
@@ -109,13 +112,13 @@ if (existsSync(join(ROOT, 'tools/experience/node_modules/esbuild'))) {
       execFileSync('git', ['read-tree', revision], options);
       execFileSync('git', ['checkout-index', '--all', '--prefix=' + path(dir) + '/'], options);
     }
-    extract('legacy', 'eed98feebe973d5ee7fae1d0e4ba84cf91b33faf');
+    extract('legacy', legacyCommit);
     extract('variant', 'HEAD');
-    const css = path('variant/src/ui/styles/main.css');
-    writeFileSync(css, readFileSync(css, 'utf8') + '\nbody{--release-test:2}\n');
     const output = name => ({ out: path(name), report: path(name + '.json') });
     const a = await stage({ ...initial, commit: git('rev-parse', 'HEAD').toString().trim(),
-      keep: path('empty'), legacySnapshot: path('legacy'), ...output('A') });
+      source: path('variant'), keep: path('empty'), legacySnapshot: path('legacy'), ...output('A') });
+    const css = path('variant/src/ui/styles/main.css');
+    writeFileSync(css, readFileSync(css, 'utf8') + '\nbody{--release-test:2}\n');
     const from = result => ({ expectedCurrent: result.current, historyIndexSha256: result.retainSha256 });
     const b = await stage({ commit, source: path('variant'), keep: path('A'), ...from(a), ...output('AB') });
     assert(a.doubleBuildIdentical && b.doubleBuildIdentical);

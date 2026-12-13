@@ -99,12 +99,17 @@ export function archiveHash(files, paths) {
   return sha(JSON.stringify([...paths].sort().map(path => [path, files.get(path).sha256])));
 }
 
-// K is the only authorized pre-C4 snapshot. Preserve every runtime byte, excluding art ledgers.
+// Preserve the E3 baseline and the last branch-published Phase A runtime.
+const legacySourceHashes = new Set([
+  '257cae2e6cd1031572d48e46c218cf685c4b3e78c0b87cbb85b2124126c3a6ca', // eed98fee
+  '963a978f1ddac4660de269ab8f836bc90a131544962ee9f904ff960dc0ca0e79', // 6f556a8e
+]);
+
 export function verifyLegacy(files) {
   const paths = [...files.keys()].filter(path => /^(src|assets)\//.test(path));
   if (paths.length) {
-    assert.equal(archiveHash(files, paths.filter(p => p.startsWith('src/'))),
-      '257cae2e6cd1031572d48e46c218cf685c4b3e78c0b87cbb85b2124126c3a6ca', 'legacy src mismatch');
+    const sourceHash = archiveHash(files, paths.filter(p => p.startsWith('src/')));
+    assert(legacySourceHashes.has(sourceHash), 'legacy src mismatch');
     assert.equal(archiveHash(files, paths.filter(p => p.startsWith('assets/'))),
       '6d44950bb6c206de55c25ef1af491dcb73182baf696ea2d6b2cbeb0489ac90f0', 'legacy assets mismatch');
   }

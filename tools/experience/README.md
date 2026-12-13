@@ -4,11 +4,11 @@ Use one release owner, protected main, a required reviewer and a main-only deplo
 
 ## Before switching
 
-1. Back up all six live HTML pages, the manifest, worker if present, every legacy runtime resource and all known deployed IDs with hashes. Compare the served bytes against the approved E3 export below. Rehearse restoration. Stop on a mismatch, missing permissions, missing archives or a competing publisher.
-2. In an authorized window switch Settings → Pages → Source to GitHub Actions before a merge could overwrite the legacy site. Disable branch publishing. Confirm the old site is still reachable and has no C4 version.json. E3 documents have no active update probe.
-3. Dispatch pages.yml with phase stage, commit A, both expected_current_build_id and history_index_sha256 set to initial, include_legacy_snapshot checked and both optional IDs blank. Check the archive before approving deployment. This first stage sets the root to A and retains E3 src and assets.
+1. Back up all six live HTML pages, the manifest, worker if present, every legacy runtime resource and all known deployed IDs with hashes. Compare the served bytes against the live Phase A main export below (Pages run 49172596736). Rehearse restoration. Stop on a mismatch, missing permissions, missing archives or a competing publisher.
+2. In an authorized window switch Settings → Pages → Source to GitHub Actions before a merge could overwrite the legacy site. Disable branch publishing. Confirm the old site is still reachable and has no C4 version.json. Legacy source pages have no active update probe.
+3. Dispatch pages.yml with phase stage, commit A, both expected_current_build_id and history_index_sha256 set to initial, include_legacy_snapshot checked and both optional IDs blank. Check the archive before approving deployment. This first stage sets the root to A and retains the live Phase A src and assets, including lazy modules.
 4. For every later run leave the legacy box clear. Supply history_artifact_run_id from the latest successful Pages run and expected_current_build_id and history_index_sha256 from its independently signed current and retainSha256. Compare the summary with your archive before approval. Stage B with its signed commit and no target. The root must stay on A. Verify B online, cold-load A's lazy resources and compare the root, worker and manifest to A.
-5. Dispatch promote with B's commit, target_build_id equal to the complete staged B ID, and the **stage** run's history inputs. This verifies B online again before flipping the aliases. Check B, cold and warm paths, saves, and all prior immutable URLs. Record the Pages deployment ID, URL, workflow run, hashes and results. Inspect the deploy-pages log for the numeric ID when the status API uses the commit SHA as the deployment identifier.
+5. Dispatch promote with B's commit, target_build_id equal to the complete staged B ID, and the **stage** run's history inputs. This verifies B online again before flipping the aliases. Check B, cold and warm paths, saves, and all prior immutable URLs. Record the Pages deployment ID, URL, workflow run, hashes and results. Inspect the deploy-pages log for the numeric ID when the status lookup fails or omits the ID and the report falls back to the commit SHA.
 
 If a deployment occurred but the run failed, freeze further dispatches. Reconcile the actual deployment and its archive before resuming. A failed verification is a release blocker.
 
@@ -22,7 +22,7 @@ echo 'd3947048416a1e4e56028af21e8d2819a683685487e7572b7053dec247c854c8  tools/ex
 npm ci --prefix tools/experience --ignore-scripts
 D=$(mktemp -d)
 mkdir "$D/empty" "$D/legacy"
-git archive eed98feebe973d5ee7fae1d0e4ba84cf91b33faf src assets | tar -x -C "$D/legacy"
+git archive 6f556a8e7f7e915f91d8dcd21c3c2da411babde1 src assets | tar -x -C "$D/legacy"
 P=tools/experience/publish.mjs
 node "$P" stage --commit "$(git rev-parse HEAD)" --keep "$D/empty" --legacy-snapshot "$D/legacy" \
   --expected-current initial --history-index-sha256 initial --out "$D/A" --report "$D/A.json"

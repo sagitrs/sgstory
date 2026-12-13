@@ -181,15 +181,17 @@ function pillNode({ kind, amount }, t) {
   return pill;
 }
 
-export function mountCombatImpact(root, { getPace = () => 'standard' } = {}) {
+export function mountCombatImpact(root, { getPace = () => 'standard', audio } = {}) {
   const host = document.createElement('div');
   host.className = 'impact-fx';
   host.setAttribute('aria-hidden', 'true');
   root.append(host);
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let active;
+  let story;
 
   function clear() {
+    story?.dispose();
     if (!active) return;
     const old = active;
     active = null;
@@ -232,6 +234,16 @@ export function mountCombatImpact(root, { getPace = () => 'standard' } = {}) {
             properties: artProperties.map(name => [name, style.getPropertyValue(name)]) };
         }
         tile.hero = button.matches('.hero');
+        const health = button.querySelector('.vitals > span:first-child');
+        const shield = button.querySelector('.vitals .shield');
+        const bar = button.querySelector('.hp-bar');
+        const values = health?.textContent.match(/(\d+)\s*\/\s*(\d+)/);
+        const intent = button.querySelector('.intent');
+        Object.assign(tile, { button, health, shield, bar,
+          hp: values ? Number(values[1]) : null, maxHp: values ? Number(values[2]) : null,
+          block: Number(shield?.textContent.match(/\d+/)?.[0] ?? 0),
+          barWidth: bar?.style.getPropertyValue('--hp'), intent: intent?.textContent.trim(),
+          intentRect: intent && relative(intent.getBoundingClientRect()) });
       }
       return [button.dataset.targetId, tile];
     }));
@@ -239,11 +251,25 @@ export function mountCombatImpact(root, { getPace = () => 'standard' } = {}) {
       [...root.querySelectorAll('.battle-tray [data-card-id]')].find(node => node.dataset.cardId === cardInstanceId);
     const playedCard = card && { rect: relative(card.getBoundingClientRect()), type: card.dataset.cardType,
       targetMode: card.dataset.cardTarget };
-    return { rect, actors, modern, playedCard, dense: battlefield.dataset.enemyCount === '3' };
+    const discard = modern && root.querySelector('[data-control="discardPile"]');
+    const discardPile = discard && relative(discard.getBoundingClientRect());
+    return { rect, actors, modern, playedCard, discardPile, discardCenter: discardPile && center(discardPile),
+      dense: battlefield.dataset.enemyCount === '3' };
   }
 
-  function play(impact, old, t, targetId) {
+  function play(impact, old, t, targetId, { plan, signal } = {}) {
     clear();
+    if (plan) {
+      if (document.hidden || signal?.aborted) return;
+      const batch = story = storyBatch({ root, host, audio, signal, plan, old, targetId,
+        done: () => { if (story === batch) story = null; } });
+      try {
+        batch.start(capture(), getPace(), motion.matches);
+      } catch {
+        batch.dispose();
+      }
+      return;
+    }
     if (!old || document.hidden || !shown(old.rect)) return;
     const reduced = motion.matches;
     const pace = old.modern && getPace() === 'fast' ? 'fast' : 'standard';
@@ -440,4 +466,393 @@ export function mountCombatImpact(root, { getPace = () => 'standard' } = {}) {
     if (!batch.size) active = null;
   }
   return { capture, clear, play };
+}
+
+// Change only visible text nodes. The committed accessible name, shield icon,
+// targeting preview and input geometry stay owned by the stage throughout.
+function stepVitals(tile, before, restore) {
+  const { health, shield, bar, maxHp } = tile;
+  if (!health || !shield || !bar || !maxHp) return;
+  const hpText = health.lastChild;
+  const blockText = shield.lastChild;
+  const hpValue = hpText.nodeValue;
+  const blockValue = blockText.nodeValue;
+  const width = tile.barWidth;
+  restore.push(() => {
+    hpText.nodeValue = hpValue;
+    blockText.nodeValue = blockValue;
+    bar.style.setProperty('--hp', width);
+    delete bar.dataset.impactOrdinal;
+    delete bar.dataset.impactMs;
+  });
+  function update({ hp, block, ordinal, ms }) {
+    if (hp != null) {
+      hpText.nodeValue = hpValue.replace(/\d+/, hp);
+      bar.style.setProperty('--hp', hp / maxHp * 100 + '%');
+    }
+    if (block != null) blockText.nodeValue = blockValue.replace(/\d+/, block);
+    if (ordinal != null) stamp(bar, { ordinal, ms });
+  }
+  update(before);
+  if (before.barWidth) bar.style.setProperty('--hp', before.barWidth);
+  return update;
+}
+
+function stamp(node, f) {
+  node.dataset.impactMs = String(f.ms);
+  if (f.ordinal != null) node.dataset.impactOrdinal = String(f.ordinal);
+}
+
+// Build one transform track per face. A second impact interrupts the first
+// recoil, and every track ends inside its own action window.
+function storyMotion(frames, actor, fast, animate) {
+  const tracks = new Map();
+  const windowMs = fast ? 95 : 375;
+  function add(face, ms, shape) {
+    if (!face) return;
+    if (!tracks.has(face)) tracks.set(face, new Map());
+    tracks.get(face).set(ms, shape);
+  }
+  for (const f of frames) {
+    if (f.kind !== 'windup') continue;
+    const from = actor(f.sourceId);
+    const hits = frames.filter(h => h.kind === 'attack' && h.sourceId === f.sourceId && actor(h.targetId));
+    if (!from || !hits.length) continue;
+    const vector = direction(aim(from), aimCentroid(hits.map(h => actor(h.targetId))));
+    const finish = f.start + windowMs;
+    add(from.face, f.start, neutral);
+    if (!fast) add(from.face, f.ms, pose(vector, -6, '1.04 0.96'));
+    for (const hit of hits) {
+      const tile = actor(hit.targetId);
+      add(from.face, hit.ms, pose(vector, fast ? 6 : 23, '0.97 1.03'));
+      const recoil = pose(direction(aim(from), aim(tile)), (fast ? 3 : 7) * (hit.heavy ? 1.5 : 1),
+        hit.heavy ? '0.91 1.07' : '0.96 1.03');
+      add(tile.face, hit.ms - 1, neutral);
+      add(tile.face, hit.ms, recoil);
+      add(tile.face, Math.min(finish, hit.ms + (fast ? 20 : 85)), neutral);
+    }
+    add(from.face, finish, neutral);
+  }
+  for (const [face, track] of tracks) {
+    const sorted = [...track].sort(([a], [b]) => a - b);
+    const duration = sorted.at(-1)[0];
+    animate(face, sorted.map(([ms, p]) => ({ ...p, offset: ms / duration })), duration);
+  }
+}
+
+function storyBatch({ root, host, audio, signal, plan, old, targetId, done }) {
+  let raf, observer, epoch, finished = false;
+  const handles = [];
+  const restore = [];
+  const local = signal ? null : new AbortController();
+  const clock = () => document.timeline?.currentTime ?? performance.now();
+  function snap() {
+    for (const undo of restore.splice(0)) undo();
+  }
+  function dispose(cancel = true) {
+    if (finished) return;
+    finished = true;
+    done();
+    signal?.removeEventListener('abort', dispose);
+    observer?.disconnect();
+    if (raf != null) window.cancelAnimationFrame(raf);
+    snap();
+    for (const handle of handles) handle.cancel();
+    host.replaceChildren();
+    host.style.clipPath = '';
+    if (cancel) {
+      local?.abort();
+      try { audio?.stop?.(); } catch { /* Audio is optional. */ }
+    }
+  }
+  function animate(node, frames, duration, delay = 0) {
+    const handle = node.animate(frames, { duration, delay, fill: 'backwards' });
+    handles.push(handle);
+    handle.startTime = epoch;
+  }
+  function start(live, pace, reduced) {
+    const { frames, sounds, durationMs } = plan;
+    const fast = pace === 'fast';
+    const zh = document.documentElement?.lang?.startsWith('zh');
+    const label = f => zh ? f.zh ?? f.label : f.label;
+    const quiet = reduced || sounds.some(s => s.id === 'confirm');
+    signal?.addEventListener('abort', dispose, { once: true });
+    epoch = clock();
+    for (const s of sounds) {
+      if (finished || (quiet && s !== sounds[0])) break;
+      try {
+        audio?.play(quiet ? 'confirm' : s.id, { delayMs: quiet ? 0 : s.ms, pan: s.pan,
+          signal: signal ?? local.signal, reduced: quiet, short: s.short, act: s.act })?.catch?.(() => {});
+      } catch { /* A denied audio context must not affect visual timing. */ }
+    }
+    if (finished || !old || !frames.length || !shown(old.rect) || (!quiet && !host.animate)) return dispose(false);
+    const game = root.getBoundingClientRect();
+    const bounds = live?.rect ?? old.rect;
+    if (!shown(bounds)) return dispose(false);
+    // On a screen change only replay in an unobstructed former battlefield.
+    if (!live && [...root.querySelectorAll('button, a, input, [role="button"]')].some(node => {
+      const r = node.getBoundingClientRect();
+      return shown(intersect(bounds, { left: r.left - game.left, top: r.top - game.top,
+        right: r.right - game.left, bottom: r.bottom - game.top }));
+    })) return dispose(false);
+    if (!live) host.style.clipPath = `inset(${bounds.top}px ${game.width - bounds.right}px ${game.height - bounds.bottom}px ${bounds.left}px)`;
+    host.toggleAttribute('data-stage-impact', true);
+    place(host, 0, 0);
+    size(host, game.width, game.height);
+    const actors = new Map(live?.actors);
+    const updates = new Map();
+    const tracks = new Map();
+    const bells = new Map();
+    const actor = id => actors.get(id);
+    const expire = Math.max(0, durationMs - (fast ? 95 : 375)) + (fast ? 240 : 460);
+    function fx(kind, point, f, className = '') {
+      const node = document.createElement('span');
+      node.className = className;
+      node.dataset.impactKind = kind;
+      node.setAttribute('aria-hidden', 'true');
+      Object.assign(node.style, { pointerEvents: 'none', opacity: '1', transform: 'translate(-50%, -50%)' });
+      place(node, ...point);
+      if (f) {
+        stamp(node, f);
+        if (f.targetId) node.dataset.impactTarget = f.targetId;
+        if (f.sourceId) node.dataset.impactSource = f.sourceId;
+      }
+      host.append(node);
+      return node;
+    }
+    function badge(kind, point, f, text) {
+      const node = fx(kind, point, f, 'impact-pill');
+      node.textContent = text;
+      node.style.fontSize = text.length > 6 ? '14px' : '16px';
+      const w = node.offsetWidth / 2;
+      place(node, clamp(point[0], bounds.left + w, bounds.right - w),
+        clamp(point[1], bounds.top + 15, bounds.bottom - 15));
+      return node;
+    }
+    for (const [id, tile] of old.actors) {
+      if (!frames.some(f => f.targetId === id || f.sourceId === id)) continue;
+      if (!actor(id)) {
+        const ghost = fx('ghost', center(tile.rect), null, 'impact-silhouette');
+        size(ghost, tile.rect.width, tile.rect.height);
+        const art = tile.visual?.art;
+        if (art && !art.isConnected) {
+          Object.assign(art.style, { width: '100%', height: '100%', objectFit: 'contain' });
+          ghost.append(art);
+        }
+        actors.set(id, { ...tile, face: ghost, button: ghost });
+        const hp = badge('ghost-hp', [center(tile.rect)[0], tile.rect.bottom - 16], null, '');
+        const update = f => {
+          hp.textContent = (f.hp ?? tile.hp) + '/' + tile.maxHp;
+          if (f.ordinal != null) stamp(hp, f);
+        };
+        update(quiet ? frames.findLast(f => f.targetId === id && f.hp != null) ?? tile : tile);
+        updates.set(id, update);
+      } else if (!quiet && frames.some(f => f.targetId === id && !f.static && (f.hp != null || f.block != null))) {
+        updates.set(id, stepVitals(actor(id), tile, restore));
+      }
+    }
+    const removed = () => [...actors.values()].some(tile => !tile.button.isConnected);
+    if (typeof MutationObserver !== 'undefined') {
+      observer = new MutationObserver(() => { if (removed()) dispose(); });
+      observer.observe(root, { childList: true, subtree: true });
+    }
+    if (!quiet) storyMotion(frames, actor, fast, animate);
+
+    function fly(f) {
+      const tile = actor(targetId ?? f.targetId) ?? [...actors.values()].find(t => t.hero);
+      if (!live || !tile || !old.playedCard || !f.fly || quiet) return;
+      const [x, y] = center(old.playedCard.rect);
+      const [tx, ty] = center(aim(tile));
+      const card = fx('play', [x, y], f, 'impact-card-fly');
+      card.dataset.cardType = old.playedCard.type;
+      size(card, 44, 44);
+      card.style.opacity = '0';
+      animate(card, [{ opacity: .92, translate: '0px 0px' },
+        { opacity: 0, scale: .4, translate: shift([tx - x, ty - y], 1) }], 120);
+    }
+    let slip;
+    function removeSlip() {
+      slip?.remove();
+      slip = null;
+    }
+    function inject(f, elapsed) {
+      const source = old.actors.get(f.sourceId);
+      if (!source || !old.discardCenter || !live) return;
+      const [x, y] = center(aim(source));
+      const [tx, ty] = old.discardCenter;
+      if (f.kind === 'land') {
+        removeSlip();
+        if (quiet || elapsed >= durationMs) return;
+        const ring = fx('land', [tx, ty], f);
+        size(ring, old.discardPile.width, old.discardPile.height);
+        Object.assign(ring.style, { borderRadius: '9px', boxShadow: '0 0 9px 3px #ffda89', opacity: '0' });
+        animate(ring, [{ opacity: 1 }, { opacity: 0 }], fast ? 19 : 100, f.ms);
+      } else if (quiet || f.static) {
+        badge('route', [x, y], f, label(f));
+      } else if (elapsed < f.land) {
+        slip = fx('inject', [x, y], f);
+        slip.textContent = zh ? '疑虑' : 'Doubt';
+        Object.assign(slip.style, { font: 'bold 14px system-ui', background: '#f9e6be', color: '#42263d',
+          border: '2px double #874268', padding: '8px 3px', borderRadius: '4px', opacity: '0' });
+        const bend = clamp(x + (tx - x) / 2 + 46, 32, game.width - 32) - x;
+        // The first rAF may arrive late. Seek to the batch's absolute launch
+        // time and hold the destination until either landing callback runs.
+        const flight = slip.animate([
+          { opacity: 1, translate: '0px 0px', rotate: '-10deg', easing: 'ease-in' },
+          { opacity: 1, translate: `${bend}px ${(ty - y) / 2 - 38}px`, rotate: '9deg', easing: 'ease-out' },
+          { opacity: 1, translate: `${tx - x}px ${ty - y}px`, rotate: '0deg' },
+        ], { duration: f.land - f.ms, delay: 0, fill: 'both' });
+        handles.push(flight);
+        flight.startTime = epoch + f.ms;
+        flight.onfinish = removeSlip;
+        badge('route', [x, y - 23], f, label(f));
+      }
+    }
+    function bell(f) {
+      const source = old.actors.get(f.sourceId);
+      if (!source || quiet) return;
+      let node = bells.get(f.sourceId);
+      if (!node) {
+        const paired = frames.some(h => h.sourceId === f.sourceId && h.bellIndex === 2);
+        const text = paired ? source.intent?.match(/5\s*×\s*2/)?.[0] ?? '5×2' : '5';
+        node = badge('bell', center(source.intentRect ?? aim(source)), f, text + ' · ');
+        node.style.color = '#ffde94';
+        for (let i = 1; i <= (paired ? 2 : 1); i++) {
+          const dot = document.createElement('span');
+          dot.dataset.bellDot = String(i);
+          dot.textContent = '○';
+          node.append(dot);
+        }
+        bells.set(f.sourceId, node);
+      }
+      node.dataset.bellIndex = String(f.bellIndex);
+      for (const dot of node.children) {
+        if (Number(dot.dataset.bellDot) > f.bellIndex) continue;
+        dot.dataset.active = '';
+        dot.textContent = '●';
+      }
+      stamp(node, f);
+    }
+    function flash(f, point, elapsed) {
+      const duration = Math.min(durationMs - f.ms, fast ? 34 : 98);
+      if (quiet || f.static || elapsed >= f.ms + duration) return;
+      const shield = f.kind === 'block' || f.blocked;
+      const kind = shield ? 'shield' : f.kind === 'attack' ? 'slash' : f.kind;
+      if (!['shield', 'slash', 'smoke', 'poison', 'thorns'].includes(kind)) return;
+      const node = fx(kind, point, f, 'impact-' + kind);
+      node.style.opacity = '0';
+      const edge = fast ? 50 : 70;
+      size(node, edge, edge);
+      if (kind === 'smoke') {
+        Object.assign(node.style, { width: '105px', background: 'radial-gradient(ellipse,#c4f8ee,transparent 70%)' });
+      } else {
+        const icon = document.createElementNS(svg, 'svg');
+        icon.setAttribute('viewBox', stagePaths[kind] ? '0 0 56 56' : '0 0 16 16');
+        icon.setAttribute('fill', 'none');
+        icon.setAttribute('stroke', 'currentColor');
+        node.style.color = kind === 'poison' ? '#bdff7a' : '#ecc6ff';
+        const paths = stagePaths[kind] ?? [{ d: kind === 'thorns' ? 'M14 13V6H3M8 1L3 6l5 5' : icons.poison }];
+        for (const attrs of paths) {
+          const path = document.createElementNS(svg, 'path');
+          for (const [k, v] of Object.entries(attrs)) path.setAttribute(k, v);
+          if (f.broken) path.setAttribute('stroke-dasharray', '12 5 5 3');
+          icon.append(path);
+        }
+        if (kind === 'slash') {
+          icon.style.transform = f.heavy ? 'scale(-1.2,1.2) rotate(-20deg)' : 'rotate(-15deg)';
+          node.dataset.actor = actor(f.sourceId)?.hero ? 'hero' : 'enemy';
+        }
+        node.append(icon);
+      }
+      animate(node, [{ opacity: 1 }, { opacity: .95, offset: .45 }, { opacity: 0 }], duration, f.ms);
+    }
+    function show(f, elapsed) {
+      if (f.kind === 'play') return fly(f);
+      if (f.kind === 'windup') return;
+      if (f.kind === 'inject' || f.kind === 'land') return inject(f, elapsed);
+      const tile = actor(f.targetId);
+      if (!tile) return;
+      const point = center(aim(tile));
+      if (f.bellIndex) bell(f);
+      flash(f, point, elapsed);
+      if (!label(f)) return;
+      if (!tracks.has(tile)) tracks.set(tile, []);
+      const floats = tracks.get(tile);
+      const lane = floats.length % 2;
+      floats.at(-2)?.remove();
+      let text = label(f);
+      if (f.kind === 'weak' && !text.includes('→')) {
+        const before = old.actors.get(f.targetId)?.intent?.match(/\d+/)?.[0];
+        const after = tile.intent?.match(/\d+/)?.[0];
+        if (before && after && before !== after) text += ' ' + before + ' → ' + after;
+      }
+      const y = clamp(point[1] - 26, bounds.top + 15, bounds.bottom - 45) + lane * 30;
+      const pill = badge(f.kind, [point[0], y], f, text);
+      floats.push(pill);
+      pill.dataset.impactTrack = String(lane);
+      pill.dataset.kind = f.blocked ? 'blocked' : f.kind;
+      if (f.broken) pill.dataset.impactBreak = '';
+      if (f.secondary) {
+        const loss = document.createElement('strong');
+        loss.style.color = '#ffaaa1';
+        loss.textContent = f.secondary;
+        pill.append(loss);
+        if (f.broken) pill.firstChild.nodeValue += zh ? ' · 破盾' : ' · Break';
+        const w = pill.offsetWidth / 2;
+        place(pill, clamp(point[0], bounds.left + w, bounds.right - w), parseFloat(pill.style.top));
+      }
+    }
+
+    let next = 0;
+    function tick() {
+      try {
+        if (finished) return;
+        const elapsed = clock() - epoch;
+        if (document.hidden || removed()) return dispose();
+        if (elapsed >= expire) return dispose(false);
+        const due = [];
+        while (next < frames.length && frames[next].ms <= elapsed) {
+          const f = frames[next++];
+          if (elapsed < durationMs) updates.get(f.targetId)?.(f);
+          due.push(f);
+        }
+        if (elapsed >= durationMs) snap();
+        for (const f of combineHits(due, zh)) show(f, elapsed);
+        raf = window.requestAnimationFrame(tick);
+      } catch {
+        dispose();
+      }
+    }
+    tick();
+  }
+  return { start, dispose };
+}
+
+// Same-paint contacts are already applied in evidence order. Only combine
+// their decoration, leaving two distinct planned contacts for a double hit.
+function combineHits(due, zh) {
+  const hits = new Map();
+  for (const f of due) {
+    if (f.kind !== 'attack') continue;
+    if (!hits.has(f.targetId)) hits.set(f.targetId, []);
+    hits.get(f.targetId).push(f);
+  }
+  const result = [];
+  for (const f of due) {
+    const group = hits.get(f.targetId);
+    if (f.kind !== 'attack' || group.length === 1 ||
+        (group.length === 2 && group[0].sourceId === group[1].sourceId && !f.dense)) {
+      result.push(f);
+      continue;
+    }
+    if (f !== group.at(-1)) continue;
+    const blocked = group.reduce((n, h) => n + h.blocked, 0);
+    const loss = group.reduce((n, h) => n + h.hpLoss, 0);
+    const sources = [...new Set(group.map(h => h.sourceId))];
+    const prefix = sources.length > 1 ? sources.map(id => '#' + id.split('-').at(-1)).join('+') + ' ' : '';
+    const label = prefix + '×' + group.length + (blocked ? (zh ? ' 挡 ' : ' Block ') + blocked : '');
+    result.push({ ...f, label, zh: label, blocked, broken: group.some(h => h.broken),
+      secondary: loss ? '−' + loss + ' HP' : '' });
+  }
+  return result;
 }

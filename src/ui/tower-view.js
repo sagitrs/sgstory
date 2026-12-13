@@ -1,6 +1,6 @@
 import { minigameControl, minigameMarkup, minigameReceiptText, minigameText } from './minigame-view.js';
-import { getEnemyIntent, resolveCardDefinition } from '../engine/effects.js';
-import { inspectTowerPlay, previewTowerEndTurn, resolveTowerCardDef } from '../engine/tower-combat.js';
+import { attackDamage, decayTimedDebuffs, getEnemyIntent, resolveCardDefinition } from '../engine/effects.js';
+import { inspectTowerPlay, resolveTowerCardDef } from '../engine/tower-combat.js';
 import { COMBAT_PHASES } from '../engine/types.js';
 import { currentTowerEvent, currentTowerNode, hasTowerKilnSenateSeat, previewTowerPlay, previewTowerRunEndTurn,
   quoteReturn, resolveTowerVerb, towerCommissionPacks, towerDestinations, towerDistrictSlots, towerDraft,
@@ -21,6 +21,9 @@ import { travelerIdentity, travelerLanguage } from './traveler-copy.js';
 import { jobLockLabel } from './traveler-view.js';
 import { campBuildingName } from './portal-copy.js';
 import { art, cardTile, esc, icon } from './components/primitives.js';
+import { storyForecast } from './story-forecast.js';
+import { cardVisual } from './components/card-visual.js';
+import { storyCopy } from './battle-stage-copy.js';
 import { battleStage } from './battle-stage-view.js';
 import { floorPackMarkup, packTitle, sourceBadge } from './floor-pack-view.js';
 import { hamletLocale, trackEffect } from './hamlet-copy.js';
@@ -395,7 +398,7 @@ export function towerModel(state, locale, { subhand, dismissed, arcView } = {}) 
     inspectorZones: [zone('run', view.deck), inspectorZone('items', view.items.map(item), t('items')), ...pileZones] };
   if (kind === 'minigame') return { ...vm, band: 'minigame' };
   if (!leg) return vm;
-  if (combat) return towerBattleModel(state, vm, battleEvent, defs, pileZones);
+  if (combat) return towerBattleModel(state, vm, battleEvent, defs, pileZones, arcView);
   // Public choices own the noncombat controls, including the endpoint price.
   if (arcView) return { ...vm, band: 'arc-stage' };
   const site = service || (node?.type === 'endpoint' ? (authored ? pack : EXPEDITION_WORLDS[world]).endpoint : null);
@@ -436,7 +439,7 @@ function routeMarkup(state, vm, t) {
     }).join('')}</li>`).join('')}</ol>`;
 }
 
-export function towerMarkup(state, vm, { page, narrative, arcStage, arcArt } = {}) {
+export function towerMarkup(state, vm, { page, narrative, arcStage, arcArt, story } = {}) {
   const { locale, view, phase, pack } = vm, t = towerTranslator(locale), leg = state.activeLeg;
   if (!leg) return hamletMarkup(state, vm, { page, narrative });
   const { scene } = leg, { kind } = scene;
@@ -444,13 +447,25 @@ export function towerMarkup(state, vm, { page, narrative, arcStage, arcArt } = {
     const game = minigameMarkup(scene.view, locale, { story: true, gameId: scene.gameId });
     return arcStage ? game.replace('</header>', () => arcStage + '</header>') : game;
   }
+  if (phase === 'combat' && vm.storyBattle) {
+    const renderFace = (card, { locale }) => cardVisual(card.hint ? { ...card, micro: null, rules: null } : card, {
+      locale, surface: 'hand', hint: card.hint, rivet: card.rivet,
+    });
+    // The presenter includes spent Guard choices as disabled text buttons.
+    // Keep Pause and Journey intact and show eligibility in combat details.
+    const toolbar = arcStage ?? '';
+    const action = vm.storyBattle.escort?.eligible ? toolbar :
+      toolbar.replace(/<button\b[^>]*data-arc-action="escort-guard"[^>]*>[^<]*<\/button>/g, '');
+    return battleStage(vm, { job: leg.jobId ?? state.heroId, page, narrative, persona: vm.persona, arcArt,
+      action, cues: towerBattleCues(vm), story: { ...vm.storyBattle, ...story, renderFace } });
+  }
   const recall = button('hamlet-recall', esc(t(kind === 'clear' ? 'finishReturn' : 'recall')), 'aria-haspopup="dialog"');
   const onward = (leg.peaceful || leg.transit) && resolveTowerVerb(state, 'next-floor').allowed &&
     fixed('next-floor', t('onwardCamp'), 'next-floor');
-  const hud = worldsHud(view, vm, t, travelerIdentity(leg.jobId ?? state.heroId, locale));
   const badge = vm.authored ? `<span class="floor-pack-badge">F${vm.floor}</span>` : sourceBadge(pack?.id);
   const rating = `<span class="worlds-rating"${vm.authored ? '' : ` data-chaos="${vm.stars}"`}>${esc(vm.authored ? t(vm.world) : eraRating(locale, vm.world, vm.stars, true))}</span>`;
   const echo = leg.routeKind === 'commission' ? `<span class="hamlet-echo-badge">${esc(t('commission'))}</span>` : '';
+  const hud = worldsHud(view, vm, t, travelerIdentity(leg.jobId ?? state.heroId, locale));
   if (phase === 'combat') return battleStage(vm, { hud, job: leg.jobId ?? state.heroId, page, narrative, persona: vm.persona, arcArt,
     meta: arcStage != null ? `${rating} ${echo}` : `${rating} ${badge} ${echo}`, action: arcStage ?? recall, cues: towerBattleCues(vm) });
   const svg = arcArt?.backdrop?.(arcArt.depth, 'tower');
@@ -778,27 +793,8 @@ function playerTurn(fight) {
     Array.isArray(fight.inputs) && fight.inputs.length < MAX_ERA_INPUTS;
 }
 
-const unknownRisk = reason => ({ kind: 'unknown', hpLoss: null, min: null, max: null,
-  blocked: null, remainingBlock: null, reason });
-
-export function endRisk({ fight, hooks, candidate = null }) {
-  if (candidate != null) return unknownRisk('candidate-unsupported');
-  if (!playerTurn(fight)) return unknownRisk('not-player');
-  const { hp, maxHp } = fight.combat.player;
-  try {
-    const { playable, outcome, hpAfter } = previewTowerEndTurn(fight, hooks);
-    // Arc ends without adapters. Custom hook behavior has no proven live counterpart.
-    if (hooks != null) return unknownRisk('uncertain');
-    if (!playable || !Object.values(COMBAT_PHASES).includes(outcome) ||
-        !Number.isSafeInteger(hpAfter) || hpAfter < 0 || hpAfter > maxHp) return unknownRisk('unavailable');
-    if (outcome === COMBAT_PHASES.PLAYER && fight.inputs.length + 1 >= MAX_ERA_INPUTS) return unknownRisk('unavailable');
-    // The preview can already be in the next turn, after block resets.
-    const hpLoss = Math.max(0, hp - hpAfter);
-    return { kind: 'exact', hpLoss, min: hpLoss, max: hpLoss, blocked: null, remainingBlock: null, reason: null };
-  } catch {
-    return unknownRisk('unavailable');
-  }
-}
+export { endRisk } from './story-forecast.js';
+export { storyForecast };
 
 export function needsEndGuard({ fight, selectedId, aimed, enabled }) {
   if (!enabled || !playerTurn(fight)) return false;
@@ -826,14 +822,15 @@ export function endGuardCopy(risk, locale, fight) {
   return { text: `${title}\n${detail}`, ariaLabel: `${title} · ${detail}` };
 }
 
-function combatCues(state, vm, t, tidal) {
+function combatCues(state, vm, t, tidal, forecast) {
   const { tower, combat } = state.activeLeg.scene;
   const { player } = combat;
   const { maxEnergy, statuses } = player;
   const blood = Boolean(statuses['blood-cost']);
-  const { nextTurnEnergy, energized, overload, offsetBlock, doubtWeak } = vm.authored || tidal || combat.hand.some(c => c.cardId === 'doubt') ?
-    previewTowerRunEndTurn(state) : {};
-  const energy = nextTurnEnergy != null && (statuses.energized || statuses.overload || energized || overload || nextTurnEnergy !== maxEnergy)
+  const needsPreview = vm.authored || tidal || combat.hand.some(c => c.cardId === 'doubt');
+  const facts = forecast ? forecast.end?.facts : needsPreview ? previewTowerRunEndTurn(state) : null;
+  const { nextTurnEnergy, energized, overload, offsetBlock, doubtWeak } = facts ?? {};
+  const energy = !forecast && nextTurnEnergy != null && (statuses.energized || statuses.overload || energized || overload || nextTurnEnergy !== maxEnergy)
     ? t('nextEnergy', nextTurnEnergy, energized || overload ? `(${maxEnergy}+${energized}−${overload})` : '').trim() : '';
   const pod = offsetBlock && t('podBlock', offsetBlock);
   const doubtCue = doubtWeak ? t('doubtNext') : '';
@@ -864,7 +861,55 @@ function towerBattleCues(vm) {
   };
 }
 
-function towerBattleModel(state, vm, battleEvent, defs, pileZones) {
+function breakdown(actor, effects = []) {
+  const current = actor.statuses.map(({ id, amount }) => ({
+    sourceId: null, targetId: actor.id, kind: id, amount, hits: null, timing: 'current', condition: null,
+  }));
+  return Object.freeze([...effects, ...current].map(Object.freeze));
+}
+
+function storyEnemy(model, enemy, original, scene, locale, forecast) {
+  const copy = storyCopy(locale), t = towerTranslator(locale);
+  const { id, statuses, hp } = enemy;
+  const killed = statuses.poison >= hp;
+  const skipped = killed ? 'poison' : scene.sidecar.stunTarget === id ? 'stun' : null;
+  // The player loses a timed debuff turn before enemy intents. Existing Rite
+  // triggers after poison, before an attack, even if the intent is disrupted.
+  const player = { ...scene.combat.player, statuses: { ...scene.combat.player.statuses } };
+  decayTimedDebuffs(player);
+  const attacker = { statuses: { ...statuses, strength: (statuses.strength ?? 0) + (killed ? 0 : statuses[rite] ?? 0) } };
+  const attacks = forecast.end?.contacts.filter(c => c.kind === 'attack' && c.sourceId === id) ?? [];
+  let hit = 0;
+  const effects = getEnemyIntent(enemy).effects.map(effect => {
+    const self = effect.target === 'self' || (!effect.target && !['attack', 'add-card'].includes(effect.type));
+    const hits = effect.type === 'attack' ? effect.hits ?? 1 : null;
+    // Prefer the observed attack, including earlier effects in a mixed intent.
+    const amount = hits ? attacks[hit]?.raw ?? attackDamage(effect.amount, attacker, self ? attacker : player) : effect.amount ?? null;
+    hit += hits ?? 0;
+    return { sourceId: id, targetId: self ? id : player.id, kind: effect.status ?? effect.cardId ?? effect.type,
+      amount, hits, timing: 'intent', condition: skipped };
+  });
+  const lines = effects.map(({ kind, amount, hits, targetId }) => {
+    if (kind === 'attack' && targetId === player.id) return copy.hit(hits > 1 ? `${amount}×${hits}` : amount);
+    if (kind === 'block') return copy.block(amount);
+    if (kind === 'energized') return copy.energize(amount);
+    if (kind === rite) return copy.rite(amount);
+    if (kind === 'doubt') return copy.doubt;
+    if (['pain', 'overheat'].includes(kind)) return t('curseDiscard', t(kind));
+    if (kind === 'temper-plate') return t('plate', amount);
+    if (authoredStatuses.includes(kind)) return towerStatusText(t, kind, amount);
+    const short = label(locale, 'shortStatus', kind);
+    return short && `${short} ${amount}`;
+  });
+  const compact = lines.length && lines.every(Boolean) ? lines.join(' · ') : original.compact;
+  const bell = enemy.definition.id === 'horn-vigil' && effects.some(e => e.hits === 2);
+  const intended = { ...original, compact, label: compact, bell };
+  const reason = killed ? copy.poisonKill : t('stunned');
+  const intent = skipped ? { icon: 'wait', name: reason, compact: reason, label: reason, original: intended } : intended;
+  return { ...model, intent, breakdown: breakdown(model, effects) };
+}
+
+function towerBattleModel(state, vm, battleEvent, defs, pileZones, arcView) {
   const { activeLeg: { scene, combatItems }, heroId } = state;
   const { combat } = scene;
   const { locale, world, print } = vm, t = towerTranslator(locale), hero = getHeroClass(heroId);
@@ -877,7 +922,12 @@ function towerBattleModel(state, vm, battleEvent, defs, pileZones) {
   const player = actor(combat.player, worldCopy(locale, hero), artSlot('player', hero));
   const tidalChips = act2Statuses.flatMap(id => player.statuses.filter(status => status.id === id));
   const riteChip = player.statuses.find(status => status.id === rite);
-  const cues = combatCues(state, vm, t, tidalChips.length);
+  const forecast = arcView && storyForecast({ tower: state });
+  const cues = combatCues(state, vm, t, tidalChips.length, forecast);
+  if (arcView) {
+    player.breakdown = breakdown(player);
+    if (combat.hand.some(c => c.cardId === 'doubt')) cues.doubtCue = storyCopy(locale).doubtRule;
+  }
   if (riteChip && tidalChips.length) tidalChips.unshift(riteChip);
   else if (riteChip && player.statuses.length > 2) {
     // The shared strip prioritizes common counters. Keep Rite visible and
@@ -899,7 +949,7 @@ function towerBattleModel(state, vm, battleEvent, defs, pileZones) {
     const hpForecast = !parts.length ? '' : legacyBlood && blockedByLethal ? t('bloodBlocked', hpNeeded, bloodHp) :
       blockedByLethal ? t('hpRefusal', hpBefore, parts) : checked.reason ? t('hpUnpaid', hpBefore, parts) :
         legacyBlood ? t('bloodPay', bloodHp, hpAfter) : t('hpPayment', hpBefore, parts, hpAfter);
-    return { ...card, cost: checked.cost, targetMode: checked.targetMode, playable: checked.reason === null, hpForecast, legacyBlood,
+    const face = { ...card, cost: checked.cost, targetMode: checked.targetMode, playable: checked.reason === null, hpForecast, legacyBlood,
       ...(stance ? { micro: t('stanceFace'), rules: `${t('stanceFace')}. ${t('stanceRule')}` } : {}),
       tidalMode: blockedByLethal ? 'lethal' : stance ? 'stance' : bloodHp ? 'blood' : parts.length ? 'hp' : undefined,
       ...(blockedByLethal ? { micro: t('bloodNeeds', hpNeeded) } : bloodHp ? { micro: t('bloodFace', bloodHp) } : {}),
@@ -908,8 +958,24 @@ function towerBattleModel(state, vm, battleEvent, defs, pileZones) {
       legalTargets: checked.reason ? [] : checked.targetMode === 'none' ? ['player'] : checked.legalTargets,
       explicitTarget: def.id === FREQUENCY_JAM.id, repeatable: checked.targetMode !== 'single-enemy',
       temper: def.temper };
+    if (!arcView) return face;
+    const rivet = scene.origin?.opening?.refitId === instance.id ? scene.tower.refitUsed ? 'spent' : 'ready' : 'none';
+    const en = locale === 'en';
+    const hint = def.id === 'doubt' ? (en ? 'Weak 1 next turn' : '下轮虚弱 1') : '';
+    const rivetText = rivet === 'ready' ? (en ? 'Rivet ready +3 Block' : '铆钉可用 +3 甲') :
+      rivet === 'spent' ? (en ? 'Rivet spent' : '铆钉已用') : '';
+    const name = face.upgraded && !face.name.endsWith('+') ? face.name + '+' : face.name;
+    return { ...face, name, rivet, hint, hpCost: hpNeeded - 1,
+      keywords: [...face.keywords, ...(face.keywordDetails ?? []).map(k => k.text), ...[hpForecast, rivetText, hint].filter(Boolean)] };
   });
-  return { ...vm, ...cues, enemyRoster: combat.enemies, handDensity: 'normal', tidalChips,
+  const guard = arcView?.contract?.accepted && arcView.choices?.find(c => c.intent?.op === 'guard' || c.key.split('/').includes('guard'));
+  const storyBattle = arcView && { forecast,
+    energyRule: t('nextEnergyRule'),
+    drawRule: combat.hand.some(c => c.cardId === 'overheat') ? t('overheatRule') : '',
+    token: `${arcView.campaignId}:${arcView.revision}`,
+    escort: arcView.contract?.accepted ? { seals: arcView.contract.stamps.length, required: arcView.contract.required,
+      guardCost: guard?.cost.energy, eligible: Boolean(guard?.enabled) } : null };
+  return { ...vm, ...cues, ...(storyBattle && { storyBattle }), enemyRoster: combat.enemies, handDensity: 'normal', tidalChips,
     costDock: vm.authored || cards.some(card => card.tidalMode || card.scaled),
     battle: { type: 'combat', name: eraText(battleEvent?.title, locale) ?? (vm.authored ? eraText(vm.pack.title, locale) :
       world === 'kiln' && vm.floor > 21 ? floorLabel(`tower:${vm.floor}`, locale) : t(world)), turn: combat.turn, ...towerBackdrop(vm) },
@@ -919,7 +985,9 @@ function towerBattleModel(state, vm, battleEvent, defs, pileZones) {
       const original = towerIntent(enemy, combat, defs, locale);
       const name = eraText(person?.name, locale) ?? (vm.authored && locale === 'zh' ? def.nameZh : worldCopy(locale, def));
       const portrait = vm.authored && (person || state.activeLeg.scene.r === 11) ? artSlot('combat') : artSlot(person?.icon ?? 'combat', person, def);
-      return { ...actor(enemy, name, portrait), faction: def.faction,
+      const model = { ...actor(enemy, name, portrait), faction: def.faction };
+      if (arcView) return storyEnemy(model, enemy, original, scene, locale, forecast);
+      return { ...model,
         intent: scene.sidecar.stunTarget === enemy.id ? { icon: 'wait', name: t('stunned'), compact: t('stunned'), original } : original };
     }),
     piles: pileZones.map(zone => ({ ...zone, name: label(locale, 'pile', zone.id) })),
@@ -948,7 +1016,9 @@ export function towerCombatPreview(state, vm, card, targetId) {
       .map(([id, amount]) => `${label(locale, 'status', id)} ${amount}`));
     const lineText = [card.hpForecast, common.lineText, ...effects, ...extra].filter(Boolean).join(' · ');
     const damages = trace.targets.filter(foe => foe.hits).map(foe => foe.totalDamage);
-    const costLine = card.legacyBlood ? lineText : [card.hpForecast, damages.length && t('damage', damages.join(' / ')),
+    const payment = vm.storyBattle ? (locale === 'en' ? `Pay ${card.hpCost} HP · ${card.cost}E` :
+      `付 ${card.hpCost} 生命 · ${card.cost} 费`) : card.hpForecast;
+    const costLine = card.legacyBlood && !vm.storyBattle ? lineText : [payment, damages.length && t('damage', damages.join(' / ')),
       trace.blockGain && t('blockAmount', trace.blockGain)].filter(Boolean).join(' · ');
     return { ...common, lineText, costLine, compactText: lineText, temperTargets: trace.temperTargets };
   }

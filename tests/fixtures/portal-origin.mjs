@@ -79,6 +79,7 @@ const paths = {
   '/': new Set(['/', ...launcher]),
   '/index.html': new Set(['/index.html', ...launcher]),
   '/worlds.html': new Set(['/worlds.html', '/src/ui/arc-link.js', '/src/ui/traveler-persona.js', '/src/ui/combat-pace.js', ...storyModules, ...travelerModules, ...travelerStandees,
+    ...js('ui', 'audio-bus story-forecast components/card-visual'),
     ...images('cards', 'comet-pulse first-spark greed-debt meteor-ray mirror-prism orbit-guard'),
     ...images('enemies', 'celestial-arbiter far-parallax near-parallax orrery-hound void-sentinel'),
     ...images('relics', 'brass-ephemeris falling-pin morning-lens')]),
@@ -86,7 +87,7 @@ const paths = {
     ...js('ui', 'custom-app custom-view custom-copy custom-storage lab-view lab-copy sandbox-pool-view sandbox-pool-copy sandbox-run-view'), ...js('engine', 'custom-run custom-serialize')]),
   '/tavern.html': new Set(['/tavern.html', '/assets/icon.svg', '/src/ui/styles/main.css', '/src/ui/styles/worlds.css', '/src/ui/styles/minigame.css',
     '/src/ui/styles/tavern.css', ...js('ui/components', 'primitives'),
-    ...js('ui', 'pantheon-art pantheon-audio pantheon-fx'),
+    ...js('ui', 'pantheon-art pantheon-audio pantheon-fx audio-bus'),
     ...images('pantheon', `table-backdrop keeper-calm keeper-flushed keeper-reeling keeper-ko
       brew-hermes brew-hecate brew-dionysus brew-ares brew-heracles brew-zeus brew-cupid cup-cloche cup-smashed
       tarot-hermes tarot-hecate tarot-dionysus tarot-ares tarot-heracles tarot-zeus tarot-cupid tarot-back`),

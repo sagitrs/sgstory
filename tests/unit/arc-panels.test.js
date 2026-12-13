@@ -85,6 +85,71 @@ test('start renders two side-by-side jobs, each with its own primary CTA', () =>
   assert.match(en.html, /Strength makes every strike heavier/);
 });
 
+const EXAMPLE_JOBS = [
+  { job: 'warrior', label: ['示例', 'Example'], action: ['力量 +2 · 双斩', '+2 STR · Twin Cut'],
+    formula: ['4×2 → 6×2', '4×2 → 6×2'] },
+  { job: 'rogue', label: ['示例', 'Example'], action: ['烟步 · 7 甲', 'Smoke Step · 7 Block'],
+    formula: ['8 → 6 · 全挡', '8 → 6 · Block all'] },
+];
+
+test('start teaches both jobs with a marked three-line example box', () => {
+  for (const locale of ['zh-CN', 'en']) {
+    const screen = arcPanel({ name: 'start', view: null, locale });
+    const boxes = [...screen.html.matchAll(/<div class="arc-job-example" data-arc-example="([^"]+)">([\s\S]*?)<\/div>/g)];
+    assert.deepEqual(boxes.map(([, job]) => job), ['warrior', 'rogue'], `${locale}: both jobs carry an example box`);
+    for (const [, job, body] of boxes) {
+      const copy = EXAMPLE_JOBS.find(entry => entry.job === job);
+      const line = key => [...body.matchAll(new RegExp(`<p class="arc-example-${key}"[^>]*>([\\s\\S]*?)</p>`, 'g'))]
+        .map(([, text]) => text.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim());
+      // Line one is an explicit illustrative label, line two the action, line three the bold formula.
+      assert.deepEqual(line('label'), [copy.label[locale === 'en' ? 1 : 0]], `${locale} ${job}: label`);
+      assert.deepEqual(line('action'), [copy.action[locale === 'en' ? 1 : 0]], `${locale} ${job}: action`);
+      assert.deepEqual(line('formula'), [copy.formula[locale === 'en' ? 1 : 0]], `${locale} ${job}: formula`);
+      assert.match(body, /<p class="arc-example-action"><svg class="arc-example-icon" viewBox="0 0 16 16" aria-hidden="true"/,
+        `${locale} ${job}: the action line keeps a decorative, hidden icon`);
+    }
+    // One label per card, in the locale's own words; the Chinese job name stays 盗贼.
+    assert.equal((screen.html.match(/示例/g) ?? []).length, locale === 'en' ? 0 : 2, `${locale}: 示例 count`);
+    assert.equal((screen.html.match(/Example/g) ?? []).length, locale === 'en' ? 2 : 0, `${locale}: Example count`);
+    assert.match(screen.html, locale === 'en' ? /<h2 class="arc-job-name">Rogue<\/h2>/ : /<h2 class="arc-job-name">盗贼<\/h2>/);
+    assert.doesNotMatch(screen.html, /现在可打|playable now|可立即游玩/i);
+    // The warrior formula must not be attributed to an upgraded Twin Cut.
+    assert.doesNotMatch(screen.html, /双斩\+|Twin Cut\+/);
+  }
+  assert.equal(arcText('exampleLabel', 'zh-CN'), '示例');
+  assert.equal(arcText('exampleLabel', 'en'), 'Example');
+  assert.equal(arcText('warriorExample', 'zh-CN'), '力量 +2 · 双斩');
+  assert.equal(arcText('warriorExample', 'en'), '+2 STR · Twin Cut');
+  assert.equal(arcText('warriorFormula', 'en'), '4×2 → 6×2');
+  assert.equal(arcText('rogueExample', 'zh-CN'), '烟步 · 7 甲');
+  assert.equal(arcText('rogueExample', 'en'), 'Smoke Step · 7 Block');
+  assert.equal(arcText('rogueFormula', 'zh-CN'), '8 → 6 · 全挡');
+  assert.equal(arcText('rogueFormula', 'en'), '8 → 6 · Block all');
+});
+
+test('start example boxes are inert: no nested controls, ids or tab stops', () => {
+  for (const locale of ['zh-CN', 'en']) {
+    const screen = arcPanel({ name: 'start', view: null, locale });
+    const boxes = [...screen.html.matchAll(/<div class="arc-job-example"[\s\S]*?<\/div>/g)].map(([box]) => box);
+    assert.equal(boxes.length, 2);
+    for (const box of boxes) {
+      assert.doesNotMatch(box, /<button\b|<a\b|tabindex|data-arc-action|href=/);
+      assert.doesNotMatch(box, /\sid="[^"]+"/);
+      // Every SVG is decorative and id-free so the two cards cannot collide.
+      for (const [tag] of box.matchAll(/<svg\b[^>]*>/g)) assert.match(tag, /aria-hidden="true"/);
+      assert.doesNotMatch(box, /\sid=|url\(#|xlink:href="#/);
+      // Any entity in the box text is escaped, never raw markup.
+      assert.doesNotMatch(box, /<img|onerror=|<script/i);
+    }
+    // The example box sits between the role copy and the entry button.
+    assert.match(screen.html, /class="arc-job-example"[\s\S]*?class="arc-control arc-cta arc-primary"/);
+    // Both entry CTAs survive untouched.
+    const primaries = [...screen.html.matchAll(/class="arc-control arc-cta arc-primary" data-arc-action="([^"]+)"/g)];
+    assert.equal(primaries.length, 2);
+    for (const [, key] of primaries) assert.equal(screen.actions[key].kind, 'start');
+  }
+});
+
 test('start honours the persona for both standees', () => {
   const female = arcPanel({ name: 'start', view: null, locale: 'en', persona: 'female' });
   assert.match(female.html, /data-arc-persona="female"/);
@@ -384,6 +449,39 @@ test('CSS is strictly scoped under [data-arc] and exposes custom properties', ()
     assert.ok(CSS.includes(token), `Missing reusable token ${token}`);
   }
   assert.match(CSS, /@media \(prefers-reduced-motion: reduce\)/);
+});
+
+test('interactive controls keep the Spec §6.4 5px hit corner radius', () => {
+  // A 12px corner pushes the 3px-inset diagonal point (distance 12.73px) outside
+  // the control, so every clickable button/link must use the 5px hit radius.
+  const rule = CSS.match(/\[data-arc\] \.arc-control \{[^}]*\}/)?.[0] ?? '';
+  assert.match(rule, /border-radius: 5px;/, 'arc-control must use a 5px corner radius');
+  assert.doesNotMatch(rule, /border-radius: var\(--arc-radius\)/, 'arc-control must not inherit the 12px card radius');
+  // The 12px card aesthetic survives for non-interactive frames.
+  assert.match(CSS, /--arc-radius: 12px;/);
+});
+
+test('the start panel keeps a compact first-screen rhythm scoped to itself', () => {
+  // 360x640 at 125% text scale must still fit the whole start panel, so the
+  // vertical rhythm is tightened strictly under [data-arc="start"].
+  const startRules = CSS.split('\n').filter(line => line.includes('[data-arc][data-arc="start"]'));
+  assert.ok(startRules.some(rule => /\.arc-job-example \{[^}]*height: 88px; padding: 4px 6px;/.test(rule)),
+    'start example box is 88px with tight padding');
+  assert.ok(startRules.some(rule => /\.arc-standee \{ height: clamp\(78px, 18cqh, 168px\);/.test(rule)),
+    'start standee has a shorter clamp');
+  assert.ok(startRules.some(rule => /\.arc-job \{ padding: 8px; gap: 4px;/.test(rule)),
+    'start job card is compact');
+  // The compact declarations must never leak to the base (non-start) selectors.
+  for (const declaration of ['height: clamp(78px, 18cqh, 168px)', 'height: 88px; padding: 4px 6px', 'padding: 8px; gap: 4px']) {
+    for (const line of CSS.split('\n')) {
+      if (!line.includes(declaration)) continue;
+      assert.ok(line.includes('[data-arc][data-arc="start"]'), `compact declaration must be start-scoped: ${line.trim()}`);
+    }
+  }
+  // The example formula stays inside the Spec §6.4 14–16px key-number band.
+  const formula = CSS.match(/\.arc-example-formula \{[^}]*\}/)?.[0] ?? '';
+  const size = Number(formula.match(/font-size: (\d+)px/)?.[1]);
+  assert.ok(size >= 14 && size <= 16, `formula font-size ${size}px is outside 14–16px`);
 });
 
 test('buttons use safe semantics and focusable controls are labelled', () => {

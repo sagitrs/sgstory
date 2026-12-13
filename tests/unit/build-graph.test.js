@@ -264,7 +264,7 @@ if (installed) test('real CLI builds identical site and metadata, including cycl
   assert.deepEqual(table, provenance.lookup)
   const story = { './assets/art/card.webp': provenance.paths['card.webp'], './ui/package.css': provenance.paths['ui/package.css'] }
   assert.deepEqual(table['story-quick'], story)
-  assert.deepEqual(table.index, { ...story, './icon.svg': provenance.paths['icon.svg'], './ui/main.css': provenance.paths['ui/main.css'] })
+  assert.deepEqual(table.index, { './icon.svg': provenance.paths['icon.svg'], './ui/main.css': provenance.paths['ui/main.css'] })
   assert.equal(table.worlds['./assets/art/card.webp'], story['./assets/art/card.webp'])
   assert.equal(table.custom['./other.webp'], provenance.paths['other.webp'])
   assert.equal(table.custom['./assets/art/card.webp'], undefined)
@@ -292,6 +292,42 @@ if (installed) test('real CLI builds identical site and metadata, including cycl
     }
   }
   await assert.rejects(build({ source, commit, inventory, out: site }), /empty directory/)
+})
+
+if (installed) test('cross-host navigation does not expand entry media permissions', async t => {
+  const { dir, source, put, inventory } = fixture(t)
+  const story = ['story-quick', 'story-current', 'story-legacy', 'story-returns']
+  const tavern = ['tavern-lobby', 'table-kiln-cup-duel']
+  const packages = [...story, ...tavern, 'sandbox-editor']
+  for (const pkg of packages) {
+    if (!inventory.packages[pkg]) {
+      const path = 'src/ui/' + pkg + '.js'
+      put(path, 'export const name = ' + JSON.stringify(pkg))
+      inventory.packages[pkg] = path
+    }
+    put(pkg + '.webp', pkg)
+    inventory.assets.push({ path: pkg + '.webp', modes: [pkg] })
+  }
+  for (const entry of Object.values(inventory.entries)) entry.optional = packages
+  const pantheon = 'assets/art/pantheon/keeper-calm.webp'
+  const starter = 'assets/art/cards/strike.webp'
+  put(pantheon, 'keeper')
+  put(starter, 'strike')
+  inventory.assets.push(
+    { path: pantheon, modes: ['story-quick', 'story-current', 'sandbox-editor', 'table-kiln-cup-duel'] },
+    { path: starter, modes: ['index', 'story-quick'] }
+  )
+  const out = join(dir, 'out')
+  await build({ source, commit, inventory, out })
+  const { lookup, paths } = json(out + '.meta/provenance.json')
+  assert.equal(lookup.index['./' + starter], paths[starter])
+  assert.equal(lookup.index['./' + pantheon], undefined)
+  assert.equal(lookup['story-quick']['./' + pantheon], paths[pantheon])
+  for (const key of ['worlds', 'tavern', 'custom']) assert.equal(lookup[key]['./' + pantheon], paths[pantheon])
+  const allowed = { index: [], worlds: story, custom: ['sandbox-editor'], tavern, classic: [], kiln: [] }
+  for (const [key, owned] of Object.entries(allowed)) {
+    assert.deepEqual(packages.filter(pkg => Object.hasOwn(lookup[key], './' + pkg + '.webp')), owned, key)
+  }
 })
 
 if (installed) test('story-current keeps internal split dependencies and defers legacy, returns and host CSS', async t => {

@@ -9,6 +9,16 @@ import { buildIdFor, canonical, checkDynamicImports, createGraph, resolveEdge, s
 const here = dirname(fileURLToPath(import.meta.url))
 const repo = resolve(here, '../..')
 const pages = ['index', 'worlds', 'tavern', 'custom', 'classic', 'kiln']
+// Navigation can reach sibling hosts without granting their media to this page.
+// P authorizes index's standees and starter cards directly. Even story-quick
+// includes the full Pantheon inventory, so index needs no package expansion.
+function ownsPackage(entry, pkg) {
+  if (entry === 'worlds') return ['story-quick', 'story-current', 'story-legacy', 'story-returns'].includes(pkg)
+  if (entry === 'custom') return pkg === 'sandbox-editor'
+  if (entry === 'tavern') return pkg === 'tavern-lobby' || pkg.startsWith('table-')
+  return false
+}
+
 const placeholder = '0'.repeat(40) + '-' + '0'.repeat(64)
 const options = {
   bundle: true, minify: true, metafile: true, write: false, target: 'es2022',
@@ -240,7 +250,7 @@ export async function build({ commit, out, source = repo, inventory }) {
   const direct = structuredClone(lookup)
   for (const [key, entry] of Object.entries(entries)) {
     for (const pkg of [...entry.optional, ...(entry.critical ?? [])]) {
-      if (!Object.hasOwn(packages, pkg)) continue
+      if (!Object.hasOwn(packages, pkg) || !ownsPackage(key, pkg)) continue
       for (const [logicalId, id] of Object.entries(direct[pkg])) {
         const row = lookup[key]
         if (row[logicalId] && row[logicalId] !== id) throw new Error('Ambiguous logical ID')

@@ -40,7 +40,7 @@
 .tavern [data-control="settings"] { flex: 0 0 44px; min-width: 44px; font-size: 1.15rem; }
 .tavern-lobby { overflow: auto; overscroll-behavior: contain; padding: 8px 12px 12px; }
 .tavern-lobby > * + * { margin-top: 8px; }
-.tavern-note { color: #f0cfb4; font-size: 14px; }
+.tavern-note { min-height: 2lh; color: #f0cfb4; font-size: 14px; }
 .tavern .tavern-pace-note { margin: -4px 8px 0; color: #f0cfb4; font-size: 14px; line-height: 1.4; }
 .tavern :is(.tavern-card, .tavern-resume, .tavern-notice) {
   display: grid;

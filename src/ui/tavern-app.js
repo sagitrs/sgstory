@@ -60,6 +60,7 @@ function preferences(storage, scope) {
   return { storage: prefs, events };
 }
 
+const tablePackage = table => 'table-' + table.gameId.split('/')[0];
 const visibleArchives = ARCHIVED_TAVERN_TABLES.filter(table => table.gameId !== KILN_CUP_DUEL);
 const byId = new Map([...TAVERN_TABLES, ...visibleArchives].map(table => {
   if (!MINIGAME_VIEWS.includes(table.gameId)) throw new TypeError('Missing Tavern table view');
@@ -91,6 +92,7 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
   let locale = loadLocale(storage, navigator);
   let practiceJob = 'warrior', published, projection, notice = 'checking', focusReturn;
   let pending = false, readId = 0, suspended = false, refreshPending = false;
+  let offlineTableId;
   let audio = null, mountAbort = null;
   let presenting = false, cinemaFlow = null, cinemaAbort = null, cinemaToken = 0;
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -269,6 +271,15 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
     const state = published?.state, target = route();
     const table = target === 'table' ? state?.active : target === 'receipt' ? state?.last : null;
     projection = byId.has(table?.gameId) && !notice ? replay ?? tavernRules.replay(table) : null;
+    // setRun revokes offline verification, so only reset it on a run change.
+    const active = target === 'table' && projection ? table : null;
+    const tableId = active?.tableId ?? null;
+    if (offlineTableId !== tableId) {
+      offlineTableId = tableId;
+      const packages = ['tavern', 'tavern-lobby'];
+      if (active) packages.push(tablePackage(active));
+      release?.offline?.setRun?.(packages);
+    }
     const cold = projection?.table.gameId === KILN_CUP_DUEL_V2 && !audio;
     if (cold) {
       audio = mountPantheonAudio({ ...prefs, signal, onChange: syncSoundUi });
@@ -351,7 +362,7 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
   function settings(trigger, focus) {
     releaseBinding();
     const options = { locale, buildId: release ? pin?.buildId : undefined, safe: safeForUpdate(),
-      tables: TAVERN_TABLES.map(table => ({ key: 'table-' + table.gameId.split('/')[0], name: title(table) })) };
+      tables: TAVERN_TABLES.map(table => ({ key: tablePackage(table), name: title(table) })) };
     const panel = release?.panelModel?.(options);
     const model = panel?.actions ? panel : releasePanelModel({ ...options, ...panel });
     const language = travelerTranslator(locale)('language');
@@ -672,15 +683,24 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
   });
   scope.listen(document, 'resume', () => { frozen = false; });
 
-  function canLeave() {
+  function interactionsSettled() {
     return !signal.aborted && !suspended && !frozen && !pointers.size && !pending && !presenting &&
-      !cinemaFlow?.active && !modal.open && !page.hasAttribute('data-checking') &&
+      !cinemaFlow?.active && !page.hasAttribute('data-checking') &&
       !page.querySelector('[data-control="pantheon-cancel"][aria-disabled="false"]');
   }
 
+  function canLeave() {
+    return !modal.open && interactionsSettled();
+  }
+
   function safeForUpdate() {
-    return canLeave() && !root.inert && !localChange && !notice && !document.hidden && document.visibilityState !== 'hidden' &&
-      !['covered', 'hidden', 'disposed'].includes(root.dataset.lifeState) &&
+    const preferencesOpen = modal.open && modal.dataset.sheet === 'preferences';
+    if (modal.open && !preferencesOpen) return false;
+    const { lifeState } = root.dataset;
+    if (lifeState === 'covered' && (!preferencesOpen ||
+        life.getState?.().reasons?.some(reason => reason !== 'tavern-sheet'))) return false;
+    return interactionsSettled() && !root.inert && !localChange && !notice &&
+      !document.hidden && document.visibilityState !== 'hidden' && lifeState !== 'hidden' && lifeState !== 'disposed' &&
       !projection && !published?.state?.active && !route();
   }
 

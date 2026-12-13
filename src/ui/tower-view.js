@@ -1,11 +1,12 @@
 import { minigameControl, minigameMarkup, minigameReceiptText, minigameText } from './minigame-view.js';
 import { getEnemyIntent, resolveCardDefinition } from '../engine/effects.js';
-import { inspectTowerPlay, resolveTowerCardDef } from '../engine/tower-combat.js';
+import { inspectTowerPlay, previewTowerEndTurn, resolveTowerCardDef } from '../engine/tower-combat.js';
+import { COMBAT_PHASES } from '../engine/types.js';
 import { currentTowerEvent, currentTowerNode, hasTowerKilnSenateSeat, previewTowerPlay, previewTowerRunEndTurn,
   quoteReturn, resolveTowerVerb, towerCommissionPacks, towerDestinations, towerDistrictSlots, towerDraft,
   towerEmbarkRoute, towerMap, towerMinigameEntry, towerQuotes, towerReachable, towerStock } from '../engine/tower-run.js';
 import { eraNodesAt } from '../engine/world-era-map.js';
-import { ERA_EVENTS, ERA_ROWS, ERA_ROW_FIXTURES, eraPeacefulSite } from '../worlds/era-rules.js';
+import { ERA_EVENTS, ERA_ROWS, ERA_ROW_FIXTURES, eraPeacefulSite, MAX_ERA_INPUTS } from '../worlds/era-rules.js';
 import { EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
 import { ACT2_BOUND_SKILLS, ACT2_FACTIONS, ACT2_FREIGHT, ACT2_LOCAL_CARDS, ACT2_RELICS } from '../worlds/tower-act2.js';
 import { ACT3_BOUND_SKILLS, ACT3_FACTIONS, ACT3_FREIGHT, ACT3_LOCAL_CARDS, ACT3_RELICS } from '../worlds/tower-act3.js';
@@ -457,7 +458,7 @@ export function towerMarkup(state, vm, { page, narrative, arcStage, arcArt } = {
   const block = (body, cls = '') => `<main class="stage ${cls}" data-testid="stage">${background}${body}</main>`;
   if (arcStage != null) return `<div style="grid-row:1/-1;display:flex;flex-direction:column;min-height:0;height:100%">
     ${hud}<main class="stage" data-testid="stage" data-arc="tower" style="min-height:0;flex:1;padding:0">
-    ${background}<div style="position:relative;overflow:auto">${arcStage}</div></main></div>`;
+    ${background}<div data-arc-stage-host>${arcStage}</div></main></div>`;
   const title = heading(vm.title), paragraphs = vm.paragraphs.map(p).join('');
   if (['climb-junction', 'climb-map'].includes(vm.band)) return `${hud}${block(`<div class="hamlet-map">
     <div class="climb-map-heading">${title}<div>${rating} ${badge} ${echo}</div>${echo ? p(t('echoLine')) : ''}</div>${routeMarkup(state, vm, t)}</div>`)}${nav(recall)}`;
@@ -767,6 +768,62 @@ function towerIntent(enemy, combat, defs, locale) {
   return { ...original, name: hasAuthored ? (locale === 'zh' ? intent.nameZh : intent.name) : join([original.name, ...parts]),
     compact: join([keepOriginal && original.compact, ...parts]), label: join([keepOriginal && original.label, ...parts]),
     morningRite: intent.effects.some(effect => effect.status === rite) };
+}
+
+function playerTurn(fight) {
+  const player = fight?.combat?.player;
+  return fight?.kind === 'fight' && fight.combat?.phase === COMBAT_PHASES.PLAYER &&
+    Number.isSafeInteger(player?.hp) && player.hp > 0 && Number.isSafeInteger(player.maxHp) && player.hp <= player.maxHp &&
+    Number.isSafeInteger(player.energy) && player.energy >= 0 &&
+    Array.isArray(fight.inputs) && fight.inputs.length < MAX_ERA_INPUTS;
+}
+
+const unknownRisk = reason => ({ kind: 'unknown', hpLoss: null, min: null, max: null,
+  blocked: null, remainingBlock: null, reason });
+
+export function endRisk({ fight, hooks, candidate = null }) {
+  if (candidate != null) return unknownRisk('candidate-unsupported');
+  if (!playerTurn(fight)) return unknownRisk('not-player');
+  const { hp, maxHp } = fight.combat.player;
+  try {
+    const { playable, outcome, hpAfter } = previewTowerEndTurn(fight, hooks);
+    // Arc ends without adapters. Custom hook behavior has no proven live counterpart.
+    if (hooks != null) return unknownRisk('uncertain');
+    if (!playable || !Object.values(COMBAT_PHASES).includes(outcome) ||
+        !Number.isSafeInteger(hpAfter) || hpAfter < 0 || hpAfter > maxHp) return unknownRisk('unavailable');
+    if (outcome === COMBAT_PHASES.PLAYER && fight.inputs.length + 1 >= MAX_ERA_INPUTS) return unknownRisk('unavailable');
+    // The preview can already be in the next turn, after block resets.
+    const hpLoss = Math.max(0, hp - hpAfter);
+    return { kind: 'exact', hpLoss, min: hpLoss, max: hpLoss, blocked: null, remainingBlock: null, reason: null };
+  } catch {
+    return unknownRisk('unavailable');
+  }
+}
+
+export function needsEndGuard({ fight, selectedId, aimed, enabled }) {
+  if (!enabled || !playerTurn(fight)) return false;
+  if (selectedId || aimed) return true;
+  for (let i = fight.inputs.length - 1; i >= 0; i--) {
+    const input = fight.inputs[i];
+    if (!Array.isArray(input)) return false;
+    if (input[0] === 'end') break;
+    if (input[0] === 'play' || input[0] === 'arc-guard') return false;
+  }
+  // Without a committed action, energy still includes all turn-start adjustments.
+  return fight.combat.player.energy > 0;
+}
+
+export function endGuardCopy(risk, locale, fight) {
+  const en = locale === 'en';
+  const title = en ? 'End anyway' : '仍要结束';
+  const { kind, hpLoss } = risk;
+  let detail = en ? 'Risk varies' : '受伤不定';
+  if (kind === 'exact') {
+    if (hpLoss === 0) detail = en ? 'No HP loss' : '不失血';
+    else if (hpLoss >= fight.combat.player.hp) detail = en ? 'Lethal' : '将倒下';
+    else detail = en ? `Take ${hpLoss}` : `将受 ${hpLoss}`;
+  }
+  return { text: `${title}\n${detail}`, ariaLabel: `${title} · ${detail}` };
 }
 
 function combatCues(state, vm, t, tidal) {

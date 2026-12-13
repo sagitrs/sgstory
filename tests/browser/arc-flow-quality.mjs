@@ -118,7 +118,8 @@ async function evidence(p) {
     assert.doesNotMatch(id, /^sgstory\.(tavern|custom|run|kiln)\.v1(?:\.|$)/);
     if (id === legacy) assert.equal(op, 'getItem');
   }
-  assert.ok(p.network.length && p.network.every(request => request.prefix === p.sample.prefix));
+  const mount = p.sample.prefix.replace(/\/$/, '') || '/';
+  assert.ok(p.network.length && p.network.every(request => request.prefix === mount && request.path.startsWith(p.sample.prefix)));
   return data;
 }
 

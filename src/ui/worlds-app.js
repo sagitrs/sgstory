@@ -387,6 +387,7 @@ for (const type of ['focusin', 'focusout', 'pointerover', 'pointerout']) scope.l
   else hovered = item;
   scheduleContext();
 });
+let offlinePackageKey, pendingPrepare;
 function syncRun() {
   const id = snapshot && JSON.stringify([snapshot.campaignId, session?.activeLeg?.legId]);
   if (runId !== id) committedLog = [];
@@ -401,7 +402,22 @@ function syncRun() {
     if (leg?.world === 'kiln' && leg.routeKind === 'chronicle' && !leg.peaceful && !leg.transit) {
       packages.push('table-forge-overheat', 'table-kiln-cup-duel', 'table-dwarven-vein-dig');
     }
-    release?.offline?.setRun?.(packages);
+    // Same-package restarts still revoke eligibility, but only a package change starts a download.
+    const offline = release?.offline;
+    offline?.setRun?.(packages);
+    const packageKey = JSON.stringify(packages);
+    if (offlinePackageKey === packageKey) return;
+    offlinePackageKey = packageKey;
+    pendingPrepare = null;
+    if (!packages.length || typeof offline?.prepare !== 'function' || document.hidden) return;
+    const prepare = () => {
+      if (signal.aborted || pendingPrepare !== prepare || document.hidden) return;
+      pendingPrepare = null;
+      void offline.prepare().catch(() => {});
+    };
+    pendingPrepare = prepare;
+    if (typeof requestAnimationFrame === 'function') scope.raf(prepare);
+    else queueMicrotask(prepare);
   }
 }
 
@@ -2203,9 +2219,16 @@ scope.listen(root, 'click', event => {
     case 'end-turn-guard': toggleGuard(clicked); break;
     case 'floor-pack': sheet('floor-pack', floorPackTitle(locale), tower() ? towerPackMarkup(session, locale) :
       floorPackMarkup(locale, hamlet() ? hamletPackInfo(session) : storyPackInfo(state, vm)), closeButton(), clicked); break;
-    case 'camp-portal': case 'camp-register': visit(PORTAL_HREFS.chronicle); break;
+    case 'camp-portal': case 'camp-register':
+      closeSheet();
+      visit(PORTAL_HREFS.chronicle);
+      break;
     case 'resume-story': void resumeStory(); break;
-    case 'suspend-story': if (view) { closeSheet(); changePanel('pause'); } else visit(CAMP_HREF); break;
+    case 'suspend-story':
+      closeSheet();
+      if (view) changePanel('pause');
+      else visit(CAMP_HREF);
+      break;
     case 'camp-returns': if (entry.kind === 'camp' && !modal.open) void openReturns(clicked); break;
     case 'camp-outfitter':
       if (entry.kind === 'camp' && !modal.open) openJobSheet(clicked);
@@ -2458,29 +2481,48 @@ if (arc) {
 } else render();
 
 function canLeave(target) {
+  return !modal.open && allowsTransition(target);
+}
+
+function allowsTransition(target) {
   // The router asks this same guard for in-place Camp/Story view changes.
   // Those preserve the live session and never authorize a host handoff.
   const sameHost = target?.mode === 'worlds';
   const canonicalView = sameHost && replacingRoute && target.hash === (replacingRoute === CAMP_HREF ? '#camp' : '');
-  const localView = sameHost && (canonicalView || target.hash === '#camp' ||
+  const campLocal = sameHost && entry?.kind === 'camp' &&
+    (target.hash === '#start' || ['portal', 'camp'].includes(parsePortalHash(target.hash).kind));
+  const localView = sameHost && (canonicalView || campLocal || target.hash === '#camp' ||
     (target.hash === '' && entry?.identity === 'away'));
-  const idle = !signal.aborted && !blocked() && !invalidated && !unavailable && !recovery && !failed &&
+  const idle = !signal.aborted && !blocked() && !invalidated &&
     !loadingReturns && !booting && !away && !frozen && !document.hidden && document.visibilityState !== 'hidden' &&
-    !modal.open && !inspectorDialog.open && !offer && !contacts.size && !decisionPress && !armedEnd &&
+    !inspectorDialog.open && !offer && !contacts.size && !decisionPress && !armedEnd &&
     gestureState.mode === 'idle' && !gestureState.selectedId && !pendingProjection && !storyChanged();
   if (!idle) return false;
+  const campVisit = entry?.kind === 'camp' && (target?.mode === 'tavern' || target?.mode === 'custom');
+  if (!campVisit && (unavailable || recovery || failed)) return false;
   if (localView) return !local.dialog || local.dialog === 'pause';
-  return (!navigating || sameHost) && !replacingRoute && !local.dialog && !local.draft && !local.legacyDraft &&
-    !paused && !session?.activeLeg && !view?.pending && view?.scene !== 'reward' &&
-    !['fight', 'minigame'].includes(view?.scene) && !['fight', 'reward', 'minigame'].includes(state?.scene?.kind) &&
-    campIdentity(storyFacts()) !== 'away' && vm?.phase !== 'combat' && performance.now() >= impactUntil &&
-    !root.querySelector('.impact-fx > *');
+  if ((navigating && !sameHost) || replacingRoute || local.dialog || local.draft || local.legacyDraft ||
+      performance.now() < impactUntil || root.querySelector('.impact-fx > *')) return false;
+  // A visit from Camp leaves the saved Story intact. Updates never get this exception.
+  return campVisit || storySettled();
 }
+
+function storySettled() {
+  return !paused && !session?.activeLeg && !view?.pending && view?.scene !== 'reward' &&
+    !['fight', 'minigame'].includes(view?.scene) && !['fight', 'reward', 'minigame'].includes(state?.scene?.kind) &&
+    campIdentity(storyFacts()) !== 'away' && vm?.phase !== 'combat';
+}
+
+function safeForUpdate() {
+  return !root.inert && renderedHash === location.hash &&
+    (!modal.open || modal.dataset.sheet === 'preferences') && allowsTransition() &&
+    (entry?.kind === 'camp' || view?.scene === 'finished');
+}
+
 return {
   snapshotUI: () => snapshotStoryUI(root, route),
   canLeave,
-  safeForUpdate: () => !root.inert && !replacingRoute && renderedHash === location.hash && canLeave() &&
-    (entry?.kind === 'camp' || view?.scene === 'finished'),
+  safeForUpdate,
   refresh(next, { persisted = false } = {}) {
     route = next;
     const canonicalView = replacingRoute && next.hash === (replacingRoute === CAMP_HREF ? '#camp' : '');

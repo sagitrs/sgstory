@@ -42,8 +42,8 @@ function campaign(n, name = 'legacy') {
   const { init, commands } = campaignCase(name);
   return commands.slice(0, n).reduce((state, cmd) => engine.stepArc(state, cmd).state, engine.createArc(init));
 }
-async function mount(t, { raw = null, pending = null, enabled = true, coordinator = true, legacy = false,
-  real, options = {}, hash = '#start', memories = readKeepsakes, keepsakeMarkup, fresh = false, preference = null, sound = null, unknownRisk = false } = {}) {
+async function mount(t, { raw = null, pending = null, recovery = false, enabled = true, coordinator = true, legacy = false,
+  real, legacyState, options = {}, hash = '#start', memories = readKeepsakes, keepsakeMarkup, fresh = false, preference = null, sound = null, unknownRisk = false } = {}) {
   const writes = [], commits = [], quotes = [], reads = [];
   const projections = [], batches = [], sounds = [];
   observeCommit = event => projections.push(event);
@@ -152,9 +152,10 @@ async function mount(t, { raw = null, pending = null, enabled = true, coordinato
         invalidate() {},
         inspect(bytes) {
           stats.reads++;
+          if (recovery) return { kind: 'recovery', refs: new Map(), state: null };
           const tower = legacy && bytes !== null && bytes !== arcRoot;
           return { kind: tower ? 'legacy' : bytes === null ? 'empty' : 'arc', refs: new Map(),
-            state: tower ? start() : bytes === null ? null : real ?? makeState() };
+            state: tower ? legacyState ?? start() : bytes === null ? null : real ?? makeState() };
         },
         async open(admission) {
           stats.opens++;
@@ -1477,6 +1478,22 @@ function idleCamp() {
   return engine.createArc({ ...campaignCase('legacy').init, start: 'camp' });
 }
 
+test('active Story prepares its offline packages once even if preparation fails and the board repaints', async t => {
+  const calls = [];
+  const offline = {
+    setRun(keys) { calls.push([...keys]); },
+    async prepare() { calls.push('prepare'); throw new Error('offline'); },
+  };
+  const p = await mount(t, { real: campaign(0), hash: '', options: { release: { offline } } });
+  const packages = ['worlds', 'story-quick', 'story-current',
+    'table-forge-overheat', 'table-kiln-cup-duel', 'table-dwarven-vein-dig'];
+  assert.deepEqual(calls, [packages, 'prepare']);
+  p.host.render();
+  p.host.render();
+  await settled();
+  assert.deepEqual(calls, [packages, 'prepare']);
+});
+
 test('Camp opens preferences and restores focus to the current Settings control', async t => {
   const p = await mount(t, { real: idleCamp(), hash: '#camp' });
   const dialog = p.elements.get('.worlds-sheet');
@@ -1514,7 +1531,7 @@ test('idle Camp gates Settings, coverage, pointer activity, freeze and update sa
   document.dispatchEvent(new Event('pointercancel'));
   p.click('settings', true);
   assert.equal(p.host.canLeave(), false);
-  assert.equal(p.host.safeForUpdate(), false);
+  assert.equal(p.host.safeForUpdate(), true);
   assert.equal(bound[0], p.elements.get('.worlds-sheet'));
   assert.match(bound[0].innerHTML, /data-release-panel="dev"/);
   p.click('close-sheet', true);
@@ -1526,6 +1543,30 @@ test('idle Camp gates Settings, coverage, pointer activity, freeze and update sa
   assert.equal(p.host.safeForUpdate(), true);
   window.dispatchEvent(new Event('pagehide'));
   assert.equal(p.host.safeForUpdate(), false);
+});
+
+test('only preferences permits updates on idle Camp and still blocks navigation', async t => {
+  const p = await mount(t, { real: idleCamp(), hash: '#camp' });
+  const sheet = p.elements.get('.worlds-sheet');
+  const inspector = p.elements.get('.inspector');
+  p.click('open-settings', true);
+  assert.equal(sheet.open, true);
+  assert.equal(sheet.dataset.sheet, 'preferences');
+  assert.equal(p.host.safeForUpdate(), true);
+  assert.equal(p.host.canLeave(), false);
+  assert.equal(p.host.canLeave({ mode: 'tavern' }), false);
+  inspector.showModal();
+  assert.equal(p.host.safeForUpdate(), false);
+  inspector.close();
+  p.click('close-sheet', true);
+  for (const id of ['hamlet-building-hearth-infirmary', 'hamlet-vault']) {
+    p.click(id, true);
+    assert.equal(sheet.open, true);
+    assert.notEqual(sheet.dataset.sheet, 'preferences');
+    assert.equal(p.host.safeForUpdate(), false);
+    p.click('close-sheet', true);
+  }
+  assert.deepEqual(p.writes, []);
 });
 
 test('Camp recommendation rechecks the public track and opens the original confirmation path', async t => {
@@ -1589,6 +1630,25 @@ test('rails inspect only current public hand, prioritize selection and omit priv
   assert.equal(p.host.safeForUpdate(), false);
 });
 
+const campDestinations = [
+  { mode: 'tavern', href: './tavern.html' },
+  { mode: 'custom', href: './custom.html#sandbox' },
+];
+
+test('idle Camp allows Tavern and Sandbox visits while away, pending or recovering, but blocks updates', async t => {
+  for (const save of [{ real: campaign(0) }, { pending: { kind: 'letter' } }, { recovery: true }]) {
+    const p = await mount(t, { raw: arcRoot, hash: '#camp', ...save });
+    for (const target of campDestinations) assert.equal(p.host.canLeave(target), true, target.mode);
+    assert.equal(p.host.safeForUpdate(), false);
+    p.click('settings', true);
+    assert.equal(p.elements.get('.worlds-sheet').open, true);
+    assert.equal(p.elements.get('.worlds-sheet').dataset.sheet, 'preferences');
+    assert.equal(p.host.safeForUpdate(), false);
+    for (const target of campDestinations) assert.equal(p.host.canLeave(target), false, target.mode);
+    assert.deepEqual(p.writes, []);
+  }
+});
+
 test('pending and active Camp use verified resume without a new write', async t => {
   for (const pending of [null, { kind: 'refit' }, { kind: 'letter' }, { kind: 'legacy' }, { kind: 'deploy' }, { kind: 'contract' }]) {
     const p = await mount(t, { pending, raw: arcRoot, hash: '#camp' });
@@ -1620,19 +1680,64 @@ test('ordinary Camp and malformed return links never touch Custom storage', asyn
   }
 });
 
-test('router retains Story ownership across pause, Camp and resume with the same public hand', async t => {
-  const route = { mode: 'worlds', routeKey: 'a', hash: '' };
+async function mountRouted(t, hash, save = {}) {
+  const route = { mode: 'worlds', routeKey: 'a', hash };
   const visits = [];
-  const p = await mount(t, { real: campaign(0), hash: '', options: { route,
-    async navigate(href) {
-      const next = { ...route, hash: new URL(href, 'https://example.org').hash };
-      if (!p.host.canLeave(next)) return false;
-      visits.push(next.hash);
-      p.location.hash = next.hash;
-      await p.host.refresh(next);
-      return true;
-    },
-  } });
+  async function navigate(href) {
+    const next = { ...route, hash: new URL(href, 'https://example.org').hash };
+    if (!p.host.canLeave(next)) return false;
+    visits.push(next.hash);
+    p.location.hash = next.hash;
+    await p.host.refresh(next);
+    return true;
+  }
+  const p = await mount(t, { ...save, hash, options: { route, navigate } });
+  return { ...p, visits, navigate };
+}
+
+test('Camp registration closes the building sheet before visiting Chronicle', async t => {
+  const p = await mountRouted(t, '#camp');
+  const sheet = p.elements.get('.worlds-sheet');
+  p.click('hamlet-building-hearth-infirmary', true);
+  assert.equal(sheet.open, true);
+  assert.match(sheet.innerHTML, /data-control="camp-register"/);
+  p.click('camp-register', true);
+  await settled();
+  assert.deepEqual(p.visits, ['#portal/chronicle']);
+  assert.equal(sheet.open, false);
+  assert.deepEqual(p.writes, []);
+});
+
+test('worlds/7 suspend closes Settings before returning to Camp', async t => {
+  const legacyState = select(embark(start()));
+  const p = await mountRouted(t, '', { raw: worldsTowerCodec().encode(legacyState), legacy: true, legacyState });
+  const sheet = p.elements.get('.worlds-sheet');
+  p.click('settings', true);
+  assert.equal(sheet.open, true);
+  assert.match(sheet.innerHTML, /data-control="suspend-story"/);
+  p.click('suspend-story', true);
+  await settled();
+  assert.deepEqual(p.visits, ['#camp']);
+  assert.equal(sheet.open, false);
+  assert.equal(p.host.safeForUpdate(), false);
+  assert.deepEqual(p.writes, []);
+});
+
+test('away Camp allows Story archive and return views without authorizing an update', async t => {
+  const p = await mountRouted(t, '#camp', { real: campaign(0) });
+  for (const hash of ['#portal/echo', '#portal/chronicle', '#start', '#camp/return/demo/1']) {
+    assert.equal(p.host.canLeave({ mode: 'worlds', hash }), true, hash);
+  }
+  assert.equal(p.host.safeForUpdate(), false);
+  await p.navigate('./worlds.html#portal/echo');
+  assert.deepEqual(p.visits, ['#portal/echo']);
+  assert.equal(p.host.safeForUpdate(), false);
+  assert.deepEqual(p.writes, []);
+});
+
+test('router retains Story ownership across pause, Camp and resume with the same public hand', async t => {
+  const p = await mountRouted(t, '', { real: campaign(0) });
+  const { visits } = p;
   const hand = () => p.host.vm.cards.map(c => c.id);
   const before = hand();
   p.click('pause');
@@ -1640,7 +1745,12 @@ test('router retains Story ownership across pause, Camp and resume with the same
   p.click('camp');
   await settled();
   assert.equal(p.host.priority.kind, 'paused');
+  for (const target of campDestinations) assert.equal(p.host.canLeave(target), true, target.mode);
   assert.equal(p.host.safeForUpdate(), false);
+  p.click('open-settings', true);
+  assert.equal(p.elements.get('.worlds-sheet').open, true);
+  assert.equal(p.host.safeForUpdate(), false);
+  p.click('close-sheet', true);
   p.click('resume-story', true);
   await settled();
   assert.deepEqual(visits, ['#camp', '']);

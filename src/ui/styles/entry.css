@@ -1,0 +1,110 @@
+.entry-curtain {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483646;
+  display: grid;
+  place-content: center;
+  background: #14151c;
+  color: #ffe1aa;
+  font: 600 18px system-ui, sans-serif;
+}
+#game.entry {
+  box-sizing: border-box;
+  width: min(100%, 420px);
+  margin: auto;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+    max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  font: 15px/1.35 system-ui, sans-serif;
+  background: radial-gradient(ellipse at 35% 30%, #422d2c, transparent 60%), #1d2028;
+  color: #fff1db;
+  color-scheme: dark;
+  overflow-wrap: anywhere;
+}
+.entry *, .entry *::before, .entry *::after { box-sizing: border-box; min-width: 0; }
+.entry :is(h1,h2,h3,p) { margin: 0; }
+.entry > header, .entry .arc-links, .entry .arc-start-extras {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.entry > header strong {
+  font: bold 22px Georgia, serif;
+  letter-spacing: .1em;
+  color: #ffce84;
+}
+.entry main { overflow: auto; overscroll-behavior: contain; padding: 4px 3px 12px; }
+.entry :is(button,a,input,summary) {
+  min-width: 44px;
+  min-height: 44px;
+  max-width: 100%;
+  border: 1px solid #89765d;
+  border-radius: 10px;
+  background: #302e34;
+  color: inherit;
+  padding: 7px;
+  font: 600 14px/1.25 system-ui, sans-serif;
+  touch-action: manipulation;
+}
+.entry :is(button,a,summary) { cursor: pointer; }
+.entry a { display: inline-grid; place-items: center; text-decoration: none; }
+.entry :focus-visible { outline: 2px solid white; outline-offset: 1px; }
+.entry :is(button,a):active { filter: brightness(1.25); }
+.entry .arc-head { margin: 0 auto 12px; text-align: center; }
+.entry .arc-kicker { color: #ffd498; letter-spacing: .13em; font-size: 13px; }
+.entry h1 { font: bold 26px/1.25 Georgia, serif; margin: 4px 0; }
+.entry .arc-lead { font-size: 14px; color: #e2d4ca; text-wrap: balance; }
+.entry .arc-jobs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.entry .arc-job {
+  --tint: #ffc080;
+  display: grid;
+  grid-template-rows: auto auto 1fr auto auto;
+  text-align: center;
+  gap: 6px;
+  padding: 7px;
+  border: 1px solid color-mix(in srgb, var(--tint) 60%, #352c30);
+  border-radius: 52px 52px 14px 14px;
+  background: radial-gradient(ellipse at 50% 25%, color-mix(in srgb, var(--tint) 22%, transparent), transparent 54%), #201f26;
+}
+.entry [data-arc-job=rogue] { --tint: #9ddfd1; }
+.entry .arc-standee { display: block; height: clamp(106px, 23dvh, 205px); }
+.entry .arc-standee img { width: 100%; height: 100%; object-fit: contain; }
+.entry .arc-job-name { color: var(--tint); font: bold 22px Georgia, serif; }
+.entry .arc-job-tag { font-size: 14px; text-wrap: balance; }
+.entry .arc-job-example {
+  display: grid;
+  align-content: center;
+  min-height: 86px;
+  padding: 5px;
+  background: #13131b;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.entry .arc-example-label { color: #d9c6b7; font-size: 12px; }
+.entry .arc-example-icon { width: 16px; height: 16px; vertical-align: middle; fill: none; stroke: currentColor; }
+.entry .arc-example-formula { font-size: 14px; font-weight: bold; color: var(--tint); }
+.entry .arc-primary, .entry button[aria-pressed=true] {
+  background: var(--tint, #ffd498);
+  border-color: transparent;
+  color: #201920;
+}
+.entry .arc-start-extras, .entry .arc-advanced, .entry .arc-loadout { margin-top: 12px; }
+.entry .arc-field, .entry .arc-loadout-row { display: grid; gap: 4px; margin-top: 10px; }
+.entry input { width: 100%; font-size: 16px; }
+.entry .arc-note, .entry .arc-loadout-value { color: #e2d4ca; font-size: 14px; }
+.entry > [role=status]:not(:empty) { padding: 10px; text-align: center; color: #ffd498; }
+.entry dialog { width: min(92%, 360px); max-height: 88dvh; color: inherit; background: #22222c; border: 1px solid #917654; border-radius: 12px; }
+.entry dialog::backdrop { background: #080910cc; }
+.entry dialog :is(h2,h3,p,form) { margin-block: 12px; }
+.entry dialog button { margin: 2px; }
+#game.worlds .inspector :is(.inspector-header, .inspector-zones, .inspector-chips) button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.entry .traveler-appearance { margin: 12px 0; border: 1px solid #89765d; }
+.entry .traveler-persona-options { display: grid; }
+.entry [data-persona-choice][aria-pressed=false] span { visibility: hidden; }

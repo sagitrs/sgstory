@@ -1,3 +1,7 @@
+import { ACT2_FLOORS } from '../worlds/tower-act2.js';
+import { ACT3_FLOORS } from '../worlds/tower-act3.js';
+import { worldsTranslator } from './worlds-copy.js';
+import { eraText } from './worlds-era-story.js';
 import { esc } from './components/primitives.js';
 
 // Node I is presentation only. The stage renders a projected Public9 view
@@ -96,14 +100,23 @@ const COPY = {
   escortLead: ['A separate guard step; pressing it never settles the turn or pays gold.',
     '独立的保护步骤；按下它不会结束回合，也不会自动付金币。'],
   guard: ['Guard', '保护'],
-  endpointLead: ['Duel is always open. Deliver needs both stamps and the act material.',
-    '决斗始终可选；交付需要同时满足胜印与本幕材料。'],
-  endpointMissingContract: ['The escort contract was not accepted.', '尚未签下护送契约。'],
-  endpointStampShort: [(missing, got, required) => `${missing} more stamp needed (${got}/${required}).`,
-    (missing, got, required) => `还缺 ${missing} 枚胜印（${got}/${required}）。`],
-  endpointStampsReady: [(got, required) => `Stamps ready (${got}/${required}).`, (got, required) => `胜印已齐（${got}/${required}）。`],
-  endpointMaterialMissing: [name => `Missing material: ${name}.`, name => `缺少材料：${name}。`],
-  endpointMaterialReady: [name => `Material ready: ${name}.`, name => `材料已备：${name}。`],
+  shopMore: [count => `More (${count})`, count => `更多（${count}）`],
+  shopLeave: ['Leave shop', '离店'],
+  endpointMore: ['Talk & inspect', '交谈与观察'],
+  talk: ['Talk', '交谈'],
+  observe: ['Inspect', '观察'],
+  guardian: ['Guardian', '守关者'],
+  stamps: ['Escort', '胜印'],
+  missingStamps: [n => `Need ${n} more stamp${n === 1 ? '' : 's'}`, n => `还缺 ${n} 枚胜印`],
+  materialMissing: [name => `Missing ${name}`, name => `缺${name} ×1`],
+  materialReady: [name => `${name} ready`, name => `${name}已备`],
+  balance: [amount => `Balance ${amount}G`, amount => `余额 ${amount}G`],
+  core: ['core', '炉芯'],
+  buy: [name => `Buy ${name}`, name => `购买${name}`],
+  duelOutcome: [(name, hp) => hp == null ? `If you lose to ${name}, the leg ends.` : `${name}, ${hp} HP. Defeat ends the leg.`,
+    (name, hp) => hp == null ? `若败给${name}，本程结束` : `${name} ${hp} HP，战败结束本程`],
+  deliverOutcome: [(name, extra) => `Spend the ${name}${extra || ''} to clear without fighting.`,
+    (name, extra) => `消耗${name}${extra || ''}，免战通层`],
   duel: ['Duel', '决斗'],
   deliver: ['Deliver', '交付'],
   deliverLocked: ['Deliver is not available', '暂不能交付'],
@@ -435,7 +448,15 @@ function doorsSection({ doors, choices, add, lang, locale }) {
     `<ul class="arc-stage-door-list">${rendered.join('')}</ul></section>`;
 }
 
-function choicesSection({ draft, choices, add, lang, locale, copy, formatItem, dialog }) {
+function moreToggle(add, open, label) {
+  const key = add('more', { kind: 'local', id: 'more' });
+  return `<button type="button" class="arc-control arc-secondary arc-stage-more-toggle"` +
+    ` data-arc-action="${key}" aria-expanded="${open}" data-arc-focus-key="${key}">${esc(label)}</button>`;
+}
+
+function choicesSection({ draft, choices, add, lang, locale, copy, formatItem, dialog, shop = false }) {
+  const pass = shop && choices.find(choice => choice.key === 'pass/-/-');
+  if (pass) choices = choices.filter(choice => choice !== pass);
   const primary = orderChoices(choices.filter(choice => !isSecondary(choice)));
   const secondary = orderChoices(choices.filter(isSecondary));
   const shown = primary.slice(0, 2);
@@ -443,13 +464,8 @@ function choicesSection({ draft, choices, add, lang, locale, copy, formatItem, d
   const moreOpen = dialog === 'more';
   const rendered = shown.map((choice, index) =>
     renderChoice({ choice, actionKey: `choice-${index + 1}`, add, lang, locale, copy, formatItem }));
-  let more = '';
-  if (hidden.length) {
-    const moreKey = add('more', { kind: 'local', id: 'more' });
-    more = `<button type="button" class="arc-control arc-secondary arc-stage-more-toggle"` +
-      ` data-arc-action="${esc(moreKey)}" aria-expanded="${moreOpen}" data-arc-focus-key="${esc(moreKey)}">` +
-      `${esc(arcStageText(moreOpen ? 'fewerOptions' : 'moreOptions', lang, hidden.length))}</button>`;
-  }
+  const more = hidden.length ? moreToggle(add, moreOpen,
+    arcStageText(moreOpen ? 'fewerOptions' : shop ? 'shopMore' : 'moreOptions', lang, hidden.length)) : '';
   const expanded = moreOpen ? hidden.map((choice, index) =>
     renderChoice({ choice, actionKey: `choice-${shown.length + index + 1}`, add, lang, locale, copy, formatItem }))
     .join('') : '';
@@ -458,11 +474,16 @@ function choicesSection({ draft, choices, add, lang, locale, copy, formatItem, d
       ` data-arc-action="${esc(add('cancel', { kind: 'local', id: 'cancel' }))}" data-arc-focus-key="cancel">` +
       `${esc(arcStageText('cancel', lang))}</button></div>`
     : '';
-  return `<section class="arc-stage-choices" data-arc-stage="choices" data-arc-primary-count="${shown.length}">` +
-    `<p class="arc-note">${esc(arcStageText(draft ? 'draftLead' : 'choicesLead', lang))}</p>` +
+  const items = `<section class="arc-stage-choices" data-arc-stage="choices" data-arc-primary-count="${shown.length}">` +
+    (shop ? '' : `<p class="arc-note">${esc(arcStageText(draft ? 'draftLead' : 'choicesLead', lang))}</p>`) +
     `<ul class="arc-stage-choice-list">${rendered.join('')}</ul>` +
     (moreOpen && expanded ? `<div class="arc-stage-more" data-arc-more="open"><ul class="arc-stage-choice-list">${expanded}</ul></div>` : '') +
-    more + cancel + '</section>';
+    (shop ? '' : more) + cancel + '</section>';
+  if (!shop) return { body: items };
+  const leave = pass?.enabled === true
+    ? decisionButton(pass, 'shop-leave', add, arcStageText('shopLeave', lang), 'arc-secondary')
+    : '';
+  return { body: items, toggle: more, footer: leave };
 }
 
 const guardOf = choices => choices.find(choice =>
@@ -500,50 +521,104 @@ function escortSection({ choices, contract, add, lang, locale, copy, formatItem 
     `<p class="arc-note">${esc(arcStageText('escortLead', lang))}</p>${control}</section>`;
 }
 
-function endpointSection({ choices, contract, add, lang, locale, copy, formatItem }) {
-  const duel = choices.find(choice => /(^|[-_/\s])(duel|attack)([-_/\s]|$)/.test(verbish(choice)));
-  const deliver = choices.find(choice => /(^|[-_/\s])deliver([-_/\s]|$)/.test(verbish(choice)));
-  const accepted = contract?.accepted === true;
-  const stamps = Array.isArray(contract?.stamps) ? contract.stamps.filter(Number.isFinite) : [];
-  const required = int(contract?.required);
-  const material = contract?.material === true;
-  const itemId = typeof contract?.itemId === 'string' ? contract.itemId : '';
-  const missing = required > stamps.length ? required - stamps.length : 0;
-  const reasons = [];
-  if (!accepted) reasons.push(`<p class="arc-stage-reason" data-arc-reason="contract">` +
-    `${esc(arcStageText('endpointMissingContract', lang))}</p>`);
-  reasons.push(missing
-    ? `<p class="arc-stage-reason" data-arc-reason="stamps">` +
-      `${esc(arcStageText('endpointStampShort', lang, missing, stamps.length, required))}</p>`
-    : `<p class="arc-stage-ok" data-arc-reason="stamps">` +
-      `${esc(arcStageText('endpointStampsReady', lang, stamps.length, required))}</p>`);
-  const itemName = itemId ? String(formatItem(itemId, locale)?.name ?? itemId) : '';
-  reasons.push(material
-    ? `<p class="arc-stage-ok" data-arc-reason="material">` +
-      `${esc(arcStageText('endpointMaterialReady', lang, itemName || '—'))}</p>`
-    : `<p class="arc-stage-reason" data-arc-reason="material">` +
-      `${esc(arcStageText('endpointMaterialMissing', lang, itemName || '—'))}</p>`);
+function decisionButton(choice, key, add, label, style, attrs = '') {
+  const control = choice?.enabled === true
+    ? controlAttrs(choice, add(key, { kind: 'choice', key: choice.key }))
+    : 'aria-disabled="true"';
+  return `<button type="button" class="arc-control ${style}" ${control}${attrs}>${esc(label)}</button>`;
+}
 
-  const button = (choice, kind) => {
-    if (!choice) {
-      return `<button type="button" class="arc-control arc-stage-endpoint-btn is-disabled"` +
-        ` aria-disabled="true" data-arc-endpoint-action="${kind}">${esc(arcStageText('battleMissing', lang))}</button>`;
-    }
-    const title = kind === 'duel' ? arcStageText('duel', lang) : arcStageText('deliver', lang);
-    if (choice.enabled === false) {
-      return `<button type="button" class="arc-control arc-stage-endpoint-btn is-disabled"` +
-        ` aria-disabled="true" data-arc-endpoint-action="${kind}" data-arc-choice="${esc(choice.key)}">` +
-        `${esc(title)}<span class="arc-stage-reason">${esc(reasonText(choice.reasonKey, lang))}</span></button>`;
-    }
-    const actionKey = add(`endpoint-${kind}`, { kind: 'choice', key: choice.key });
-    return `<button type="button" class="arc-control arc-primary arc-stage-endpoint-btn"` +
-      ` ${controlAttrs(choice, actionKey)} data-arc-endpoint-action="${kind}">${esc(title)}</button>`;
-  };
-  return `<section class="arc-stage-endpoint" data-arc-stage="endpoint">` +
-    `<p class="arc-lead">${esc(arcStageText('endpointLead', lang))}</p>` +
-    `<div class="arc-stage-reasons">${reasons.join('')}</div>` +
-    `<div class="arc-stage-endpoint-actions">${button(duel, 'duel')}${button(deliver, 'deliver')}</div>` +
-    '</section>';
+function endpointVerb(choice) {
+  const [first, , last] = choice.key.split('/');
+  return choice.intent?.verbId ?? (first === 'verb' ? last : first);
+}
+
+function isEndpoint(view, choices, doors) {
+  if (view.scene === 'endpoint') return true;
+  if (view.row !== 11 || doors.length || !['map', 'event', undefined, null].includes(view.scene)) return false;
+  const verbs = new Set(choices.map(endpointVerb));
+  return verbs.has('deliver') && (verbs.has('duel') || verbs.has('attack'));
+}
+
+const champions = [...ACT2_FLOORS, ...ACT3_FLOORS].map(floor =>
+  floor.endpoint.targets.find(target => target.entityKind === 'character'));
+
+function opponentName(duel, lang) {
+  const id = duel?.intent?.entityId ?? duel?.key.split('/')[1];
+  if (id === 'colossus' || id === 'sovereign') return worldsTranslator(lang)(id);
+  return eraText(champions.find(target => target.id === id)?.name, lang) ?? arcStageText('guardian', lang);
+}
+
+function endpointSection({ choices, contract, add, lang, locale, formatItem, dialog, balance }) {
+  const t = (key, ...args) => arcStageText(key, lang, ...args);
+  const find = verb => choices.find(choice => endpointVerb(choice) === verb);
+  const duel = find('duel') ?? find('attack');
+  const deliver = find('deliver');
+  const freight = find('freight');
+  const material = contract?.material === true;
+  const itemId = contract?.itemId ?? deliver?.args?.itemId ?? freight?.intent?.entityId;
+  const name = (itemId && formatItem(itemId, locale)?.name) || t('gainMaterial');
+  const shortName = itemId === 'sealed-forge-core' ? t('core') : name;
+  const got = Array.isArray(contract?.stamps) ? contract.stamps.length : 0;
+  const required = int(contract?.required);
+  const issues = [];
+  const reason = (key, text) => issues.push(`<span class="arc-stage-reason" data-arc-reason="${esc(key)}">${esc(text)}</span>`);
+  if (contract?.accepted === false) reason('contractRequired', t('reasonContractRequired'));
+  if (got < required) {
+    // contractRequired also covers a signed contract with too few stamps.
+    const key = contract.accepted && deliver?.reasonKey === 'contractRequired' ? 'contractRequired' : 'stamps';
+    reason(key, t('missingStamps', required - got));
+  }
+  if (contract?.buildReady === false) reason('buildRequired', t('reasonBuildRequired'));
+  for (const choice of [duel, deliver]) {
+    if (!choice || choice.enabled || !choice.reasonKey) continue;
+    if (choice.reasonKey === 'contractRequired' && (contract?.accepted === false || got < required)) continue;
+    if (choice.reasonKey === 'buildRequired' && contract?.buildReady === false) continue;
+    if (choice.reasonKey === 'missingMaterial' && contract) continue;
+    const gap = shortfallOf(choice);
+    reason(choice.reasonKey, gap && choice.reasonKey === 'notEnoughGold'
+      ? t('shortfallGold', gap) : reasonText(choice.reasonKey, lang));
+  }
+  const status = [
+    contract && `${t('stamps')} ${got}/${required}`,
+    contract && t(material ? 'materialReady' : 'materialMissing', name),
+    balance != null && t('balance', balance),
+  ].filter(Boolean).join(' · ');
+  const summary = `<p class="arc-stage-status" aria-live="polite"` +
+    (contract && deliver?.reasonKey === 'missingMaterial' ? ' data-arc-reason="missingMaterial"' : '') +
+    `>${esc(status)}</p>`;
+
+  // A locked delivery can include replacement freight in its total. Only
+  // quote the separate purchase, never add those two public amounts.
+  let buy = '';
+  const price = freight?.cost?.gold;
+  if (!material && Number.isFinite(price)) {
+    const gap = shortfallOf(freight);
+    const after = balance != null && balance >= price ? ` · ${balance} → ${balance - price}G` : '';
+    const label = `${t('buy', shortName)} ${price}G${after}` + (gap ? ` · ${t('shortfallGold', gap)}` : '');
+    buy = decisionButton(freight, 'endpoint-freight', add, label, 'arc-primary', ` data-arc-cost-gold="${price}"`);
+    if (!freight.enabled && freight.reasonKey) reason(freight.reasonKey, reasonText(freight.reasonKey, lang));
+  }
+  const hp = Number.isFinite(duel?.args?.hp) ? duel.args.hp : null;
+  const extra = material && deliver?.cost?.gold > 0 ? ` + ${deliver.cost.gold}G` : '';
+  const outcomes = `<p>${esc(t('duel'))} · ${esc(t('duelOutcome', opponentName(duel, lang), hp))}</p>` +
+    `<p>${esc(t('deliver'))} · ${esc(t('deliverOutcome', shortName, extra))}</p>`;
+  const readers = choices.filter(c => c.enabled && ['talk', 'observe'].includes(endpointVerb(c)));
+  const open = dialog === 'more';
+  const toggle = readers.length ? moreToggle(add, open, t('endpointMore')) : '';
+  const secondary = open && readers.length ? `<div class="arc-stage-readers" data-arc-more="open">` +
+    readers.map(choice => {
+      const verb = endpointVerb(choice);
+      return decisionButton(choice, `endpoint-${verb}`, add, t(verb), 'arc-secondary');
+    }).join('') + '</div>' : '';
+  const body = `<section class="arc-stage-endpoint" data-arc-stage="endpoint">` +
+    summary + buy + issues.join('') + outcomes + toggle + secondary + '</section>';
+  const ready = deliver?.enabled && contract?.canDeliver;
+  const footer = decisionButton(duel, 'endpoint-duel', add, t('duel'), 'arc-secondary',
+    ' data-arc-endpoint-action="duel"') +
+    decisionButton(contract?.canDeliver === false ? null : deliver, 'endpoint-deliver', add, t('deliver'), ready ? 'arc-primary' : 'arc-secondary',
+      ' data-arc-endpoint-action="deliver"');
+  return { body, footer };
 }
 
 function relicSection({ relics, lang, locale, copy, formatItem }) {
@@ -606,7 +681,7 @@ function noticeSection({ notice, lang, locale, copy }) {
     `${esc(arcStageText('noticeLabel', lang))}</span>${text}</p>`;
 }
 
-export function arcStage({ view, local = null, locale = 'zh', copy, formatItem } = {}) {
+export function arcStage({ view, local = null, locale = 'zh', copy, formatItem, balance = null } = {}) {
   if (!view || typeof view !== 'object' || Array.isArray(view)) {
     throw new Error('arc-stage: view must be a Public9 object');
   }
@@ -620,9 +695,12 @@ export function arcStage({ view, local = null, locale = 'zh', copy, formatItem }
     ? view.contract : null;
   const relics = Array.isArray(view.relics) ? view.relics.filter(relic => relic && typeof relic.id === 'string') : [];
   const scene = typeof view.scene === 'string' && view.scene ? view.scene : 'camp';
-  const dialog = typeof local?.dialog === 'string' && local.dialog ? local.dialog : null;
-  const draft = ['clear', 'reward'].includes(scene) && choices.some(choice => choice.key.startsWith('draft/'));
-  const endpoint = !draft && view.row === 11;
+  const dialog = local?.expanded ? 'more' : typeof local?.dialog === 'string' && local.dialog ? local.dialog : null;
+  const draft = choices.some(choice => choice.key.startsWith('draft/'));
+  const endpoint = !view.pending && !draft && isEndpoint(view, choices, doors);
+  const shop = !view.pending && !draft && scene === 'shop';
+  const decision = endpoint ? 'endpoint' : shop ? 'shop' : null;
+  if (!Number.isFinite(balance)) balance = null;
   const deployPending = view.pending?.kind === 'deploy';
   const battle = scene === 'fight' || scene === 'elite';
   const choiceScene = draft || ['event', 'shop', 'rest', 'district', 'revisit'].includes(scene);
@@ -643,15 +721,18 @@ export function arcStage({ view, local = null, locale = 'zh', copy, formatItem }
       `${esc(arcStageText('place', lang, view.depth.replace(/^tower:/, ''), view.row))}</p>`
     : '';
   const sections = [];
-  if (endpoint) {
-    sections.push(endpointSection({ choices, contract, add, lang, locale, copy, formatItem }));
+  const context = { choices, add, lang, locale, copy, formatItem, dialog };
+  let frame;
+  if (decision) {
+    frame = endpoint ? endpointSection({ ...context, contract, balance }) : choicesSection({ ...context, shop });
+    sections.push(frame.body);
   } else {
     if (doors.length) sections.push(doorsSection({ doors, choices, add, lang, locale }));
     if (battle && contract?.accepted === true) {
       sections.push(escortSection({ choices, contract, add, lang, locale, copy, formatItem }));
     }
     if (choiceScene && choices.length) {
-      sections.push(choicesSection({ draft, choices, add, lang, locale, copy, formatItem, dialog }));
+      sections.push(choicesSection({ ...context, draft }).body);
     }
     if (rewardScene && relics.length) sections.push(relicSection({ relics, lang, locale, copy, formatItem }));
   }
@@ -670,11 +751,16 @@ export function arcStage({ view, local = null, locale = 'zh', copy, formatItem }
     }
   }
 
+  const heading = `<h1 class="arc-title"${decision ? ' tabindex="-1" data-arc-focus-key="decision-title"' : ''}>` +
+    `${esc(arcStageText(titleKey, lang))}</h1>`;
+  const content = decision
+    ? `<header class="arc-head">${heading}${frame.toggle ?? ''}</header>` +
+      `<div class="arc-stage-body">${sections.join('')}</div>` +
+      `<footer class="arc-stage-bar${endpoint ? ' arc-stage-endpoint-actions' : ''}">${frame.footer}</footer>`
+    : `<header class="arc-head"><p class="arc-kicker">${esc(arcStageText('kicker', lang))}</p>` +
+      `${heading}${place}</header>${sections.join('')}`;
   const html = `<div data-arc="stage" data-arc-scene="${esc(scene)}"` +
     `${Number.isFinite(view.row) ? ` data-arc-row="${esc(view.row)}"` : ''}` +
-    ` lang="${lang === 'zh' ? 'zh-CN' : 'en'}">` +
-    `<header class="arc-head"><p class="arc-kicker">${esc(arcStageText('kicker', lang))}</p>` +
-    `<h1 class="arc-title">${esc(arcStageText(titleKey, lang))}</h1>${place}</header>` +
-    sections.join('') + '</div>';
-  return { html, vm: null, actions };
+    ` lang="${lang === 'zh' ? 'zh-CN' : 'en'}">${content}</div>`;
+  return { html, vm: null, actions, decision };
 }

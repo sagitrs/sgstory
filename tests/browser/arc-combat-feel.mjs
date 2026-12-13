@@ -786,7 +786,7 @@ async function prepare(p, kind, pace = 'standard', job = 'warrior', options = {}
     await p.until(() => trace.done);
     const smoke = await timeline(p);
     (p.sample.evades ??= []).push(smoke);
-    assert.ok(smoke.frames.every(f => f.actors.player.hp === 70 && !blocked.test(f.text)));
+    assert.ok(smoke.frames.every(f => f.actors.player.hp === 70 && !f.impacts.some(i => blocked.test(i.label))));
     assert.ok(smoke.frames.some(f => f.actors.player.block === 7 && /虚弱|weak/i.test(f.text)));
     if (options.prefs?.[gameSound] !== '0') {
       const [evade] = smoke.voices.filter(v => v.hz === 480);

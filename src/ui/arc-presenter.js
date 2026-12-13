@@ -181,7 +181,7 @@ function stageScreen(view, local, vm, copy) {
   return stage;
 }
 
-export function presentArc({ api, state, local = {}, locale = 'zh', persona, page = 0, narrative = '', subhand }) {
+export function presentArc({ api, state, local = {}, locale = 'zh', persona, page = 0, narrative = '', subhand, story }) {
   locale = localeOf(locale);
   if (state === null) return panelScreen('start', null, local, locale, persona, null);
   const view = api.arcPublic(state), tower = api.arcTower(state);
@@ -208,6 +208,6 @@ export function presentArc({ api, state, local = {}, locale = 'zh', persona, pag
     const html = scroll(`<section data-arc="interlude" style="padding:0">${body}</section>`);
     return publish({ html, vm: { ...vm, phase: 'panel', band: 'arc-panel', cards: [] }, actions: stage.actions });
   }
-  const html = towerMarkup(tower, { ...vm, persona }, { page, narrative, arcStage: body, arcArt });
+  const html = towerMarkup(tower, { ...vm, persona }, { page, narrative, arcStage: body, arcArt, story });
   return publish({ html, vm, actions: stage.actions });
 }

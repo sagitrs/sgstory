@@ -18,8 +18,10 @@ import { createTraveler, dispatchTraveler, previewJobSwitch, resolveTravelerVerb
 import { projectTravelerCarry } from '../engine/traveler-serialize.js';
 import { resolveTowerVerb, towerCupPrize, towerMinigameEntry, towerMinigameUpgrades } from '../engine/tower-run.js';
 import { dispatchWorldsV7Session, projectSafeBridge6 } from '../engine/tower-serialize.js';
-import { deriveCombatImpact } from './combat-impact.js';
-import { aimBattleStage, mountBattleTiles, paintBattleForecast } from './battle-stage-view.js';
+import { GAME_SOUND_KEY, mountGameAudio } from './audio-bus.js';
+import { storyCopy } from './battle-stage-copy.js';
+import { deriveCombatImpact, deriveStoryImpact } from './combat-impact.js';
+import { aimBattleStage, combatInfoMarkup, mountBattleTiles, paintBattleForecast, paintCombatSound, quickTarget } from './battle-stage-view.js';
 import { mountCombatImpact } from './combat-impact-view.js';
 import { mountInspector } from './components/inspector.js';
 import { cardDetail, esc, icon } from './components/primitives.js';
@@ -39,7 +41,7 @@ import { combatPaceMarkup, mountCombatPace, paintCombatPacePreferences } from '.
 import { appearanceMarkup, paintTravelerPreferences, travelerIdentity, travelerTranslator } from './traveler-copy.js';
 import { jobLockLabel, travelerJobSheet } from './traveler-view.js';
 import { towerTranslator } from './tower-copy.js';
-import { embarkQuote, endGuardCopy, endRisk, needsEndGuard, towerCombatPreview, towerDestinationMarkup, towerForecast, towerLoadoutMarkup, towerMarkup, towerModel,
+import { embarkQuote, endGuardCopy, needsEndGuard, storyForecast, towerCombatPreview, towerDestinationMarkup, towerForecast, towerLoadoutMarkup, towerMarkup, towerModel,
   towerOutcome, towerPackMarkup, towerPicker, towerRecallSheet, towerVaultMarkup } from './tower-view.js';
 import { hamletTranslator } from './hamlet-copy.js';
 import { buildingSheet, destinationMarkup, hamletForecast, hamletMarkup, hamletModel, hamletOutcome, hamletPackInfo,
@@ -158,7 +160,16 @@ let offer, opener, selectedCard, message, departure;
 let lastEcho, announced, described;
 const echoText = lang => [storyText(lastEcho?.key, lang, lastEcho?.healed), lastEcho?.eraText?.[lang],
   ...(lastEcho?.announcements ?? []).map(key => eraTranslator(lang === 'zh-CN' ? 'zh' : 'en')(key))].filter(Boolean).join(' ');
-const previews = new Map();
+const previews = new Map(), forecasts = new Map();
+let firstCampaign, hintCard, comboCampaign, comboEcho;
+let seenStory = false;
+function forecastFor(cardInstanceId, targetId = null) {
+  if (!cardInstanceId) return vm.storyBattle.forecast;
+  // This map lives for one rendering of one immutable tower revision.
+  const key = JSON.stringify([cardInstanceId, targetId]);
+  if (!forecasts.has(key)) forecasts.set(key, storyForecast({ tower: session, candidate: { cardInstanceId, targetId } }));
+  return forecasts.get(key);
+}
 
 root.innerHTML = `<p class="hamlet-bridge" data-testid="legacy-bridge" hidden></p><div class="bands"></div>
   <p class="notice" hidden></p>
@@ -176,8 +187,16 @@ const notice = root.querySelector('.notice');
 const storyLive = root.querySelector('[data-testid="story-live"]');
 const modal = root.querySelector('.worlds-sheet');
 const conflict = root.querySelector('.save-conflict');
-const pace = mountCombatPace(storage, window, () => paintCombatPacePreferences(root, pace, locale));
-const impacts = mountCombatImpact(root, { getPace: () => pace.pace });
+const pace = mountCombatPace(storage, window, () => {
+  retirePresentation();
+  paintCombatPacePreferences(root, pace, locale);
+});
+const audio = mountGameAudio({ storage, events: window, onChange: paintSound });
+const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+motion.addEventListener('change', retirePresentation);
+window.addEventListener('resize', retirePresentation);
+window.visualViewport?.addEventListener('resize', retirePresentation);
+const impacts = mountCombatImpact(root, { getPace: () => pace.pace, audio });
 const arrow = mountTargetingArrow(root);
 const climbAim = root.querySelector('.climb-aim');
 const control = id => bands.querySelector(`[data-control="${id}"]`);
@@ -226,13 +245,14 @@ function storyPortal() {
 }
 
 function render() {
-  disarmEnd();
+  if (!saving) retirePresentation();
+  firstCampaign = hintCard = comboEcho = undefined;
   if (isArc(snapshot) && guardEnabled === undefined) syncGuard();
   if (vm) input.clear();
   arrow.hide();
   climbAim.setAttribute('hidden', '');
-  impacts.clear();
   previews.clear();
+  forecasts.clear();
   t = (tower() ? towerTranslator : hamlet() ? hamletTranslator : era() ? eraTranslator : worldsTranslator)(locale);
   renderedHash = location.hash;
   entry = arc ? resolveArcEntry({ hash: renderedHash, identity: campIdentity(storyFacts()),
@@ -245,9 +265,11 @@ function render() {
   const shellVM = { locale, phase: 'base', palette: 'base', band: entry.kind === 'portal' ? 'portal-entry' : 'hamlet-base', cards: [], entities: [] };
   const options = { seed, page, recovery, narrative: echoText(storyLocale(locale)), persona: appearance.persona };
   screenState = snapshot;
+  if (snapshot || recovery) seenStory = true;
   view = isArc(snapshot) ? arc.api.arcPublic(snapshot) : null;
   screen = entry.kind === 'start' || (upstairs && view) ? arc.presentArc({
     api: arc.api, state: snapshot, local, locale, persona: appearance.persona, page, narrative: options.narrative, subhand,
+    story: { soundEnabled: audio.enabled },
   }) : null;
   vm = screen ? screen.vm ?? shellVM : !upstairs && (entry.identity !== 'ready' || !hamlet()) ? shellVM :
     hamlet() ? (tower() ? towerModel : hamletModel)(session, locale, { subhand, dismissed }) : native() ?
@@ -293,6 +315,7 @@ function render() {
   mountBattleTiles(bands, vm);
   syncTravelerStandees(bands, appearance.persona);
   renderNotice();
+  if (vm.storyBattle) paintSound();
 }
 
 function reverify({ force = false, localeChanged = false, turn, raw } = {}) {
@@ -307,6 +330,7 @@ function reverify({ force = false, localeChanged = false, turn, raw } = {}) {
   root.querySelector('.inspector').close();
   offer = opener = null;
   if (arc && (changed || renderedHash !== location.hash)) {
+    comboCampaign = undefined;
     local = freshLocal();
     recallContext = null;
   }
@@ -342,13 +366,13 @@ function renderNotice() {
   notice.textContent = [migration?.onwardTravelPay > 0 && t('migrationPay', migration.onwardTravelPay),
     departure?.count && t('purge', departure.count), departure?.defeat && t('defeatReturn'),
     lastEcho?.announcements?.length && lastEcho.announcements.map(key => t(key)).join(' '),
-    message && t(message), failed && t('saveFailed')].filter(Boolean).join(' ');
+    message && t(message), failed && t('saveFailed'), vm.storyBattle && soundStatus()].filter(Boolean).join(' ');
   notice.toggleAttribute('data-announcement', Boolean(lastEcho?.announcements?.length));
   notice.hidden = !notice.textContent;
 }
 
 function showConflict() {
-  disarmEnd();
+  retirePresentation();
   input.clear();
   modal.close();
   conflict.innerHTML = `<header><h2 id="save-conflict-title">${esc(t('saveConflictTitle'))}</h2></header>
@@ -434,7 +458,7 @@ root.addEventListener('click', event => {
   if (!armedEnd && needsEndGuard({ fight, selectedId, aimed, enabled: guardEnabled })) {
     armedEnd = { campaignId, revision, legId, turn, sceneIdentity: fight, selectedId, button: node, armedAt: now };
     const original = node.textContent, label = node.getAttribute('aria-label');
-    const { text, ariaLabel } = endGuardCopy(endRisk({ fight, hooks: undefined, candidate: null }), locale, fight);
+    const { text, ariaLabel } = endGuardCopy(forecastFor().now, locale, fight);
     restoreEnd = () => {
       node.textContent = original;
       if (label === null) node.removeAttribute('aria-label');
@@ -476,7 +500,11 @@ document.addEventListener('keydown', event => {
     changePanel(null);
   }
 }, true);
-window.addEventListener('blur', disarmEnd);
+window.addEventListener('blur', () => {
+  retirePresentation();
+  forecasts.clear();
+  previews.clear();
+});
 
 function writeFailed(replacing) {
   disarmEnd();
@@ -528,22 +556,43 @@ async function publish(nextSnapshot, action, init, replacing) {
 }
 
 // Page-local presentation lifetime. Aborting it never cancels a storage operation.
-let presentation;
+let presentation, pendingProjection;
 const projected = new Set();
 function retirePresentation() {
   disarmEnd();
   presentation?.abort();
-  presentation = null;
+  presentation = pendingProjection = null;
+  impacts.clear();
+}
+
+// Retain only public combat values across the asynchronous storage boundary.
+function observeLeg(leg) {
+  if (!leg) return null;
+  const { scene, legId, principalLeft, earnedLeft } = leg;
+  const actor = ({ id, hp, block, statuses, definition }) =>
+    ({ id, hp, block, statuses, enemyId: definition?.id, name: [vm.player, ...vm.enemies].find(a => a.id === id)?.name });
+  const combat = scene.kind === 'fight' && vm.storyBattle ? scene.combat : null;
+  return { legId, gold: principalLeft + earnedLeft, cargo: leg.newCargo.map(item => item.id),
+    row: scene.r, col: scene.col, node: scene.origin?.nodeId, inputs: scene.inputs?.length,
+    combat: combat && { turn: combat.turn, player: actor(combat.player), enemies: combat.enemies.map(actor),
+      hand: combat.hand.map(({ id, cardId, upgraded }) => ({ id, cardId, upgraded })) } };
 }
 
 function beginProjection(action) {
   retirePresentation();
   if (!action || !isArc(snapshot) || !view || screenState !== snapshot || recovery ||
       action.campaignId !== view.campaignId || action.revision !== view.revision) return null;
-  const leg = session.activeLeg;
-  const sceneId = JSON.stringify([view.campaignId, leg?.legId, view.scene, leg?.scene.r ?? view.row, leg?.scene.col]);
-  presentation = new AbortController();
-  return { sceneId, action, beforePublic: view, signal: presentation.signal };
+  const leg = observeLeg(session.activeLeg);
+  const sceneId = JSON.stringify([view.campaignId, leg?.legId, view.scene, leg?.row ?? view.row, leg?.col]);
+  const battle = leg?.combat && vm.storyBattle;
+  if (view.scene && (view.scene !== (session.activeLeg?.scene.kind ?? 'camp') ||
+      (leg?.row != null && view.row !== leg.row))) return null;
+  if (battle && battle.token !== `${view.campaignId}:${view.revision}`) return null;
+  const forecast = battle && forecastFor(action.cardInstanceId, action.targetId);
+  const segment = action.type === 'PLAY_CARD' ? forecast?.play : action.type === 'END_TURN' ? forecast?.end : null;
+  pendingProjection = { sceneId, action, beforePublic: view, leg, segment,
+    old: battle && impacts.capture(action.cardInstanceId), threat: battle && battle.forecast.end };
+  return pendingProjection;
 }
 
 // Only project player-visible fields from settled receipts. Engine event traces
@@ -557,22 +606,205 @@ function publicFacts(receipts = []) {
     .map(({ kind, data }) => ({ kind, ...Object.fromEntries(fields[kind].filter(k => Object.hasOwn(data, k)).map(k => [k, data[k]])) }));
 }
 
-function finishProjection(pending, receipts) {
-  if (!pending || pending.signal.aborted || invalidated || document.hidden || !view ||
+function finishProjection(pending, { receipts = [], facts = [] }) {
+  if (!pending || pending !== pendingProjection || invalidated || document.hidden || !view ||
       screenState !== snapshot || renderedHash !== location.hash || storyChanged()) return;
   const { campaignId, revision } = view;
   if (campaignId !== pending.beforePublic.campaignId || revision !== pending.beforePublic.revision + 1 ||
       campaignId !== snapshot.campaignId || revision !== snapshot.revision) return;
-  const key = JSON.stringify([campaignId, revision]);
+  const { sceneId, action, beforePublic, leg } = pending;
+  const next = session.activeLeg;
+  if (leg && next && leg.legId !== next.legId) return;
+  if (view.scene && (view.scene !== (next?.scene.kind ?? 'camp') ||
+      (next?.scene.r != null && view.row !== next.scene.r))) return;
+  if (leg?.combat && next?.scene.kind === 'fight' && (leg.node !== next.scene.origin.nodeId ||
+      leg.row !== next.scene.r || leg.col !== next.scene.col)) return;
+  if (vm.storyBattle && vm.storyBattle.token !== `${campaignId}:${revision}`) return;
+  const key = JSON.stringify([campaignId, revision, sceneId]);
   if (projected.has(key)) return;
   projected.add(key);
   // Freeze the payload separately so AbortController can still update its signal.
-  const { signal, sceneId, action, beforePublic } = pending;
+  retirePresentation();
+  presentation = new AbortController();
+  const { signal } = presentation;
   const payload = deepFreeze({ sceneId, revision, action, beforePublic, afterPublic: view, facts: publicFacts(receipts) });
-  return onArcCommit(Object.freeze({ ...payload, signal }));
+  return onArcCommit(Object.freeze({ ...payload, signal }), pending, receipts, facts);
 }
 
-function onArcCommit({ action, beforePublic, afterPublic }) {
+// Keep engine receipts and combat snapshots local. Only copy facts that are
+// visible at this transition, never the contents or order of a hidden pile.
+function arrivalCues({ action, afterPublic }, previous, receipts) {
+  const next = session.activeLeg, cues = [];
+  const scene = next?.scene;
+  const arrived = scene?.r != null && (previous?.legId !== next.legId ||
+    previous.row !== scene.r || previous.col !== scene.col);
+  if (arrived) {
+    const floor = Number(afterPublic.depth?.split(':')[1]);
+    const act = floor >= 27 ? 3 : floor >= 24 ? 2 : afterPublic.act ?? 1;
+    cues.push({ kind: 'map.door', act });
+  }
+  const hand = previous?.combat?.hand ?? [];
+  if (vm.storyBattle && vm.phase === 'combat' && vm.cards.some(card => arrived || !hand.some(c => c.id === card.id))) {
+    cues.push({ kind: 'combat.draw' });
+  }
+  const purchase = action.op === 'smith' ? 'smith' : action.verbId === 'buy' ? 'shop' :
+    action.verbId === 'freight' ? 'freight' : null;
+  if (purchase && previous && next && receipts.some(r => r.kind === 'gold' && r.sourceKind === purchase &&
+      r.amount < 0 && next.principalLeft + next.earnedLeft - previous.gold === r.amount)) cues.push({ kind: 'shop.pay' });
+  const draft = action.verbId === 'draft' ? action.selection : action.finalDraftCardId;
+  if (!purchase && receipts.some(({ kind, spoil }) => {
+    if (kind !== 'loot' || !spoil || spoil.sourceKind === 'shop') return false;
+    if (spoil.kind === 'card' && draft && spoil.card.cardId === draft) {
+      return (next?.newCargo ?? []).some(item => item.id === spoil.id && !previous.cargo.includes(item.id)) ||
+        !next && session.base.vaultCards.some(card => card.id === spoil.card.id);
+    }
+    return spoil.kind === 'relic' && spoil.relicId === action.commissionRelicId &&
+      session.base.vaultRelics.includes(spoil.relicId);
+  })) cues.push({ kind: 'reward.take' });
+  return cues;
+}
+
+function closesCombat(action, next, segment, changes, facts) {
+  if (!segment || segment.hpAfter !== changes[0].hp1 || (next && segment.facts.blockAfter !== changes[0].b1)) return false;
+  const end = action.type === 'END_TURN';
+  if (end && next && !segment.facts.enemies.every(expected => next.enemies.some(enemy =>
+    enemy.id === expected.id && enemy.hp === expected.hp && enemy.block === expected.block &&
+    (enemy.statuses.strength ?? 0) === expected.strength && (enemy.statuses['morning-rite'] ?? 0) === expected.rite))) return false;
+  const positions = new Map(changes.map(c => [c.targetId, { hp: c.hp0, block: end && c.targetId !== 'player' ? 0 : c.b0 }]));
+  for (const hit of segment.contacts) {
+    const actor = positions.get(hit.targetId);
+    if (!actor || actor.hp !== hit.hp0 || actor.hp <= 0 || actor.block !== hit.b0 ||
+        (hit.sourceId && !positions.has(hit.sourceId))) return false;
+    if (hit.kind === 'attack' && !positions.get(hit.sourceId)?.hp) return false;
+    if (hit.kind === 'attack' && (end ? hit.targetId !== 'player' :
+      hit.sourceId !== 'player' || action.targetId && hit.targetId !== action.targetId)) return false;
+    actor.hp = hit.hp1;
+    actor.block = hit.b1;
+  }
+  // Ordinary hits can be absent from the log. Recorded losses must still
+  // match the observed order, including costs, poison and interrupted hits.
+  let index = 0;
+  for (const f of facts) {
+    if (!['lose-hp', 'enemy-hp'].includes(f.operation)) continue;
+    const hit = segment.contacts.find((c, i) => i >= index && c.targetId === (f.targetId ?? 'player') &&
+      c.hp0 === f.before && c.hp1 === f.after && (!f.cause || c.kind === f.cause));
+    if (!hit) return false;
+    index = hit.ordinal + 1;
+  }
+  return changes.every(({ targetId, hp1, b1 }) => {
+    const actor = positions.get(targetId);
+    if (actor.hp !== hp1) return false;
+    // Player block resets at turn start, after the last observed contact.
+    if (end && targetId === 'player') return true;
+    return b1 == null ? !next : actor.block === b1;
+  });
+}
+
+function battleCues(event, pending, next, facts, evidence) {
+  const { action } = event, { contacts, cues } = evidence;
+  const combat = pending.leg.combat;
+  const card = combat.hand.find(c => c.id === action.cardInstanceId);
+  for (const enemy of combat.enemies) {
+    const sourceId = enemy.id;
+    if (enemy.enemyId === 'horn-vigil' && contacts.some(c => c.sourceId === sourceId && c.kind === 'attack')) {
+      cues.push({ kind: 'bell', sourceId });
+    }
+    const after = next?.enemies.find(e => e.id === sourceId);
+    if (card && (after?.statuses.poison ?? 0) > (enemy.statuses.poison ?? 0)) cues.push({ kind: 'poison', targetId: sourceId });
+    if (card?.cardId !== 'smoke-step' || sourceId !== action.targetId ||
+        !(after?.statuses.weak > (enemy.statuses.weak ?? 0))) continue;
+    const incoming = end => end?.contacts.find(c => c.sourceId === sourceId && c.kind === 'attack' && c.targetId === 'player')?.raw;
+    const intent0 = incoming(pending.threat), intent1 = incoming(vm.storyBattle?.forecast.end);
+    const risk = vm.storyBattle?.forecast.now;
+    const projectedFull = risk?.hpLoss === 0 && risk.blocked > 0;
+    cues.push({ cardId: card.cardId, intent0, intent1, projectedFull });
+    if (projectedFull && intent0 > intent1 && intent1 === risk.blocked && contacts.some(c => c.kind === 'block')) {
+      evidence.combo = locale === 'en' ? `Weak −${intent0 - intent1} · Block ${intent1}` :
+        `虚弱降 ${intent0 - intent1} · 甲挡 ${intent1}`;
+    }
+  }
+  for (const { operation, source, pile, cardId, cardInstanceId } of facts) {
+    if (operation === 'inject' && pile === 'discardPile' && cardId === 'doubt' && cardInstanceId &&
+        source?.kind === 'enemy' && combat.enemies.some(e => e.id === source.enemyInstanceId && e.enemyId === source.id)) {
+      cues.push({ operation, source: { kind: source.kind, id: source.id, enemyInstanceId: source.enemyInstanceId },
+        pile, cardId, cardInstanceId });
+    }
+  }
+  const hits = contacts.filter(c => c.kind === 'attack' && c.sourceId === 'player');
+  if (card?.cardId === 'twin-cut' && combat.player.statuses.strength === 2 && !combat.player.statuses.weak &&
+      !combat.enemies.find(e => e.id === action.targetId)?.statuses.vulnerable && hits.length === 2 &&
+      hits.every(c => c.raw === (card.upgraded ? 8 : 6))) {
+    evidence.combo = locale === 'en' ? '+2 STR on both hits' : '力量 +2 × 两击';
+  }
+}
+
+function settledEvidence(event, pending, receipts, facts) {
+  const { action } = event, { leg, segment } = pending;
+  const tower = receipts.filter(r => r.source === 'tower' && r.data?.kind === r.kind &&
+    r.data.revision === event.revision && r.data.legId === leg?.legId).map(r => r.data);
+  const cues = arrivalCues(event, leg, tower);
+  const evidence = { cues, verified: false, contacts: [], changes: [] };
+  const combat = leg?.combat, scene = session.activeLeg?.scene;
+  if (!combat || (!['PLAY_CARD', 'END_TURN'].includes(action.type) && action.op !== 'guard')) return evidence;
+  const next = scene?.kind === 'fight' && scene.origin.nodeId === leg.node ? scene.combat : null;
+  const won = tower.some(r => r.kind === 'win' && r.nodeId === leg.node);
+  const lost = tower.some(r => r.kind === 'return' && r.reason === 'defeat');
+  if (!next && !won && !lost) return evidence;
+  evidence.terminal = won || lost;
+  const changes = evidence.changes;
+  for (const actor of [combat.player, ...combat.enemies]) {
+    const hero = actor === combat.player;
+    const after = next && (hero ? next.player : next.enemies.find(e => e.id === actor.id && e.definition.id === actor.enemyId));
+    const hp1 = after?.hp ?? (hero ? lost ? 0 : session.activeLeg?.hp : won ? 0 : null);
+    changes.push({ targetId: actor.id, hp0: actor.hp, b0: actor.block, hp1, b1: after?.block ?? null });
+  }
+  const end = action.type === 'END_TURN', guard = action.op === 'guard';
+  const input = end ? ['end'] : guard ? ['arc-guard'] : ['play', action.cardInstanceId, action.targetId ?? null];
+  if (next && (next.turn !== combat.turn + Number(end) || next.enemies.length !== combat.enemies.length ||
+      scene.inputs.length !== leg.inputs + 1 || !sameData(scene.inputs.at(-1), input))) return evidence;
+  if (guard) {
+    evidence.verified = !!next && receipts.some(r => r.source === 'escort' && r.kind === 'guard' && r.data.legId === leg.legId) &&
+      facts.some(f => f.operation === 'block' && f.source?.id === 'guard' && f.before === combat.player.block &&
+        f.after === next.player.block && f.after > f.before) &&
+      changes.every(c => c.hp0 === c.hp1 && (c.targetId === 'player' || c.b0 === c.b1));
+    return evidence;
+  }
+  if (next && (won || lost)) return evidence;
+  const outcome = won ? COMBAT_PHASES.VICTORY : lost ? COMBAT_PHASES.DEFEAT : next.phase;
+  if (segment?.outcome !== outcome || !closesCombat(action, next, segment, changes, facts)) return evidence;
+  evidence.verified = true;
+  evidence.contacts = segment.contacts;
+  battleCues(event, pending, next, facts, evidence);
+  return evidence;
+}
+
+function onArcCommit(event, pending, receipts, facts) {
+  const { action, beforePublic, afterPublic, signal } = event;
+  const evidence = settledEvidence(event, pending, receipts, facts);
+  if (evidence.changes.length) {
+    const { player, enemies } = pending.leg.combat;
+    const totals = evidence.changes.map(({ targetId, hp0, hp1, b0, b1 }) => {
+      const name = [player, ...enemies].find(a => a.id === targetId).name;
+      const delta = [hp1 != null && hp1 !== hp0 && `HP ${hp0} → ${hp1}`,
+        b1 != null && b1 !== b0 && `${locale === 'en' ? 'Block' : '甲'} ${b0} → ${b1}`].filter(Boolean);
+      return delta.length && [name, ...delta].join(' ');
+    });
+    if (evidence.cues.some(c => c.operation === 'inject')) totals.push(storyCopy(locale).doubt);
+    evidence.summary = totals.filter(Boolean).join(' · ');
+  }
+  const reduced = motion.matches;
+  const plan = deriveStoryImpact({ event, evidence, pace: pace.pace, reduced });
+  // A Story plan replaces the legacy impact calculation entirely.
+  if (pending.old) impacts.play(null, pending.old, t, action.targetId, { plan, signal });
+  else for (const { id, ms, pan, short, act } of plan.sounds) {
+    audio.play(id, { delayMs: ms, signal, reduced, pan, short, act });
+  }
+  if (plan.summary) lastEcho.combat = plan.summary;
+  if (evidence.combo && vm.storyBattle && comboCampaign === afterPublic.campaignId) {
+    comboEcho = evidence.combo;
+    comboCampaign = undefined;
+    paint(gestureState);
+  }
   offer = recallContext = null;
   if (action.verbId !== 'freight' || beforePublic.scene !== 'endpoint' || afterPublic.scene !== 'endpoint') return;
   const deliver = bands.querySelector('[data-arc-action="endpoint-deliver"]');
@@ -584,6 +816,8 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [], ol
   if (saving || conflict.open) return;
   if (storyChanged()) return showConflict();
   const before = state;
+  const quickStart = init?.start === 'quick' && !seenStory && storyRaw === null && !replacing &&
+    typeof init.seed === 'number' && !local.advanced && !local.expanded && sameData(init.loadout, newLoadout());
   const projection = beginProjection(action);
   saving = true;
   root.setAttribute('data-save-pending', '');
@@ -657,7 +891,12 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [], ol
     }
     if (arc && invalidated) return;
     render();
-    const decisionFocus = finishProjection(projection, result.receipts);
+    if (quickStart && !document.hidden &&
+        view?.campaignId === init.campaignId && view.revision === 0 && view.depth === 'tower:21' &&
+        view.row === 1 && vm.storyBattle && !session.activeLeg.scene.inputs.length) {
+      firstCampaign = comboCampaign = init.campaignId;
+    }
+    const decisionFocus = finishProjection(projection, result);
     const same = [...bands.querySelectorAll('[data-control], [data-target-id], [data-card-id]')].find(node =>
       ['control', 'targetId', 'cardId'].some(key => focused?.[key] && focused[key] === node.dataset[key]));
     const miningControl = miningFocus(action?.verbId, action?.entityId, action?.selection?.cell);
@@ -666,6 +905,7 @@ async function persist(nextSnapshot, { replacing = false, action, facts = [], ol
     announceEcho();
     if (impact) impacts.play(impact, old, t, action.targetId);
   } finally {
+    pendingProjection = null;
     saving = false;
     root.removeAttribute('data-save-pending');
     void refreshExternal({ localeChanged: locale !== loadLocale(storage, navigator) });
@@ -684,7 +924,7 @@ function announceEcho() {
     storyLive.textContent = minigameAnnouncement(session.activeLeg.scene, locale);
     return;
   }
-  if (!lastEcho?.key && !lastEcho?.eraText && !lastEcho?.announcements.length) {
+  if (!lastEcho?.combat && !lastEcho?.key && !lastEcho?.eraText && !lastEcho?.announcements.length) {
     storyLive.textContent = '';
     return;
   }
@@ -692,7 +932,7 @@ function announceEcho() {
   if (announced?.campaignId === campaignId && announced.revision === revision) return;
   announced = { campaignId, revision };
   storyLive.lang = storyLocale(locale);
-  storyLive.textContent = echoText(storyLive.lang);
+  storyLive.textContent = [lastEcho.combat, echoText(storyLive.lang)].filter(Boolean).join(' · ');
 }
 
 function quote(intent) {
@@ -724,12 +964,12 @@ function commit(action, confirmed = false, label) {
     action = result.command;
     if (confirmed) action = { ...action, confirmed: true };
   }
+  if (isArc(snapshot)) return void persist(null, { action });
   const facts = [];
   let next;
   const record = fact => facts.push(fact);
   const combatAction = state && isCombat(state.scene.kind) && ['PLAY_CARD', 'END_TURN'].includes(action.type);
   const old = combatAction ? impacts.capture(action.cardInstanceId) : null;
-  if (isArc(snapshot)) return void persist(null, { action, old });
   try {
     next = isTraveler(snapshot) ? dispatchTraveler(snapshot, action, record, switchContext()) :
       dispatchWorldsV7Session(snapshot, action, record);
@@ -742,6 +982,8 @@ const closeButton = (key = 'close') => button('close-sheet', esc(t(key)), 'autof
 const confirmButton = (disabled = false) => button('confirm-verb', esc(t('confirm')), disabled ? 'disabled' : '');
 const paragraph = content => `<p>${esc(content)}</p>`;
 function sheet(id, title, content, footer, origin) {
+  retirePresentation();
+  firstCampaign = hintCard = comboEcho = undefined;
   if (!modal.open) opener = origin ?? document.activeElement;
   input.clear();
   modal.dataset.sheet = id;
@@ -770,12 +1012,50 @@ modal.addEventListener('close', () => {
   opener = offer = null;
 });
 
+const soundControl = id => id === 'combat-sound' || id === 'game-sound';
+const soundStatus = () => audio.pageOnly ? (locale === 'zh' ? '仅本页生效' : 'This page only') : '';
+function paintSound() {
+  paintCombatSound(bands, audio.enabled, locale);
+  const hud = control('combat-sound');
+  if (hud) hud.title = [storyCopy(locale).sound(audio.enabled), soundStatus()].filter(Boolean).join(' · ');
+  const toggle = modal.querySelector('[data-control="game-sound"]');
+  if (toggle) {
+    toggle.setAttribute('aria-pressed', String(audio.enabled));
+    toggle.textContent = storyCopy(locale).sound(audio.enabled);
+  }
+  const status = modal.querySelector('[data-sound-status]');
+  if (status) status.textContent = soundStatus();
+  if (hud && vm?.storyBattle && (audio.pageOnly || notice.dataset.soundStatus)) renderNotice();
+  notice.dataset.soundStatus = hud ? soundStatus() : '';
+}
+
+// The interaction adapter activates buttons synchronously inside pointerup.
+// Capture unlocks ordinary gestures. Bubble catches an unmute on that same up.
+function unlockSound(event) {
+  if (event.isTrusted && event.isPrimary && event.button === 0 && audio.enabled) audio.unlock(event);
+}
+document.addEventListener('pointerdown', unlockSound, true);
+document.addEventListener('pointerup', unlockSound, true);
+document.addEventListener('pointerup', event => {
+  if (soundControl(event.target.closest?.('[data-control]')?.dataset.control)) unlockSound(event);
+});
+document.addEventListener('keydown', event => {
+  if (!event.isTrusted || event.repeat || !['Enter', ' '].includes(event.key)) return;
+  if (soundControl(event.target.dataset?.control) && !blocked()) {
+    event.preventDefault();
+    event.target.click();
+  }
+  audio.unlock(event);
+}, true);
+
 function settings() {
   sheet('preferences', t('settings'), `<div><h3>${esc(travelerTranslator(locale)('language'))}</h3>
     <div class="settings-languages">${['zh', 'en'].map(id => button(
     `lang-${id}`, id === 'zh' ? '中文' : 'English', `lang="${id === 'zh' ? 'zh-CN' : 'en'}" aria-pressed="${locale === id}"`)).join('')}</div></div>
     ${appearanceMarkup(appearance, locale)}
     ${combatPaceMarkup(pace, locale)}
+    ${button('game-sound', storyCopy(locale).sound(audio.enabled), `aria-pressed="${audio.enabled}"`)}
+    <span data-sound-status role="status">${soundStatus()}</span>
     ${isArc(snapshot) ? button('end-turn-guard', locale === 'zh' ? '未行动或瞄准时提醒结束' :
       'Confirm ending an unused or aimed turn', `aria-pressed="${guardEnabled}"`) + '<span data-guard-status role="status"></span>' : ''}
     ${paragraph(state ? t('seedLabel', state.seed) : t('noSeed'))}${floorPackButton(locale)}
@@ -1031,7 +1311,11 @@ function paint(gesture = idleGesture()) {
   if (vm.entities.length && bands.querySelector('.worlds-forecast')) paintRoomForecast(card, gesture.hoveredId ?? forecastTarget(card));
   if (combat) {
     const cost = towerCostText(card, preview);
-    paintBattleForecast(bands, { card, preview, cost, details: selectedCard, armed: gesture.armed,
+    const target = card?.targetMode === 'single-enemy' ? activeId ?? (single ? card.legalTargets[0] : null) :
+      card?.targetMode === 'self' ? 'player' : null;
+    const story = vm.storyBattle && { vm, gesture, forecast: forecastFor(card?.playable && card.id, target),
+      hint: Boolean(hintCard && hintCard === card?.id), echo: comboEcho };
+    paintBattleForecast(bands, { story, card, preview, cost, details: selectedCard, armed: gesture.armed,
       tone: card?.tidalMode === 'lethal' ? 'danger' : preview?.tone });
     aimBattleStage(bands, arrow, gesture, origin, active, cost ? null : preview);
   } else paintArrow(gesture, origin, active, preview);
@@ -1078,13 +1362,31 @@ function paintRoomForecast(card, entityId, origin) {
   }
 }
 
+function combatInfo(id, origin) {
+  sheet('combat-info', storyCopy(locale).info, combatInfoMarkup(vm, id), closeButton(), origin);
+}
+
 const input = bindInteraction(root, {
+  ...(arc && {
+    getQuickTarget: card => vm.phase === 'combat' && vm.storyBattle && !modal.open && !invalidated &&
+      quickTarget(card, { story: vm.storyBattle, gesture: gestureState }),
+    getRevisionToken: () => vm.storyBattle?.token ?? '',
+  }),
   getContext: () => vm, inputBlocked: blocked, cancelOnSecondContact: true,
   onChange(gesture) {
     if (gesture.mode !== 'idle' || gesture.selectedId !== gestureState.selectedId) disarmEnd();
-    gestureState = gesture;
-    if (vm?.phase === 'combat' && gesture.mode === 'dragging' &&
+    if (vm.storyBattle) {
+      const id = gesture.mode === 'idle' ? gesture.selectedId : gesture.cardId;
+      if (id && (gesture.mode !== gestureState.mode || gesture.mode === 'idle' && id !== gestureState.selectedId)) {
+        retirePresentation();
+        comboEcho = undefined;
+      }
+      if (hintCard && id !== hintCard) firstCampaign = hintCard = undefined;
+      if (firstCampaign && firstCampaign === view.campaignId && gesture.mode === 'idle' &&
+          vm.cards.some(c => c.id === id && c.playable)) hintCard = id;
+    } else if (vm.phase === 'combat' && gesture.mode === 'dragging' &&
         bands.querySelector('.battle-stage .battlefield:not([data-stage-aiming])')) impacts.clear();
+    gestureState = gesture;
     battlePointer = vm.phase === 'combat' && gesture.mode !== 'idle';
     if (!battlePointer && deferredPersona) {
       deferredPersona = false;
@@ -1101,6 +1403,7 @@ const input = bindInteraction(root, {
   },
   onUnavailableTarget(id, entityId) { paintRoomForecast(vm.cards.find(card => card.id === id), entityId); },
   onInspectActor(id) {
+    if (vm.storyBattle) return combatInfo(id, bands.querySelector(`[data-target-id="${id}"]`));
     if (vm.phase === 'combat') {
       const { name, hp, maxHp, block, intent, statuses } = [vm.player, ...vm.enemies].find(actor => actor.id === id);
       sheet('entity', name, paragraph(`${t('healthLabel', hp, maxHp)} · ${t('blockAmount', block)}`) +
@@ -1377,6 +1680,8 @@ root.addEventListener('click', event => {
   if (!id) return;
   if (id === 'reload-save') return location.reload();
   if (blocked() || (view && event.detail > 1)) return;
+  if (soundControl(id)) return audio.setEnabled(!audio.enabled);
+  if (id === 'combat-info' && vm.storyBattle && vm.phase === 'combat') return combatInfo(null, clicked);
   if (clicked.dataset.paceChoice && modal.open && modal.contains(clicked)) {
     return pace.select(clicked.dataset.paceChoice);
   }
@@ -1642,6 +1947,7 @@ async function refreshExternal(options = {}, incoming) {
 }
 
 window.addEventListener('storage', ({ key, newValue }) => {
+  if (key === GAME_SOUND_KEY) return;
   disarmEnd();
   if (key === guardKey || key === null) syncGuard();
   if (arc && (key === null || key === WORLDS_SAVE_KEY || key?.startsWith(WORLDS_SAVE_KEY + '.'))) {

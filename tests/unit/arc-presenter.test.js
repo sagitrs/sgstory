@@ -288,3 +288,22 @@ test('real endpoint and shop use one decision frame and a single current registr
     }
   }
 });
+
+test('Story options reach only the combat surface and preserve default risk and revision', () => {
+  const state = api.createArc(campaignCase('quick').init);
+  const story = { soundEnabled: false, gesture: { mode: 'idle', selectedId: 'card-11' }, hint: true };
+  const screen = presentArc({ api, state, locale: 'en', story });
+  assert.equal(screen.vm.storyBattle.token, 'arc-fixture:0');
+  assert.match(screen.html, /data-story-combat\b/);
+  assert.match(screen.html, /combat-sound[^>]*aria-pressed="false"/);
+  assert.match(screen.html, /data-confirm-token="arc-fixture:0"/);
+  assert.match(screen.html, /Tap portrait or drag to target/);
+  assert.match(screen.html, /Lose 8 HP now/);
+  const custom = presentArc({ api, state, locale: 'en', story: { ...story, token: 'other:8', echo: 'A & B',
+    forecast: { now: { kind: 'exact', hpLoss: 3, min: 3, max: 3 } } } });
+  assert.match(custom.html, /data-confirm-token="other:8"/);
+  assert.match(custom.html, /A &amp; B/);
+  assert.match(custom.html, /Lose 3 HP now/);
+  const panel = presentArc({ api, state, story, local: { dialog: 'pause' } });
+  assert.doesNotMatch(panel.html, /data-story-combat|confirm-target/);
+});

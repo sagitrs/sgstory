@@ -841,6 +841,11 @@ h1:focus { outline: none; }
   flex: none; white-space: nowrap; margin-inline-start: auto;
 }
 #game.legacy:not(.kiln) [data-band="combat"] .pager + [data-control="end-turn"] { margin-inline-start: 0; }
+/* Let wrapped shop headings and reward details grow without clipping targets. */
+.legacy [data-band="reward-draft"] { --stage-h: clamp(164px, var(--remaining) * .26, 196px); }
+.legacy :is([data-band="reward-draft"], [data-band="reward-treasure"], [data-band="shop-browse"]) {
+  grid-template-rows: var(--hud-h) minmax(var(--stage-h), max-content) minmax(0, 1fr);
+}
 .legacy [data-band="combat"] { --stage-h: clamp(248px, var(--remaining) * .36, 300px); }
 .legacy [data-layout="shelf"] { grid-template-rows: repeat(2, minmax(0, 1fr)) 64px 44px; }
 .legacy [data-layout="landscape"] { grid-template-rows: repeat(var(--rows), minmax(0, 1fr)); }

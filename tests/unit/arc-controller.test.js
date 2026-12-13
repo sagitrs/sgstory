@@ -1478,6 +1478,22 @@ function idleCamp() {
   return engine.createArc({ ...campaignCase('legacy').init, start: 'camp' });
 }
 
+test('active Story prepares its offline packages once even if preparation fails and the board repaints', async t => {
+  const calls = [];
+  const offline = {
+    setRun(keys) { calls.push([...keys]); },
+    async prepare() { calls.push('prepare'); throw new Error('offline'); },
+  };
+  const p = await mount(t, { real: campaign(0), hash: '', options: { release: { offline } } });
+  const packages = ['worlds', 'story-quick', 'story-current',
+    'table-forge-overheat', 'table-kiln-cup-duel', 'table-dwarven-vein-dig'];
+  assert.deepEqual(calls, [packages, 'prepare']);
+  p.host.render();
+  p.host.render();
+  await settled();
+  assert.deepEqual(calls, [packages, 'prepare']);
+});
+
 test('Camp opens preferences and restores focus to the current Settings control', async t => {
   const p = await mount(t, { real: idleCamp(), hash: '#camp' });
   const dialog = p.elements.get('.worlds-sheet');

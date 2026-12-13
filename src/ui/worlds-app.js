@@ -387,6 +387,7 @@ for (const type of ['focusin', 'focusout', 'pointerover', 'pointerout']) scope.l
   else hovered = item;
   scheduleContext();
 });
+let offlinePackageKey, pendingPrepare;
 function syncRun() {
   const id = snapshot && JSON.stringify([snapshot.campaignId, session?.activeLeg?.legId]);
   if (runId !== id) committedLog = [];
@@ -401,7 +402,22 @@ function syncRun() {
     if (leg?.world === 'kiln' && leg.routeKind === 'chronicle' && !leg.peaceful && !leg.transit) {
       packages.push('table-forge-overheat', 'table-kiln-cup-duel', 'table-dwarven-vein-dig');
     }
-    release?.offline?.setRun?.(packages);
+    // Same-package restarts still revoke eligibility, but only a package change starts a download.
+    const offline = release?.offline;
+    offline?.setRun?.(packages);
+    const packageKey = JSON.stringify(packages);
+    if (offlinePackageKey === packageKey) return;
+    offlinePackageKey = packageKey;
+    pendingPrepare = null;
+    if (!packages.length || typeof offline?.prepare !== 'function' || document.hidden) return;
+    const prepare = () => {
+      if (signal.aborted || pendingPrepare !== prepare || document.hidden) return;
+      pendingPrepare = null;
+      void offline.prepare().catch(() => {});
+    };
+    pendingPrepare = prepare;
+    if (typeof requestAnimationFrame === 'function') scope.raf(prepare);
+    else queueMicrotask(prepare);
   }
 }
 

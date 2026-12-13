@@ -2,8 +2,11 @@ import { classifyCard } from '../engine/job-policy.js';
 import { LAB_CATALOG } from '../worlds/lab-catalog.js';
 import { art, cardDetail, esc, tag } from './components/primitives.js';
 import { label, translator } from './i18n.js';
-import { formatRelicMarkup, mechanicHelp } from './relic-format.js';
-import { towerTranslator } from './tower-copy.js';
+import { formatRelicMarkup, mechanicHelp, relicLine } from './relic-format.js';
+import { forgeText, towerTranslator } from './tower-copy.js';
+
+// One forge source of truth and one relic summary line for the reward flow.
+export { forgeText, relicLine };
 
 const copy = {
   cache: [['Relic Details', '遗物详情'], ['Claim Relic', '确认领取']],
@@ -28,7 +31,8 @@ export function cardMechanicDetails(def, locale) {
     statuses.has('temper-plate') && entry('temper-plate', localized('Temper Plate', '淬层'), t('plateRule')),
     statuses.has('blood-cost') && entry('blood-cost', t('blood-cost'), t('bloodRule')),
     def.heavy && entry('stance', localized('Stance', '架势'), t('stanceRule')),
-    def.masterwork && entry('masterwork', t('masterwork'), t('forgeRule')),
+    def.masterwork && entry('masterwork', t('masterwork'),
+      forgeText({ rank: def.forgeRank, damage: def.effects.find(effect => effect.type === 'attack')?.amount, locale }).rules),
     def.selfHpCost && entry('self-hp-cost', localized('Self-HP Cost', '自损'),
       localized('Pay this much HP to play the card. You must have at least 1 HP left.',
         '打出此牌时支付指定生命，且必须至少剩余 1 点生命。')),

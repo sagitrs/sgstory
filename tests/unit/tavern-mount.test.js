@@ -140,6 +140,30 @@ test('Tavern module import and trusted template preparation leave the document a
   h.clean();
 });
 
+test('Tavern registers offline packages on mount and when entering or leaving a table', async t => {
+  const h = harness(t), runs = [];
+  const host = await h.mount({ release: { offline: { setRun: keys => runs.push(keys) } } });
+  const lobby = ['tavern', 'tavern-lobby'];
+  assert.deepEqual(runs, [lobby]);
+  h.click('practice-rogue');
+  h.click('play-1');
+  await turn();
+  const forge = [...lobby, 'table-forge-overheat'];
+  assert.deepEqual(runs, [lobby, forge]);
+  h.click('settings');
+  h.click('tavern-back');
+  await turn();
+  assert.deepEqual(runs, [lobby, forge, lobby]);
+  h.click('tavern-resume');
+  await turn();
+  h.click('mg-forfeit');
+  h.click('forge-confirm-leave');
+  await turn();
+  assert.deepEqual(runs, [lobby, forge, lobby, forge, lobby]);
+  host.dispose();
+  h.clean();
+});
+
 test('only Settings over the idle lobby permits updates while still blocking navigation', async t => {
   const h = harness(t);
   const { mountPresentationLife } = await import('../../src/ui/presentation-life.js');

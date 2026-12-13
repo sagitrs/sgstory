@@ -1,0 +1,267 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createMountScope } from '../../src/ui/mount-scope.js';
+import { releasePanelModel } from '../../src/ui/release-panel.js';
+
+const slot = 'sgstory.tavern.v1';
+const allowed = new Set([slot, 'sgstory.locale.v1', 'sgstory.sound.v1', 'sgstory.traveler.v1', 'sgstory.combat-pace.v1']);
+const foreign = ['worlds', 'custom', 'run', 'kiln', 'worlds.shard'].map(name => `sgstory.${name}.v1`);
+const turn = () => new Promise(resolve => setImmediate(resolve));
+
+class Element {
+  get firstChild() { return this.innerHTML ? this : null; }
+  dataset = {};
+  style = {};
+  listeners = new Map();
+  open = false;
+  innerHTML = '';
+  addEventListener(type, fn) {
+    if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+    this.listeners.get(type).add(fn);
+  }
+  removeEventListener(type, fn) { this.listeners.get(type)?.delete(fn); }
+  emit(type, event = {}) {
+    for (const fn of [...this.listeners.get(type) ?? []]) fn(event);
+  }
+  get count() { return [...this.listeners.values()].reduce((n, set) => n + set.size, 0); }
+  querySelector() { return null; }
+  querySelectorAll() { return []; }
+  getBoundingClientRect() { return { x: 0, y: 0, width: 60, height: 60 }; }
+  setAttribute() {}
+  removeAttribute() {}
+  getAttribute() { return null; }
+  hasAttribute(key) { return key === 'data-checking' && 'checking' in this.dataset; }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+  replaceChildren() { this.innerHTML = ''; }
+  appendChild() {}
+  remove() {}
+  focus() {}
+  contains() { return true; }
+  animate() { return { cancel() {} }; }
+}
+
+// Exercise the real Tavern codec, admission and save logic. The asynchronous
+// request and transaction boundaries are the only simulated IDB behavior.
+function coordinator(log, onRead) {
+  let meta;
+  const db = {
+    close() {},
+    transaction() {
+      const tx = { objectStore: () => ({
+        get(key) {
+          log.push(key);
+          onRead();
+          const request = { result: meta };
+          queueMicrotask(() => { request.onsuccess?.(); tx.oncomplete(); });
+          return request;
+        },
+        put(next, key) { log.push(key); meta = next; },
+      }) };
+      return tx;
+    },
+  };
+  return { open() {
+    const request = { result: db };
+    queueMicrotask(() => request.onsuccess());
+    return request;
+  } };
+}
+
+function harness(t) {
+  const log = [], timers = new Set(), data = new Map(), contexts = [], audio = [];
+  const win = new Element(), doc = new Element(), motion = new Element();
+  const root = new Element(), page = new Element(), modal = new Element(), main = new Element(), live = new Element();
+  const targets = [win, doc, motion, root, modal];
+  const storage = {
+    getItem(key) { log.push(key); return data.get(key) ?? null; },
+    setItem(key, value) { log.push(key); data.set(key, value); },
+  };
+  Object.assign(win, { localStorage: storage, document: doc, matchMedia: () => motion });
+  Object.assign(doc, { documentElement: {}, defaultView: win,
+    createElement: () => Object.assign(new Element(), { ownerDocument: doc }) });
+  root.ownerDocument = doc;
+  const rail = new Element();
+  rail.getBoundingClientRect = () => ({ x: 0, y: 600, width: 350, height: 90 });
+  root.querySelector = selector => selector.includes('rail') || selector.includes('tarot') ? rail : ({ '#tavern-page': page, '#tavern-sheet': modal, '.tavern-live': live })[selector] ?? main;
+  page.querySelector = selector => selector === 'main' ||
+    (selector === '[data-pantheon][data-cinema]' && page.innerHTML.includes('data-cinema')) ? main : null;
+  main.dataset.keeperPose = 'calm';
+  main.querySelector = () => new Element();
+  class AudioContext {
+    constructor() { audio.push('open'); }
+    createGain() { return { gain: {}, connect() {}, disconnect() {} }; }
+    createDynamicsCompressor() {
+      return { threshold: {}, knee: {}, ratio: {}, attack: {}, release: {}, connect() {}, disconnect() {} };
+    }
+    resume() { this.state = 'running'; }
+    close() { audio.push('close'); }
+  }
+  const scope = createMountScope();
+  t.after(() => scope.abort());
+  let readStarted;
+  const globals = { window: win, document: doc, matchMedia: win.matchMedia, AudioContext,
+    indexedDB: coordinator(log, () => readStarted?.()), setTimeout(fn) { timers.add(fn); return fn; }, clearTimeout(fn) { timers.delete(fn); } };
+  for (const [key, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+    t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : delete globalThis[key]);
+  }
+  const click = (control, extra = {}) => {
+    const target = Object.assign(new Element(), { dataset: { control }, closest: s => s === '[data-control]' ? target : null });
+    root.emit('click', { target, isTrusted: true, ...extra });
+  };
+  const route = { mode: 'tavern', hash: '', routeKey: 'entry' };
+  const options = { root, scope, route, publishContext: model => contexts.push(model) };
+  async function mount(overrides = {}) {
+    const { mountHost } = await import('../../src/ui/tavern-app.js');
+    const navigate = href => host.refresh({ ...route, hash: new URL(href, 'https://example.org').hash });
+    const host = await mountHost({ ...options, navigate, ...overrides });
+    return host;
+  }
+  function clean() {
+    for (const target of targets) assert.equal(target.count, 0);
+    assert.equal(timers.size, 0);
+    assert.deepEqual(log.filter(key => !allowed.has(key)), []);
+  }
+  const nextRequest = () => new Promise(resolve => { readStarted = resolve; });
+  return { mount, nextRequest, win, doc, root, modal, page, scope, audio, timers, log, contexts, click, clean, data };
+}
+
+test('Tavern module import and trusted template preparation leave the document and storage alone', async t => {
+  const h = harness(t);
+  const app = await import('../../src/ui/tavern-app.js');
+  assert.equal(app.HOST_MODE, 'tavern');
+  assert.deepEqual(app.HOST_STYLES, ['main', 'worlds', 'minigame', 'tavern', 'lifecycle', 'context']
+    .map(name => './src/ui/styles/' + name + '.css'));
+  assert.match(app.createHostTemplate(), /tavern-page[\s\S]+tavern-sheet[\s\S]+tavern-live/);
+  assert.deepEqual(h.log, []);
+  assert.deepEqual(h.audio, []);
+  h.clean();
+});
+
+test('lobby safety, release packages, modal coverage and Camp interception follow mount lifetime', async t => {
+  const h = harness(t), routes = [], bindings = [];
+  const release = {
+    panelModel(options) {
+      return releasePanelModel({ ...options, buildId: 'a'.repeat(40) + '-' + 'b'.repeat(64),
+        tables: options.tables.map(row => ({ ...row, state: 'missing', bytes: 123 })) });
+    },
+    bindPanel(element, { signal }) {
+      assert.equal(element, h.modal);
+      assert.equal(signal, h.scope.signal);
+      bindings.push('open');
+      return { dispose: () => bindings.push('close') };
+    },
+  };
+  const host = await h.mount({ release, navigate: (...args) => routes.push(args) });
+  assert.equal(host.snapshotUI().routeKey, 'entry');
+  assert.equal(host.safeForUpdate(), true);
+  h.root.emit('pointerdown', { pointerId: 1 });
+  assert.equal(host.canLeave(), false);
+  assert.equal(host.safeForUpdate(), false);
+  h.win.emit('pointerup', { pointerId: 1 });
+  h.doc.hidden = true;
+  assert.equal(host.safeForUpdate(), false);
+  h.doc.hidden = false;
+  h.click('settings');
+  assert.equal(h.root.dataset.lifeState, 'covered');
+  assert.equal(host.canLeave(), false);
+  assert.equal(host.safeForUpdate(), false);
+  for (const name of ['forge-overheat', 'kiln-cup-duel', 'dwarven-vein-dig']) {
+    assert.ok(h.modal.innerHTML.includes('table-' + name));
+  }
+  const link = { getAttribute: () => './worlds.html#camp', hasAttribute: () => false };
+  const event = { button: 0, target: { closest: s => s === 'a[href]' ? link : null }, preventDefault() {} };
+  h.root.emit('click', { ...event, ctrlKey: true });
+  assert.equal(routes.length, 0);
+  h.root.emit('click', event);
+  assert.deepEqual(routes, [['./worlds.html#camp', { returnToCamp: true }]]);
+  assert.deepEqual(bindings, ['open', 'close']);
+  assert.equal(h.root.dataset.lifeState, 'active');
+  assert.equal(host.safeForUpdate(), true);
+  h.click('play-1');
+  assert.equal(host.canLeave(), false);
+  await turn();
+  assert.ok(h.data.has(slot));
+  assert.equal(host.canLeave(), true);
+  assert.equal(host.safeForUpdate(), false);
+  h.click('mg-forfeit');
+  assert.equal(host.canLeave(), false);
+  h.click('tavern-close');
+  h.click('settings');
+  h.click('tavern-back');
+  await turn();
+  assert.equal(host.safeForUpdate(), false, 'a resumable table still blocks updates');
+  const started = h.nextRequest();
+  const read = host.refresh();
+  // Dispose between the coordinator request and the slot reread.
+  await started;
+  host.dispose();
+  const count = h.log.length;
+  await read;
+  assert.equal(h.log.length, count);
+  h.clean();
+});
+
+test('Pantheon keeps hidden cups out of context and releases choreography, timers and audio on abort', async t => {
+  const h = harness(t);
+  const host = await h.mount();
+  h.click('play-2');
+  await turn();
+  assert.equal(h.timers.size, 2, 'idle deadline and deferred art');
+  const before = h.contexts.at(-1);
+  assert.deepEqual(before.right.lines, ['Traveler 0/13 · Keeper 0/15']);
+  h.click('pantheon-lock');
+  assert.equal(host.canLeave(), false);
+  await turn();
+  assert.ok('cinemaMasked' in h.page.dataset);
+  assert.equal(host.canLeave(), false);
+  assert.equal(host.safeForUpdate(), false);
+  assert.equal(h.contexts.at(-1), before);
+  assert.deepEqual(h.audio, ['open']);
+  const count = h.log.length;
+  for (const key of foreign) h.win.emit('storage', { key });
+  assert.equal(h.log.length, count);
+  h.scope.abort();
+  host.dispose();
+  host.dispose();
+  h.win.emit('storage', { key: null });
+  h.win.emit('pageshow', { persisted: true });
+  await host.refresh();
+  assert.equal(h.log.length, count);
+  assert.deepEqual(h.audio, ['open', 'close']);
+  h.clean();
+});
+
+test('a cold #table replay shows the revealed round while the new cups remain covered', async t => {
+  const h = harness(t);
+  const { openCup } = await import('../fixtures/tavern.js');
+  const { tavernCodec } = await import('../../src/ui/tavern-storage.js');
+  h.data.set(slot, tavernCodec.encode(openCup({ seed: 0,
+    commands: [['mg-cup-lock'], ['mg-cup-take', '0'], ['mg-cup-lock']] })));
+  const host = await h.mount({ route: { mode: 'tavern', hash: '#table', routeKey: 'resume' } });
+  const model = h.contexts.at(-1);
+  assert.deepEqual(model.right.lines, ['Traveler 1/13 · Keeper 6/15', 'Recap · Traveler 1 · Keeper 6']);
+  assert.doesNotMatch(JSON.stringify(model), /slot|tray|seed|tableId|commands|faces|ares/i);
+  assert.equal(host.safeForUpdate(), false);
+  host.dispose();
+  h.clean();
+});
+
+test('Saboteur context contains face-up intent and feedback without hidden veins', async t => {
+  const h = harness(t);
+  const host = await h.mount();
+  h.click('play-3');
+  await turn();
+  const model = h.contexts.at(-1);
+  assert.equal(model.host, 'tavern');
+  assert.match(model.left.lines.join(' '), /Practice job.*Saboteur Duel.*Only Tavern records/);
+  assert.match(model.right.lines[1], /^Enemy Intent · /);
+  assert.doesNotMatch(JSON.stringify(model), /Gold Vein|Minor Ore|Cave-in|seed|tableId|cells|commands/);
+  const count = h.log.length;
+  for (const key of foreign) h.win.emit('storage', { key });
+  assert.equal(h.log.length, count);
+  host.dispose();
+  h.clean();
+});

@@ -1,12 +1,12 @@
 import { STARTING_GOLD } from '../worlds/climb-rules.js';
 import { validWorldSeed } from '../engine/world-expedition.js';
+import { arcPanel } from './arc-panels.js';
 import { contextModel } from './context-model.js';
 import { loadLocale, saveLocale } from './i18n.js';
 import { createMountScope } from './mount-scope.js';
 import { CAMP_HREF } from './portal-routes.js';
 import { waitForSaveTurn } from './storage.js';
 import { WORLDS_SAVE_KEY } from './story-envelope.js';
-import { loadStory } from './story-lazy.js';
 import { appearanceMarkup, paintTravelerPreferences } from './traveler-copy.js';
 import { mountTravelerPersona } from './traveler-persona.js';
 
@@ -34,7 +34,7 @@ export async function mountEntryShell(options) {
   const local = { seed: '', advanced: false, loadout: { ...kit, principal: 0 } };
   let locale = loadLocale(storage, navigator);
   const t = (zh, en) => locale === 'zh' ? zh : en;
-  let epoch = 0, intent, handoff, host, panel, generation, arcPanel, loading;
+  let epoch = 0, intent, handoff, host, panel, generation, loading;
   const appearance = mountTravelerPersona(storage, window, () => {
     if (panel && !intent) render();
     if (dialog.open) paintTravelerPreferences(dialog, appearance, locale);
@@ -111,7 +111,7 @@ export async function mountEntryShell(options) {
       <a href="${CAMP_HREF}">${t('回营', 'Camp')}</a>`;
   }
   function preload() {
-    return loading ??= Promise.all([prepare(), loadStory('arc')]).then(([prepared]) => prepared)
+    return loading ??= prepare()
       .catch(error => { loading = null; throw error; });
   }
   async function promote(next, prepared, bootIntent) {
@@ -207,12 +207,7 @@ export async function mountEntryShell(options) {
         start.hash = '#start';
         return navigate(start.href, { replace: true });
       }
-      ({ arcPanel } = await loadStory('quick'));
-      if (signal.aborted || turn !== epoch) return;
-      const latest = await admit(storage, signal);
-      if (turn !== epoch) return;
-      if (!latest.empty) return promote(next, await (loading ?? prepare()));
-      generation = latest.generation;
+      generation = read.generation;
       render();
       void preload().catch(() => {});
     } catch (error) {

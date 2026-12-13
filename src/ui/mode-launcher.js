@@ -1,4 +1,5 @@
 import { assetUrl } from './asset-url.js';
+import { mountContextRails } from './context-view.js';
 import { createHostRouter } from './host-router.js';
 import { loadLocale } from './i18n.js';
 import { createOfflineRun } from './offline-run.js';
@@ -63,38 +64,10 @@ async function prepareModule(mode, signal) {
   return { styles, template: module.createHostTemplate(), mount: module.mountHost };
 }
 
-function mountRails(root, scope, mode) {
-  const media = matchMedia('(min-width: 960px) and (min-height: 600px)');
-  let rails, projection, modal = false, loading = false;
-  async function load() {
-    if (loading || rails || !media.matches) return;
-    loading = true;
-    try {
-      const { mountContextRails } = await import('./context-view.js');
-      const style = await stylesheet('./src/ui/styles/context.css', mode, scope.signal);
-      scope.signal.throwIfAborted();
-      style.media = 'all';
-      rails = mountContextRails({ gameRoot: root, window, signal: scope.signal });
-      scope.own(() => rails.dispose());
-      if (projection) rails.update(projection);
-      rails.setModal(modal);
-    } catch { /* The mobile layout works without the optional desktop view. */ }
-    finally { loading = false; }
-  }
-  scope.listen(media, 'change', load);
-  void load();
-  return {
-    update(value) { projection = value; rails?.update(value); },
-    setModal(open) { modal = open; rails?.setModal(open); },
-    isActive: () => rails?.isActive() ?? false,
-    dispose: () => rails?.dispose(),
-  };
-}
-
 function hostOptions(args) {
   const { root, scope, route } = args;
   const life = mountPresentationLife({ root, signal: scope.signal });
-  const contextRails = mountRails(root, scope, route.mode);
+  const contextRails = mountContextRails({ gameRoot: root, window, signal: scope.signal });
   release.enter(route.mode);
   return { ...args, life, contextRails, publishContext: contextRails.update };
 }
@@ -139,6 +112,8 @@ function createReleaseController() {
   let run = [], confirming = false, failed = false, sequence = 0;
   let offline = createOfflineRun();
   const listeners = new Set();
+  const packages = new Map();
+  let manifest, gettingManifest;
   const notify = () => { for (const paint of listeners) paint(); };
   const safe = () => !document.hidden && router.safeForUpdate() === true &&
     (typeof safety === 'function' ? safety() : safety !== false);
@@ -164,11 +139,32 @@ function createReleaseController() {
     };
   }
 
+  // Fetch only the pinned metadata when a host offers optional tables.
+  // The browser checks the immutable version's digest before exposing the body.
+  async function loadManifest() {
+    const hash = btoa(String.fromCharCode(...digest.match(/../g).map(pair => parseInt(pair, 16))));
+    const url = new URL('r/' + buildId + '/assets.' + digest + '.json', base);
+    const response = await fetch(url, { integrity: 'sha256-' + hash, redirect: 'error',
+      cache: 'no-store', signal: AbortSignal.timeout(5000) });
+    if (!response.ok || !response.headers.get('content-type')?.startsWith('application/json')) return;
+    const data = await response.json();
+    if (data.schema === 'assets/1' && data.buildId === buildId) manifest = data;
+  }
+  function tableRow({ key, name }) {
+    if (!manifest) return { key, name };
+    const table = packages.get(key) ?? offline.table(key, manifest);
+    const status = table.status;
+    if (status === 'unavailable') return { key, name };
+    packages.set(key, table);
+    const state = status === 'download' ? 'missing' : status === 'retry' ? 'failed' : status;
+    return { key, name, bytes: table.bytes, state };
+  }
   function connectOffline() {
+    packages.clear();
     offline.dispose();
     offline = createOfflineRun({ built: true, root: base, buildId, manifestSha256: digest, entryKey: mode,
       packageKeys: run, onChange: () => queueMicrotask(notify) });
-    return offline.afterPaint();
+    return offline.afterPaint().then(notify);
   }
 
   async function initialize() {
@@ -209,7 +205,7 @@ function createReleaseController() {
   }
   function read({ locale: lang = locale, tables, safe: beforeSettings } = {}) {
     const state = permission ? 'verify' : failed ? 'offline' : client?.status ?? (pin ? 'idle' : 'dev');
-    return { locale: lang, tables, buildId, state, candidateId: client?.ready?.buildId,
+    return { locale: lang, tables: tables?.map(tableRow), buildId, state, candidateId: client?.ready?.buildId,
       safe: beforeSettings ?? safe(), confirming, ...progress, unverifiedBytes: progress?.totalBytes,
       offline: offline.state.status === 'uncontrolled' ? 'pending' : offline.state.status };
   }
@@ -284,7 +280,14 @@ function createReleaseController() {
       if (old) old.outerHTML = html;
       else root.insertAdjacentHTML('beforeend', html);
     }
-    function onAction(action) {
+    function onAction(action, value) {
+      if (action === 'download' && value) {
+        const table = packages.get(value);
+        if (!table) return;
+        const pending = table.download();
+        notify();
+        void pending.then(notify);
+      }
       if (action === 'check' || action === 'retry') void checkForUpdate();
       if (action === 'verify') permission?.resolve(true);
       if (action === 'cancel') cancel();
@@ -311,6 +314,13 @@ function createReleaseController() {
     signal?.addEventListener('abort', dispose, { once: true });
     root.addEventListener('close', dispose);
     paint();
+    if (pin && options.tables?.length && !manifest) {
+      void afterPaint().then(() => {
+        if (disposed || !digest || manifest) return;
+        gettingManifest ??= loadManifest().catch(() => { /* Keep downloads unavailable. */ })
+          .finally(() => { gettingManifest = null; notify(); });
+      });
+    }
     if (offline.state.available) void offline.verify();
     return { dispose, close() { binding.close(); dispose(); } };
   }

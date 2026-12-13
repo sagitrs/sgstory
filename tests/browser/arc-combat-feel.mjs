@@ -205,6 +205,13 @@ async function configure(p, sample) {
   // favicon on Custom (which has no <link rel=icon>). Keep it separate
   // from the application's request list, including on the nested mount.
   watch({ url: p.url, on: (method, check) => p.on(method, event => {
+    // Chrome can finish the previous document's icon request during the
+    // about:blank reset. Actual pages still go through the portal allowlist.
+    if (method === 'Network.requestWillBeSent' && event.documentURL === 'about:blank' &&
+        event.request.method === 'GET' && event.request.url === new URL(sample.prefix + 'assets/icon.svg', p.url).href) {
+      sample.resetIcons = (sample.resetIcons ?? 0) + 1;
+      return;
+    }
     if (method === 'Network.requestWillBeSent' && event.request.url === p.url + 'favicon.ico' &&
         event.type === 'Other' && event.request.method === 'GET' && event.initiator.type === 'other' &&
         new URL(event.documentURL).pathname === sample.prefix + 'custom.html') {
@@ -544,7 +551,16 @@ async function cancellation(p, kind) {
     if (kind === 'blur') await p.evaluate(() => dispatchEvent(new Event('blur')));
     if (kind === 'stale') await p.key('Escape');
     await touch(p, kind === 'cancel' ? 'touchCancel' : 'touchEnd');
-    if (kind === 'cancel') assert.ok(await p.evaluate(() => trace.pointers.some(([name]) => name === 'pointercancel')));
+    if (kind === 'cancel' || kind === 'multi') {
+      const events = await p.evaluate(() => trace.pointers);
+      const downs = events.filter(([type,,trusted]) => type === 'pointerdown' && trusted);
+      assert.equal(new Set(downs.map(([,id]) => id)).size, kind === 'multi' ? 2 : 1);
+      if (kind === 'cancel') {
+        assert.ok(events.some(([type,id,trusted]) => type === 'pointercancel' && id === downs[0][1] && trusted));
+        assert.ok(!events.some(([type]) => type === 'pointerup'));
+        p.sample.pointerCancel = events;
+      }
+    }
   }
   await twoFrames(p);
   await unchanged(p);
@@ -623,7 +639,7 @@ async function inputs(p) {
   p.sample.drag = await drag(p, cut, target('enemy-1'));
   assert.ok(p.sample.drag > 280 && p.sample.drag < 450);
   await committed(p, play('card-11'));
-  for (const kind of ['escape','wrong','details','mute','pause','arm','slide','multi','blur','lost','stale','cancel'])
+  for (const kind of ['escape','wrong','details','mute','pause','arm','slide','blur','lost','stale','cancel'])
     await cancellation(p, kind);
   for (const [name, id, to] of [['W0','card-9','player'], ['all','card-25',null]]) {
     await load(p, name);
@@ -658,6 +674,9 @@ async function inputs(p) {
   await delay(150);
   await unchanged(p);
   assert.equal(await p.evaluate(() => trace.voices.length), 0);
+  // Chrome 144 can deliver only compatibility clicks on subsequent taps
+  // after a two-contact sequence, even across reloads of this target.
+  await cancellation(p, 'multi');
 }
 
 async function risk(p) {
@@ -704,12 +723,19 @@ function recordFrames(freezeAt) {
     const waapi = animations.map(a => ({ currentTime: a.currentTime, startTime: a.startTime,
       duration: a.effect.getTiming().duration, target: a.effect.target?.className?.baseVal ?? a.effect.target?.className }));
     const paper = all('[data-impact-kind="inject"]').map(e => e.getBoundingClientRect().toJSON());
+    const reward = document.querySelector('[data-arc-choice-key="draft/-/grit"]');
+    const rewardRect = reward && visible(reward) ? reward.getBoundingClientRect() : null;
+    const coveringReward = rewardRect && all('.impact-fx > *').filter(e => {
+      const r = e.getBoundingClientRect();
+      return r.left < rewardRect.right && r.right > rewardRect.left &&
+        r.top < rewardRect.bottom && r.bottom > rewardRect.top;
+    }).map(e => e.dataset.impactKind ?? e.tagName);
     const zones = all('.actor, .hand [data-card-id], [data-control=end-turn]').map(e => {
       const { x,y,width,height } = e.getBoundingClientRect();
       return [e.dataset.cardId ?? e.dataset.targetId ?? 'end',x,y,width,height];
     });
     return { time, paper, zones, now: performance.now(), elapsed: t.writeAt == null ? null : time - t.writeAt,
-      waapi, actors, impacts, text: document.body.innerText, audio: t.voices.length };
+      waapi, actors, impacts, coveringReward, text: document.body.innerText, audio: t.voices.length };
   }
   t.snapshot = snapshot;
   t.frames.push(snapshot(document.timeline.currentTime));
@@ -869,9 +895,11 @@ async function natural(p, kind, pace, job, muted = false) {
 async function interrupts(p) {
   await prepare(p, 'lethal');
   await trigger(p, 'lethal');
-  await delay(500);
+  await p.until(() => trace.done);
   const { frames, voices } = await timeline(p);
-  assert.equal(new Set(frames.flatMap(f => f.impacts.filter(x => loss(2).test(x.label)).map(x => x.ordinal))).size, 1);
+  const rewards = frames.filter(f => f.coveringReward !== null);
+  assert.ok(rewards.length, 'missing Grit reward');
+  assert.deepEqual(rewards.flatMap(f => f.coveringReward), [], 'impact covered Grit reward');
   assert.equal(voices.filter(v => v.hz === 770).length, 1);
   assert.equal(voices.filter(v => v.hz === 235).length, 0);
   assert.ok(!frames.some(f => f.impacts.some(e => e.ms === 235)));
@@ -885,6 +913,7 @@ async function interrupts(p) {
     if (how === 'hide') {
       const other = await p.newPage();
       try {
+        await other.command('Page.bringToFront');
         await p.until(() => document.hidden);
         await p.command('Page.setWebLifecycleState', { state: 'frozen' });
         await p.command('Page.setWebLifecycleState', { state: 'active' });
@@ -1251,6 +1280,13 @@ async function slots(p, allowed) {
   (p.sample.storage ??= []).push({ allowed, io });
 }
 const enabled = (p, value, s = sound) => p.until((s,on) => document.querySelector(s)?.ariaPressed === String(on), s, value);
+async function enterTavernTable(p) {
+  const play = control('play-2');
+  await p.evaluate(s => document.querySelector(s).scrollIntoView({ block: 'center' }), play);
+  await twoFrames(p);
+  await press(p, play, 0);
+}
+
 async function backForward(p) {
   await load(p, 'W0');
   await select(p, 'card-11');
@@ -1260,8 +1296,7 @@ async function backForward(p) {
   const { entries, currentIndex } = await p.command('Page.getNavigationHistory');
   await p.command('Page.navigate', { url: new URL(p.sample.prefix + 'tavern.html', p.url).href });
   await ready(p, '.tavern-lobby');
-  await p.evaluate(s => document.querySelector(s).scrollIntoView({ block: 'center' }), control('play-2'));
-  await press(p, control('play-2'));
+  await enterTavernTable(p);
   await enabled(p, true, control('pantheon-sound'));
   await press(p, control('pantheon-sound'));
   await enabled(p, false, control('pantheon-sound'));
@@ -1348,8 +1383,7 @@ async function audio(p) {
   await unchanged(p);
   await slots(p, key);
   await load(p, null, undefined, { path: 'tavern.html', selector: '.tavern-lobby', prefs: { [legacy]: '0' } });
-  await p.evaluate(s => document.querySelector(s).scrollIntoView({ block: 'center' }), control('play-2'));
-  await press(p, control('play-2'));
+  await enterTavernTable(p);
   const toggle = control('pantheon-sound');
   await enabled(p, false, toggle);
   await press(p, toggle);

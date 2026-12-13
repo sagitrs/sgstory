@@ -15,6 +15,9 @@ const specs = [
     .map(name => ['brew-' + name, 320, 384, 40_000]),
   ['cup-cloche', 384, 384, 44_000],
   ['cup-smashed', 448, 320, 52_000],
+  ...['hermes', 'hecate', 'dionysus', 'ares', 'heracles', 'zeus', 'cupid']
+    .map(name => ['tarot-' + name, 256, 384, 36_000]),
+  ['tarot-back', 256, 384, 28_000],
 ];
 
 function verifyWebP(data, { path, canvas, alpha }) {
@@ -63,11 +66,15 @@ test('Pantheon art matches the ordered supplemental ledger and WebP budgets', ()
   assert.equal(sha256(read('assets/art/ledger.json')), '5a51f105627cd8705e69081d2b5fb15f8250393b19fb3ec9583369b527ffd132');
   assert.deepEqual(Object.keys(ledger).sort(), ['entries', 'pillow', 'schema', 'webp']);
   assert.equal(ledger.schema, 'pantheon-art/1');
+  assert.equal(ledger.pillow, '12.1.1');
+  assert.equal(ledger.webp, '1.5.0');
   for (const version of [ledger.pillow, ledger.webp]) assert.match(version, /^\d+\.\d+\.\d+$/);
   assert.deepEqual(ledger.entries.map(e => e.key), specs.map(([key]) => key));
-  // Pin the ordered source manifest without requiring the external PNGs in CI.
-  const sources = ledger.entries.map(e => e.key + ' ' + e.sourceSha256).join('\n');
+  // Pin the ordered source manifests without requiring the external PNGs in CI.
+  const sources = ledger.entries.slice(0, 14).map(e => e.key + ' ' + e.sourceSha256).join('\n');
   assert.equal(sha256(sources), 'dccf570639dd94fe4ddb731a6a63eaa16ee9460d008b6658308745e837828901');
+  const tarotSources = ledger.entries.slice(14).map(e => e.key + ' ' + e.sourceSha256).join('\n');
+  assert.equal(sha256(tarotSources), '81ce1f257ffd5fb580ccffd21e012e6aa481628404ff4ceca1447c933cd14c98');
   let total = 0;
   for (const [i, entry] of ledger.entries.entries()) {
     const [key, width, height, cap] = specs[i];
@@ -76,7 +83,7 @@ test('Pantheon art matches the ordered supplemental ledger and WebP budgets', ()
     assert.equal(entry.path, 'assets/art/pantheon/' + key + '.webp');
     assert.equal(entry.source, 'pantheon-art-raw/' + key + '.png');
     assert.match(entry.sourceSha256, /^[a-f0-9]{64}$/);
-    assert.match(entry.anchor, /^(assets\/art\/worlds\/f21-kiln\.webp|pantheon-art-raw\/(keeper-calm|brew-heracles)\.png)$/);
+    assert.match(entry.anchor, /^(assets\/art\/worlds\/f21-kiln\.webp|assets\/art\/pantheon\/brew-heracles\.webp|pantheon-art-raw\/(keeper-calm|brew-heracles|tarot-heracles)\.png)$/);
     assert.match(entry.anchorRole, /^[a-z ]+$/);
     assert.match(entry.promptId, /^[a-z0-9_-]+$/);
     assert.equal(entry.distribution, 'original-nano-banana-curated-for-sgstory');
@@ -91,7 +98,34 @@ test('Pantheon art matches the ordered supplemental ledger and WebP budgets', ()
     verifyWebP(data, entry);
     total += data.length;
   }
-  assert.ok(total <= 773_000);
+  const original = ledger.entries.slice(0, 14);
+  const tarot = ledger.entries.slice(14);
+  const originalTotal = original.reduce((sum, entry) => sum + entry.bytes, 0);
+  const faces = tarot.filter(entry => entry.key !== 'tarot-back');
+  const back = tarot.find(entry => entry.key === 'tarot-back');
+  const faceTotal = faces.reduce((sum, entry) => sum + entry.bytes, 0);
+  const tarotTotal = tarot.reduce((sum, entry) => sum + entry.bytes, 0);
+  assert.equal(original.length, 14);
+  assert.equal(tarot.length, 8);
+  assert.equal(faces.length, 7);
+  assert.ok(originalTotal <= 773_000);
+  assert.ok(faceTotal <= 252_000);
+  assert.ok(back.bytes <= 28_000);
+  assert.ok(tarotTotal <= 280_000);
+  assert.equal(originalTotal + tarotTotal, total);
+  assert.ok(total <= 987_904);
+  for (const entry of tarot) {
+    assert.equal(entry.group, 'tarot', entry.key);
+    assert.equal(entry.promptId, entry.key + '_ritual_v1', entry.key);
+    assert.deepEqual(entry.canvas, [256, 384], entry.key);
+    if (entry.key === 'tarot-heracles') {
+      assert.equal(entry.anchor, 'assets/art/pantheon/brew-heracles.webp');
+      assert.equal(entry.anchorRole, 'metal palette');
+    } else {
+      assert.equal(entry.anchor, 'pantheon-art-raw/tarot-heracles.png');
+      assert.equal(entry.anchorRole, 'frame palette');
+    }
+  }
 });
 
 test('Pantheon bounds contain the calibrated contact and aim points', () => {
@@ -121,6 +155,10 @@ test('Pantheon bounds contain the calibrated contact and aim points', () => {
         range(aim[0], 0.45, 0.55);
         range(aim[1], 0.28, 0.36);
       }
+    } else if (group === 'tarot') {
+      assert.deepEqual(safeBounds, [0.015625, 0.015625, 0.984375, 0.984375], key);
+      assert.deepEqual(contact, [0.5, 0.96875], key);
+      assert.deepEqual(aim, [0.5, 0.4375], key);
     } else if (key === 'cup-smashed') {
       range(right - left, 0.82, 0.94);
       range(contact[1], 0.89, 0.93);
@@ -151,6 +189,10 @@ for entry in json.load(sys.stdin):
             x, y = entry[name]
             if alpha.getpixel((int(x*w), int(y*h)-inset)) < 128:
                 raise ValueError((entry["key"], name))
+        if entry["group"] == "tarot":
+            for x, y in ((w//2, h//2), (int(entry["aim"][0]*w), int(entry["aim"][1]*h))):
+                if alpha.getpixel((x, y)) != 255:
+                    raise ValueError((entry["key"], "opaque", x, y))
         corners = [alpha.getpixel((x, y)) for x in (0, w-1) for y in (0, h-1)]
         box = alpha.point(lambda a: 255 if a >= 16 else 0).getbbox()
         print(json.dumps([corners, [v / d for v, d in zip(box, (w, h, w, h))]]))

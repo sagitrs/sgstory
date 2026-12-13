@@ -1,0 +1,469 @@
+{
+  "schema": "pantheon-art/1",
+  "pillow": "12.1.1",
+  "webp": "1.5.0",
+  "entries": [
+    {
+      "path": "assets/art/pantheon/table-backdrop.webp",
+      "key": "table-backdrop",
+      "group": "table",
+      "source": "pantheon-art-raw/table-backdrop.png",
+      "sourceSha256": "c8bd16b952f0af8fe4a59354a355877d01c521b9b07f3f5a7de93168317fe364",
+      "anchor": "assets/art/worlds/f21-kiln.webp",
+      "anchorRole": "scene palette",
+      "promptId": "table_backdrop_v2_centered",
+      "canvas": [
+        720,
+        1280
+      ],
+      "format": "webp",
+      "alpha": false,
+      "bytes": 83638,
+      "sha256": "9166b7efc3cfb2b4c6609c22afffb6a6d3092bcc6b0d3e978a5f4c87a8a786ea",
+      "safeBounds": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "contact": [
+        0.5,
+        0.302
+      ],
+      "aim": [
+        0.245,
+        0.294
+      ],
+      "distribution": "original-nano-banana-curated-for-sgstory"
+    },
+    {
+      "path": "assets/art/pantheon/keeper-calm.webp",
+      "key": "keeper-calm",
+      "group": "keeper",
+      "source": "pantheon-art-raw/keeper-calm.png",
+      "sourceSha256": "68b793efe55c5c122b63f6b4649746794bc5ff546db3b17638a28344af9fe6f4",
+      "anchor": "pantheon-art-raw/keeper-calm.png",
+      "anchorRole": "independent master",
+      "promptId": "keeper_calm",
+      "canvas": [
+        640,
+        512
+      ],
+      "format": "webp",
+      "alpha": true,
+      "bytes": 73876,
+      "sha256": "ee773369725fec55a48a6c66b14e1f9316338fbe24bf5dc036e985abaf3d1eb0",
+      "safeBounds": [
+        0.1546875,
+        0.115234375,
+        0.8453125,
+        0.958984375
+      ],
+      "contact": [
+        0.6875,
+        0.921875
+      ],
+      "aim": [
+        0.49913887157107234,
+        0.3083048554045512
+      ],
+      "distribution": "original-nano-banana-curated-for-sgstory"
+    },
+    {
+      "path": "assets/art/pantheon/keeper-flushed.webp",
+      "key": "keeper-flushed",
+      "group": "keeper",
+      "source": "pantheon-art-raw/keeper-flushed.png",
+      "sourceSha256": "ddaf4ba0a72fbc90d8c7c2f03c150f3d9e30e0553a8b6628bf23338b02fdc9d8",
+      "anchor": "pantheon-art-raw/keeper-calm.png",
+      "anchorRole": "identity reference",
+      "promptId": "keeper_flushed_v2",
+      "canvas": [
+        640,
+        512
+      ],
+      "format": "webp",
+      "alpha": true,
+      "bytes": 77632,
+      "sha256": "cb6167193bbcdc0971ea44cc890fa979d8a8584fe6fe1fdeeb0615059e7601a8",
+      "safeBounds": [
+        0.1140625,
+        0.115234375,
+        0.8453125,
+        0.958984375
+      ],
+      "contact": [
+        0.6875,
+        0.921875
+      ],
+      "aim": [
+        0.49865860849056604,
+        0.3083048554045512
+      ],
+      "distribution": "original-nano-banana-curated-for-sgstory"
+    },
+    {
+      "path": "assets/art/pantheon/keeper-reeling.webp",
+      "key": "keeper-reeling",
+      "group": "keeper",
+      "source": "pantheon-art-raw/keeper-reeling.png",
+      "sourceSha256": "8b46275b9f2fcc28a9a45a66cc82ed312a8e0dcdfea55aef081c89c2c72677db",
+      "anchor": "pantheon-art-raw/keeper-calm.png",
+      "anchorRole": "identity reference",
+      "promptId": "keeper_reeling",
+      "canvas": [
+        640,
+        512
+      ],
+      "format": "webp",
+      "alpha": true,
+      "bytes": 77666,
+      "sha256": "37057e3eff62ee4d468746863e5d796454bd6523544b9caaa337944920865b7e",
+      "safeBounds": [
+        0.046875,
+        0.099609375,
+        0.784375,
+        0.958984375
+      ],
+      "contact": [
+        0.625,
+        0.935546875
+      ],
+      "aim": [
+        0.5370589565741858,
+        0.3044404335885486
+      ],
+      "distribution": "original-nano-banana-curated-for-sgstory"
+    },
+    {
+      "path": "assets/art/pantheon/keeper-ko.webp",
+      "key": "keeper-ko",
+      "group": "keeper",
+      "source": "pantheon-art-raw/keeper-ko.png",
+      "sourceSha256": "cef654befa941b8e3a785adf2313abdf4b0a367dfc479881abdc48398878607d",
+      "anchor": "pantheon-art-raw/keeper-calm.png",
+      "anchorRole": "identity reference",
+      "promptId": "keeper_ko_v2",
+      "canvas": [
+        640,
+        512
+      ],
+      "format": "webp",
+      "alpha": true,
+      "bytes": 67700,
+      "sha256": "effcdd31fc317404476ff2198b84a935eb7040859c9b392c0e984a14248ca10d",
+      "safeBounds": [
+        0.153125,
+        0.330078125,
+        0.846875,
+        0.958984375
+      ],
+      "contact": [
+        0.6875,
+        0.921875
+      ],
+      "aim": [
+        0.567651397515528,
+        0.5680717572773972
+      ],
+      "distribution": "original-nano-banana-curated-for-sgstory"
+    },
+    {
+      "path": "assets/art/pantheon/brew-hermes.webp",
+      "key": "brew-hermes",
+      "group": "brew",
+      "source": "pantheon-art-raw/brew-hermes.png",
+      "sourceSha256": "3b67315e919b0e34f84025ab8763b2522b9f6bb34126a1955050c280431c2b1e",
+      "anchor": "pantheon-art-raw/brew-heracles.png",
+      "anchorRole": "scale and material reference",
+      "promptId": "brew_hermes",
+      "canvas": [
+        320,
+        384
+      ],
+      "format": "webp",
+      "alpha": true,
+      "bytes": 33076,
+      "sha256": "4e16ef7f6f0667b14190f9e957a3457bcacf76599dfdcf5079ce789361b287e0",
+      "safeBounds": [
+        0.1625,
+        0.07291666666666667,
+        0.8375,
+        0.890625
+      ],
+      "contact": [
+        0.4994767441860465,
+        0.890625
+      ],
+      "aim": [
+        0.4994767441860465,
+        0.15990691489361702
+      ],
+      "distribution": "original-nano-banana-curated-for-sgstory"
+    },
+    {
+      "path": "assets/art/pantheon/brew-hecate.webp",
+      "key": "brew-hecate",
+      "group": "brew",
+      "source": "pantheon-art-raw/brew-hecate.png",
+      "sourceSha256": "2996ad0518f21f1949865f9f77a792fe818fb6ce4e0cde8caef33d86d745e311",
+      "anchor": "pantheon-art-raw/brew-heracles.png",
+      "anchorRole": "scale and material reference",
+      "promptId": "brew_hecate",
+      "canvas": [
+        320,
+        384
+      ],
+      "format": "webp",
+      "alpha": true,
+      "bytes": 32116,
+      "sha256": "20a93a99198ffc2c60a8a25fa76d5ada4d9bc1d4e55bcd1747c172a6df12f722",
+      "safeBounds": [
+        0.2,
+        0.109375,
+        0.96875,
+        0.890625
+      ],
+      "contact": [
+        0.4988244514106583,
+        0.890625
+      ],
+      "aim": [
+        0.4988244514106583,
+        0.21080801104972377
+      ],
+      "distribution": "original-nano-banana-curated-for-sgstory"
+    },
+    {
+      "path": "assets/art/pantheon/brew-dionysus.webp",
+      "key": "brew-dionysus",
+      "group": "brew",
+      "source": "pantheon-art-raw/brew-dionysus.png",
+      "sourceSha256": "cc537ab40c3eea8f1e0880bc3d71896272b7459ac0f66ee70e2e7d93ba0b9b1a",
+      "anchor": "pantheon-art-raw/brew-heracles.png",
+      "anchorRole": "scale and material reference",
+      "promptId": "brew_dionysus_v3",
+      "canvas": [
+        320,
+        384
+      ],
+      "format": "webp",
+      "alpha": true,
+      "bytes": 39650,
+      "sha256": "88c1e638368890fe990a9e4e06a70058a48cc3363f6302a8057422ac8ffff56b",
+      "safeBounds": [
+        0.025,
+        0.125,
+        0.975,
+        0.890625
+      ],
+      "contact": [
+        0.5,
+        0.890625
+      ],
+      "aim": [
+        0.5,
+        0.3126126126126126
+      ],
+      "distribution": "original-nano-banana-curated-for-sgstory"
+    },
+    {
+      "path": "assets/art/pantheon/brew-ares.webp",
+      "key": "brew-ares",
+      "group": "brew",
+      "source": "pantheon-art-raw/brew-ares.png",
+      "sourceSha256": "2041ea17e597a3c990864ee28f480b33f994a87d2f3dee2f9dd49415e75c2a09",
+      "anchor": "pantheon-art-raw/brew-heracles.png",
+      "anchorRole": "scale and material reference",
+      "promptId": "brew_ares",
+      "canvas": [
+        320,
+        384
+      ],
+      "format": "webp",
+      "alpha": true,
+      "bytes": 37654,
+      "sha256": "61b8b075e575e70fc6d712cf8c895364992b4cdb6f9a350cb34bbd91d5965717",
+      "safeBounds": [
+        0.13125,
+        0.078125,
+        0.865625,
+        0.890625
+      ],
+      "contact": [
+        0.4997727272727273,
+        0.890625
+      ],
+      "aim": [
+        0.4997727272727273,
+        0.21409893689986284
+      ],
+      "distribution": "original-nano-banana-curated-for-sgstory"
+    },
+    {
+      "path": "assets/art/pantheon/brew-heracles.webp",
+      "key": "brew-heracles",
+      "group": "brew",
+      "source": "pantheon-art-raw/brew-heracles.png",
+      "sourceSha256": "74ef7fc675116aa388413a6ed82efe7450b57a4332b66ea14bdfc68a7c190c38",
+      "anchor": "pantheon-art-raw/brew-heracles.png",
+      "anchorRole": "independent master",
+      "promptId": "brew_heracles",
+      "canvas": [
+        320,
+        384
+      ],
+      "format": "webp",
+      "alpha": true,
+      "bytes": 37528,
+      "sha256": "3059a65d868972e769dd88f8e694b4df43ec91f0088e1250a8ac4fdbcde25b57",
+      "safeBounds": [
+        0.2125,
+        0.109375,
+        0.96875,
+        0.890625
+      ],
+      "contact": [
+        0.5007125407166123,
+        0.890625
+      ],
+      "aim": [
+        0.5007125407166123,
+        0.21836153314917128
+      ],
+      "distribution": "original-nano-banana-curated-for-sgstory"
+    },
+    {
+      "path": "assets/art/pantheon/brew-zeus.webp",
+      "key": "brew-zeus",
+      "group": "brew",
+      "source": "pantheon-art-raw/brew-zeus.png",
+      "sourceSha256": "a600347aa4b7e0d456d646bebc5bc411da67913462271798e27ba752af10ba61",
+      "anchor": "pantheon-art-raw/brew-heracles.png",
+      "anchorRole": "scale and material reference",
+      "promptId": "brew_zeus",
+      "canvas": [
+        320,
+        384
+      ],
+      "format": "webp",
+      "alpha": true,
+      "bytes": 30366,
+      "sha256": "5d249790e04d3d9b2d18da2d37260d52cba23383ba5a154149b81e29d4542842",
+      "safeBounds": [
+        0.215625,
+        0.0625,
+        0.784375,
+        0.890625
+      ],
+      "contact": [
+        0.5006567551963048,
+        0.890625
+      ],
+      "aim": [
+        0.5006567551963048,
+        0.1941225165562914
+      ],
+      "distribution": "original-nano-banana-curated-for-sgstory"
+    },
+    {
+      "path": "assets/art/pantheon/brew-cupid.webp",
+      "key": "brew-cupid",
+      "group": "brew",
+      "source": "pantheon-art-raw/brew-cupid.png",
+      "sourceSha256": "1088f6ed5b20006f8b8159a356aa5c3bfb421908bc9b15c320a6e01a49f3bf5b",
+      "anchor": "pantheon-art-raw/brew-heracles.png",
+      "anchorRole": "scale and material reference",
+      "promptId": "brew_cupid_v3",
+      "canvas": [
+        320,
+        384
+      ],
+      "format": "webp",
+      "alpha": true,
+      "bytes": 37000,
+      "sha256": "ca4e1a6d955126ac504eea7af44c0414df4730a4d808114026a868b5b0feaa58",
+      "safeBounds": [
+        0.115625,
+        0.08333333333333333,
+        0.88125,
+        0.890625
+      ],
+      "contact": [
+        0.49911028119507905,
+        0.890625
+      ],
+      "aim": [
+        0.49911028119507905,
+        0.266961396208969
+      ],
+      "distribution": "original-nano-banana-curated-for-sgstory"
+    },
+    {
+      "path": "assets/art/pantheon/cup-cloche.webp",
+      "key": "cup-cloche",
+      "group": "cup",
+      "source": "pantheon-art-raw/cup-cloche.png",
+      "sourceSha256": "4880ccaca96e7ed28232f7e3fd507435ddc0d3b2a0c8e60cc2864062275df22c",
+      "anchor": "pantheon-art-raw/brew-heracles.png",
+      "anchorRole": "scale and material reference",
+      "promptId": "cup_cloche",
+      "canvas": [
+        384,
+        384
+      ],
+      "format": "webp",
+      "alpha": true,
+      "bytes": 42478,
+      "sha256": "3cac7b1a3e5e941dac9b106e76d3b9cda65696162ec06651ffa266aabe962f0f",
+      "safeBounds": [
+        0.078125,
+        0.057291666666666664,
+        0.921875,
+        0.890625
+      ],
+      "contact": [
+        0.5,
+        0.890625
+      ],
+      "aim": [
+        0.5,
+        0.10776672604908948
+      ],
+      "distribution": "original-nano-banana-curated-for-sgstory"
+    },
+    {
+      "path": "assets/art/pantheon/cup-smashed.webp",
+      "key": "cup-smashed",
+      "group": "cup",
+      "source": "pantheon-art-raw/cup-smashed.png",
+      "sourceSha256": "f9f70057ac8a4fcee434cf730373ecb2de79e4805f12e13b57e23f18a4bec3df",
+      "anchor": "pantheon-art-raw/brew-heracles.png",
+      "anchorRole": "scale and material reference",
+      "promptId": "cup_smashed_v3",
+      "canvas": [
+        448,
+        320
+      ],
+      "format": "webp",
+      "alpha": true,
+      "bytes": 37524,
+      "sha256": "ec260568d43e9018bfd797fde11beff78a2512b2b1aeeb8a30639ad381de036c",
+      "safeBounds": [
+        0.05133928571428571,
+        0.34375,
+        0.9486607142857143,
+        0.909375
+      ],
+      "contact": [
+        0.45982142857142855,
+        0.909375
+      ],
+      "aim": [
+        0.49444709778185375,
+        0.636953339465449
+      ],
+      "distribution": "original-nano-banana-curated-for-sgstory"
+    }
+  ]
+}

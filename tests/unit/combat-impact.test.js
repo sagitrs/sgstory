@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { dispatchWithOutcome } from '../../src/engine/run.js';
 import { deepFreeze } from '../../src/engine/types.js';
 import { deriveCombatImpact, deriveStoryImpact } from '../../src/ui/combat-impact.js';
+import { mountCombatImpact } from '../../src/ui/combat-impact-view.js';
 import { proportionsFixtures } from '../fixtures/proportions.js';
 
 const { states } = proportionsFixtures();
@@ -336,4 +337,229 @@ test('guard needs a visible gain and late enemy block still has a complete windo
     hp0: 13, hp1: 13, b0: 0, b1: 3, blocked: null, hpLoss: 0 }], { action: end });
   assert.equal(plan.frames.at(-1).ms, 395);
   assert.equal(plan.durationMs, 635);
+});
+
+const rivet = { kind: 'rivet', amount: 3, targetId: 'player', cardInstanceId: play.cardInstanceId };
+const gain = (b0, b1) => ({ kind: 'block', ordinal: 0, targetId: 'player', sourceId: 'player', b0, b1,
+  hp0: 70, hp1: 70, blocked: null, hpLoss: 0 });
+
+for (const pace of ['standard', 'fast']) test(pace + ' rivet precedes card effects on the play clock', () => {
+  const fast = pace === 'fast';
+  const plan = story(twin, { pace, cues: [rivet, rivet] });
+  const [frame, ...rest] = plan.frames;
+  assert.deepEqual([frame.kind, frame.targetId, frame.cardInstanceId, frame.amount, frame.ms, frame.durationMs],
+    ['rivet', 'player', play.cardInstanceId, 3, 0, fast ? 80 : 160]);
+  assert.deepEqual([frame.label, frame.zh], ['Rivet +3 Block', '铆钉 +3 甲']);
+  assert.equal(plan.durationMs, fast ? 95 : 375);
+  assert.deepEqual(rest, story(twin, { pace }).frames);
+  assert.deepEqual(ids(plan), ['combat.play', 'legacy.rivet', 'combat.cut1', 'combat.cut2']);
+  assert.deepEqual(plan.sounds[1], { ms: frame.ms, id: 'legacy.rivet', pan: 0, short: fast });
+  const reduced = story(twin, { pace, cues: [rivet], reduced: true });
+  assert.deepEqual(reduced.frames[0], { ...frame, static: true });
+  assert.deepEqual(ids(reduced), ['confirm']);
+  assert.equal(reduced.durationMs, 0);
+});
+
+test('rivet splits a combined gain and preserves separate ordinary Block even for another +3', () => {
+  const changes = [gain(2, 8)];
+  for (const contacts of [[gain(2, 8)], [gain(2, 5), gain(5, 8)], [gain(5, 8)]]) {
+    const plan = story(contacts, { changes, cues: [rivet] });
+    assert.deepEqual(plan.frames.filter(f => f.label).map(f => [f.label, f.block]),
+      [['Rivet +3 Block', 5], ['+3 Block', 8]]);
+    assert.deepEqual(ids(plan), ['combat.play', 'legacy.rivet', 'combat.block']);
+  }
+  const only = story([{ ...gain(2, 5), source: { kind: 'arc', id: 'refit' } }], { cues: [rivet] });
+  assert.deepEqual(ids(only), ['combat.play', 'legacy.rivet']);
+  assert.ok(!only.frames.some(f => f.kind === 'block'));
+});
+
+test('committed rivet survives lethal and failed preview reconciliation without repeating net Block', () => {
+  const lethal = story([hit(0, 2)], { cues: [rivet], terminal: true });
+  assert.deepEqual(ids(lethal), ['combat.play', 'legacy.rivet', 'combat.cut1']);
+  assert.equal(attacks(lethal)[0].hp, 0);
+  for (const [b1, extra] of [[null, []], [5, []], [12, ['+7 Block']]]) {
+    const plan = story(twin, { verified: false, terminal: b1 === null, changes: [gain(2, b1)], cues: [rivet] });
+    assert.deepEqual(plan.frames.map(f => f.label), ['Rivet +3 Block', ...extra]);
+    assert.deepEqual(ids(plan), ['combat.play', 'legacy.rivet']);
+  }
+});
+
+test('no rivet from block amount, installation, wrong instance or incomplete cue', () => {
+  for (const options of [{}, { action: { type: 'ARC', op: 'refit' }, cues: [rivet] }, { action: end, cues: [rivet] },
+    { cues: ['rivet', { ...rivet, cardInstanceId: 'card-12' }, { ...rivet, amount: 4 }, { ...rivet, targetId: 'enemy-1' }] }]) {
+    const plan = story([gain(0, 3)], options);
+    assert.ok(!ids(plan).includes('legacy.rivet'));
+    assert.ok(!plan.frames.some(f => f.kind === 'rivet'));
+    assert.ok(ids(plan).includes('combat.block'));
+  }
+});
+
+function rivetStage(t, lang, pace, reduced = false) {
+  let tick;
+  const animations = [], calls = [];
+  class Node {
+    children = [];
+    dataset = {};
+    style = {};
+    offsetWidth = 120;
+    textContent = '';
+    isConnected = true;
+    constructor(left = 0, top = 0, width = 360, height = 600) {
+      this.getBoundingClientRect = () => ({ left, top, width, height });
+    }
+    closest() { return this; }
+    matches() { return true; }
+    querySelector(key) { return this[key]; }
+    querySelectorAll(key) { return this[key] ?? []; }
+    setAttribute(key, value) { this[key] = value; }
+    toggleAttribute() {}
+    append(node) { this.children.push(node); }
+    replaceChildren() { this.children = []; }
+    animate(frames, options) {
+      const handle = { node: this, frames, options, cancel() { this.cancelled = true; } };
+      animations.push(handle);
+      return handle;
+    }
+  }
+  const doc = Object.assign(new EventTarget(), { documentElement: { lang }, timeline: { currentTime: 1000 },
+    createElement: () => new Node() });
+  const win = { matchMedia: () => Object.assign(new EventTarget(), { matches: reduced }),
+    requestAnimationFrame(fn) { tick = fn; return 1; }, cancelAnimationFrame() { tick = null; } };
+  for (const [key, value] of Object.entries({ document: doc, window: win })) {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, key);
+    globalThis[key] = value;
+    t.after(() => descriptor ? Object.defineProperty(globalThis, key, descriptor) : delete globalThis[key]);
+  }
+  const root = new Node();
+  const hero = new Node(15, 100, 100, 180);
+  hero.dataset.targetId = 'player';
+  hero['.standee'] = new Node();
+  hero['.vitals .shield'] = new Node(60, 240, 30, 20);
+  root['.battlefield'] = Object.assign(new Node(0, 0, 360, 320), { clientWidth: 360, clientHeight: 320,
+    clientTop: 0, clientLeft: 0, '.actor': [hero] });
+  const card = new Node(120, 450, 100, 72);
+  card.dataset.cardId = play.cardInstanceId;
+  card['.rivet-dot'] = new Node(200, 460, 8, 8);
+  root['.battle-tray [data-card-id]'] = [card];
+  const impacts = mountCombatImpact(root, { getPace: () => pace, audio: { play(...args) { calls.push(args); } } });
+  t.after(impacts.clear);
+  const plan = story([], { pace, reduced, cues: [rivet] });
+  function start(old, signal) { impacts.play(null, old, null, 'player', { plan, signal }); }
+  function advance(ms) { doc.timeline.currentTime += ms; tick?.(); }
+  return { ...impacts, root, card, host: root.children[0], animations, calls, doc, start, advance };
+}
+
+for (const [lang, pace] of [['zh-CN', 'standard'], ['en', 'fast']]) {
+  test(pace + ' rivet flash and localized pill share captured geometry and cancel together', t => {
+    const fx = rivetStage(t, lang, pace);
+    const old = fx.capture(play.cardInstanceId);
+    fx.root['.battle-tray [data-card-id]'] = [];
+    const controller = new AbortController();
+    fx.start(old, controller.signal);
+    const duration = pace === 'standard' ? 160 : 80;
+    fx.advance(duration / 2);
+    const flash = fx.host.children.find(n => n.dataset.rivetFlash === '');
+    const pill = fx.host.children.find(n => n.dataset.impactTrack === '2');
+    for (const node of [flash, pill]) {
+      assert.equal(node.dataset.impactKind, 'rivet');
+      assert.equal(node.dataset.impactMs, '0');
+      assert.equal(node.dataset.impactOrdinal, '-1');
+      assert.equal(node['aria-hidden'], 'true');
+      assert.equal(node.style.pointerEvents, 'none');
+      assert.equal(node.style.left, '204px');
+    }
+    assert.equal(flash.style.top, '464px');
+    assert.equal(pill.style.top, '429px');
+    assert.equal(pill.textContent, lang === 'en' ? 'Rivet +3 Block' : '铆钉 +3 甲');
+    assert.match(pill.style.fontSize, /^1[4-6]px$/);
+    assert.equal(pill.style.opacity, '1');
+    const animation = fx.animations.find(a => a.node === flash);
+    assert.equal(animation.startTime, 1000);
+    assert.equal(animation.options.duration, duration);
+    assert.equal(animation.frames.find(k => k.offset === .5).opacity, 1);
+    assert.equal(fx.calls[1][0], 'legacy.rivet');
+    assert.equal(fx.calls[1][1].delayMs, animation.options.delay);
+    controller.abort();
+    assert.equal(fx.host.children.length, 0);
+    assert.ok(fx.animations.every(a => a.cancelled));
+  });
+}
+
+test('reduced rivet uses the shield without a card or on an unobstructed screen change', t => {
+  const fx = rivetStage(t, 'en', 'standard', true);
+  const old = fx.capture(play.cardInstanceId);
+  fx.start(fx.capture());
+  function checkShield() {
+    const flash = fx.host.children.find(n => n.dataset.rivetFlash === '');
+    assert.deepEqual([flash.style.left, flash.style.top, flash.style.opacity], ['75px', '250px', '1']);
+    assert.ok(fx.host.children.some(n => n.textContent === 'Rivet +3 Block'));
+    assert.deepEqual(fx.animations, []);
+  }
+  checkShield();
+  assert.deepEqual(fx.calls.map(([id]) => id), ['confirm']);
+  fx.clear();
+  assert.equal(fx.host.children.length, 0);
+  delete fx.root['.battlefield'];
+  fx.start(old);
+  checkShield();
+  fx.doc.hidden = true;
+  fx.doc.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(fx.host.children.length, 0);
+});
+
+test('rivet corner fallback clears on the next play and on a failed pill render', t => {
+  const fx = rivetStage(t, 'en', 'fast');
+  delete fx.card['.rivet-dot'];
+  const old = fx.capture(play.cardInstanceId);
+  fx.start(old);
+  const flash = fx.host.children.find(n => n.dataset.rivetFlash === '');
+  assert.deepEqual([flash.style.left, flash.style.top], ['210px', '460px']);
+  fx.start(fx.capture());
+  assert.ok(!fx.host.children.includes(flash));
+  assert.ok(fx.animations[0].cancelled);
+  const create = fx.doc.createElement;
+  fx.doc.createElement = () => {
+    if (fx.host.children.length) throw Error('lost pill');
+    return create();
+  };
+  fx.start(old);
+  assert.equal(fx.host.children.length, 0);
+  assert.ok(fx.animations.every(a => a.cancelled));
+});
+
+for (const pace of ['standard', 'fast']) test(pace + ' lethal reward controls allow only the committed rivet', t => {
+  const fast = pace === 'fast';
+  const fx = rivetStage(t, fast ? 'en' : 'zh-CN', pace);
+  const old = fx.capture(fast ? null : play.cardInstanceId);
+  delete fx.root['.battlefield'];
+  delete fx.root['.battle-tray [data-card-id]'];
+  fx.root['button, a, input, [role="button"]'] = [{
+    getBoundingClientRect: () => ({ left: 30, top: 100, right: 330, bottom: 200 }),
+  }];
+  function finish(cues) {
+    const plan = story([hit(0, 2)], { terminal: true, pace, cues });
+    assert.equal(attacks(plan)[0].hp, 0);
+    fx.play(null, old, null, play.targetId, { plan });
+  }
+  finish([]);
+  assert.equal(fx.host.children.length, 0);
+  fx.advance(150);
+  assert.equal(fx.host.children.length, 0);
+
+  finish([rivet]);
+  const duration = fast ? 80 : 160;
+  fx.advance(duration - 1);
+  assert.deepEqual(fx.host.children.map(n => n.dataset.impactKind), ['rivet', 'rivet']);
+  const [flash, pill] = fx.host.children;
+  assert.equal(flash.dataset.rivetFlash, '');
+  assert.equal(flash.style.top, fast ? '250px' : '464px');
+  assert.equal(fx.host.style.clipPath, '');
+  assert.equal(pill.className, 'impact-pill');
+  assert.equal(pill.textContent, fast ? 'Rivet +3 Block' : '铆钉 +3 甲');
+  assert.ok(fx.host.children.every(n => n.style.pointerEvents === 'none'));
+  assert.equal(fx.calls.filter(([id]) => id === 'legacy.rivet').length, 1);
+  assert.deepEqual(fx.animations.map(a => a.options.duration), [duration]);
+  fx.advance(1);
+  assert.equal(fx.host.children.length, 0);
+  assert.ok(fx.animations[0].cancelled);
 });

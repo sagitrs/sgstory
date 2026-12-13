@@ -5,7 +5,7 @@ import * as api from '../../src/engine/arc-run.js';
 import { createArcStore } from '../../src/ui/arc-storage.js';
 import { campaignCase } from '../fixtures/arc-campaigns.js';
 import { portalOrigin } from '../fixtures/portal-origin.mjs';
-import { capture, prefix, action, click, context, control, empty, end, journeys, key, locales, sizes, navigate, project, ready, report, rootOf, selected, sha, unpack, visible } from '../fixtures/arc-journeys.mjs';
+import { capture, prefix, action, click, context, control, empty, end, journeys, key, locales, sizes, navigate, project, ready, report, rootOf, selected, sha, unpack, floorInput, verifyFloorStep } from '../fixtures/arc-journeys.mjs';
 import { embark, select, start } from '../fixtures/traveler-policy.js';
 import { serializeTraveler } from '../../src/engine/traveler-serialize.js';
 import { towerEnvelopeFor } from '../../src/ui/tower-storage.js';
@@ -94,46 +94,30 @@ async function firstFloor(h) {
     await p.evaluate(() => localStorage.clear());
     await navigate(p, 'worlds.html');
     await ready(p, action('advanced'));
-    await click(p, action('advanced'));
-    await p.evaluate(sel => {
-      const input = document.querySelector(sel);
-      input.value = '0';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    }, action('seed'));
+    const tap = selector => click(p, selector, false);
+    await tap(action('advanced'));
+    await p.evaluate(sel => document.querySelector(sel).focus({ preventScroll: true }), action('seed'));
+    await p.command('Input.insertText', { text: '0' });
     assert.deepEqual(await h.read(p), empty);
-    await click(p, action('job-warrior'));
+    await tap(action('job-warrior'));
     await ready(p, end);
     let bytes = await h.read(p);
     const { init, revision } = rootOf(bytes);
-    assert.equal(revision, 0);
-    assert.equal(init.seed, '0');
-    const plan = campaignCase('legacy', { seed: init.seed }).commands;
+    assert.deepEqual([init.seed, init.initialJobId, revision], ['0', 'warrior', 0]);
+    assert.equal(await p.evaluate(() => localStorage.getItem('sgstory.endTurnGuard.v1')), null);
+    const plan = campaignCase('legacy', { job: 'warrior', seed: '0' }).commands;
+    assert.equal(plan.length, 47);
     for (const cmd of plan) {
       const { view } = project(api, bytes);
-      const op = cmd.op ?? cmd.verbId ?? cmd.type;
-      steps.push([view.row, view.scene, op]);
-      if (cmd.type === 'PLAY_CARD') {
-        await click(p, `.hand [data-card-id="${cmd.cardInstanceId}"]`);
-        await click(p, `[data-target-id="${cmd.targetId ?? 'player'}"]`);
-      } else if (cmd.type === 'END_TURN') await click(p, end);
-      else {
-        const choice = view.choices.find(c => c.enabled && (c.picker?.verbId === 'smith' && op === 'smith' ||
-          (c.intent?.op ?? c.intent?.verbId) === op && c.intent.accept === cmd.accept &&
-          c.intent.entityId === cmd.entityId && c.intent.selection === cmd.selection));
-        assert.ok(choice, op);
-        const selector = op === 'guard' ? action('escort-guard') : `[data-arc-choice-key="${choice.key}"]`;
-        if (!await visible(p, selector) && await visible(p, action('more'))) await click(p, action('more'));
-        await click(p, selector);
-        if (op === 'smith') await click(p, control('arc-card-' + choice.picker.ids.indexOf(cmd.id)));
-        if (await visible(p, control('confirm-verb'))) await click(p, control('confirm-verb'));
-      }
+      const step = await floorInput(p, view, cmd, tap);
+      steps.push(step);
       await p.until((key, old) => localStorage.getItem(key) !== old && !document.querySelector('[data-save-pending]'), key, bytes.root);
+      const previous = bytes;
       bytes = await h.read(p);
-      const actual = unpack(bytes).at(-1).command;
-      assert.equal(actual.campaignId, init.campaignId);
-      assert.equal(actual.revision, cmd.revision);
-      assert.equal(actual.op ?? actual.verbId ?? actual.type, op);
+      assert.deepEqual(unpack(bytes).slice(0, -1), unpack(previous));
+      verifyFloorStep(step, bytes, cmd, init.campaignId);
     }
+    assert.equal(steps.reduce((n, step) => n + step.physicalTaps, 0), 77);
     await ready(p, '[data-arc="legacy"]');
     const { state, view } = project(api, bytes);
     assert.equal(state.actor.kilnBranch, 'deliver');
@@ -302,7 +286,7 @@ async function visuals(h) {
           await load(await fixture(id));
           await shot(name);
           if (id === 'clear-draft') {
-            await p.evaluate(() => document.querySelector('[data-arc-relic]').scrollIntoView({ block: 'center' }));
+            await click(p, action('relic-detail'), false);
             await shot('relic-detail');
           }
         }
@@ -343,9 +327,40 @@ async function visuals(h) {
             assert.deepEqual(await boxes(), before);
             if (id === 'f24') await shot(name);
             assert.deepEqual(await boxes(), before);
+            if (id === 'f27') await p.evaluate(target => {
+              // Observe E2's actual contact before doing any PNG I/O. Hold the
+              // next frame while both mounts audit the same stepped vitals.
+              const actor = () => document.querySelector(`.actor[data-target-id="${target}"]`);
+              const hp = () => Number(actor().querySelector('.vitals').innerText.match(/\d+/)[0]);
+              const raf = requestAnimationFrame.bind(window), queued = [];
+              window.impact = { before: hp(), resume() {
+                this.resumed = true;
+                window.requestAnimationFrame = raf;
+                for (const fn of queued) raf(fn);
+                for (const a of this.animations) a.play();
+              } };
+              window.requestAnimationFrame = fn => raf(time => {
+                if (impact.contact != null && !impact.resumed) queued.push(fn);
+                else fn(time);
+              });
+              const observer = new MutationObserver(() => {
+                if (!actor()?.querySelector('.hp-bar[data-impact-ms="135"]')) return;
+                observer.disconnect();
+                impact.contact = hp();
+                impact.animations = document.getAnimations().filter(a => a.playState === 'running');
+                for (const a of impact.animations) a.pause();
+              });
+              observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-impact-ms'] });
+            }, targetId);
             await touch('touchEnd');
             await p.until((k, prior) => localStorage.getItem(k) !== prior, key, f.root);
-            if (id === 'f27') await shot(name);
+            if (id === 'f27') {
+              await p.until(() => window.impact.contact != null);
+              assert.deepEqual(await p.evaluate(() => [impact.before, impact.contact]), [28, 22]);
+              try { await shot(name); } finally { await p.evaluate(() => impact.resume()); }
+              await p.until(() => !document.querySelector('.hp-bar[data-impact-ms], .impact-fx > *'));
+              assert.match(await p.evaluate(() => document.querySelector('.enemy .vitals').innerText), /22\s*\//);
+            }
           } else await shot(name);
           if (id === 'f27' || id === 'f28') {
             await p.until(() => window.backdrops.length > 2);

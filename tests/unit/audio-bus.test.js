@@ -470,3 +470,179 @@ test('a shared signal anchors both owners and releases exact boundaries before t
   a.dispose();
   b.dispose();
 });
+
+test('fire and rivet use exact contact envelopes and only the primary in fast mode', () => {
+  const { a, ctx, sources } = device();
+  a.unlock(trusted);
+  for (const short of [false, true]) {
+    const base = ctx.currentTime, index = sources.length;
+    a.play('rest.fire', { short, delayMs: 80 });
+    a.play('legacy.rivet', { short, delayMs: 80 });
+    const parts = sources.slice(index);
+    assert.equal(parts.length, short ? 2 : 4);
+    function check(type, hz, peak, offset, length) {
+      const s = parts.shift(), env = s.next;
+      near(s.at, base + (80 + offset) / 1000);
+      near(s.end, s.at + length / 1000);
+      const noise = type.endsWith('pass');
+      assert.equal(s.kind, noise ? 'noise' : 'tone');
+      const node = noise ? env.next : s;
+      assert.equal(node.type, type);
+      if (noise) {
+        assert.equal(node.Q.value, .8);
+        assert.equal(s.buffer, sources[0].buffer);
+      }
+      assert.deepEqual(node.frequency.calls, hz.map((v, i) =>
+        i ? ['linear', v, s.end] : ['set', v, s.at]));
+      assert.deepEqual(env.gain.calls, [
+        ['set', 0, s.at], ['linear', peak, s.at + .002],
+        ['exp', .0001, s.end - .001], ['linear', 0, s.end],
+      ]);
+    }
+    check('bandpass', [760], .055, 0, short ? 75 : 145);
+    if (!short) check('highpass', [1650], .025, 42, 36);
+    check('triangle', [1320, 990], .075, 0, short ? 55 : 88);
+    if (!short) check('sine', [1980], .025, 0, 48);
+    ctx.advance(300);
+  }
+  assert.equal(ctx.buffers.length, 1);
+  a.dispose();
+});
+
+test('either reduced cue confirms once across the whole combat batch', () => {
+  const { a, ctx, sources } = device();
+  a.unlock(trusted);
+  for (const id of ['rest.fire', 'legacy.rivet']) {
+    const opts = { signal: new AbortController().signal, reduced: true };
+    const index = sources.length;
+    a.play(id, opts);
+    ctx.advance(100);
+    for (const cue of ['legacy.rivet', 'rest.fire', 'combat.break']) a.play(cue, opts);
+    assert.equal(sources.length, index + 1);
+    const tap = sources[index];
+    assert.deepEqual(tap.frequency.calls, [['set', 660, tap.at]]);
+    near(tap.end, tap.at + .075);
+  }
+  a.dispose();
+});
+
+test('fire and rivet partials meet their exact priority thresholds', () => {
+  for (const [id, priority] of [['rest.fire', 2], ['legacy.rivet', 3]]) {
+    for (const [i, filler] of ['combat.draw', 'combat.evade', 'combat.poison', 'combat.cut2'].entries()) {
+      const { a, sources } = device();
+      a.unlock(trusted);
+      for (let j = 0; j < 8; j++) a.play(filler, { delayMs: id === 'rest.fire' ? 42 : 0 });
+      const index = sources.length;
+      a.play(id);
+      const parts = sources.slice(index);
+      assert.equal(parts.length, Math.min(2, Math.max(0, priority - i)));
+      if (parts.length) assert.equal(parts[0].kind === 'tone' ? parts[0].type : parts[0].next.next.type,
+        id === 'rest.fire' ? 'bandpass' : 'triangle');
+      a.dispose();
+    }
+  }
+});
+
+test('a full pool of rivets yields immediately to combat impacts', () => {
+  const { a, sources } = device();
+  a.unlock(trusted);
+  for (let i = 0; i < 8; i++) a.play('legacy.rivet', { short: true });
+  for (const id of ['combat.break', 'combat.leak', 'combat.cut2']) a.play(id);
+  assert.equal(sources.filter(s => s.next).length, 8);
+  assert.equal(sources.slice(0, 8).filter(s => s.next).length, 2);
+  assert.ok(sources.slice(8).every(s => s.next && s.at === 1));
+  a.dispose();
+});
+
+test('36 alternating batches preserve simultaneous combat contacts and clear active and queued cues', t => {
+  let peak = 0, maxErrorMs = 0;
+  for (let i = 0; i < 36; i++) {
+    const { a, ctx, sources, events, doc } = device();
+    a.unlock(trusted);
+    const controller = new AbortController(), { signal } = controller;
+    const short = i % 2 === 1, base = ctx.currentTime, contact = short ? 74 : 235;
+    function play(id, delayMs = contact, offsets = [0, 0]) {
+      const index = sources.length;
+      a.play(id, { short, signal, delayMs });
+      const group = sources.slice(index);
+      assert.equal(group.length, offsets.length, id);
+      group.forEach((s, j) => {
+        maxErrorMs = Math.max(maxErrorMs, Math.abs((s.at - base) * 1000 - delayMs - offsets[j]));
+      });
+      const live = sources.filter(s => s.next);
+      for (const { at } of live) peak = Math.max(peak, live.filter(s => s.at <= at && at < s.end).length);
+      ctx.advance(1);
+      return group;
+    }
+    const fireOffsets = short ? [0] : [0, 42], rivetOffsets = short ? [0] : [0, 0];
+    play('rest.fire', 0, fireOffsets);
+    const rivet = play('legacy.rivet', contact, rivetOffsets);
+    const hits = [...play('combat.cut2'), ...play('combat.break'), ...play('combat.leak')];
+    play('combat.evade', contact, [0]);
+    if (!short) assert.equal(rivet[1].next, null);
+    assert.ok([rivet[0], ...hits].every(s => s.next));
+    play('rest.fire', 500, fireOffsets);
+    play('legacy.rivet', 700, rivetOffsets);
+    ctx.advance(contact);
+    assert.ok(sources.some(s => s.next && s.at < ctx.currentTime));
+    assert.ok(sources.some(s => s.next && s.at > ctx.currentTime));
+    switch (Math.floor(i / 2) % 6) {
+      case 0: a.setEnabled(false); break;
+      case 1: controller.abort(); break;
+      case 2: doc.hidden = true; emit(doc, 'visibilitychange'); break;
+      case 3: a.dispose(); break;
+      case 4: emit(events, 'blur'); break;
+      case 5: a.stop(); break;
+    }
+    assert.ok(sources.every(s => !s.next || (s.at <= ctx.currentTime && s.end <= ctx.currentTime + .012)));
+    ctx.advance(13);
+    assert.ok(sources.every(s => !s.next && !s.onended));
+    assert.equal(getEventListeners(signal, 'abort').length, 0);
+    a.dispose();
+  }
+  assert.equal(peak, 8);
+  assert.ok(maxErrorMs < 8);
+  t.diagnostic(JSON.stringify({ peak, maxErrorMs }));
+});
+
+// Opt in with the browser binary so the Node suite also runs on hosts without Chrome.
+const chrome = process.env.FULL ?? process.env.CHROME_BIN ?? process.env.CHROMIUM_BIN;
+if (chrome) test('offline fire and rivet renders are finite, audible and unclipped at both speeds', async t => {
+  const { openChromium } = await import('../browser/chromium.mjs');
+  const page = await openChromium(chrome, { entryPath: '/src/ui/audio-bus.js' });
+  t.after(page.close);
+  await page.command('Page.navigate', { url: page.url });
+  await page.until(url => location.href === url && document.readyState === 'complete', page.url);
+  const renders = await page.evaluate(async () => {
+    const { mountGameAudio } = await import('/src/ui/audio-bus.js');
+    const results = [];
+    for (const id of ['rest.fire', 'legacy.rivet']) for (const short of [false, true]) {
+      const ctx = new OfflineAudioContext(2, 12000, 48000);
+      // Schedule on the suspended offline graph before starting its one-shot render.
+      const adapter = new Proxy(ctx, { get(target, key) {
+        if (key === 'state') return 'running';
+        if (key === 'resume' || key === 'close') return () => {};
+        const value = target[key];
+        return typeof value === 'function' ? value.bind(target) : value;
+      } });
+      const bus = mountGameAudio({ events: new EventTarget(), createContext: () => adapter });
+      bus.unlock({ isTrusted: true });
+      bus.play(id, { short });
+      const buffer = await ctx.startRendering();
+      bus.dispose();
+      for (const channel of [0, 1]) {
+        const data = buffer.getChannelData(channel);
+        const peak = data.reduce((max, n) => Math.max(max, Math.abs(n)), 0);
+        results.push({ id, short, channel, peak, finite: data.every(Number.isFinite),
+          silentTail: data.subarray(-2400).every(n => n === 0) });
+      }
+    }
+    return results;
+  });
+  assert.equal(renders.length, 8);
+  for (const sample of renders) {
+    // Also catch a full-gain sample at the delayed ember onset.
+    assert.ok(sample.finite && sample.peak > 0 && sample.peak < .1 && sample.silentTail, JSON.stringify(sample));
+    if (sample.channel === 0) t.diagnostic(JSON.stringify(sample));
+  }
+});

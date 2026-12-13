@@ -53,6 +53,7 @@ const travelerModules = [...js('engine', 'traveler-run traveler-serialize'),
 const arcModules = [
   ...js('engine', 'arc-custody arc-escort arc-journal arc-read arc-run arc-story'),
   ...js('ui', 'arc-art arc-panels arc-presenter arc-stage arc-storage'),
+  ...js('ui', 'arc-faces arc-route-copy arc-legacy arc-memory'),
   ...js('worlds', 'arc-economy arc-story-content'),
   ...['panels', 'stage', 'art'].map(name => `/src/ui/styles/arc-${name}.css`),
 ];

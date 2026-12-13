@@ -14,7 +14,7 @@ import { FREQUENCY_JAM } from '../worlds/era-items.js';
 import { ACTIVE_KEEPSAKES, HAMLET_TRACKS, isTrainingCard, ROUTE_FREIGHT_IDS, upgradeRequirementHint } from '../worlds/hamlet-rules.js';
 import { classifyTowerCard, classifyTowerRelic, isMasterworkCard, isTowerCardUpgradable, TOWER_DEPTHS,
   towerAuthoredPack, towerCardDefinition, towerFloorPack, towerRelicDefinition } from '../worlds/tower-catalog.js';
-import { masterworkLoanFace, TOWER_CARDS, TOWER_CURSES, TOWER_STATUSES } from '../worlds/tower-keywords.js';
+import { masterworkLoanFace, masterworkRank, TOWER_CARDS, TOWER_CURSES, TOWER_STATUSES } from '../worlds/tower-keywords.js';
 import { getHeroClass } from '../worlds/heroes.js';
 import { TRAVELER_JOBS } from '../worlds/traveler-jobs.js';
 import { travelerIdentity, travelerLanguage } from './traveler-copy.js';
@@ -31,7 +31,9 @@ import { hamletMarkup, hamletScene, principalMax, toggleLoadout } from './hamlet
 import { cardMechanicDetails } from './reward-detail.js';
 import { formatRelicRules, modernRelicView } from './relic-format.js';
 import { label, translateReason, worldCopy } from './i18n.js';
-import { towerTranslator } from './tower-copy.js';
+import { effectiveFaceKey, storyFace } from './arc-faces.js';
+import { routeStrip as buildRouteStrip } from './arc-route-copy.js';
+import { forgeText, towerTranslator } from './tower-copy.js';
 import { artSlot, cardView, enemyIntentView, formatCardRules, smithDiff, statusesOf } from './viewmodel.js';
 import { eraRating } from './worlds-era-copy.js';
 import { eraEventOnNode, eraStory, eraText, storyParagraphs } from './worlds-era-story.js';
@@ -100,7 +102,7 @@ export function towerVaultMarkup(state, vm) {
     const face = print(card), lock = jobLockLabel(state.equippedJobId ?? state.heroId, card, locale);
     const name = `${face.name}${rest.length ? ` ×${rest.length + 1}` : ''}`;
     const sell = salvage('card', card.id);
-    if (!lock) return row(name, cardHint(base, card, locale) || face.rules, sell);
+    if (!lock) return row(name, cardHint(base, card, locale, undefined, vm.story && print) || face.rules, sell);
     return `<div class="hamlet-row traveler-vault-row" data-job-locked>
       <div><strong>${esc(name)}</strong><small class="traveler-lock">${esc(lock)}</small></div>
       <div class="traveler-vault-actions">${button('vault-card-inspect', esc(t('inspectVaultCard')),
@@ -136,7 +138,7 @@ export function towerLoadoutMarkup(state, vm, route, confirm = false) {
   const branches = validation.params?.firstClearBranches;
   const viability = needsVaultPick(validation) ? p(t('vaultPick')) : '';
   if (confirm) return summary + viability + p(t('principalQuote', principal, base.treasury - principal)) +
-    (face ? p(`${print(masterwork).name} · ${t('outboundRank', face.forgeRank)}`) : '') +
+    (face ? p([print(masterwork).name, t('outboundRank', face.forgeRank), vm.story && print(face).rules].filter(Boolean).join(' · ')) : '') +
     (branches ? branchOffer(t, branches, locale) : '');
   const pick = (key, id, name, detail, radio = false) => {
     const selected = radio ? (activeKeepsake ?? '') === id : loadout[key].includes(id);
@@ -158,7 +160,7 @@ export function towerLoadoutMarkup(state, vm, route, confirm = false) {
       const face = print(card), lock = jobLockLabel(state.equippedJobId ?? state.heroId, card, locale);
       if (lock) return field('vaultCardIds', card.id, face.name, lock, false, true);
       const rareCount = rareCards + Number(face.displayRarity === 'rare' && !vaultCardIds.includes(card.id));
-      return pick('vaultCardIds', card.id, face.name, cardHint(base, card, locale, { rareCount }) || face.rules);
+      return pick('vaultCardIds', card.id, face.name, cardHint(base, card, locale, { rareCount }, vm.story && print) || face.rules);
     }).join('')) : ''}
     ${base.vaultRelics.length ? panel(t('relics'), base.vaultRelics.map(id => {
       const tiers = relicIds.includes(id) ? relicTiers : [...relicTiers, classifyTowerRelic(id)];
@@ -359,7 +361,34 @@ function handFor(state, vm, subhand) {
   return discovery;
 }
 
-export function towerModel(state, locale, { subhand, dismissed, arcView } = {}) {
+function storyRoute(state, pack, arcView, locale, supplied) {
+  const leg = state.activeLeg;
+  if (leg?.routeKind !== 'chronicle' || leg.peaceful || leg.transit || pack?.layout !== 'climb11') return null;
+  if (supplied !== undefined) return supplied;
+  const { row, contract } = arcView;
+  const rows = Number.isInteger(row) ? towerMap(state).slice(row, row + 2)
+    .map(nodes => ({ row: nodes[0]?.r, types: nodes.map(node => node.type) })) : [];
+  return buildRouteStrip({ depth: leg.depthId, row, contract, rows, locale });
+}
+
+function installedRivet(leg, arcView, id) {
+  if (!id || leg?.depthId !== 'tower:22' || !['kiln:year10', 'kiln:rebel1'].includes(leg.routeId) ||
+      leg.peaceful || leg.transit || leg.routeKind !== 'chronicle' || arcView.pending?.kind === 'refit') return null;
+  const card = byId(leg.deck, id);
+  return card && arcView.legacy?.pairs?.some(pair => pair.id === id) &&
+    byId(arcView.legacy.cards ?? [], id)?.cardId === card.cardId ? id : null;
+}
+
+function rivetState(scene, instance, installed) {
+  const id = scene.combat ? scene.origin?.opening?.refitId : installed;
+  return !id || id !== instance.id ? 'none' : scene.combat && scene.tower?.refitUsed ? 'spent' : 'ready';
+}
+
+const rivetRule = (rivet, en) => rivet === 'ready' ? (en ? 'Rivet ready +3 Block' : '铆钉可用 +3 甲') :
+  rivet === 'spent' ? (en ? 'Rivet spent' : '铆钉已用') : '';
+
+export function towerModel(state, locale, { subhand, dismissed, arcView, routeStrip, storyInspector } = {}) {
+  if (arcView && locale === 'zh-CN') locale = 'zh';
   const t = towerTranslator(locale), view = hamletScene(state), leg = state.activeLeg;
   const { scene } = view, { kind, combat, address } = scene;
   const pack = towerFloorPack(leg?.packId), world = leg?.world, stars = pack?.star;
@@ -376,15 +405,30 @@ export function towerModel(state, locale, { subhand, dismissed, arcView } = {}) 
   const outfits = state.equippedJobId ? TRAVELER_JOBS.flatMap(job => [...job.starterCards, ...job.jobCards]) : [];
   const defs = [...new Map([...outfits, ...eraCardCatalog(view), ...(combat?.cards ?? []), ...towerDefinitions]
     .map(def => [def.id, def])).values()];
-  const { print, zone } = towerPrinter(view, locale, defs, ally);
+  const story = arcView && {
+    key: storyInspector?.key ?? JSON.stringify([arcView.campaignId, arcView.revision, leg?.legId]),
+    renderFace: (stack, options) => (storyInspector?.renderFace ?? cardVisual)(stack,
+      { ...options, surface: 'inspector', rivet: stack.rivet }),
+  };
+  const installed = story && !combat ? installedRivet(leg, arcView, storyInspector?.refitId) : null;
+  const { print, zone } = towerPrinter(view, locale, defs, ally, story, installed);
   const item = id => {
     // A projected contract can name material outside this Tower catalog.
     if (arcView?.contract && arcView.contract.itemId === id && !ROUTE_FREIGHT_IDS.includes(id) && !Object.hasOwn(freightRules, id)) {
-      return { name: t('cargo'), hooks: [] };
+      return { ...artSlot('treasure'), category: 'cargo', type: 'cargo', definitionId: id,
+        stackKey: `cargo:${id}`, typeLabel: t('cargo'), name: t('cargo'), hooks: [] };
     }
     return towerItem(id, locale, defs);
   };
   const pileZones = combat ? ['drawPile', 'discardPile', 'exhaustPile'].map(id => zone(id, combat[id])) : [];
+  const run = zone('run', view.deck), items = inspectorZone('items', view.items.map(item), t('items'));
+  let inspectorZones = [run, items, ...pileZones];
+  if (story) {
+    items.primary = 'relics';
+    const [draw, discard, exhaust] = combat ? pileZones : ['drawPile', 'discardPile', 'exhaustPile'].map(id =>
+      ({ id, name: label(locale, 'inspectorZone', id), available: false, disabledReason: locale === 'zh' ? '仅战斗中' : 'Combat only' }));
+    inspectorZones = [run, draw, discard, items, exhaust];
+  }
   const service = kind === 'junction' && leg.peaceful && eraPeacefulSite(world, stars);
   const outcome = arcView || dismissed === state.revision ? null : towerOutcome(state);
   const phase = combat ? 'combat' : outcome && kind === 'map' ? 'outcome' : ['event', 'shop', 'rest', 'endpoint'].includes(kind) ? 'node' : kind === 'clear' ? 'reward' : kind;
@@ -395,7 +439,15 @@ export function towerModel(state, locale, { subhand, dismissed, arcView } = {}) 
       world === 'preview' ? 'previewBoundary' : world ?? 'base',
     floor: authored ? depth.floor : leg?.routeKind === 'chronicle' && world === 'kiln' ? TOWER_DEPTHS[leg.depthId].floor : floors[world] ?? 20,
     maxHp: view.maxHP, print, item, cards: [], entities: [],
-    inspectorZones: [zone('run', view.deck), inspectorZone('items', view.items.map(item), t('items')), ...pileZones] };
+    inspectorZones, ...(story && { story, routeStrip: storyRoute(state, pack, arcView, locale, routeStrip),
+      relicCount: items.stacks.reduce((n, stack) => n + (stack.category === 'relic' ? stack.count : 0), 0),
+      previewUpgrade: card => print(upgradeInstance(card)),
+    }) };
+  // Keep the live scene private. The battle preview receives its own engine state.
+  if (story) {
+    const { seed, ...publicView } = view;
+    vm.view = combat ? { ...publicView, scene: { kind, r: scene.r } } : publicView;
+  }
   if (kind === 'minigame') return { ...vm, band: 'minigame' };
   if (!leg) return vm;
   if (combat) return towerBattleModel(state, vm, battleEvent, defs, pileZones, arcView);
@@ -594,11 +646,13 @@ function unlockHint(base, kind, item, locale, counts) {
   const lang = hamletLocale(locale), track = HAMLET_TRACKS[need.trackId];
   return towerTranslator(locale)('unlock', campBuildingName(track.buildingId, locale), track.name[lang], need.level);
 }
-function cardHint(base, card, locale, counts) {
+function cardHint(base, card, locale, counts, storyPrint) {
   const t = towerTranslator(locale);
   if (isMasterworkCard(card.cardId)) {
     const face = masterworkLoanFace(card, base.tracks.instruction);
-    return [t('forgeRank', card.forgeRank ?? 0), t('masterworkGate'), face && t('outboundRank', face.forgeRank)].filter(Boolean).join(' · ');
+    return [t('forgeRank', card.forgeRank ?? 0), storyPrint && storyPrint(card).rules, t('masterworkGate'),
+      face && t('outboundRank', face.forgeRank), storyPrint && face && face.forgeRank !== card.forgeRank && storyPrint(face).rules]
+      .filter(Boolean).join(' · ');
   }
   return unlockHint(base, 'card', card, locale, counts);
 }
@@ -616,7 +670,7 @@ function towerItem(id, locale, defs) {
   return itemView(id, locale, defs);
 }
 
-function copyCard(def, instance, defs, locale, heroId, hpLossCount) {
+function copyCard(def, instance, defs, locale, heroId, hpLossCount, storyScene) {
   const t = towerTranslator(locale);
   const view = { ...cardView(def, instance.id, defs, locale, heroId),
     mechanicDetails: cardMechanicDetails(def, locale),
@@ -624,6 +678,18 @@ function copyCard(def, instance, defs, locale, heroId, hpLossCount) {
   const plate = def.effects.find(effect => effect.status === 'temper-plate');
   const base = plate ? formatCardRules({ ...def, effects: def.effects.filter(effect => effect !== plate) }, defs, locale) : view.rules;
   const rank = instance.forgeRank ?? 0;
+  if (def.masterwork && storyScene) {
+    const remaining = def.masterworkRemaining;
+    const effectiveRank = masterworkRank(instance) + Number(remaining != null && storyScene.tower.temperUpgrades.includes(instance.id));
+    // forgeText takes base damage, never the already empowered combat hit.
+    const baseDef = remaining == null ? def : byId(storyScene.combat.cards, def.id);
+    const damage = baseDef.effects.find(effect => effect.type === 'attack').amount;
+    const text = forgeText({ rank: effectiveRank, remaining, damage, nextRank: rank + 1, locale });
+    return { ...view, upgraded: false, forgeRank: rank, effectiveRank, masterworkRemaining: remaining,
+      name: remaining == null ? `${view.name} +${rank}` : view.name,
+      micro: remaining == null ? text.micro : remaining ? t('charges', def.effects[0].amount, remaining) : text.rules,
+      rules: text.rules, next: text.next, mechanicDetails: [] };
+  }
   if (def.masterwork) {
     const damage = def.effects[0].amount;
     const badge = def.masterworkRemaining == null ? t('forgeRank', rank) : t('charges', damage, def.masterworkRemaining);
@@ -678,7 +744,89 @@ export function towerInspectorZone(id, instances, { name, print, zone }) {
   return { id, name, count: instances.length, stacks };
 }
 
-function towerPrinter(view, locale, defs, ally) {
+function upgradeInstance(card) {
+  return isMasterworkCard(card.cardId) ? { ...card, upgraded: false, forgeRank: masterworkRank(card) + 1 } :
+    { ...card, upgraded: true };
+}
+
+// The old picker can request both upgrade dimensions. Normalize before either
+// printer sees the instance, including ordinary cards with a stray forge rank.
+function printableInstance(card) {
+  if (isMasterworkCard(card.cardId)) return { ...card, upgraded: false };
+  if (!Object.hasOwn(card, 'forgeRank')) return card;
+  const { forgeRank, ...ordinary } = card;
+  return ordinary;
+}
+
+function storyPrinter(view, locale, defs, ally, installed) {
+  const { scene, heroId } = view, { combat } = scene;
+  const old = cardPrinter(view, locale, defs, ally);
+  const print = card => {
+    const instance = printableInstance(card);
+    if (!localCard(instance.cardId)) return old.print(instance);
+    const def = resolveCardDefinition(byId(defs, instance.cardId), instance.upgraded);
+    return copyCard(def, instance, defs, locale, heroId, undefined, scene);
+  };
+
+  function project(id, card) {
+    const instance = printableInstance(card), local = localCard(instance.cardId);
+    const active = combat && byId(combat.cards, instance.cardId);
+    const def = active && resolveTowerCardDef(scene, instance);
+    const effective = def?.flags.upgraded ? { ...instance, upgraded: true } : instance;
+    // A single ordinary copy preserves its printer's variant, countdown and
+    // origin metadata before the final aggregation, even for same-name cards.
+    const printed = !local ? old.zone(id, [effective]).stacks[0] : def ?
+      copyCard({ ...def, art: byId(defs, def.id)?.art }, instance, defs, locale, heroId, scene.tower.hpLossCount, scene) :
+      print(instance);
+    const { id: ignored, ...stack } = printed;
+    let paymentMode;
+    if (active && byId(combat.hand, instance.id)) {
+      const { cost, hpCostBreakdown, mode } = inspectTowerPlay(scene, instance.id, null);
+      const { bloodHp, selfHp, painHp } = hpCostBreakdown;
+      paymentMode = mode === 'stance' ? mode : undefined;
+      stack.cost = cost;
+      if (bloodHp) stack.bloodCost = bloodHp;
+      if (selfHp + painHp) stack.hpCost = selfHp + painHp;
+      const t = towerTranslator(locale);
+      if (mode === 'stance') Object.assign(stack, { micro: t('stanceFace'), rules: `${t('stanceFace')}. ${t('stanceRule')}` });
+      if (bloodHp) stack.micro = t('bloodFace', bloodHp);
+    } else if (def?.selfHpCost) stack.hpCost = def.selfHpCost;
+    // Explicit variant fields override catalog defaults, including a zero or
+    // null cost. An explicitly absent price must stay absent on the C3 face.
+    for (const field of ['cost', 'micro', 'rules', 'keywords', 'bloodCost', 'hpCost']) {
+      if (Object.hasOwn(card, field)) stack[field] = card[field];
+    }
+    const face = storyFace(instance, stack);
+    if (Object.hasOwn(card, 'cost')) {
+      face.cost = card.cost;
+      stack.unplayable = card.cost === null ? towerTranslator(locale)('unplayable') : card.cost === undefined ? '—' : null;
+    }
+    const rivet = rivetState(scene, instance, installed);
+    const attachment = card.attached ?? card.attachment;
+    // Use untranslated variant inputs for the public detail/focus key. The
+    // ordinary printer key already identifies the definition's effects and
+    // countdown. Local changes are rank, charges, payment and temper state.
+    const variant = effectiveFaceKey({ ...face, rivet, attachment,
+      micro: card.micro, rules: card.rules, keywords: card.keywords });
+    const stackKey = JSON.stringify([local ? 'tower-card' : 'normal-card', card.cardId, Boolean(card.upgraded),
+      card.forgeRank ?? 0, stack.effectiveRank, card.variant, paymentMode, stack.stackKey, variant]);
+    const { id: omitted, ...publicFace } = face;
+    const rules = [face.rules, rivetRule(rivet, locale === 'en')].filter(Boolean).join(' · ');
+    return { ...stack, ...publicFace, rules, category: 'card', definitionId: card.cardId, rivet,
+      publicKey: stackKey, stackKey: JSON.stringify([stackKey, effectiveFaceKey({ ...face, rivet, attachment })]) };
+  }
+
+  const zone = (id, instances) => {
+    const result = inspectorZone(id, instances.map(card => project(id, card)), label(locale, 'inspectorZone', id));
+    result.stacks = result.stacks.map(({ publicKey, ...stack }) => ({ ...stack, stackKey: publicKey }));
+    if (id === 'drawPile') result.stacks.sort(stackKeyOrder);
+    return result;
+  };
+  return { print, zone };
+}
+
+function towerPrinter(view, locale, defs, ally, story, installed) {
+  if (story) return storyPrinter(view, locale, defs, ally, installed);
   const old = cardPrinter(view, locale, defs, ally);
   const print = instance => localCard(instance.cardId) ?
     copyCard(resolveCardDefinition(byId(defs, instance.cardId), instance.upgraded), instance, defs, locale, view.heroId) : old.print(instance);
@@ -689,10 +837,13 @@ function towerPrinter(view, locale, defs, ally) {
 }
 
 function upgradeDetail(vm, instance) {
-  const { locale, print } = vm, t = towerTranslator(locale);
+  const { locale, print } = vm;
   const def = towerCardDefinition(instance.cardId, vm.view.heroId);
-  if (def.masterwork) return `${print(instance).name} → ${print({ ...instance, forgeRank: (instance.forgeRank ?? 0) + 1 }).name}`;
-  if (localCard(def.id)) return print({ ...instance, upgraded: true }).rules;
+  if (def.masterwork) {
+    const before = print(instance), after = print(upgradeInstance(instance));
+    return vm.story ? `${before.name} · ${before.rules} → ${after.name} · ${after.rules}` : `${before.name} → ${after.name}`;
+  }
+  if (localCard(def.id)) return print(upgradeInstance(instance)).rules;
   return smithDiff(def, eraCardCatalog(vm.view), locale);
 }
 function towerEffectsText(vm, effects, choice) {
@@ -939,7 +1090,8 @@ function towerBattleModel(state, vm, battleEvent, defs, pileZones, arcView) {
     const checked = first.targetMode === 'single-enemy' && first.legalTargets.length ?
       inspectTowerPlay(scene, instance.id, first.legalTargets[0], combatItems) : first;
     const def = resolveTowerCardDef(scene, instance);
-    const card = localCard(def.id) ? copyCard({ ...def, art: byId(defs, def.id)?.art }, instance, defs, locale, heroId, scene.tower.hpLossCount) :
+    const card = localCard(def.id) ? copyCard({ ...def, art: byId(defs, def.id)?.art }, instance, defs, locale, heroId,
+      scene.tower.hpLossCount, arcView && scene) :
       print(scene.tower.temperUpgrades.includes(instance.id) ? { ...instance, upgraded: true } : instance);
     const stance = checked.mode === 'stance';
     const { bloodHp, hpBefore, hpAfter, selfHp, painHp, blockedByLethal } = checked.hpCostBreakdown;
@@ -959,17 +1111,16 @@ function towerBattleModel(state, vm, battleEvent, defs, pileZones, arcView) {
       explicitTarget: def.id === FREQUENCY_JAM.id, repeatable: checked.targetMode !== 'single-enemy',
       temper: def.temper };
     if (!arcView) return face;
-    const rivet = scene.origin?.opening?.refitId === instance.id ? scene.tower.refitUsed ? 'spent' : 'ready' : 'none';
+    const rivet = rivetState(scene, instance);
     const en = locale === 'en';
     const hint = def.id === 'doubt' ? (en ? 'Weak 1 next turn' : '下轮虚弱 1') : '';
-    const rivetText = rivet === 'ready' ? (en ? 'Rivet ready +3 Block' : '铆钉可用 +3 甲') :
-      rivet === 'spent' ? (en ? 'Rivet spent' : '铆钉已用') : '';
+    const rivetText = rivetRule(rivet, en);
     const name = face.upgraded && !face.name.endsWith('+') ? face.name + '+' : face.name;
     return { ...face, name, rivet, hint, hpCost: hpNeeded - 1,
       keywords: [...face.keywords, ...(face.keywordDetails ?? []).map(k => k.text), ...[hpForecast, rivetText, hint].filter(Boolean)] };
   });
   const guard = arcView?.contract?.accepted && arcView.choices?.find(c => c.intent?.op === 'guard' || c.key.split('/').includes('guard'));
-  const storyBattle = arcView && { forecast,
+  const storyBattle = arcView && { forecast, routeStrip: vm.routeStrip,
     energyRule: t('nextEnergyRule'),
     drawRule: combat.hand.some(c => c.cardId === 'overheat') ? t('overheatRule') : '',
     token: `${arcView.campaignId}:${arcView.revision}`,
@@ -1003,7 +1154,7 @@ export function towerCombatPreview(state, vm, card, targetId) {
   const custom = authoredStatuses.flatMap(id => playerStatusesApplied[id] ? [towerStatusText(t, id, playerStatusesApplied[id])] : []);
   const plate = playerStatusesApplied['temper-plate'];
   for (const id of ['temper-plate', ...authoredStatuses]) delete playerStatusesApplied[id];
-  const common = eraCombatPreview(view, card, targetId, locale, () => ({ ...trace, playerStatusesApplied }));
+  const common = eraCombatPreview(vm.story ? { ...view, scene: state.activeLeg.scene } : view, card, targetId, locale, () => ({ ...trace, playerStatusesApplied }));
   if (trace.playable && trace.mode === 'stance') {
     const lineText = [card.hpForecast, t('stancePlay', trace.blockGain)].filter(Boolean).join(' · ');
     return { ...common, lineText, compactText: lineText };

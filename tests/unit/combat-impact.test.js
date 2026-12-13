@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { dispatchWithOutcome } from '../../src/engine/run.js';
 import { deepFreeze } from '../../src/engine/types.js';
-import { deriveCombatImpact } from '../../src/ui/combat-impact.js';
+import { deriveCombatImpact, deriveStoryImpact } from '../../src/ui/combat-impact.js';
 import { proportionsFixtures } from '../fixtures/proportions.js';
 
 const { states } = proportionsFixtures();
@@ -195,4 +195,145 @@ test('fatal enemy fact proves its source, not later attacks or a guessed damage 
   const burn = setup([[attack(9)]], 1);
   burn.combat.hand.push({ id: 'temp-1', cardId: 'cinder-burn', upgraded: false });
   assert.deepEqual(cues(burn).lunges, []);
+});
+
+const play = { type: 'PLAY_CARD', targetId: 'enemy-1', cardInstanceId: 'card-11' };
+function hit(ordinal, hp0, raw = 4, b0 = 0, targetId = 'enemy-1', sourceId = 'player') {
+  const blocked = Math.min(b0, raw);
+  const hpLoss = Math.min(hp0, raw - blocked);
+  return { kind: 'attack', ordinal, raw, hp0, hp1: hp0 - hpLoss, b0, b1: b0 - blocked,
+    blocked, hpLoss, targetId, sourceId };
+}
+const incoming = (block, raw = 8) => hit(0, 80, raw, block, 'player', 'enemy-1');
+const twin = [hit(0, 33), hit(1, 29)];
+function story(contacts, { action = play, pace = 'standard', reduced, ...extra } = {}) {
+  return deriveStoryImpact(deepFreeze({ event: { action }, evidence: { contacts, verified: true, ...extra }, pace, reduced }));
+}
+const attacks = plan => plan.frames.filter(f => f.kind === 'attack');
+const ids = plan => plan.sounds.map(s => s.id);
+
+for (const [pace, fast] of [['standard', false], ['fast', true]]) {
+  test(pace + ' W0 steps, sounds and hard window are independent of the legacy contact key', () => {
+    const plan = story(twin, { pace });
+    const [first, second] = fast ? [32, 74] : [135, 235];
+    assert.equal(plan.durationMs, fast ? 95 : 375);
+    assert.deepEqual(plan.frames.map(f => f.ms), [0, fast ? 0 : 60, first, second]);
+    assert.equal(plan.frames[0].fly, !fast);
+    assert.deepEqual(attacks(plan).map(f => [f.ordinal, f.hp, f.label, f.heavy]),
+      [[0, 29, '−4', false], [1, 25, '−4', true]]);
+    assert.deepEqual(plan.sounds.map(s => [s.id, s.ms, s.short]),
+      [['combat.play', 0, fast], ['combat.cut1', first, fast], ['combat.cut2', second, fast]]);
+    assert.ok(second - first >= (fast ? 32 : 70));
+    const many = story(Array.from({ length: 5 }, (_, i) => hit(i, 33 - i * 4)), { pace });
+    assert.deepEqual(attacks(many).map(f => f.ms), fast ? [18, 33, 48, 63, 78] : [105, 152.5, 200, 247.5, 295]);
+    const lethal = story([hit(0, 2), hit(1, 0)], { pace });
+    assert.deepEqual(attacks(lethal).map(f => [f.ms, f.hp, f.label]), [[first, 0, '−2']]);
+    assert.deepEqual(ids(lethal), ['combat.play', 'combat.cut1']);
+  });
+
+  test(pace + ' smoke plays only observed gain, then END spends it', () => {
+    const block = { ordinal: 0, kind: 'block', sourceId: 'player', targetId: 'player', hp0: 70, hp1: 70,
+      b0: 0, b1: 7, raw: null, blocked: null, hpLoss: 0 };
+    const plan = story([block], { pace, cues: [{ cardId: 'smoke-step', intent0: 8, intent1: 6 }] });
+    assert.deepEqual(plan.frames.slice(1).map(f => f.ms), fast ? [12, 25, 50] : [55, 100, 185]);
+    assert.deepEqual(ids(plan), ['combat.play', 'combat.evade', 'combat.block']);
+    assert.equal(plan.frames[2].label, 'Weak 8 → 6');
+    assert.equal(plan.frames[3].zh, '+7 甲 · 预计全挡');
+    assert.deepEqual(attacks(plan), []);
+    const [contact] = attacks(story([hit(0, 70, 6, 7, 'player', 'enemy-1')], { action: end, pace }));
+    assert.deepEqual([contact.hp, contact.block, contact.zh, contact.label], [70, 1, '全挡 6 · 余 1', 'Blocked 6 · 1 left']);
+  });
+
+  test(pace + ' F29 requires actual injection and source-specific bell evidence', () => {
+    const source = { kind: 'enemy', id: 'horn-vigil', enemyInstanceId: 'enemy-1' };
+    const inject = { operation: 'inject', cardId: 'doubt', cardInstanceId: 'temp-1', pile: 'discardPile', source };
+    const plan = story([], { action: end, pace, cues: [inject] });
+    assert.deepEqual(plan.frames.map(f => f.ms), fast ? [12, 76] : [70, 270]);
+    assert.equal(plan.frames[0].anchor, 'enemy-1');
+    assert.deepEqual(story([], { action: end, cues: [{ ...inject, operation: 'immune' }] }).frames, []);
+    const contacts = [incoming(0, 5), hit(1, 75, 5, 0, 'player', 'enemy-1')];
+    const options = { action: end, pace, cues: [{ source }] };
+    const bells = story(contacts, options);
+    assert.deepEqual(attacks(bells).map(f => [f.bellIndex, f.hp]), [[1, 75], [2, 70]]);
+    assert.deepEqual(bells.sounds.filter(s => s.id === 'combat.bell').map(s => s.ms), fast ? [32, 74] : [135, 235]);
+    assert.ok(!ids(bells).some(id => id.includes('cut')));
+    assert.equal(story(contacts, { ...options, reduced: true }).frames[0].zh, '5+5 · 两击');
+    assert.ok(!ids(story(contacts, { action: end })).includes('combat.bell'));
+  });
+}
+
+test('shield absorption, break and real loss use the same instant, never a zero-block break', () => {
+  const full = story([hit(0, 33, 6, 7)]);
+  assert.equal(attacks(full)[0].label, 'Block 6 · 1 left');
+  assert.ok(ids(full).includes('combat.block'));
+  for (const [block, label, secondary, sounds] of [
+    [8, '挡 8 · 破盾', '', ['combat.break']],
+    [5, '挡 5', '−3 HP', ['combat.break', 'combat.leak']],
+    [0, '−8', '', ['combat.leak']],
+  ]) {
+    const plan = story([incoming(block)], { action: end });
+    const [f] = attacks(plan);
+    assert.deepEqual([f.zh, f.secondary, f.block, f.hp, f.broken], [label, secondary, 0, 72 + block, block > 0]);
+    assert.deepEqual(ids(plan), ['combat.cut1', ...sounds]);
+    assert.ok(plan.sounds.every(s => s.ms === f.ms));
+  }
+});
+
+test('enemy starts stagger in standard and preserve order on a shared fast frame', () => {
+  const contacts = [incoming(3), hit(1, 75, 7, 0, 'player', 'enemy-2')];
+  for (const pace of ['standard', 'fast']) {
+    const plan = story(contacts, { action: end, pace });
+    assert.deepEqual(attacks(plan).map(f => [f.ms, f.hp]), [[pace === 'fast' ? 32 : 135, 75], [pace === 'fast' ? 32 : 395, 68]]);
+    assert.equal(plan.durationMs, pace === 'fast' ? 95 : 635);
+  }
+  const sweep = story([hit(0, 10), hit(1, 10, 4, 0, 'enemy-2')]);
+  assert.deepEqual(sweep.sounds.slice(1).map(s => s.pan), [-.35, .35]);
+});
+
+test('poison lethal and thorns bind only to resolved entities', () => {
+  const tick = { ...hit(0, 2), sourceId: null, kind: 'poison' };
+  const plan = story([tick, incoming(0)], { action: end });
+  assert.deepEqual(ids(plan), ['combat.poison']);
+  assert.equal(plan.frames[0].ms, plan.sounds[0].ms);
+  const reflect = story([twin[0], { ...incoming(0), kind: 'thorns', ordinal: 1 }]);
+  assert.equal(reflect.frames.at(-1).targetId, 'player');
+  assert.equal(reflect.frames.at(-1).ms, 135);
+  assert.ok(ids(reflect).includes('combat.leak'));
+});
+
+test('failed reconciliation discards the entire trace and reduced keeps one static total', () => {
+  const changes = [{ targetId: 'enemy-1', hp0: 33, hp1: 26, b0: 2, b1: 0 }];
+  const plan = story(twin, { verified: false, changes, summary: 'net' });
+  assert.equal(plan.summary, 'net');
+  assert.deepEqual(plan.frames.map(f => [f.kind, f.hp, f.label]), [['net', 26, '−7 HP']]);
+  assert.deepEqual(ids(plan), ['combat.play']);
+  const reduced = story(twin, { reduced: true });
+  assert.deepEqual(ids(reduced), ['confirm']);
+  assert.equal(reduced.durationMs, 0);
+  assert.deepEqual(reduced.frames.map(f => [f.static, f.hits, f.secondary]), [[true, 2, '−8 HP']]);
+  for (const type of ['SELECT_CARD', 'CANCEL', 'INVALID']) {
+    assert.deepEqual(story(twin, { action: { type } }), { frames: [], sounds: [], durationMs: 0, summary: null });
+  }
+});
+
+test('public cues need no battlefield and are deduplicated per purchase, arrival or hand', () => {
+  for (const act of [1, 2, 3]) {
+    const plan = story([], { action: null, cues: [{ kind: 'door', act }, 'map.door', 'draw', 'draw'] });
+    assert.equal(plan.sounds[0].act, act);
+    assert.deepEqual(ids(plan), ['map.door', 'combat.draw']);
+    assert.deepEqual(plan.frames, []);
+  }
+  assert.deepEqual(ids(story([], { action: null, cues: ['shop.pay', 'reward.take'] })), ['shop.pay']);
+  assert.deepEqual(ids(story([], { action: null, cues: ['reward.take'] })), ['reward.take']);
+});
+
+test('guard needs a visible gain and late enemy block still has a complete window', () => {
+  const guard = { type: 'ARC', op: 'guard' };
+  const changes = [{ targetId: 'player', b0: 0, b1: 4, hp0: 80, hp1: 80 }];
+  assert.deepEqual(ids(story([], { action: guard, changes })), ['combat.block']);
+  assert.deepEqual(ids(story([], { action: guard })), []);
+  const plan = story([incoming(0), { kind: 'block', ordinal: 1, targetId: 'enemy-2', sourceId: 'enemy-2',
+    hp0: 13, hp1: 13, b0: 0, b1: 3, blocked: null, hpLoss: 0 }], { action: end });
+  assert.equal(plan.frames.at(-1).ms, 395);
+  assert.equal(plan.durationMs, 635);
 });

@@ -2465,6 +2465,10 @@ if (arc) {
 } else render();
 
 function canLeave(target) {
+  return !modal.open && allowsTransition(target);
+}
+
+function allowsTransition(target) {
   // The router asks this same guard for in-place Camp/Story view changes.
   // Those preserve the live session and never authorize a host handoff.
   const sameHost = target?.mode === 'worlds';
@@ -2475,7 +2479,7 @@ function canLeave(target) {
     (target.hash === '' && entry?.identity === 'away'));
   const idle = !signal.aborted && !blocked() && !invalidated &&
     !loadingReturns && !booting && !away && !frozen && !document.hidden && document.visibilityState !== 'hidden' &&
-    !modal.open && !inspectorDialog.open && !offer && !contacts.size && !decisionPress && !armedEnd &&
+    !inspectorDialog.open && !offer && !contacts.size && !decisionPress && !armedEnd &&
     gestureState.mode === 'idle' && !gestureState.selectedId && !pendingProjection && !storyChanged();
   if (!idle) return false;
   const campVisit = entry?.kind === 'camp' && (target?.mode === 'tavern' || target?.mode === 'custom');
@@ -2494,7 +2498,8 @@ function storySettled() {
 }
 
 function safeForUpdate() {
-  return !root.inert && renderedHash === location.hash && canLeave() &&
+  return !root.inert && renderedHash === location.hash &&
+    (!modal.open || modal.dataset.sheet === 'preferences') && allowsTransition() &&
     (entry?.kind === 'camp' || view?.scene === 'finished');
 }
 

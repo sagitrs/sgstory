@@ -1515,7 +1515,7 @@ test('idle Camp gates Settings, coverage, pointer activity, freeze and update sa
   document.dispatchEvent(new Event('pointercancel'));
   p.click('settings', true);
   assert.equal(p.host.canLeave(), false);
-  assert.equal(p.host.safeForUpdate(), false);
+  assert.equal(p.host.safeForUpdate(), true);
   assert.equal(bound[0], p.elements.get('.worlds-sheet'));
   assert.match(bound[0].innerHTML, /data-release-panel="dev"/);
   p.click('close-sheet', true);
@@ -1527,6 +1527,30 @@ test('idle Camp gates Settings, coverage, pointer activity, freeze and update sa
   assert.equal(p.host.safeForUpdate(), true);
   window.dispatchEvent(new Event('pagehide'));
   assert.equal(p.host.safeForUpdate(), false);
+});
+
+test('only preferences permits updates on idle Camp and still blocks navigation', async t => {
+  const p = await mount(t, { real: idleCamp(), hash: '#camp' });
+  const sheet = p.elements.get('.worlds-sheet');
+  const inspector = p.elements.get('.inspector');
+  p.click('open-settings', true);
+  assert.equal(sheet.open, true);
+  assert.equal(sheet.dataset.sheet, 'preferences');
+  assert.equal(p.host.safeForUpdate(), true);
+  assert.equal(p.host.canLeave(), false);
+  assert.equal(p.host.canLeave({ mode: 'tavern' }), false);
+  inspector.showModal();
+  assert.equal(p.host.safeForUpdate(), false);
+  inspector.close();
+  p.click('close-sheet', true);
+  for (const id of ['hamlet-building-hearth-infirmary', 'hamlet-vault']) {
+    p.click(id, true);
+    assert.equal(sheet.open, true);
+    assert.notEqual(sheet.dataset.sheet, 'preferences');
+    assert.equal(p.host.safeForUpdate(), false);
+    p.click('close-sheet', true);
+  }
+  assert.deepEqual(p.writes, []);
 });
 
 test('Camp recommendation rechecks the public track and opens the original confirmation path', async t => {
@@ -1602,6 +1626,8 @@ test('idle Camp allows Tavern and Sandbox visits while away, pending or recoveri
     assert.equal(p.host.safeForUpdate(), false);
     p.click('settings', true);
     assert.equal(p.elements.get('.worlds-sheet').open, true);
+    assert.equal(p.elements.get('.worlds-sheet').dataset.sheet, 'preferences');
+    assert.equal(p.host.safeForUpdate(), false);
     for (const target of campDestinations) assert.equal(p.host.canLeave(target), false, target.mode);
     assert.deepEqual(p.writes, []);
   }
@@ -1705,6 +1731,10 @@ test('router retains Story ownership across pause, Camp and resume with the same
   assert.equal(p.host.priority.kind, 'paused');
   for (const target of campDestinations) assert.equal(p.host.canLeave(target), true, target.mode);
   assert.equal(p.host.safeForUpdate(), false);
+  p.click('open-settings', true);
+  assert.equal(p.elements.get('.worlds-sheet').open, true);
+  assert.equal(p.host.safeForUpdate(), false);
+  p.click('close-sheet', true);
   p.click('resume-story', true);
   await settled();
   assert.deepEqual(visits, ['#camp', '']);

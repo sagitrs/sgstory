@@ -13,7 +13,7 @@ import { KILN_SAVE_KEY } from '../../src/ui/kiln-storage.js';
 import { SAVE_KEY } from '../../src/ui/storage.js';
 import { WORLDS_SAVE_KEY } from '../../src/ui/worlds-era-storage.js';
 import { portalOrigin } from '../fixtures/portal-origin.mjs';
-import { at, bell, choose, policy, poolFor, root, until, verdict } from '../fixtures/sandbox-policy.js';
+import { at, bell, bossPrintings, choose, poolFor, root, until, verdict } from '../fixtures/sandbox-policy.js';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
 import { assertSandbox, card, closeModal, control, install, modal, monitor, navigate, press, raw, ready, target, text, viewport, waitModal, writes } from './worlds.mjs';
@@ -115,6 +115,100 @@ const hitRects = p => p.evaluate(() => [...document.querySelectorAll('.bands but
 const singleEvent = 'tower/act2:f24/event/orchard-receipts/base';
 const atStop = (state, kind, r, options) => until(state, s => at(s, kind, r), options);
 const seeded = (pool, lab = null) => createSandboxRun({ runId: 'browser-sandbox', seed: 0, pool, lab });
+
+// Q: check the sandbox prices independently of the Story endpoint.
+const defaultQuotes = {
+  'zh-CN': ['决斗 · 活塞巨像 · 78 HP', '交付 · 王冠铁砧 · 封印炉芯 (30 金币) + 50 金币 贡金'],
+  en: ['Duel · Piston Colossus · 78 HP', 'Deliver · Crown Anvil · Sealed Forge Core (30G) + 50G Tribute'],
+};
+const endpointFamilies = {
+  kiln: ['活塞巨像', 'Piston Colossus', '王冠铁砧', 'Crown Anvil'],
+  sovereign: ['碎晶君主', 'Sovereign of Shards', '棱晶槽', 'Prism Socket'],
+  F24: ['守堰人瓦尔娜', 'Varna of the Weir', '堰口', 'Weir Intake'],
+  F25: ['执重人奥伦', 'Orrun of the Counterweight', '林冠吊篮', 'Canopy Cradle'],
+  F26: ['双账守人涅里斯', 'Neris, Keeper of the Two Ledgers', '合账池', 'Ledger Basin'],
+  F27: ['晨更绞盘', 'Dawn Capstan', '桥钟座', 'Bridge Bell Seat'],
+  F28: ['接岗哨机', 'Takeover Sentinel', '城钟座', 'Keep Bell Seat'],
+  F29: ['司钟衡机', 'Bell Arbiter', '末钟座', 'Final Bell Seat'],
+};
+const familyOf = id => id.startsWith('era/f21-') || id.startsWith('tower/kiln:') ? 'kiln' :
+  id.startsWith('era/f22-') ? 'sovereign' : `F${id.split('/')[1].split(':')[1].slice(1)}`;
+const visible = (p, selector) => p.evaluate(s => [...document.querySelectorAll(s)]
+  .filter(el => el.checkVisibility({ visibilityProperty: true, opacityProperty: true }))
+  .map(el => el.innerText.trim()), selector);
+async function accessible(p, role, expected) {
+  const { nodes } = await p.command('Accessibility.getFullAXTree');
+  const names = nodes.filter(n => !n.ignored && n.role.value === role).map(n => n.name.value);
+  for (const name of expected) assert.ok(names.includes(name), JSON.stringify({ name, names }));
+}
+
+async function endpointNames(p, untouched) {
+  await viewport(p, 390, 844);
+  for (const locale of languages) for (const typed of ['', '0', '42']) {
+    await open(p, null, locale);
+    await p.evaluate(value => {
+      const seed = document.querySelector('#custom-seed');
+      seed.value = value;
+      seed.dispatchEvent(new Event('input', { bubbles: true }));
+    }, typed);
+    await clean(p);
+    await p.tap(control('start-custom')); await ready(p, 'map');
+    const state = await snapshot(p);
+    assert.equal(state.schema, 'custom/3');
+    assert.equal(typeof state.seed, 'number');
+    if (typed) assert.equal(state.seed, Number(typed));
+    assert.deepEqual(await visible(p, `${quote} p`), defaultQuotes[locale], `${locale} seed="${typed}"`);
+    await accessible(p, 'StaticText', defaultQuotes[locale]);
+  }
+
+  const mixed = createSandboxRun({ schema: 'custom/4', rules: 'sandbox-job-mix/1', jobCatalog: 'traveler-jobs/1',
+    loot: { jobIds: ['rogue', 'warrior'], includeLocal: false }, seed: 0 });
+  for (const saved of [createSandboxRun({ seed: 0 }), mixed]) {
+    await open(p, saved, 'zh-CN');
+    const bytes = await raw(p, KEY);
+    assert.equal((await snapshot(p)).schema, saved.schema);
+    await click(p, 'settings'); await waitModal(p);
+    await click(p, 'lang-en', modal); await closeModal(p);
+    assert.deepEqual(await visible(p, `${quote} p`), defaultQuotes.en);
+    assert.deepEqual(await writes(p), [['storage', 'setItem', LOCALE_KEY]]);
+    assert.equal(await raw(p, KEY), bytes);
+    await open(p, saved, saved === mixed ? 'en' : 'zh-CN', setupPath);
+    const zh = saved !== mixed;
+    const setupBytes = await raw(p, KEY);
+    await setOpen(p, kind('boss'));
+    for (const [family, names] of Object.entries(endpointFamilies)) {
+      const boss = bossPrintings.find(b => familyOf(b.id) === family);
+      await tap(p, `[data-encounter-details="${boss.id}"]`); await waitModal(p);
+      const details = await visible(p, `${modal} .drawer-content p`);
+      const expected = [`${zh ? '决斗' : 'Duel'}: ${names[zh ? 0 : 1]} · ${ENCOUNTER_CATALOG.endpointProfiles[boss.id].hp} HP`,
+        `${zh ? '交付' : 'Deliver'}: ${names[zh ? 2 : 3]}`];
+      for (const line of expected) assert.ok(details.includes(line), JSON.stringify({ line, details }));
+      await accessible(p, 'StaticText', expected);
+      await closeModal(p);
+    }
+    await clean(p);
+    assert.equal(await raw(p, KEY), setupBytes);
+  }
+
+  for (const [family, names] of Object.entries(endpointFamilies)) {
+    const boss = bossPrintings.find(b => familyOf(b.id) === family);
+    const state = atStop(seeded(poolFor(boss.id)), 'endpoint', 11);
+    const { duel, deliver } = customQuotes(state);
+    for (const locale of languages) {
+      const zh = locale === 'zh-CN', [person, object] = zh ? [names[0], names[2]] : [names[1], names[3]];
+      await open(p, state, locale);
+      const lines = await visible(p, `${quote} p`);
+      assert.equal(lines[0], `${zh ? '决斗' : 'Duel'} · ${person} · ${duel.hp} HP`);
+      assert.equal(lines[1].split(' · ')[1], object);
+      assert.deepEqual(await visible(p, '.worlds-targets strong'), [person, object]);
+      assert.equal(await text(p, `${target(duel.championId)} strong`), person);
+      assert.equal(await text(p, `${target(deliver.facilityId)} strong`), object);
+      await accessible(p, 'button', [`${person} ${zh ? '人物' : 'Character'}`, `${object} ${zh ? '物件' : 'Fixture'}`]);
+      await clean(p);
+    }
+  }
+  assert.deepEqual(await baseline(p), untouched);
+}
 
 async function matrix(p, untouched) {
   const oneDoor = atStop(seeded(poolFor(bell, { event: [singleEvent] })), 'map', 6);
@@ -325,7 +419,7 @@ async function race(a, b) {
   assert.notEqual(await has(a, '.save-conflict[open]'), await has(b, '.save-conflict[open]'));
 }
 
-const server = await portalOrigin();
+const server = await portalOrigin({ cacheControl: 'no-store' });
 const a = await openChromium(binary, { url: server.url, touchPoints: 2 });
 try {
   const b = await a.newPage();
@@ -341,16 +435,20 @@ try {
   await install(a, '{"untouched":"story bytes"}', 'en');
   const untouched = await baseline(a);
   assert.ok(untouched.every(Boolean));
+  // Full Chrome focuses the second race tab and stalls touch dispatch on hidden pages.
+  await a.command('Page.bringToFront');
   await matrix(a, untouched);
+  await endpointNames(a, untouched);
   await runScenarios(a);
   await race(a, b);
   assert.deepEqual(await baseline(a), untouched);
   assert.deepEqual(await baseline(b), untouched);
   assert.deepEqual(a.errors, []); assert.deepEqual(b.errors, []);
-  assert.ok(server.requests.every(r => r.method === 'GET' && r.path.startsWith('/sgstory/') && !/[?#]/.test(r.path)));
+  assert.ok(server.requests.every(r => r.method === 'GET' && (r.path === '/favicon.ico' ||
+    r.path.startsWith('/sgstory/') && !/[?#]/.test(r.path))));
   if (dir) {
     assert.equal(new Set(pngs).size, 48);
     await writeFile(await artifact('paths.txt'), `HEAD ${git('rev-parse', 'HEAD')}\nTree ${git('rev-parse', 'HEAD^{tree}')}\n${pngs.join('\n')}\n`);
   }
-  console.log(`Sandbox: 48 geometry states${dir ? ' / 48 PNGs' : ''}, 44×44px controls, zero overflow, 0.00px aim shift, v3 owner flow, isolated bytes, race; ${((performance.now() - time) / 1000).toFixed(2)}s.`);
+  console.log(`Sandbox: 6 default starts, 8 bilingual endpoint families, read-only custom/3+4, 48 geometry states${dir ? ' / 48 PNGs' : ''}, 44×44px controls, zero overflow, 0.00px aim shift, v3 owner flow, isolated bytes, race; ${((performance.now() - time) / 1000).toFixed(2)}s.`);
 } finally { await a.close(); await server.close(); }

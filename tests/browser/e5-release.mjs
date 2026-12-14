@@ -109,6 +109,7 @@ async function open(ctx, p, pin, mode, selector, path = pin.path(mode)) {
   assert.ok(rows.some(r => r.type === 'Document'));
   for (const row of rows) {
     if (!/^https?:/.test(row.url)) continue;
+    if (row.url === new URL('/favicon.ico', ctx.base).href) continue;
     assert.ok(row.url.startsWith(ctx.base), row.url);
     const file = row.type === 'Document' ? pin.path(mode) : row.url.slice(ctx.base.length);
     if (file === 'sw.js' || file === 'favicon.ico') continue;

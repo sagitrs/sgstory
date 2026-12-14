@@ -16,7 +16,8 @@ import { cup, forgeSeed, openCup, perfectForge, table } from '../fixtures/tavern
 import { act, embark, start } from '../fixtures/traveler-policy.js';
 import { towerReachable } from '../../src/engine/tower-run.js';
 import { travelerTowerView } from '../../src/engine/traveler-run.js';
-import { portalOrigin } from '../fixtures/portal-origin.mjs';
+import { portalOrigin, watch } from '../fixtures/portal-origin.mjs';
+import { cupRoutes, directOpen } from './e5-lobby.mjs';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
 import { control, navigate, press, viewport } from './worlds.mjs';
@@ -28,7 +29,7 @@ const auditOnly = process.argv[2] === '--audit-only';
 const racesOnly = process.argv[2] === '--races-only';
 const cacheOnly = process.argv[2] === '--bfcache-only';
 const auditPath = process.argv[auditOnly ? 3 : 2];
-const bin = process.env.CHROMIUM_BIN ?? 'chromium';
+const bin = process.env.CHROME_BIN ?? process.env.CHROMIUM_BIN ?? 'chromium';
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 let dir, captureHead, captureTree;
 if (auditPath && !racesOnly && !cacheOnly) {
@@ -44,7 +45,7 @@ if (auditPath && !racesOnly && !cacheOnly) {
 const hashes = [];
 const camp = '[data-portal-camp]', lobby = '.tavern-lobby', tableView = '[data-testid$="-table"]';
 const receiptView = '[data-testid$="-receipt"]', modal = '#tavern-sheet[open]';
-const protectedKeys = [WORLDS_SAVE_KEY, CUSTOM_SAVE_KEY, 'sgstory.run.v1', 'sgstory.kiln.v1'];
+const protectedKeys = ['sgstory.worlds.v2', 'sgstory.custom.v2', WORLDS_SAVE_KEY, CUSTOM_SAVE_KEY, 'sgstory.run.v1', 'sgstory.kiln.v1'];
 const campaign = start(10, 'warrior');
 const leg = embark(campaign, { principal: 50 });
 const away = act(leg, 'select-node', towerReachable(travelerTowerView(leg))[0].id);
@@ -62,8 +63,35 @@ function storyRecord(state) {
   return { ...sealedPages, [WORLDS_SAVE_KEY]: towerEnvelopeFor(serializeTraveler(sealed, { readPage: (id, i) => sealedPages[towerPageKey(id, i)] })) };
 }
 
+// W0 statically imports exactly these three scripts. Retire that exception
+// as soon as the host changes. E4's route-only watcher cannot grant Cup art.
 async function instrument(p) {
-  watchHosts(p);
+  const routes = await cupRoutes(p);
+  // Partition the request stream between the existing host and table guards.
+  const stream = cinema => ({ ...p, on: (event, receive) => p.on(event, row => {
+    if (event === 'Network.requestWillBeSent') {
+      const url = new URL(row.request.url);
+      const path = url.pathname.replace(/^\/sgstory\//, '/');
+      const eager = /^\/src\/ui\/pantheon-(art|audio|fx)\.js$/.test(path);
+      if (directOpen && eager) {
+        assert.equal(row.type, 'Script');
+        assert.equal(row.request.method, 'GET');
+        assert.equal(url.href, new URL('.' + path, row.documentURL).href);
+        assert.equal(url.origin, new URL(p.url).origin);
+        return;
+      }
+      const table = eager || path === '/src/ui/table-cinema.js' || path.startsWith('/assets/art/pantheon/');
+      if (table !== cinema && row.type !== 'Document') return;
+    }
+    receive(row);
+  }) });
+  watchHosts(stream(false));
+  watch(stream(true), { source: ({ type, request, loaderId }) => {
+    const cupRoute = routes.get(loaderId);
+    if (type === 'Document') return { mode: new URL(request.url).pathname.replace(/^\/sgstory\//, '/') };
+    assert.ok(cupRoute?.key && /^\/(sgstory\/)?tavern\.html$/.test(cupRoute.path), JSON.stringify([cupRoute, request.url]));
+    return { mode: '/tavern.html', committed: '/tavern.html', phase: 'table', gameId: cup, routeKey: cupRoute.key };
+  } });
   await observeHosts(p);
 }
 const raw = (p, key) => p.evaluate(k => hostAudit.bytes()[k] ?? null, key);
@@ -94,6 +122,23 @@ async function step(p, id) {
   await p.until(() => !document.querySelector('[data-pending], [data-checking]'));
   assert.equal((await read(p))?.revision, revision + 1, id);
 }
+// Return the sole committing control so held-admission tests can capture
+// the actual pending surface (including the selected job) before queuing.
+async function opening(p, order, job = 'warrior') {
+  const id = 'play-' + order;
+  if (directOpen) {
+    if (job !== 'warrior') await click(p, 'practice-' + job);
+    return id;
+  }
+  const baseline = await raw(p, TAVERN_KEY);
+  await click(p, id);
+  await ready(p, control('job-confirm'));
+  await click(p, 'job-' + job);
+  assert.equal(await raw(p, TAVERN_KEY), baseline);
+  assert.equal(await p.evaluate(() => document.querySelector('[data-control="job-confirm"]').dataset.job), job);
+  return 'job-confirm';
+}
+
 async function chooseSeed(p, ...seeds) {
   await p.evaluate(seeds => {
     const native = crypto.getRandomValues.bind(crypto);
@@ -267,15 +312,18 @@ async function cell(p, w, h, locale, mount) {
   await geometry(p);
   await click(p, 'tavern-close');
   assert.equal(await raw(p, TAVERN_KEY), null);
-  assert.deepEqual(await p.evaluate(() => {
+  const cupRow = await p.evaluate(selector => {
     const card = document.querySelector('[data-control="play-2"]').closest('article');
-    return [card.querySelector('h2').textContent, card.querySelector('.tavern-record').textContent];
-  }), locale === 'en' ? ['Pantheon Cup Duel', 'Tolerance Lv0 · 0/100 XP'] : ['诸神酒桌 · 塔罗酒诡', '酒量 Lv0 · 0/100 XP']);
+    return [card.querySelector('h2').textContent, card.querySelector(selector).textContent];
+  }, directOpen ? '.tavern-record' : '.tavern-row-best');
+  assert.deepEqual(cupRow, directOpen
+    ? locale === 'en' ? ['Pantheon Cup Duel', 'Tolerance Lv0 · 0/100 XP'] : ['诸神酒桌 · 塔罗酒诡', '酒量 Lv0 · 0/100 XP']
+    : locale === 'en' ? ['Pantheon Cup', 'Best —'] : ['诸神酒桌', '最佳 —']);
   await click(p, 'rules-2');
   assert.doesNotMatch(await p.evaluate(() => document.querySelector('#tavern-sheet').textContent), /Legacy Record|旧版记录/);
   await click(p, 'tavern-close');
   await chooseSeed(p, forgeSeed);
-  await step(p, 'play-1');
+  await step(p, await opening(p, 1));
   await ready(p, tableView);
   await step(p, 'mg-peek');
   await click(p, 'settings');
@@ -288,14 +336,23 @@ async function cell(p, w, h, locale, mount) {
     await click(p, 'settings');
     await click(p, `lang-${language}`);
     await click(p, 'tavern-close');
-    assert.deepEqual(await rectangles(p, controls), beforeLanguage, 'language preference moved a lobby control');
+    const afterLanguage = await rectangles(p, controls);
+    // W0's localized Return to F20 link is content-sized and right-aligned.
+    // Check its anchor in translation and its full box on the return trip.
+    if (directOpen && language !== (locale === 'en' ? 'en' : 'zh')) {
+      const anchor = ([x, y, width, height]) => [x + width, y, height];
+      assert.deepEqual(afterLanguage[0], (await rectangles(p, '.tavern-header a'))[0]);
+      assert.deepEqual(anchor(afterLanguage[0]), anchor(beforeLanguage[0]));
+      assert.deepEqual(afterLanguage.slice(1), beforeLanguage.slice(1));
+      await geometry(p);
+    } else assert.deepEqual(afterLanguage, beforeLanguage, 'language preference moved a lobby control');
   }
   assert.equal(await p.evaluate(() => document.querySelector('[data-control="play-2"]').getAttribute('aria-disabled')), 'true');
-  await click(p, 'tavern-abandon');
+  await click(p, directOpen ? 'tavern-abandon' : 'leave-1');
   await ready(p, modal);
   await click(p, 'tavern-close');
   assert.equal((await read(p)).revision, 1);
-  await click(p, 'tavern-resume');
+  await click(p, directOpen ? 'tavern-resume' : 'play-1');
   await shot(p, '03-tavern-forge-peek', w, h, locale);
   const forecast = await p.evaluate(() => document.querySelector('.forge-preview').textContent);
   await reload(p, tableView);
@@ -310,9 +367,8 @@ async function cell(p, w, h, locale, mount) {
   await shot(p, '04-tavern-forge-21-receipt', w, h, locale);
   assert.equal(tavernRules.replay((await read(p)).last).receipt.upgrade, 'practice-0');
   await click(p, 'forge-picker');
-  await click(p, 'practice-rogue');
   await chooseSeed(p, double.seed);
-  await step(p, 'play-2');
+  await step(p, await opening(p, 2, 'rogue'));
   await ready(p, '[data-testid="pantheon-table"]');
   await cupActions(p, double.commands);
   assert.match(await p.evaluate(() => document.querySelector('[data-cup-slot="2"]').textContent), /\+12/);
@@ -404,6 +460,7 @@ async function races(p, mount) {
       // Keep the writer's storage write unconfirmed while a fresh reader
       // attempts to load the same slot and the lobby consumes a storage event.
       await reload(p, prior);
+      if (id === 'play-1') id = await opening(p, 1);
       await observeTurns(p, true, TAVERN_KEY);
       const baseline = await readView(p), bytes = await raw(p, TAVERN_KEY);
       const boxes = await rectangles(p, 'button');
@@ -555,7 +612,7 @@ try {
   if (!auditOnly && !cacheOnly) {
     if (racesOnly) {
       await navigateTo(page, '/tavern.html', lobby);
-      await step(page, 'play-1'); // Establish the native store before holding admission.
+      await step(page, await opening(page, 1)); // Establish the native store before holding admission.
     }
     for (const mount of ['/', '/sgstory/']) await races(page, mount);
   }

@@ -12,13 +12,15 @@ import { LOCALE_KEY } from '../../src/ui/i18n.js';
 import { towerEnvelopeFor, towerPageKey, WORLDS_SAVE_KEY as STORY } from '../../src/ui/tower-storage.js';
 import { crownDoor, charcoal, decisionSeed, instantPool, printing } from '../fixtures/forge-overheat.js';
 import { at, poolFor, until } from '../fixtures/sandbox-policy.js';
-import { portalOrigin, watch } from '../fixtures/portal-origin.mjs';
+import * as driver from '../fixtures/e5-driver.mjs';
+import { checkHeat, oldForge, tavernFinish } from './e5-lobby.mjs';
+import { portalOrigin } from '../fixtures/portal-origin.mjs';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
 import { closeModal, control, embarkUI, monitor, navigate, press, raw, ready, reload, text, viewport, waitModal, writes } from './worlds.mjs';
 
 const started = performance.now();
-const bin = process.env.CHROMIUM_BIN ?? 'chromium';
+const bin = process.env.CHROME_BIN ?? process.env.CHROMIUM_BIN ?? 'chromium';
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const cwd = git('rev-parse', '--show-toplevel');
 const paths = [];
@@ -120,12 +122,21 @@ async function tryForge(p, key) {
   await ui(p, '[data-testid="forge-table"]');
 }
 async function topOfPicker(p) {
+  await press(p, '.sandbox-expert:not([open]) > summary');
+  await ui(p, '.sandbox-expert[open] .sandbox-minigames');
   await p.evaluate(() => document.querySelector('.sandbox-minigames').scrollIntoView({ block: 'center' }));
   await geometry(p, '.sandbox-minigames button, .sandbox-minigames label');
   assert.deepEqual(await p.evaluate(() => {
     const { width, height } = document.querySelector('.sandbox-minigames input').getBoundingClientRect();
     return [width, height];
-  }), [17, 17]);
+  }), [44, 44]); // E4's expert picker gives the checkbox itself the full hit area.
+}
+async function upgradeDetail(p, locale) {
+  await ui(p, '.forge-upgrade-detail');
+  if (!oldForge) {
+    assert.match(await text(p, '.worlds-sheet[open]'), locale === 'en' ? /Upgrade cost 0G/ : /升级费用 0 金/);
+    assert.equal(await p.evaluate(() => document.querySelectorAll('.forge-upgrade-detail section').length), 2);
+  }
 }
 async function verifyCell(p, width, height, locale) {
   await viewport(p, width, height);
@@ -137,6 +148,7 @@ async function verifyCell(p, width, height, locale) {
   await p.settled();
   await tryForge(p, STORY);
   const table = await geometry(p);
+  await checkHeat(p, 0, locale);
   assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.forge-intro p')].map(paragraph => {
     const range = document.createRange();
     range.selectNodeContents(paragraph);
@@ -150,7 +162,7 @@ async function verifyCell(p, width, height, locale) {
   assert.deepEqual(await writes(p), beforeCancel);
   stationary(table, await geometry(p));
   for (let i = 0; i < 5; i++) await move(p, 'mg-coal', STORY);
-  assert.equal(await text(p, '.forge-temperature'), '21°');
+  await checkHeat(p, 21, locale);
   assert.match(await text(p, '.forge-next'), /^>21° · /);
   await move(p, 'mg-take-out', STORY);
   stationary(table, await geometry(p));
@@ -160,7 +172,7 @@ async function verifyCell(p, width, height, locale) {
   assert.equal(new Set(choices).size, choices.length);
   assert.ok(choices.some(label => label.endsWith(' #1')));
   await click(p, 'forge-upgrade-0');
-  await ui(p, '.forge-upgrade-detail');
+  await upgradeDetail(p, locale);
   await geometry(p, '.worlds-sheet[open] button');
   await shot(p, '05-perfect-21-upgrade-detail', width, height, locale);
   const claimRaw = await raw(p, STORY);
@@ -223,9 +235,12 @@ async function verifyCell(p, width, height, locale) {
 
   await open(p, '/custom.html', locale, { [CUSTOM]: customCodec.encode(instant(decisionSeed)) }, 'minigame');
   for (let i = 0; i < 4; i++) await move(p, i ? 'mg-coal' : 'forge-back');
-  assert.equal(await text(p, '.forge-temperature'), '16°');
+  await checkHeat(p, 16, locale);
   assert.match(await text(p, '.forge-next'), /17–20°/);
-  assert.match(await text(p, '.forge-feedback'), new RegExp(`\\+${charcoal(decisionSeed)[3]}° · 16°$`));
+  if (!oldForge) {
+    const drawn = charcoal(decisionSeed)[3];
+    assert.ok((await text(p, '.forge-change')).endsWith(`${16 - drawn}° → 16° (+${drawn}°)`));
+  } else assert.match(await text(p, '.forge-feedback'), new RegExp(`\\+${charcoal(decisionSeed)[3]}° · 16°$`));
   assert.match(await text(p, '.forge-values'), /^\+5\s+\+6$/);
   stationary(stable, await geometry(p));
   await shot(p, '04-decision-16deg', width, height, locale);
@@ -255,6 +270,24 @@ async function verifyCell(p, width, height, locale) {
   await click(p, 'forge-picker');
   await ready(p, 'setup');
   assert.deepEqual(await storageWrites(p, STORY), []);
+  assert.equal(await raw(p, STORY), story);
+
+  // The same perfect temperature must still require an explicit instance
+  // and confirmation outside Tavern, including after a cold claim reload.
+  let perfect = instant(decisionSeed);
+  for (let i = 0; i < 5; i++) perfect = dispatchCustom(perfect, ['mg-coal']);
+  await open(p, '/custom.html', locale, { [CUSTOM]: customCodec.encode(perfect) }, 'minigame');
+  await checkHeat(p, 21, locale);
+  await move(p, 'mg-take-out');
+  await reload(p, 'minigame');
+  const claim = await customState(p), bytes = await raw(p, CUSTOM);
+  const id = claim.scene.view.upgrades[0].instanceId;
+  await click(p, 'forge-claim');
+  await click(p, 'forge-upgrade-0');
+  await upgradeDetail(p, locale);
+  assert.equal(await raw(p, CUSTOM), bytes);
+  await move(p, 'forge-award-0');
+  assert.deepEqual(await customState(p), dispatchCustom(claim, ['mg-claim', id]));
   assert.equal(await raw(p, STORY), story);
 
   await open(p, '/custom.html', locale, { [CUSTOM]: customCodec.encode(regular) }, 'map');
@@ -301,11 +334,11 @@ async function concurrency(p) {
 
   const second = await browser.newPage(), passive = await browser.newPage();
   try {
-    watch(passive);
+    await driver.sourceLedger(passive, '/');
     await monitor(passive);
     await navigate(passive, '/custom.html');
     await ready(passive, 'minigame');
-    watch(second);
+    await driver.sourceLedger(second, '/');
     await monitor(second);
     await navigate(second, '/custom.html');
     await ready(second, 'minigame');
@@ -359,7 +392,8 @@ async function concurrency(p) {
     localStorage.setItem(key, bytes);
     dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
   }, CUSTOM, customCodec.encode(away));
-  await p.until(() => document.querySelector('.forge-stoker')?.textContent.includes('armed'));
+  await p.until(old => old ? document.querySelector('.forge-stoker')?.textContent.includes('armed') :
+    document.querySelector('.forge-preview')?.textContent.includes('Stoker +2°'), oldForge);
 
   await open(p, '/custom.html', 'en', { [CUSTOM]: customCodec.encode(regular) }, 'map');
   await move(p, 'node-3-0');
@@ -379,7 +413,7 @@ async function concurrency(p) {
 }
 
 try {
-  watch(browser);
+  await driver.sourceLedger(browser, '/');
   await monitor(browser);
   for (const [width, height] of [[350, 740], [360, 640], [390, 844]]) {
     for (const locale of ['zh-CN', 'en']) {
@@ -388,6 +422,9 @@ try {
     }
   }
   await concurrency(browser);
+  const tavern = await browser.newPage();
+  try { await tavernFinish(driver, tavern); }
+  finally { await tavern.closePage(); }
   assert.deepEqual(browser.errors, []);
   if (dir) {
     assert.equal(paths.length, 36);

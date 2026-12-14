@@ -1,0 +1,89 @@
+.forge-stage.forge-table {
+  --coal-light: #f0c4a1;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: clamp(3px, .8vh, 9px);
+  padding: 6px 10px;
+  font-size: .82rem;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  background: radial-gradient(ellipse at 32% 32%, #573025, transparent 54%), #251919;
+  box-shadow: inset 0 0 0 3px #201212, inset 0 0 0 4px #604131;
+  overflow-wrap: anywhere;
+}
+.forge-stage[data-heat="amber"] { --coal-light: #ffb33e; }
+.forge-stage[data-heat="danger"] { --coal-light: #ff9069; }
+.forge-stage[data-heat="perfect"] { --coal-light: #ffdf77; }
+.forge-stage[data-heat="overheat"] { --coal-light: #ff9985; background: #271f21; }
+.forge-stage .forge-readout {
+  display: grid;
+  grid-template-columns: 55% 45%;
+  align-items: center;
+  flex: 1 0 90px;
+  width: min(100%, 38rem);
+  margin: auto;
+}
+.forge-stage .forge-kiln { width: 100%; max-height: 24vh; pointer-events: none; }
+.forge-stage [data-forge-fx="sparks"] { transform-origin: 64px 52px; }
+.forge-stage [data-forge-fx="hammer"] { transform-origin: 220px 37px; }
+.forge-stage [data-forge-fx="fragments"] { transform-origin: 167px 60px; }
+.forge-stage[data-heat="overheat"] [data-forge-fx="embers"] { opacity: 0; }
+.forge-stage .forge-readout .forge-temperature {
+  display: block;
+  color: var(--coal-light);
+  font-size: clamp(2rem, 6vh, 4rem);
+  line-height: 1;
+}
+.forge-stage .forge-readout .forge-band { color: var(--coal-light); font-size: .85rem; margin: 2px 0; }
+.forge-stage .forge-now { display: block; color: var(--coal-light); }
+.forge-stage .forge-scale {
+  position: relative;
+  margin: 4px auto 1.55em;
+  width: min(90%, 32rem);
+  flex: 0 0 8px;
+  background: #0e0c0d;
+  outline: 1px solid #94674d;
+}
+.forge-stage .forge-scale i {
+  display: block;
+  height: 100%;
+  transform-origin: left;
+  background: linear-gradient(90deg, #ad5237, var(--coal-light));
+}
+.forge-stage .forge-scale span {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+}
+.forge-stage .forge-scale span::before {
+  display: block;
+  content: "";
+  width: 2px;
+  height: 11px;
+  background: #ffebc5;
+  margin: 0 auto 2px;
+}
+.forge-stage .forge-fuel {
+  display: grid;
+  grid-template-columns: 44px 1fr minmax(5em, 32%);
+  align-items: center;
+  gap: 4px;
+  width: min(100%, 32rem);
+  margin-inline: auto;
+}
+.forge-stage .forge-fuel button:is(:active, :hover, :focus) { transform: none; }
+.forge-stage .forge-fuel button { color: var(--coal-light); font-size: 1.25rem; }
+.forge-stage .forge-values { font-size: .85rem; word-spacing: .15em; }
+.forge-stage .forge-preview mark { padding: .1em .4em; background: #ffcd83; color: #281711; border-radius: 4px; }
+.forge-stage small { font-size: .74rem; color: #eed0b5; }
+.forge-stage .forge-change { min-height: 1.2em; color: #ffdcab; }
+@media (max-height: 690px), (max-width: 370px) {
+  .forge-stage.forge-table { gap: 3px; padding: 5px 7px; font-size: .76rem; }
+  .forge-stage .forge-readout { flex-basis: 78px; }
+  .forge-stage .forge-kiln { max-height: 15vh; }
+  .forge-stage .forge-fuel :is(.forge-values, .forge-next) { font-size: .74rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .forge-stage [data-forge-fx] { animation: none; transition: none; }
+}

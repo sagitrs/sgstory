@@ -1,7 +1,5 @@
-import { FORGE_OVERHEAT } from './forge-overheat.js';
-import { DWARVEN_VEIN_DIG_V2 } from './dwarven-vein-dig.js';
-import { KILN_CUP_DUEL } from './kiln-cup-duel.js';
-import { arcTower, quoteArc } from './arc-run.js';
+import { G2c } from './cup-version.js';
+import { arcTower, cupDeparture, quoteArc } from './arc-run.js';
 import { joinHeld, legacyView } from './arc-custody.js';
 import { escortView } from './arc-escort.js';
 import { storyRelics } from './arc-story.js';
@@ -49,26 +47,23 @@ function recallPreview(s, tower) {
 function visibleDoors(tower, hints) {
   const leg = tower.activeLeg;
   const nodes = towerReachable(tower);
-  let game, gameCol;
+  const games = new Map();
   if (nodes[0]?.r === 6 && leg.world === 'kiln' && leg.routeKind === 'chronicle') {
     const ledger = tower.chronicleLedger, route = ledger.routes[leg.routeKey];
     const row = route.rows.at(-1);
     const projected = row?.r === 6 ? route : { ...route, rows: [...route.rows, { r: 6, done: false }] };
-    const at = col => towerMinigameEntry({ ...tower, activeLeg: { ...leg, scene: { kind: 'event', r: 6, col } },
-      chronicleLedger: { ...ledger, routes: { ...ledger.routes, [leg.routeKey]: projected } } });
-    // Both doors share one door salt. Query the first coordinate once.
-    game = at(nodes[0].col);
-    if (game) gameCol = nodes[0].col;
-    else if (nodes.length === 2) {
-      gameCol = nodes[1].col;
-      game = { 'tower:21': KILN_CUP_DUEL, 'tower:22': DWARVEN_VEIN_DIG_V2, 'tower:23': FORGE_OVERHEAT }[leg.depthId];
+    const chronicleLedger = { ...ledger, routes: { ...ledger.routes, [leg.routeKey]: projected } };
+    for (const { col } of nodes) {
+      const activeLeg = { ...leg, scene: { kind: 'event', r: 6, col } };
+      games.set(col, towerMinigameEntry({ ...tower, activeLeg, chronicleLedger }));
     }
   }
   return nodes.map(({ id, type, r, col }) => {
+    const game = games.get(col);
     const event = type === 'event' && [3, 6].includes(r) ?
       currentTowerEvent({ ...tower, activeLeg: { ...leg, scene: { kind: 'event', r, col } } }) : null;
-    if (event) hints.set(id, { eventId: event.id, ...(col === gameCol && { gameId: game }) });
-    if (col === gameCol && game) return { id, type: 'minigame', riskKey: 'minigame', gainKey: 'minigame' };
+    if (event) hints.set(id, { eventId: event.id, ...(game && { gameId: game }) });
+    if (game) return { id, type: 'minigame', riskKey: 'minigame', gainKey: 'minigame' };
     const gainKey = { normal: 'gold', elite: 'gold', endpoint: 'gold', rest: 'safe', shop: 'material', event: 'card' }[type];
     return { id, type: type === 'normal' ? 'fight' : type, riskKey: type, gainKey };
   });
@@ -156,7 +151,11 @@ export function readArc(s, { tower, quote, recall }) {
   } else switch (scene) {
     case 'camp':
       add(verb('infirmary-aid'));
-      for (const id of towerDestinations(tower)) add(verb('embark', id, { routeKind: 'chronicle' }));
+      for (const id of towerDestinations(tower)) {
+        const intent = verb('embark', id, { routeKind: 'chronicle' });
+        if (s.rules === 'arc/2' && cupDeparture(s, intent)) intent.cupGameId = G2c;
+        add(intent);
+      }
       for (const id of towerCommissionPacks(tower)) add(verb('embark', id, { routeKind: 'commission' }), { option: 'commission' });
       for (const jobId of tower.unlockedJobIds) if (job !== jobId) add({ type: 'SWITCH_JOB', jobId });
       for (const id of Object.keys(HAMLET_TRACKS)) add(verb('upgrade-track', id));

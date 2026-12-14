@@ -1,0 +1,53 @@
+/* F22 deployment surface. Pure CSS: no imports, URLs, bitmaps or fonts. */
+.deployment-choice {
+  display: grid; gap: 8px; min-width: 0; padding: 10px 12px; color: #fff3e3;
+  border: 1px solid #9e7152; border-radius: 10px;
+  background: linear-gradient(180deg, #3a2822, #2a1e1a);
+}
+.deployment-lead { margin: 0; color: #f0cfb4; font-size: .875rem; line-height: 1.3; }
+.deployment-options {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px; margin: 0; padding: 0; list-style: none;
+}
+.deployment-option {
+  display: grid; gap: 3px; align-content: start; box-sizing: border-box;
+  width: 100%; min-width: 44px; min-height: 44px; padding: 8px 10px;
+  border: 1px solid #9e7152; border-radius: 8px; background: #372620;
+  color: inherit; text-align: start; font: inherit; cursor: pointer;
+}
+.deployment-option:hover { border-color: #ffce83; }
+.deployment-option:focus-visible { outline: 2px solid #ffce83; outline-offset: -3px; }
+.deployment-option-title { color: #ffce83; font-weight: 700; font-size: .95rem; }
+.deployment-option-stats { font-weight: 700; font-variant-numeric: tabular-nums; }
+.deployment-option-bonus { color: #92fbe1; font-size: .8rem; }
+.deployment-option-body { color: #f0cfb4; font-size: .8rem; line-height: 1.3; }
+.deployment-badge {
+  display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px;
+  min-height: 24px; padding: 4px 10px; border: 1px solid #9e7152;
+  border-radius: 999px; background: #2d211c; color: #fff3e3; font-size: .8125rem;
+}
+.deployment-badge-label {
+  color: #92fbe1; font-size: .72rem; font-weight: 700;
+  letter-spacing: .04em; text-transform: uppercase;
+}
+.deployment-badge-pick { color: #ffce83; font-weight: 700; }
+.deployment-badge-note { color: #cbb3a0; }
+.deployment-trigger {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0;
+  padding: 10px 12px; border: 1px solid #92fbe1; border-inline-start-width: 4px;
+  border-radius: 8px; background: #17302e; color: #e8fff8;
+  animation: deployment-glow 640ms ease-out 1;
+}
+.deployment-trigger-label {
+  color: #92fbe1; font-size: .75rem; font-weight: 700;
+  letter-spacing: .04em; text-transform: uppercase;
+}
+.deployment-trigger-line { font-weight: 700; font-variant-numeric: tabular-nums; }
+@keyframes deployment-glow {
+  from { box-shadow: 0 0 0 0 #92fbe1aa; }
+  to { box-shadow: 0 0 0 8px #92fbe100; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .deployment-trigger { animation: none; }
+  .deployment-option { transition: none; }
+}

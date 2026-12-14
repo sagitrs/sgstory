@@ -7,6 +7,7 @@ import { join, relative, resolve } from 'node:path';
 import { cupTier, PANTHEON_PAIRS } from '../../src/engine/pantheon-cup-duel.js';
 import { tavernRules } from '../../src/engine/tavern.js';
 import { minigameControl } from '../../src/ui/minigame-view.js';
+import { tableResult } from '../../src/ui/table-result.js';
 import { TAVERN_KEY, tavernCodec } from '../../src/ui/tavern-storage.js';
 import { claim, cupCommands, double, trial } from '../fixtures/pantheon-cup.js';
 import { cup, openCup, readCup, trainedCup } from '../fixtures/tavern.js';
@@ -183,9 +184,14 @@ async function verifyState(p, name, state, locale) {
   }
   if (name === 'result') {
     assert.deepEqual([end.xpStart, end.xpGain, end.xpEnd, end.gold], [85, 15, 100, 0]);
-    assert.match(body, /Lv3\s*→\s*Lv4/);
+    const { xp } = tableResult({ host: 'tavern', receipt: end, locale });
+    assert.deepEqual([xp.tierBefore.level, xp.level], [3, 4]);
+    assert.deepEqual(xp.unlocks.map(({ type, amount, value }) => [type, amount, value]),
+      [['max-tipsy', 2, 21], ['hand-cap', 1, 5]]);
+    assert.match(body, /Lv4\b/);
     assert.match(body, /85\s*→\s*100.*\+15/);
-    assert.match(body, zh ? /上限 21.*手牌上限 5/ : /Max Tipsy 21.*Hand Cap 5/);
+    assert.equal(xp.lines.length, 4);
+    for (const line of xp.lines) assert.ok(body.includes(line), line);
     await enabled('again');
   }
 }

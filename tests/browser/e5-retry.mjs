@@ -611,6 +611,7 @@ async function sandbox({ h, p, prefix, locale }) {
     });
     const store = await h.monitor(tab);
     await tab.command('Page.navigate', { url: new URL(prefix + 'custom.html#sandbox', p.url).href });
+    await click(tab, '.sandbox-expert summary');
     await ready(tab, '#custom-seed');
     await tab.evaluate(() => {
       const input = document.querySelector('#custom-seed');

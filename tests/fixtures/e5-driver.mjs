@@ -19,12 +19,37 @@ export const matrix = samples.flatMap(v => (v.width === 360
   ? ['standard', 'safe', 'scale', 'reduced', 'combined'] : ['standard']).map(mode => ({ ...v, mode })));
 export const chromeBinary = () => process.env.CHROME_BIN || process.env.CHROMIUM_BIN || 'chromium';
 
+// Chromium reports an implicit icon miss as both a response and a network log.
+// The shared CDP driver appends each event to errors after invoking listeners.
+function trackPageErrors(page) {
+  const misses = new Set();
+  function ignore(event) {
+    queueMicrotask(() => {
+      const index = page.errors.indexOf(event);
+      if (index !== -1) page.errors.splice(index, 1);
+    });
+  }
+  page.on('Network.responseReceived', event => {
+    if (event.type === 'Other' && event.response.status === 404 && new URL(event.response.url).pathname === '/favicon.ico') {
+      misses.add(event.requestId);
+      ignore(event);
+    }
+  });
+  page.on('Log.entryAdded', event => {
+    const { source, networkRequestId } = event.entry;
+    if (source === 'network' && misses.delete(networkRequestId)) ignore(event);
+  });
+  return page;
+}
+
 export async function openChromium(binary = chromeBinary(), options) {
   const p = await launch(binary, options);
   try {
     p.version = (await p.command('Browser.getVersion')).product;
     assert.match(p.version, /Chrome\/144\./);
-    return p;
+    const { newPage } = p;
+    p.newPage = async () => trackPageErrors(await newPage());
+    return trackPageErrors(p);
   } catch (error) {
     await p.close();
     throw error;
@@ -290,10 +315,17 @@ async function sourceChecks(prefix) {
     ledger.commit({ url: new URL(prefix + file, p.url), routeKey: 'first' });
     const host = ['worlds.html', 'custom.html', 'tavern.html'].includes(file);
     const reject = path => assert.throws(() => request(path), /Unexpected/);
-    for (const path of [...css, 'src/engine/cup-version.js', 'src/ui/forge-stage.js', 'src/ui/dig-stage.js'])
+    const story = ['', 'index.html', 'worlds.html'].includes(file);
+    request('src/ui/table-packages.js');
+    for (const path of ['src/engine/cup-version.js', 'src/ui/table-labels.js'])
+      host || story ? request(path) : reject(path);
+    for (const path of ['src/engine/arc-journal-v2.js', 'src/ui/story-cup.js'])
+      story ? request(path) : reject(path);
+    for (const path of [...css, 'src/ui/forge-stage.js', 'src/ui/dig-stage.js',
+      'src/ui/table-motion.js', 'src/ui/table-result.js', 'src/ui/cup-risk.js'])
       host ? request(path) : reject(path);
-    for (const [owner, path] of [['worlds.html', 'src/engine/arc-journal-v2.js'],
-      ['custom.html', 'src/ui/sandbox-table.js'], ['tavern.html', 'src/ui/tavern-retry.js']])
+    for (const [owner, path] of [['worlds.html', 'src/ui/deployment-view.js'], ['worlds.html', 'src/ui/story-table.js'],
+      ['custom.html', 'src/ui/sandbox-table.js'], ['tavern.html', 'src/ui/tavern-retry.js'], ['tavern.html', 'src/ui/tavern-lobby.js']])
       file === owner ? request(path) : reject(path);
     for (const game of [null, 'forge-overheat/1', 'dwarven-vein-dig/2', 'kiln-cup-duel/1', 'kiln-cup-duel/2']) {
       ledger.table(game);

@@ -76,8 +76,9 @@ const storyModules = [
       worlds-era-storage worlds-era-view worlds-era-story worlds-era-copy floor-pack-view portal-copy portal-routes portal-view custom-copy custom-storage relic-format reward-detail`)];
 const launcher = ['/assets/icon.svg', '/manifest.webmanifest', '/src/ui/styles/lifecycle.css', '/src/ui/styles/context.css',
   ...js('ui', `mode-launcher host-router mount-scope portal-routes asset-url presentation-life context-model context-view
-    release-panel release-client release-schema version-probe offline-run cache-protocol`)];
-const storyEntry = ['/src/ui/styles/entry.css',
+    release-panel release-client release-schema version-probe offline-run cache-protocol table-packages`)];
+const storyEntry = ['/src/ui/styles/entry.css', ...js('engine', 'arc-journal-v2 cup-version'),
+  ...js('ui', 'story-cup table-labels'),
   ...js('ui', 'story-lazy story-envelope arc-store-core camp-priority entry-shell story-host story-legacy')];
 const storyOnly = new Set([...arcModules, ...js('ui', 'worlds-app worlds-storage worlds-climb-view worlds-climb-story worlds-era-storage hamlet-view hamlet-storage tower-storage tower-view'),
   ...js('engine', 'world-expedition-serialize world-pool-serialize world-v3-serialize world-climb-serialize world-era-serialize')]);
@@ -119,8 +120,12 @@ for (const entry of ['/', '/index.html']) {
   paths[entry].add(entry);
 }
 
-// Index shares the E4 shell, but never inherits a table host's E5 grants.
+// Index shares the Story entry shell. Keep host-only grants below the index copy.
 const hosts = ['/worlds.html', '/custom.html', '/tavern.html'];
+const hostApps = new Map([
+  ['/src/ui/worlds-app.js', '/worlds.html'], ['/src/ui/custom-app.js', '/custom.html'],
+  ['/src/ui/tavern-app.js', '/tavern.html'],
+]);
 const cinema = new Set([
   ...js('ui', 'table-cinema pantheon-art pantheon-audio pantheon-fx'),
   ...images('pantheon', `table-backdrop keeper-calm keeper-flushed keeper-reeling keeper-ko
@@ -129,12 +134,12 @@ const cinema = new Set([
 ]);
 const tables = [
   ...js('engine', 'cup-version'),
-  ...js('ui', 'cup-risk table-result forge-stage dig-stage table-labels table-motion table-packages audio-bus'),
+  ...js('ui', 'cup-risk table-result forge-stage dig-stage table-labels table-motion audio-bus'),
   ...['forge-stage', 'dig-stage', 'cup-cues', 'deployment'].map(name => `/src/ui/styles/${name}.css`),
 ];
 for (const host of hosts) for (const path of tables) paths[host].add(path);
 for (const path of js('ui', 'tavern-lobby tavern-retry')) paths['/tavern.html'].add(path);
-for (const path of [...js('engine', 'arc-journal-v2'), ...js('ui', 'story-cup story-table deployment-view')])
+for (const path of js('ui', 'story-table deployment-view'))
   paths['/worlds.html'].add(path);
 paths['/custom.html'].add('/src/ui/sandbox-table.js');
 
@@ -210,7 +215,7 @@ function trackResponses(p) {
 // host switch may select its own allowlist explicitly after route commit.
 export function watch(p, { audit = [], release, route, source, scopes } = {}) {
   if (release) return releaseWatch(p, audit, release, scopes);
-  const documents = new Map(), pending = source && trackResponses(p);
+  const documents = new Map(), preparing = new Map(), pending = source && trackResponses(p);
   let requests = 0;
   p.on('Network.requestWillBeSent', event => {
     const { loaderId, request, type, documentURL } = event;
@@ -233,9 +238,23 @@ export function watch(p, { audit = [], release, route, source, scopes } = {}) {
       requests++;
       return;
     }
-    // E4 callbacks return a pathname. Only E5 can grant a committed table phase.
-    const mode = state?.mode ?? (type !== 'Document' && route ? route(event) : relativePath(from));
     const path = relativePath(url.pathname);
+    let mode = state?.mode ?? relativePath(from);
+    if (!source && type !== 'Document' && (hosts.includes(mode) || mode === '/' || mode === '/index.html')) {
+      // A history callback can still report index after Chrome canonicalizes Story.
+      const current = documentURL ? relativePath(new URL(documentURL).pathname) : mode;
+      if (route) {
+        mode = route(event);
+        if ((mode === '/' || mode === '/index.html') && current === '/worlds.html') mode = current;
+      } else {
+        // Older callers without a route ledger also see imports before history commits.
+        const target = hostApps.get(path);
+        if (target && event.initiator?.stack?.callFrames?.[0]?.url === url.origin + prefix + '/src/ui/mode-launcher.js')
+          preparing.set(loaderId, target);
+        if (preparing.get(loaderId) === current) preparing.delete(loaderId);
+        mode = preparing.get(loaderId) ?? (hosts.includes(current) ? current : mode);
+      }
+    }
     const authorized = cinema.has(path)
       ? hosts.includes(mode) && state?.committed === mode && state.routeKey &&
         state.phase === 'table' && state.gameId === 'kiln-cup-duel/2'

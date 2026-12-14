@@ -729,7 +729,9 @@ async function offline(ctx, p, pin, next, evidence) {
     const moved = await stepCustom(p, 5);
     await reload(slots, moved, await publicCup(p));
   });
+  await p.until(() => switchTrace.replies.some(([, r]) => r.op === 'PIN' && r.ok));
   await host(p);
+  await p.until(() => switchTrace.controller.offline.state.available);
   assert.deepEqual(await p.evaluate(async (name, url) => {
     const api = window.runAPI = switchTrace.controller.offline;
     const cache = await caches.open(name);

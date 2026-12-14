@@ -299,7 +299,7 @@ async function sandbox(p, mount, locale, capture, width) {
   // The two-line recap centers its button in a taller grid row.
   const recapY = island['dig-recap'][1];
   assert.ok(Math.abs(recapY - layout['dig-recap'][1]) <= 3);
-  assert.deepEqual(island, { ...layout, 'dig-recap': [layout['dig-recap'][0], recapY, 64, 44] });
+  assert.deepEqual(island, { ...layout, 'dig-recap': [layout['dig-recap'][0], recapY, 84, 44] });
   await capture('04-rockfall-island-cashout4g', { host: 'Sandbox Play Now', seed: 4115, commands: islandPath });
   await move(p, 'dig-cashout');
   assert.equal((await customState(p)).minigameReceipt.gold, 4);

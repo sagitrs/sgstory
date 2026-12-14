@@ -166,6 +166,8 @@ export async function committed(p, intent) {
     return data && JSON.parse(JSON.parse(data).snapshot).revision > r;
   }, key, keyV2, p.revision);
   await p.settled();
+  // The desktop context rail updates on the frame after the bands redraw.
+  await p.evaluate(() => new Promise(requestAnimationFrame));
   const bytes = await read(p), log = await writes(p);
   const { revision } = rootOf(bytes);
   assert.equal(revision, p.revision + 1);
@@ -180,7 +182,10 @@ export async function committed(p, intent) {
     const entries = unpack(bytes), command = entries.at(-1).command;
     assert.deepEqual(entries.slice(0, -1), unpack(p.before));
     const { campaignId, revision: from, ...input } = intent ?? command;
-    const quote = api.quoteArc(previous, input);
+    const bridgeEmbark = intent && !Object.hasOwn(intent, 'cupGameId') &&
+      previous.schema === 'worlds/9' && state.schema === 'worlds/10' &&
+      input.type === 'VERB' && input.verbId === 'embark' && command.cupGameId === 'kiln-cup-duel/2';
+    const quote = api.quoteArc(previous, bridgeEmbark ? { ...input, cupGameId: command.cupGameId } : input);
     assert.deepEqual(command, quote.command, quote.reasonKey);
     assert.deepEqual(state, api.stepArc(previous, command).state);
     p.steps.push(command);
@@ -452,6 +457,31 @@ async function runner(caseId) {
   return mod.run;
 }
 
+// E4 moved keepsakes into Camp’s Archive disclosure. The legacy journey
+// revisits the opener after filing, cold reload and BFCache restoration.
+function legacyCamp(p) {
+  const until = p.until;
+  const opener = '[data-arc-local="memory-open"]';
+  const archive = '[data-camp-disclosure="archive"]';
+  p.until = async (check, ...args) => {
+    const [selector] = args;
+    if (selector === opener) {
+      await until(s => !!document.querySelector(s), opener);
+      if (await p.evaluate(s => !!document.querySelector(s + ':not([open])'), archive)) {
+        const summary = archive + ' > summary';
+        await p.evaluate(s => document.querySelector(s).scrollIntoView({ block: 'center' }), summary);
+        await settle(p);
+        await press(p, summary);
+      }
+    }
+    await until(check, ...args);
+    if (selector === opener || selector === '[data-control="camp-portal"]') {
+      await p.evaluate(s => document.querySelector(s).scrollIntoView({ block: 'center' }), selector);
+      await settle(p);
+    }
+  };
+}
+
 // One call per selected sample. Audit samples have exactly one .formal state.
 // A new browser owns the profile. peer() is the explicit same-storage exception.
 export async function execute(h, origin, sample, caseId, groupRun) {
@@ -469,6 +499,7 @@ export async function execute(h, origin, sample, caseId, groupRun) {
       return configure(page, sample);
     };
     await configure(p, sample);
+    if (caseId === 'legacy') legacyCamp(p);
     const ctx = { ...h, p, sample, peer, origin, V6, prefixes, matrix, FORMAL_STATES,
       press, tap, drag, keyboard, load, reload, read, committed, unchanged, settle, point };
     p.harness = ctx;

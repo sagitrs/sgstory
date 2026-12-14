@@ -221,6 +221,9 @@ async function visuals(h) {
         };
         const shot = async name => {
           console.log(locale, size.join('x'), mount, name);
+          // Let the desktop context rail catch up, except at frozen F27 contact.
+          if (name !== 'f27-impact') await p.evaluate(() => new Promise(resolve =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
           const text = await audit(p, name);
           if (mount === './') {
             states.set(name, text);
@@ -267,7 +270,7 @@ async function visuals(h) {
         await ready(p, action('camp'));
         await shot('pause');
         await click(p, action('camp'));
-        await ready(p, control('camp-portal'));
+        await ready(p, control('resume-story'));
         await shot('paused-camp');
         await load(old, end);
         await shot('resume-old');

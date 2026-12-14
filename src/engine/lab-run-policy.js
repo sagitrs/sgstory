@@ -1,5 +1,5 @@
 import { createRng } from './rng.js';
-import { SANDBOX_SCHEMA } from './sandbox-deal.js';
+import { isSandboxDealSchema } from './sandbox-deal.js';
 import { array, check, sameData, shape, unique } from './types.js';
 import { DRAFT_WEIGHTS, ERA_PRICES, TIERS } from '../worlds/era-rules.js';
 import { LAB_CATALOG_VERSION, LAB_MECHANIC_IDS, labPack } from '../worlds/lab-catalog.js';
@@ -43,7 +43,7 @@ export const sandboxLabLootRng = (seed, labCatalog, mechanicIds, kind, r, col, s
 export function makeLabDraft({ schema, seed, packIds, labCatalog, lab: { mechanicIds } }, { r, col, type }, pool = labExtraCards(mechanicIds)) {
   const used = [];
   for (let slot = 0; slot < 3; slot++) {
-    const rng = schema === SANDBOX_SCHEMA ? sandboxLabLootRng(seed, labCatalog, mechanicIds, 'draft', r, col, slot) :
+    const rng = isSandboxDealSchema(schema) ? sandboxLabLootRng(seed, labCatalog, mechanicIds, 'draft', r, col, slot) :
       labLootRng(seed, packIds, mechanicIds, 'draft', r, col, slot);
     used.push(draw(pool, used, DRAFT_WEIGHTS[type], rng).id);
   }
@@ -53,7 +53,7 @@ export function makeLabDraft({ schema, seed, packIds, labCatalog, lab: { mechani
 export function makeLabShop({ schema, seed, packIds, labCatalog, lab: { mechanicIds } }, pool = labExtraCards(mechanicIds), { r = 4, col = 0 } = {}) {
   const used = [];
   return ['class-card', 'local-card'].map(slot => {
-    const rng = schema === SANDBOX_SCHEMA ? sandboxLabLootRng(seed, labCatalog, mechanicIds, 'shop', r, col, slot) :
+    const rng = isSandboxDealSchema(schema) ? sandboxLabLootRng(seed, labCatalog, mechanicIds, 'shop', r, col, slot) :
       labLootRng(seed, packIds, mechanicIds, 'shop', slot, 'card');
     const { id, rarity: tier } = draw(pool, used, DRAFT_WEIGHTS.normal, rng);
     used.push(id);

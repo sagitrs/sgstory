@@ -7,7 +7,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path';
 import { createSandboxRun, dispatchCustom } from '../../src/engine/custom-run.js';
 import { FORGE_OVERHEAT } from '../../src/engine/forge-overheat.js';
 import { deserializeTraveler, sealTravelerLedgerPages, serializeTraveler } from '../../src/engine/traveler-serialize.js';
-import { customCodec, CUSTOM_SAVE_KEY as CUSTOM } from '../../src/ui/custom-storage.js';
+import { customCodec, CUSTOM_SAVE_KEY as CUSTOM, CUSTOM_SAVE_KEY_V2 as CUSTOM2, readCustomSlot } from '../../src/ui/custom-storage.js';
 import { LOCALE_KEY } from '../../src/ui/i18n.js';
 import { towerEnvelopeFor, towerPageKey, WORLDS_SAVE_KEY as STORY } from '../../src/ui/tower-storage.js';
 import { crownDoor, charcoal, decisionSeed, instantPool, printing } from '../fixtures/forge-overheat.js';
@@ -60,6 +60,7 @@ const ui = (p, selector) => p.until(selector => Boolean(document.querySelector(s
 async function open(p, path, locale, values, phase) {
   await navigate(p, '/worlds.html#camp');
   await p.until(() => location.pathname === '/worlds.html' && location.hash === '#camp' && !!document.querySelector('.bands[data-phase]'));
+  if (CUSTOM in values) values = { ...values, [CUSTOM2]: null };
   await p.evaluate((entries, localeKey, lang) => {
     for (const [key, value] of entries) {
       if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value);
@@ -223,13 +224,17 @@ async function verifyCell(p, width, height, locale) {
   await ui(p, '#game[data-save-pending]');
   assert.ok(!(await view(p)).table);
   assert.equal((await snapshot(p)).revision, regular.revision);
+  assert.equal(await raw(p, CUSTOM2), null);
   await p.evaluate(() => { window.releaseAdmission = true; });
   await ready(p, 'minigame');
-  assert.deepEqual((await snapshot(p)).commands, []);
-  assert.deepEqual((await customState(p)).route, []);
+  const roots = await p.evaluate(keys => Object.fromEntries(keys.map(k => [k, localStorage.getItem(k)])), [CUSTOM, CUSTOM2]);
+  const slot = readCustomSlot({ getItem: key => roots[key] });
+  assert.equal(slot.activeKey, 'v2');
+  assert.deepEqual((await snapshot(p, CUSTOM2)).commands, []);
+  assert.deepEqual(slot.run.state.route, []);
   const stable = await geometry(p);
-  await move(p, 'mg-peek');
-  await move(p, 'mg-stoker');
+  await move(p, 'mg-peek', CUSTOM2);
+  await move(p, 'mg-stoker', CUSTOM2);
   stationary(stable, await geometry(p));
   await shot(p, '03-peek-and-stoker', width, height, locale);
 
@@ -261,12 +266,12 @@ async function verifyCell(p, width, height, locale) {
   await click(p, 'forge-again');
   await click(p, 'confirm-custom');
   await p.settled();
-  const again = await snapshot(p);
+  const again = await snapshot(p, CUSTOM2);
   assert.deepEqual([again.revision, again.commands, again.seed], [0, [], newSeed]);
   assert.notEqual(again.runId, prior.runId);
   await ui(p, '[data-testid=forge-table]');
-  await move(p, 'mg-coal');
-  await move(p, 'mg-take-out');
+  await move(p, 'mg-coal', CUSTOM2);
+  await move(p, 'mg-take-out', CUSTOM2);
   await click(p, 'forge-picker');
   await ready(p, 'setup');
   assert.deepEqual(await storageWrites(p, STORY), []);

@@ -170,6 +170,8 @@ async function geometry(p) {
 }
 
 async function campGeometry(p, w, h) {
+  // Let the newly activated host styles paint before measuring Camp controls.
+  await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.equal(await p.evaluate(() => document.querySelector('.camp-tavern-badge').textContent.trim()),
     await p.evaluate(() => document.documentElement.lang === 'zh-CN' ? '3 桌开放' : '3 tables'));
   await geometry(p);

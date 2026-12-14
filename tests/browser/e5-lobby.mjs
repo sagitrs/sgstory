@@ -149,7 +149,9 @@ async function reload(c, selector) {
 async function press(c, id) {
   const { p, h } = c;
   const start = await p.evaluate(() => forgeTrace.clicks.length);
-  await h.press(p, control(id));
+  const allowScroll = id === 'tavern-back';
+  if (allowScroll) await p.evaluate(sel => document.querySelector(sel).scrollIntoView({ block: 'center' }), control(id));
+  await h.press(p, control(id), { allowScroll });
   assert.deepEqual(await p.evaluate(i => forgeTrace.clicks.slice(i), start), [id]);
 }
 
@@ -471,10 +473,17 @@ async function context(h, p, prefix, site) {
   const ledger = !site && !directOpen ? await h.sourceLedger(p, prefix) : null;
   const cinema = new Set();
   if (site) {
-    const common = new Set(site.entries['table-kiln-cup-duel'].critical);
-    for (const id of site.entries['table-cup-cinema'].critical)
+    const entryIds = name => {
+      const { entry, critical } = site.entries[name];
+      return [entry, ...critical];
+    };
+    const common = new Set(['index', 'tavern', 'tavern-lobby', 'table-kiln-cup-duel'].flatMap(entryIds));
+    for (const id of entryIds('table-cup-cinema'))
       if (!common.has(id)) cinema.add(site.assets[id].url);
-    assert.ok(cinema.size >= 22, 'Missing cinema closure');
+    assert.equal([...cinema].filter(url => url.endsWith('.webp')).length, 22, 'Missing Pantheon images');
+    const entryUrl = site.assets[site.entries['table-cup-cinema'].entry].url;
+    assert.ok(entryUrl.endsWith('.js') && cinema.has(entryUrl), 'Missing cinema JS entry');
+    assert.ok(cinema.size >= 23, 'Missing cinema closure');
   }
   const routes = await cupRoutes(p, ledger);
   p.on('Network.requestWillBeSent', ({ request, type, loaderId }) => {

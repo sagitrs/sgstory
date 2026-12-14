@@ -11,7 +11,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { arcEnemy } from '../../src/ui/arc-art.js';
 import { arcPublic } from '../../src/engine/arc-run.js';
-import { action, control, empty, end, key, locales, ready, rootOf, selected, unpack, visible } from '../fixtures/arc-journeys.mjs';
+import { action, control, empty, end, key, keyV2, locales, ready, readStory as read, rootOf, selected,
+  storySnapshot, unpack, visible } from '../fixtures/arc-journeys.mjs';
 import { advance, combat, finish, fixture, play, replay, ruleWitnesses } from '../fixtures/arc-combat-feel.mjs';
 import { portalOrigin, watch } from '../fixtures/portal-origin.mjs';
 import { holdAdmission } from './r3-races.mjs';
@@ -46,30 +47,28 @@ const gameSound = 'sgstory.sound.v1', legacy = 'sgstory.pantheon.sound.v1';
 const armed = end + '[data-end-armed]', opener = action('job-warrior');
 const hint = /点头像确认|Tap portrait or drag/i;
 const body = (p, selector = 'body') => p.evaluate(s => document.querySelector(s).innerText.replace(/\s+/g, ' '), selector);
-const read = p => p.evaluate(k => ({ root: localStorage.getItem(k),
-  parts: Object.entries(localStorage).filter(([id]) => id.startsWith(k + '.arc9.')).sort() }), key);
 const twoFrames = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
 
 // Install once before the application opens its slot. Subsequent observations
 // wrap native calls and keep their receivers, arguments and return values.
-function observe(k, bytes, prefs, mode, soundKey) {
-  if (bytes) {
+function observe(k, k2, snapshot, prefs, mode, soundKey) {
+  if (snapshot) {
     localStorage.clear();
-    for (const [id, value] of bytes.parts) localStorage.setItem(id, value);
-    if (bytes.root) localStorage.setItem(k, bytes.root);
+    for (const [id, value] of Object.entries(snapshot)) if (value !== null) localStorage.setItem(id, value);
     for (const [id, value] of Object.entries(prefs)) localStorage.setItem(id, value);
   }
   const t = window.trace = { io: [], voices: [], contexts: [], compressors: [], frames: [], pointers: [], runs: [] };
   for (const method of ['getItem', 'setItem', 'removeItem', 'clear']) {
     const original = Storage.prototype[method];
     Storage.prototype[method] = function (id, ...rest) {
+      const storyWrite = this === localStorage && method === 'setItem' && (id === k || id === k2);
       if (this === localStorage) {
-        t.io.push([method, id, performance.now(), method === 'setItem' && id === k && t.quota ? 'denied' : null]);
+        t.io.push([method, id, performance.now(), storyWrite && t.quota ? 'denied' : null]);
         if (id === soundKey && mode === 'denied') throw new DOMException('Denied', 'SecurityError');
-        if (method === 'setItem' && id === k && t.quota) throw new DOMException('Full', 'QuotaExceededError');
+        if (storyWrite && t.quota) throw new DOMException('Full', 'QuotaExceededError');
       }
       const result = original.call(this, id, ...rest);
-      if (method === 'setItem' && id === k) {
+      if (storyWrite) {
         t.writeAt = document.timeline.currentTime;
         t.writeNow = performance.now();
       }
@@ -160,7 +159,7 @@ async function load(p, name, job, options = {}) {
   await p.command('Page.navigate', { url: 'about:blank' });
   await p.until(() => location.href === 'about:blank');
   const { identifier } = await p.command('Page.addScriptToEvaluateOnNewDocument', {
-    source: '(' + observe + ')(...' + JSON.stringify([key, bytes, prefs, options.fault, gameSound]) + ')',
+    source: '(' + observe + ')(...' + JSON.stringify([key, keyV2, bytes && storySnapshot(bytes), prefs, options.fault, gameSound]) + ')',
   });
   const url = new URL(prefix + path, p.url).href;
   await p.command('Page.navigate', { url });
@@ -231,9 +230,11 @@ async function configure(p, sample) {
     features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
 }
 
-const writes = p => p.evaluate(k => trace.io.filter(([op, id,,denied]) => op !== 'getItem' && id === k && !denied).length, key);
-const journalWrites = p => p.evaluate(k => trace.io.filter(([op,id]) =>
-  op !== 'getItem' && id?.startsWith(k + '.arc9.')).length, key);
+const writes = p => p.evaluate((k, k2) => trace.io.filter(([op, id,,denied]) =>
+  op !== 'getItem' && !denied && (id === k || id === k2)).length, key, keyV2);
+const journalWrites = p => p.evaluate((k, k2) => trace.io.filter(([op, id,,denied]) =>
+  op !== 'getItem' && !denied && (id?.startsWith(k + '.arc9.') || id?.startsWith(k + '.arc10.') ||
+    id?.startsWith(k2 + '.'))).length, key, keyV2);
 async function unchanged(p) {
   assert.equal(await writes(p), p.writes, 'unexpected Story write');
   assert.equal(await journalWrites(p), p.pageWrites, 'unexpected journal page write');
@@ -242,10 +243,10 @@ async function unchanged(p) {
   assert.deepEqual(bytes.parts, [...p.before.parts].sort());
 }
 async function committed(p, intent) {
-  await p.until((k, r) => {
-    const data = localStorage.getItem(k);
+  await p.until((k, k2, r) => {
+    const data = localStorage.getItem(k2) ?? localStorage.getItem(k);
     return data && JSON.parse(JSON.parse(data).snapshot).revision >= r;
-  }, key, p.revision + 1);
+  }, key, keyV2, p.revision + 1);
   await p.settled();
   const bytes = await read(p);
   const { revision, init } = rootOf(bytes);
@@ -1296,7 +1297,8 @@ function peakVoices(voices) {
 
 async function slots(p, allowed) {
   const io = await p.evaluate(() => trace.io);
-  const forbidden = [key,'sgstory.custom.v1','sgstory.tavern.v1','sgstory.run.v1'].filter(k => k !== allowed);
+  const families = [[key, keyV2], ['sgstory.custom.v1', 'sgstory.custom.v2'], ['sgstory.tavern.v1']];
+  const forbidden = families.filter(([primary]) => primary !== allowed).flat().concat('sgstory.run.v1');
   assert.deepEqual(io.filter(([op,k]) => op === 'clear' || forbidden.some(id => k?.startsWith(id))), []);
   (p.sample.storage ??= []).push({ allowed, io });
 }

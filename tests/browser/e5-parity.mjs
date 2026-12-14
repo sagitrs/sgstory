@@ -324,11 +324,42 @@ async function capture(p, requests, origin, start) {
   return { ...snapshot, ax, network: structuredClone(requests), http };
 }
 
+const cinemaResource = /\/art\/pantheon\/|\.webp|table-cinema|pantheon-(art|fx|audio)/i;
+const iconObject = '/o/' + createHash('sha256').update(readFileSync(new URL('../../assets/icon.svg', import.meta.url)))
+  .digest('hex') + '.svg';
+
+// Chrome dispatches static imports, the manifest and worker loads concurrently.
+// Keep complete rows (including duplicates) and leave cinema and unknown events ordered.
+function requestTrace(rows) {
+  const ordered = [], concurrent = [];
+  for (const row of rows) {
+    const path = row.path ?? row.url ?? '';
+    const cinema = row.type === 'Image' || row.phase === 'cinema' || cinemaResource.test(path) ||
+      cinemaResource.test(JSON.stringify(row.reason)) || cinemaResource.test(row.referer);
+    const icon = path.endsWith('/assets/icon.svg') || path.endsWith(iconObject);
+    const release = /\/(?:version|assets\.[a-f0-9]{64})\.json$/.test(path);
+    const bootstrap = icon || release || /\.(?:m?js|css|webmanifest)(?:[?#]|$)/i.test(path) &&
+      (!row.type || ['Script', 'Stylesheet', 'Manifest'].includes(row.type) || row.source === 'service_worker');
+    if (cinema || !bootstrap) ordered.push(row);
+    else {
+      const key = JSON.stringify([row.target ?? row.source, path, row.method, row.type, row.status,
+        row.bytes, row.sha256, row.priority, row.reason]);
+      concurrent.push({ key, row });
+    }
+  }
+  concurrent.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+  return { ordered, concurrent: concurrent.map(entry => entry.row) };
+}
+
 function compare(a, b, label) {
   eq(Object.keys(a), Object.keys(b), label);
   for (const key of Object.keys(a)) {
     if (hash(a[key]) === hash(b[key])) continue;
-    const left = JSON.stringify(a[key]), right = JSON.stringify(b[key]);
+    const trace = key === 'network' || key === 'http';
+    if (trace) eq(a[key].length, b[key].length, label + ' / ' + key + ' / request count');
+    const encode = value => JSON.stringify(trace ? requestTrace(value) : value);
+    const left = encode(a[key]), right = encode(b[key]);
+    if (left === right) continue;
     let i = 0;
     while (left[i] === right[i]) i++;
     const part = s => s.slice(Math.max(0, i - 48), i + 120);
@@ -341,10 +372,29 @@ function negatives(snapshot) {
     const changed = { ...snapshot, [key]: [snapshot[key], 'hidden'] };
     assert.throws(() => compare(snapshot, changed, 'leak'), /leak/);
   }
-  const row = { url: '/a', body: 'x', priority: 'High', reason: 'script' };
-  for (const key of Object.keys(row)) assert.throws(() => compare({ network: [row] },
-    { network: [{ ...row, [key]: 'other' }] }, 'leak'), /network/);
-  assert.throws(() => compare({ network: [1, 2] }, { network: [2, 1] }, 'leak'), /network/);
+  const row = { source: 'page', url: '/a.js', method: 'GET', type: 'Script', status: 200,
+    body: 'x', bytes: 1, sha256: 'abc', priority: 'High', reason: { type: 'script' }, changes: [] };
+  const manifest = { ...row, url: '/manifest.webmanifest', type: 'Manifest' };
+  const worker = { ...row, source: 'service_worker' };
+  compare({ network: [row, manifest, worker] }, { network: [worker, manifest, row] }, 'parallel');
+  const script = { path: '/a.js', method: 'GET', bytes: 10, sha256: 'abc' };
+  const icon = { ...script, path: iconObject };
+  compare({ http: [script, icon] }, { http: [icon, script] }, 'parallel');
+  for (const change of [{ bytes: 11 }, { sha256: 'def' }])
+    assert.throws(() => compare({ http: [script] }, { http: [{ ...script, ...change }] }, 'leak'), /http/);
+  const reject = (a, b) => assert.throws(() => compare({ network: a }, { network: b }, 'leak'), /network/);
+  for (const key of Object.keys(row)) reject([row], [{ ...row, [key]: 'other' }]);
+  reject([row], [row, row]);
+  for (const url of ['/assets/art/pantheon/a.js', '/o/a.webp', '/table-cinema.js',
+    '/pantheon-art.js', '/pantheon-fx.js', '/pantheon-audio.js']) {
+    const a = { ...row, url }, b = { ...a, url: url + '?other' };
+    reject([a, b], [b, a]);
+  }
+  for (const fields of [{ type: 'Image' }, { phase: 'cinema' }, { reason: { url: '/table-cinema.js' } }]) {
+    const a = { ...row, ...fields }, b = { ...a, url: '/b.js' };
+    reject([a, b], [b, a]);
+  }
+  reject([1, 2], [2, 1]);
 }
 
 

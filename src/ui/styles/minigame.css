@@ -1,3 +1,8 @@
+@import './forge-stage.css';
+@import './dig-stage.css';
+@import './cup-cues.css';
+@import './deployment.css';
+
 #game.worlds .bands[data-band="minigame"] {
   display: block;
   min-height: 0;
@@ -107,6 +112,33 @@
   flex: none;
   accent-color: var(--target);
 }
+
+/* The legacy version banner adds a row. Let translated labels grow vertically. */
+.minigame-scene.cup-scene,
+.minigame-scene:has(> .table-prize) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: none;
+  grid-auto-rows: max-content;
+  align-content: safe center;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.minigame-scene .table-prize { color: #f0cfb4; font-size: .85rem; }
+.cup-scene .cup-legacy-banner { font-size: .85rem; color: var(--forge-gold); }
+.cup-scene .cup-version-badge { margin-inline-end: .5em; }
+.cup-scene .cup-legacy-banner small { display: block; color: #f0cfb4; }
+main.cup-scene.minigame-scene .cup-table,
+.cup-scene .cup-round, .cup-scene .cup-gauge {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: none;
+  grid-auto-rows: max-content;
+}
+.cup-scene .cup-counts { flex-wrap: wrap; }
+.cup-scene .cup-recap { max-height: 9em; }
+.cup-scene .cup-tricks :is(strong, small) { white-space: normal; }
+.cup-scene :is(h1, .cup-gauge, .cup-face, .cup-empty, .cup-round) { min-width: 0; }
+.cup-scene header { flex-wrap: wrap; }
+.cup-scene header h1 { flex-basis: 7em; }
 
 .cup-table {
   display: grid;

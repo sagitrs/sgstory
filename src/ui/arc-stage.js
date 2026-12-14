@@ -3,7 +3,8 @@ import { ACT3_FLOORS } from '../worlds/tower-act3.js';
 import { worldsTranslator } from './worlds-copy.js';
 import { eraText } from './worlds-era-story.js';
 import { cardVisual } from './components/card-visual.js';
-import { eventLine, shopDelta } from './arc-route-copy.js';
+import { renderDeploymentBadge, renderDeploymentChoice } from './deployment-view.js';
+import { arcTableLabel, eventLine, shopDelta } from './arc-route-copy.js';
 import { forgeText, towerTranslator } from './tower-copy.js';
 import { relicLine } from './relic-format.js';
 import { esc } from './components/primitives.js';
@@ -458,17 +459,20 @@ function renderChoice(context) {
     `${content}</button></li>`;
 }
 
-function doorsSection({ doors, choices, add, lang, locale }) {
+function doorsSection({ doors, choices, add, lang, locale, depth, row }) {
   const rendered = [];
   for (const door of doors) {
     const choice = choices.find(entry => entry.intent?.entityId === door.id ||
       String(entry.key).split('/').includes(door.id));
+    const table = door.type === 'minigame' && (arcTableLabel(depth, row, choice?.args?.gameId, lang) ??
+      arcTableLabel(depth, row, 'minigame', lang));
     const range = choice?.args?.goldRange ?? door.goldRange;
     const gain = Array.isArray(range) && range.length === 2 && range.every(Number.isFinite)
       ? `${arcStageText('gainGold', lang)} ${range.join('–')}G` +
         (doorKind(door) === 'elite' ? ` + ${arcStageText('gainRelic', lang)}` : '')
       : gainText(door, lang);
-    const cues = [riskText(door.riskKey, lang), choice?.args?.gainText || gain];
+    const cues = [table && lang === 'zh' && door.riskKey === 'minigame' ? '小游戏' : riskText(door.riskKey, lang),
+      choice?.args?.gainText || (table && lang === 'zh' && door.gainKey === 'minigame' ? '小游戏收益' : gain)];
     let action = '';
     if (choice) {
       if (choice.enabled === false) {
@@ -484,7 +488,7 @@ function doorsSection({ doors, choices, add, lang, locale }) {
       ? `<span class="arc-stage-door-cue" data-arc-door-minigame="true">${esc(arcStageText('doorMinigameCue', lang))}</span>`
       : '';
     rendered.push(`<li class="arc-stage-door" data-arc-door="${esc(door.id)}" data-arc-door-type="${esc(door.type ?? '')}">` +
-      `<h3 class="arc-stage-door-name">${esc(doorName(door, lang))}</h3>` +
+      `<h3 class="arc-stage-door-name">${esc(table || doorName(door, lang))}</h3>` +
       `<div class="arc-stage-door-facts">` +
       `<span class="arc-stage-door-fact" data-arc-door-risk="${esc(door.riskKey ?? '')}">` +
       `<span class="arc-stage-label">${esc(arcStageText('riskLabel', lang))}</span>${esc(cues[0])}</span>` +
@@ -718,6 +722,22 @@ const deployPick = choice => {
   return '';
 };
 
+// Bind the shared renderer to the existing stamped Public9 choices. A pick
+// attribute alone never authorizes a command.
+function projectedDeploy(projection, choices, add) {
+  const options = projection.options.map(({ pick }) => choices.find(c => c.enabled &&
+    c.intent?.type === 'ARC' && c.intent.op === 'deploy' && c.intent.pick === pick));
+  if (!options.every(Boolean)) return '';
+  let html = renderDeploymentChoice(projection);
+  for (const choice of options) {
+    const pick = choice.intent.pick;
+    const key = add('deploy-' + pick, { kind: 'choice', key: choice.key });
+    const marker = `data-deployment-pick="${pick}"`;
+    html = html.replace(marker, () => `${marker} data-arc-choice="${esc(choice.key)}" ${controlAttrs(choice, key)}`);
+  }
+  return `<section data-arc-stage="deploy">${html}</section>`;
+}
+
 function deploySection({ choices, add, lang, locale, copy, formatItem }) {
   const deployChoices = choices.filter(choice => choice.intent?.op === 'deploy' || deployPick(choice))
     .map(choice => ({ choice, pick: deployPick(choice) }))
@@ -864,7 +884,10 @@ export function arcStage({ view, flow = null, local = null, locale = 'zh', copy,
     draft && ['reward', 'clear'].includes(scene) ? 'draft' : doors.length ? 'doors' :
     !draft && ['event', 'rest'].includes(scene) ? scene : null;
   if (!Number.isFinite(balance)) balance = null;
-  const deployPending = view.pending?.kind === 'deploy';
+  // Standalone Public9 previews predate versioned keys. Live screens always
+  // supply the audited projection (or an explicit null).
+  const deployPending = view.pending?.kind === 'deploy' && view.depth === 'tower:22' &&
+    (flow?.deploymentChoice || (flow?.deploymentChoice === undefined && view.pending.key?.endsWith('/dwarven-vein-dig')));
   const battle = scene === 'fight' || scene === 'elite';
   const choiceScene = draft || ['event', 'shop', 'rest', 'district', 'revisit'].includes(scene);
   const rewardScene = ['reward', 'treasure', 'relic'].includes(scene);
@@ -885,7 +908,8 @@ export function arcStage({ view, flow = null, local = null, locale = 'zh', copy,
       `${esc(arcStageText('place', lang, view.depth.replace(/^tower:/, ''), view.row))}</p>`
     : '';
   const sections = [];
-  const context = { choices, add, lang, locale, copy, formatItem, dialog, decision, flow, balance, scene, row: view.row };
+  const context = { choices, add, lang, locale, copy, formatItem, dialog, decision, flow, balance, scene, depth: view.depth, row: view.row };
+  if (view.depth === 'tower:22' && flow?.deploymentBadge) sections.push(renderDeploymentBadge({ deployment: flow.deploymentBadge, locale }));
   if (flow?.relicLines?.length) sections.push(relicBanner(context));
   let frame;
   if (decision) {
@@ -895,7 +919,7 @@ export function arcStage({ view, flow = null, local = null, locale = 'zh', copy,
     else frame = choicesSection(context);
     sections.push(frame.body);
   } else {
-    if (doors.length) sections.push(doorsSection({ doors, choices, add, lang, locale }));
+    if (doors.length) sections.push(doorsSection({ ...context, doors }));
     if (battle && contract?.accepted === true) {
       sections.push(escortSection({ choices, contract, add, lang, locale, copy, formatItem }));
     }
@@ -904,7 +928,7 @@ export function arcStage({ view, flow = null, local = null, locale = 'zh', copy,
     }
     if (!flow?.relicLines && rewardScene && relics.length) sections.push(relicSection({ relics, lang, locale, copy, formatItem }));
   }
-  if (deployPending) sections.push(deploySection({ choices, add, lang, locale, copy, formatItem }));
+  if (deployPending) sections.push(flow?.deploymentChoice ? projectedDeploy(flow.deploymentChoice, choices, add) : deploySection(context));
   if (typeof view.notice === 'string' && view.notice && !(decision === 'draft' && view.notice.startsWith('synergy-'))) {
     sections.push(noticeSection({ notice: view.notice, lang, locale, copy }));
   }

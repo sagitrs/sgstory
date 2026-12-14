@@ -1311,6 +1311,9 @@ async function enterTavernTable(p) {
     await press(p, control('job-warrior'));
     await press(p, control('job-confirm'));
   }
+  await p.until(() => document.querySelector('[data-cinema] [data-control=pantheon-sound]')?.checkVisibility() &&
+    !document.querySelector('[data-cinema-masked],[data-pending],[data-save-pending],[data-pantheon-fx]'));
+  await twoFrames(p);
 }
 
 async function backForward(p) {

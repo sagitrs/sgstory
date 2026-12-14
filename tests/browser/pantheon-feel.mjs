@@ -1372,7 +1372,6 @@ async function faults(p, mode) {
       }
     };
   },artPath,mode);
-  await p.command('Network.setCacheDisabled',{ cacheDisabled:true });
   await p.command('Fetch.enable',{ patterns:[{ urlPattern:'*/assets/art/pantheon/*.webp',resourceType:'Image' }] });
   const audit = () => p.evaluate(() => {
     const boxes = [...document.querySelectorAll('[data-cinema] [data-art-key]')];
@@ -1389,6 +1388,8 @@ async function faults(p, mode) {
   });
   try {
     for (const e of [events.lock, events.smash, events.toast, events.strength]) {
+      // Start cold without disabling caching during the table module import.
+      await p.command('Network.clearBrowserCache');
       await load(p,e.state);
       const held = e === events.smash ? 'cup-smashed' : e === events.toast ? 'tarot-back' : null;
       await p.evaluate(key => { window.holdKey = key; },held);
@@ -1396,6 +1397,7 @@ async function faults(p, mode) {
       const before = await audit();
       eq(before.keys.length,5 + 2*e.before.hand.length);
       if (mode === 'repeat') {
+        await p.command('Network.setCacheDisabled',{ cacheDisabled:true });
         await idleArt(p);
         await p.evaluate(async () => {
           const img = new Image();
@@ -1404,6 +1406,7 @@ async function faults(p, mode) {
         });
         await p.until(() => performance.getEntriesByType('resource').filter(r =>
           r.name.endsWith('/tarot-back.webp') && r.transferSize > 0).length > 1);
+        await p.command('Network.setCacheDisabled',{ cacheDisabled:false });
       } else assert.ok(before.fallback && !before.broken,mode);
       if (mode === 'late' || mode === 'abort') {
         await p.until(() => decoded.length === 3);
@@ -1460,6 +1463,7 @@ async function faults(p, mode) {
       eq(requests(p).slice(count),[],mode+' '+held+' '+requests(p).slice(count));
       await p.tap(button('skip'));
       await settled(p,e.next);
+      if (mode === 'late' || mode === 'repeat') await idleArt(p);
       if (['404','corrupt'].includes(mode)) {
         await p.until(() => new Set(decoded.slice(22)).size === 22);
         await sleep(100);
@@ -1522,6 +1526,8 @@ async function art(p, evidence, origin) {
   const { entries } = JSON.parse(await readFile(new URL('../../assets/art/pantheon/ledger.json', import.meta.url)));
   eq(entries.length,22);
   eq(entries.map(e => e.key),Object.keys(PANTHEON_ART));
+  // Audit Custom before the Story entry shell starts its background preload.
+  for (const mount of ['/','/sgstory/']) await customAudit(p,mount,origin);
   for (const mount of ['/','/sgstory/']) {
     const start = requests(p).length;
     for (const url of ['', 'index.html', 'worlds.html']) {
@@ -1529,7 +1535,6 @@ async function art(p, evidence, origin) {
       // The launcher replaces itself with ./worlds.html#start on both mounts.
       await p.until(path => location.pathname === path && document.readyState === 'complete',mount+'worlds.html');
     }
-    await customAudit(p,mount,origin);
     await hostArt({ ...driver, binary: bin }, origin, mount);
     await navigate(p,mount+'kiln.html');
     await p.until(path => location.pathname === path && document.readyState === 'complete',mount+'kiln.html');

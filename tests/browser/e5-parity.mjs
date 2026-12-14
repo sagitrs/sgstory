@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import * as arc from '../../src/engine/arc-run.js';
 import { makeArcJournal } from '../../src/engine/arc-journal.js';
 import { withArcMemory } from '../../src/ui/arc-memory.js';
 import { towerEnvelopeFor } from '../../src/ui/tower-storage.js';
-import { createSandboxRun } from '../../src/engine/custom-run.js';
+import { createSandboxRun, isInstantPlaytest } from '../../src/engine/custom-run.js';
 import { serializeCustom, deserializeCustom } from '../../src/engine/custom-serialize.js';
 import { tavernRules } from '../../src/engine/tavern.js';
 import { tavernCodec, TAVERN_KEY } from '../../src/ui/tavern-storage.js';
@@ -207,6 +207,8 @@ function observe() {
       return original.apply(this, args);
     };
   };
+  wrap(AudioContext.prototype, 'resume', function () { contexts.add(this); });
+  window.parityUnlocked = () => [...contexts].some(ctx => ctx.state === 'running');
   const identity = node => [node.tagName, node.id, node.getAttribute('class'), { ...node.dataset }];
   wrap(Element.prototype, 'animate', function (frames, timing) {
     t.fx.push([identity(this), structuredClone(frames), structuredClone(timing)]);
@@ -242,14 +244,27 @@ function observe() {
   });
   window.parityActive = () => [contexts.size, [...voices].filter(([node, { at, end }]) =>
     end > Math.max(at, node.context.currentTime)).length];
-  for (const proto of [CacheStorage.prototype, Cache.prototype]) {
+  for (const proto of [globalThis.CacheStorage?.prototype, globalThis.Cache?.prototype].filter(Boolean)) {
     for (const name of ['open', 'match', 'matchAll', 'put', 'add', 'addAll', 'keys', 'delete', 'has'])
       wrap(proto, name, (...args) => t.cache.push([name, ...args.map(arg => arg instanceof Request ?
         [arg.url, arg.method, arg.destination, arg.cache, arg.mode] : arg)]));
   }
-  wrap(ServiceWorkerContainer.prototype, 'register', (...args) => t.workers.push(['register', ...args]));
-  for (const cls of [ServiceWorker, Worker]) wrap(cls.prototype, 'postMessage', message =>
-    t.workers.push([cls.name, structuredClone(message)]));
+  // Identify only UUIDs actually allocated by the page. Preserve their order,
+  // reuse, and any message value that did not come from randomUUID().
+  const uuids = new Map(), uuid = crypto.randomUUID?.bind(crypto);
+  if (uuid) crypto.randomUUID = () => {
+    const id = uuid();
+    uuids.set(id, uuids.size);
+    return id;
+  };
+  if (globalThis.ServiceWorkerContainer)
+    wrap(ServiceWorkerContainer.prototype, 'register', (...args) => t.workers.push(['register', ...args]));
+  for (const cls of [globalThis.ServiceWorker, globalThis.Worker].filter(Boolean)) wrap(cls.prototype, 'postMessage', message => {
+    const copy = structuredClone(message);
+    if (copy?.protocol === 'cache-protocol/1' && uuids.has(copy.requestId))
+      copy.requestId = { uuid: uuids.get(copy.requestId) };
+    t.workers.push([cls.name, copy]);
+  });
   new MutationObserver(records => {
     for (const r of records) {
       const node = r.target.nodeType === 1 ? r.target : r.target.parentElement;
@@ -344,11 +359,16 @@ async function ready(p) {
   assert.fail('Table not ready ' + await p.evaluate(() => document.body.innerText.slice(0, 300)));
 }
 
+// Release builds serve the same 22 ledger entries by content hash.
+const { entries: art } = JSON.parse(readFileSync(new URL('../../assets/art/pantheon/ledger.json', import.meta.url)));
+const artObjects = art.map(entry => '/o/' + entry.sha256 + '.webp');
+const isArt = url => url?.includes('/art/pantheon/') || artObjects.some(path => url?.includes(path));
+
 async function artReady(p) {
-  await p.until(() => new Set(performance.getEntriesByType('resource')
-    .filter(e => e.name.includes('/art/pantheon/')).map(e => e.name)).size === 22 &&
+  await p.until(paths => new Set(performance.getEntriesByType('resource')
+    .filter(e => e.name.includes('/art/pantheon/') || paths.some(path => e.name.includes(path))).map(e => e.name)).size === 22 &&
     [...document.querySelectorAll('[data-cinema] [data-art-key]')].every(box =>
-      box.querySelector('img')?.naturalWidth > 0 || box.querySelector('canvas[data-painted=true]')));
+      box.querySelector('img')?.naturalWidth > 0 || box.querySelector('canvas[data-painted=true]')), artObjects);
 }
 
 async function openPage(h, origin, example, options) {
@@ -359,13 +379,15 @@ async function openPage(h, origin, example, options) {
     await h.configure(p, { width: 360, height: 640, locale, reduced });
     const requests = network(p);
     await watchWorkers(p, requests);
+    if (options.privacy) await sequenceRequests(p);
     const store = await h.monitor(p);
     if (!cinema && kind === 'cup') {
-      await p.command('Fetch.enable', { patterns: [{ urlPattern: '*/table-cinema.js' }] });
-      p.on('Fetch.requestPaused', ({ requestId }) => p.command('Fetch.fulfillRequest', {
-        requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'text/javascript' }],
-        body: Buffer.from('throw Error("cinema unavailable")').toString('base64'),
-      }));
+      // Abort the import without replacing a release chunk protected by SRI.
+      await p.command('Fetch.enable', { patterns: [
+        { urlPattern: '*/table-cinema.js' }, { urlPattern: '*/table-cinema-*.js' },
+      ] });
+      p.on('Fetch.requestPaused', ({ requestId }) =>
+        p.command('Fetch.failRequest', { requestId, errorReason: 'Aborted' }));
     }
     await p.command('Page.addScriptToEvaluateOnNewDocument', { source: '(' + observe + ')()' });
     const initial = { ...values, 'sgstory.locale.v1': locale, 'sgstory.combat.pace.v1': pace, 'sgstory.sound.v1': '1' };
@@ -381,10 +403,11 @@ async function openPage(h, origin, example, options) {
       [locale, reduced]);
     eq(await store.snapshot(), { ...Object.fromEntries(h.slots.map(k => [k, null])), ...values });
     if (kind === 'cup') {
+      if (!cinema) await p.until(() => !document.querySelector('[data-cinema]'));
       eq(await p.evaluate(() => !!document.querySelector('[data-cinema]')), cinema);
       if (cinema) await artReady(p);
     }
-    if (kind !== 'cup' || !cinema) assert.ok(!requests.some(r => r.url.includes('/art/pantheon/')));
+    if (kind !== 'cup' || !cinema) assert.ok(!requests.some(r => isArt(r.url)));
     return { p, store, requests, start };
   } catch (e) { await p.close(); throw e; }
 }
@@ -400,9 +423,29 @@ async function reload(p, store) {
   eq(await p.evaluate(() => [parityTrace.fx.length, parityTrace.audio.length]), [0, 0]);
 }
 
+// Serve parallel imports in dispatch order so competing parents of a shared
+// dependency cannot race to become its recorded initiator.
+async function sequenceRequests(p) {
+  const queue = [];
+  let active;
+  function next() {
+    if (active || !queue.length) return;
+    active = queue.shift();
+    p.command('Fetch.continueRequest', { requestId: active.requestId }).catch(e => p.errors.push(String(e)));
+  }
+  p.on('Fetch.requestPaused', event => { queue.push(event); next(); });
+  for (const name of ['Network.loadingFinished', 'Network.loadingFailed']) p.on(name, ({ requestId }) => {
+    if (active?.networkId === requestId) {
+      active = null;
+      next();
+    }
+  });
+  await p.command('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+}
+
 async function privacy(h, origin, example, options) {
   const { kind, host } = example;
-  const { p, store, requests, start } = await openPage(h, origin, example, options);
+  const { p, store, requests, start } = await openPage(h, origin, example, { ...options, privacy: true });
   try {
     const snapshots = {};
     // The Wave 1 probe starts with the real M0 table ready. Product runs
@@ -413,14 +456,21 @@ async function privacy(h, origin, example, options) {
       const snapshot = await capture(p, requests.slice(index), origin, http);
       // Also compare the entire M0 art sequence, including cold and warm loads
       // before the UI is ready, on both the CDP and HTTP sides.
-      snapshot.artRequests = requests.filter(r => r.url?.includes('/art/pantheon/'));
-      snapshot.artTransfers = origin.requests.slice(start).filter(r => r.path.includes('/art/pantheon/'))
+      snapshot.artRequests = requests.filter(r => isArt(r.url));
+      snapshot.artTransfers = origin.requests.slice(start).filter(r => isArt(r.path))
         .map(({ method, path, referer }) => [method, path, referer]);
       snapshots[name] = snapshot;
     };
     await save('open');
     const key = keyFor[host], since = store.writes.length;
     if (kind === 'cup') {
+      // Touch activation arrives at touchend, after the pointerdown unlock.
+      // Send a trusted non-command key before the first audible turn.
+      if (options.cinema) {
+        await p.evaluate(sel => document.querySelector(sel).focus(), button('lock'));
+        await p.key('a', 65);
+        await p.until(() => parityUnlocked());
+      }
       await p.tap(button('lock'));
       await p.until(() => !!document.querySelector('[data-cup-slot]'));
       await ready(p);
@@ -500,7 +550,9 @@ export async function run(h, { prefix, fast, caseId, root }) {
   const journeys = fast ? [] : strict ? Object.keys(hosts).flatMap(host => matrix.map(options => ({ host, options }))) :
     [{ host: 'tavern', options: matrix[prefix === '/' ? 2 : 5] }];
   const risk = strict && !fast ? matrix.filter(m => m.reduced) : [];
-  const origin = root ? await h.releaseOrigin({ root, edge: false }) :
+  // Both sides receive the same Date header, including their warm reloads.
+  const now = Date.now();
+  const origin = root ? await h.releaseOrigin({ root, edge: false, now: () => now }) :
     await h.portalOrigin({ cacheControl: 'private, max-age=60' });
   const pairs = new Map(), results = [];
   try {
@@ -554,8 +606,8 @@ export async function hostArt(h, origin, prefix) {
       try {
         if (sample.kind === 'legacy') await p.until(() => !!document.querySelector('[data-testid=cup-table]'));
         await p.settled();
-        eq(new Set(requests.filter(r => r.url.includes('/art/pantheon/')).map(r => r.url)).size, cinema ? 22 : 0);
-        eq(origin.requests.slice(start).some(r => r.path.includes('/art/pantheon/')), cinema);
+        eq(new Set(requests.filter(r => isArt(r.url)).map(r => r.url)).size, cinema ? 22 : 0);
+        eq(origin.requests.slice(start).some(r => isArt(r.path)), cinema);
         eq(p.errors, []);
       } finally { await p.close(); }
     }
@@ -570,11 +622,12 @@ function readRisk(root = document) {
   const one = s => root.querySelector(s);
   const text = el => (el?.innerText ?? el?.textContent ?? '').trim();
   const menu = one('[data-risk-menu],.menu');
-  const bust = one('[data-bust-count],[data-risk-bust]');
+  const bust = one('[data-cup-risk] > span');
+  const margins = text(one('[data-cup-risk] > b')).split('·');
   return {
     menu: text(menu), mapped: !!menu?.querySelector('[data-slot],[data-cup-slot],[data-target],[aria-controls]'),
-    ko: ['player', 'keeper'].map(side => text(one('[data-ko="' + side + '"],[data-meter="' + side + '"] [data-to-ko]'))),
-    bust: bust && !bust.hidden && bust.checkVisibility() ? text(bust) : null,
+    ko: margins.slice(1),
+    bust: bust?.checkVisibility() ? text(bust) : null,
     trial: text(one('[data-trial]')),
     cards: [...root.querySelectorAll('[data-tarot-slot]')].map(el => {
       const glyph = el.querySelector('[data-why], [data-lock-reason], .clasp');
@@ -598,6 +651,7 @@ function assertRisk(actual, view, locale, shapes) {
     rest = rest.slice(pos + name.length);
     assert.match(rest, new RegExp('^\\s*' + (pair.value > 0 ? '\\+' : '') + pair.value));
   }
+  eq(actual.ko.length, 2);
   for (const [i, n] of [risk.toKO.player, risk.toKO.keeper].entries())
     assert.match(actual.ko[i], new RegExp('(?:^|\\D)' + n + '(?:\\D|$)'));
   if (risk.bustCount === null) eq(actual.bust, null);
@@ -683,7 +737,7 @@ function route(example) {
 }
 
 function journey(host) {
-  for (let seed = 0; seed < 100; seed++) {
+  for (let seed = 0; seed < 256; seed++) {
     const example = fixture(host, 'cup', seed), steps = route(example);
     if (steps.some(s => s.view.finisher === 'dionysus') && steps.some(s => s.view.trialIds.length) &&
       steps.at(-1).receipt.gold >= 12) return { example, steps };
@@ -744,7 +798,8 @@ async function cupJourney(h, origin, { example, steps }, options) {
           if (host === 'tavern') eq(result.state.ledger[cup].toleranceXP, receipt.xpEnd);
           else eq([receipt.xpStart, receipt.xpGain, receipt.xpEnd], [0, 0, 0]);
         }
-        eq(await p.evaluate(() => !!document.querySelector('[data-control=pantheon-again]')), host === 'tavern');
+        const again = host === 'tavern' || (host === 'sandbox' && isInstantPlaytest(result.state));
+        eq(await p.evaluate(() => !!document.querySelector('[data-control=pantheon-again]')), again);
         history.push(receipt);
       }
     }
@@ -784,7 +839,7 @@ async function watchWorkers(p, requests) {
 }
 
 function workerCache() {
-  for (const proto of [CacheStorage.prototype, Cache.prototype]) {
+  for (const proto of [globalThis.CacheStorage?.prototype, globalThis.Cache?.prototype].filter(Boolean)) {
     for (const name of ['open', 'match', 'matchAll', 'put', 'add', 'addAll', 'keys', 'delete', 'has']) {
       const original = proto[name];
       if (!original) continue;
@@ -828,6 +883,7 @@ async function reveal(p, kind) {
   } else if (kind === 'dig') {
     await p.tap('[data-control=dig-slot-2]');
     await p.tap('[data-control=dig-cell-5]');
+    await p.tap('[data-control=dig-confirm]');
   } else await p.tap('[data-control=mg-coal]');
 }
 

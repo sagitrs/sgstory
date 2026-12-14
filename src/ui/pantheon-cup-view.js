@@ -2,6 +2,8 @@ import { KILN_CUP_DUEL_V2, PANTHEON_PAIRS, PANTHEON_TRIALS, cupTier, pantheonCup
 import { button, esc } from './components/primitives.js';
 import { formatCardRules } from './viewmodel.js';
 import { minigameControl } from './minigame-view.js';
+import { cupRisk } from './cup-risk.js';
+import { tableResult } from './table-result.js';
 import { worldCopy } from './i18n.js';
 
 const copy = {
@@ -74,9 +76,10 @@ function words(locale) {
 
 function mode(host, zh) {
   if (host?.kind === 'camp') return zh ? '营地练杯 · 只长酒量' : 'Camp practice · XP only';
-  if (host?.kind === 'tavern' || host?.practice) return zh ? '酒馆练习 · 奖品仅模拟' : 'Tavern practice · simulated prizes';
-  if (host?.kind === 'sandbox') return zh ? '沙盘试桌 · 固定 Lv0' : 'Sandbox · fixed Lv0';
-  return '';
+  if (host?.kind === 'tavern' && host.retry) return zh ? '复盘 · 不计分' : 'Replay · Unscored';
+  if (host?.kind === 'tavern') return zh ? '酒馆练习 · 奖品仅模拟' : 'Tavern practice · simulated prizes';
+  if (host?.kind === 'sandbox') return zh ? '沙盘 · 真实奖励 · 经验不累计' : 'Sandbox · Real prizes · No XP';
+  return zh ? '故事 · 真实奖励与酒量经验' : 'Story · Real prizes and XP';
 }
 
 function prizeDetail(prize, locale) {
@@ -84,24 +87,52 @@ function prizeDetail(prize, locale) {
   return `<h3>${esc(name)}</h3>` + line(formatCardRules(prize, [prize], locale));
 }
 
-export function pantheonRules(locale, { prize, host } = {}) {
-  const { t, zh, brew, name, effect } = words(locale);
+function margins({ player, keeper }, { zh, t }) {
+  return `${zh ? '距倒下' : 'To KO'} · ${t('player')} ${player} · ${t('keeper')} ${keeper}`;
+}
+
+function quickRules(view, w) {
+  const { zh, t } = w;
+  const active = view && ['tray', 'play', 'pick'].includes(view.phase);
+  const swap = !view || (view.phase === 'tray' && !view.rerolled)
+    ? (zh ? '锁盘前可免费换整盘一次。' : 'Redraw the whole tray once before locking.')
+    : (zh ? '本轮不能再换盘。' : 'No redraw left this round.');
+  const take = {
+    dionysus: zh ? '选两杯自饮，余杯归司炉人。' : 'Select two to drink. The Keeper gets the third.',
+    ares: zh ? '选一杯砸碎，免饮。司炉人盲选余杯之一。' : 'Smash one and skip your drink. The Keeper draws from the rest.',
+    cupid: zh ? '选一杯，正值转赠司炉人，负值自留。司炉人盲选余杯之一。' :
+      'Pick one. Pass positive Tipsy to the Keeper, keep negatives. The Keeper draws from the rest.',
+  }[view?.finisher] ?? (zh ? '锁盘后可先出牌，选一杯自饮再确认。司炉人盲选余杯之一。' :
+    'After locking, play cards if you like. Pick one cup for yourself and confirm. The Keeper draws from the rest.');
+  return [swap, take, active && margins(cupRisk(view).toKO, w),
+    zh ? '达到上限即倒，同倒为平。醉意最低为 0。' : 'Reach your limit and you fall. Both fall means a draw. Minimum 0 Tipsy.',
+    ...(active ? view.trialIds.map(t) : [])].filter(Boolean).map(line).join('');
+}
+
+function lossText(host, w) {
+  if (host?.retry && host.kind === 'tavern') return mode(host, w.zh);
+  if (host?.kind === 'sandbox') return w.zh ? '离桌将放弃未领奖品。' : 'Leaving forfeits unclaimed prizes.';
+  return w.t('loss');
+}
+
+export function pantheonRules(locale, { prize, host, view } = {}) {
+  const w = words(locale), { t, zh, brew, name, effect } = w;
   const camp = host?.kind === 'camp';
-  return `<section data-pantheon>${[mode(host, zh), t('intro'),
-    zh ? '每轮可免费换盘一次。锁定后可出任意张牌，再选一杯。司炉人盲选余杯之一。双方同时结算，醉意最低为 0。' :
-      'Redraw once for free. Shuffle, play any number of cards, then drink. The Keeper takes a random remaining cup. Resolve together, minimum 0 Tipsy.',
-    zh ? '达到上限即倒，同倒为平。第 9 轮后比剩余点数，多者胜。喝到的酒给对应塔罗，下轮可用，满手先弃最早的牌。门槛不消耗醉意。' :
-      'Reach your limit and you fall. Both fall means a draw. After round 9, more points left wins. Drinks grant Tarot for next round. Discard oldest first. Thresholds cost no Tipsy.',
-    !camp && (zh ? '胜选公示职业牌或 12G，司炉人达 19 点独胜额外 +6G。平局 4G。' :
-      'Win the offered class card or 12G. A solo win at 19+ Keeper Tipsy adds 6G either way. Draws pay 4G.'),
-    !camp && !host?.practice && host?.kind !== 'tavern' && (zh ? '醉倒获得醉酒，两个不同战斗节点后清除。' : 'Passing out adds Hungover for two distinct combat nodes.'),
-    host?.kind !== 'sandbox' && (zh ? '结算按最终醉意获得经验，累计上限 100。升级从下桌生效。' :
-      'Earn XP equal to final Tipsy, up to 100 total. New limits apply next table.'),
-    t('loss')].filter(Boolean).map(line).join('')}
-    ${!camp && prize ? prizeDetail(prize, zh ? 'zh' : 'en') : ''}
+  return `<section data-pantheon><div data-quick-rules>${quickRules(view, w)}</div>
+    ${line(zh ? '喝到的酒给对应塔罗，下轮可用，满手先弃最早的牌。门槛不消耗醉意。' :
+      'Drinks grant Tarot for next round. Discard oldest first. Thresholds cost no Tipsy.')}
     ${PANTHEON_PAIRS.map(({ id, value, min }) => `<p>${badge(id)} ${brew(id)} ${signed(value)} · <b>${name(id)} ≥${min}</b> · ${effect(id)}</p>`).join('')}
     ${line(zh ? '第 3、6、9 轮试炼，醉意 8 起双重。' : 'Trials in rounds 3, 6 and 9. Double at 8+ Tipsy.')}
-    ${PANTHEON_TRIALS.map(id => line(t(id))).join('')}</section>`;
+    ${PANTHEON_TRIALS.map(id => line(t(id))).join('')}
+    ${[zh ? '第 9 轮后比距倒下的余量，多者胜，相等为平。' : 'After round 9, more points left wins. Equal margins draw.',
+      mode(host, zh),
+      !camp && (zh ? '胜选公示职业牌或 12G，司炉人达 19 点独胜额外 +6G。平局 4G。' :
+        'Win the offered class card or 12G. A solo win at 19+ Keeper Tipsy adds 6G either way. Draws pay 4G.'),
+      !camp && host?.kind !== 'tavern' && (zh ? '醉倒获得醉酒，两个不同战斗节点后清除。' : 'Passing out adds Hungover for two distinct combat nodes.'),
+      host?.kind !== 'sandbox' && !host?.retry && (zh ? '结算按最终醉意获得经验，累计上限 100。升级从下桌生效。' :
+        'Earn XP equal to final Tipsy, up to 100 total. New limits apply next table.'),
+      lossText(host, w)].filter(Boolean).map(line).join('')}
+    ${!camp && prize ? prizeDetail(prize, zh ? 'zh' : 'en') : ''}</section>`;
 }
 
 function ward(last, t) {
@@ -113,16 +144,49 @@ function resultText(result, t) {
 function score(result, t) {
   return `${t('player')} ${result.playerTipsy}/${cupTier(result.xpStart).playerMaxTipsy} · ${t('keeper')} ${result.keeperTipsy}/15`;
 }
-export function pantheonReceiptText(receipt, locale, host) {
+function resultSections(data, locale, host) {
+  const { kind, ledger, printing } = host;
+  const pending = data.phase === 'claim';
+  // Claim is already a win on the board, but no reward or XP has settled.
+  const receipt = pending ? { gameId: KILN_CUP_DUEL_V2, outcome: null,
+    playerTipsy: data.playerTipsy, xpStart: data.xpStart, last: data.last } :
+    { gameId: KILN_CUP_DUEL_V2, ...data };
+  const result = tableResult({ host: kind, receipt, ledger, printing, locale: lang(locale),
+    retry: kind === 'tavern' && host.retry });
   const { zh, t } = words(locale);
-  const { xpStart, xpGain, xpEnd, gold, cardId, curse } = receipt;
+  const { xp, prize, details } = result;
+  const { origin } = details;
+  const next = xp.toNext && xp.status === 'settled' ? cupTier(xp.nextThreshold) : null;
+  const hand = next && next.handCap - xp.tierAfter.handCap;
+  const max = next && next.playerMaxTipsy - xp.tierAfter.playerMaxTipsy;
+  const unlock = next && (zh ? `下一级 · 上限 +${max}${hand ? ' · 手牌 +' + hand : ''}` :
+    `Next level · Max Tipsy +${max}${hand ? ' · Hand +' + hand : ''}`);
+  const offered = pending && data.prize && (worldCopy(zh ? 'zh' : 'en', data.prize) ?? data.prize.name);
+  const simulated = prize.practice && !prize.pending && data.outcome !== 'forfeit';
+  const practice = prize.practice && !result.retry && mode(host, zh);
+  return {
+    last: [...result.last.lines, pending && resultText(data, t)].filter(Boolean),
+    xp: [...xp.lines, unlock].filter(Boolean),
+    prize: [practice && (simulated ? `${practice} · ${prize.gold}G` : practice), ...prize.lines, offered,
+      simulated && prize.offeredCardId && `${t('prize')} · ${prize.offeredCardId}`].filter(Boolean),
+    details: [...new Set([origin.label, origin.sourceTitle, origin.sourcePackId].filter(Boolean))],
+    actions: details.actions,
+  };
+}
+
+export function pantheonReceiptText(receipt, locale, host = { kind: 'story' }) {
+  if (host?.kind !== 'camp') {
+    const sections = resultSections(receipt, locale, host?.kind ? host : { kind: 'story' });
+    return [...sections.last, ...sections.xp, ...sections.prize, ...sections.details].join(' · ');
+  }
+  const { zh, t } = words(locale);
+  const { xpStart, xpGain, xpEnd } = receipt;
   const start = cupTier(xpStart), end = cupTier(xpEnd);
   const level = end.level > start.level ? (zh ?
     `升级 Lv${start.level} → Lv${end.level} · 下桌醉意上限 ${end.playerMaxTipsy} · 手牌上限 ${end.handCap}` :
     `Level up Lv${start.level} → Lv${end.level} · Next table: Max Tipsy ${end.playerMaxTipsy} · Hand Cap ${end.handCap}`) : '';
   return [mode(host, zh), resultText(receipt, t), score(receipt, t),
-    `XP ${xpStart} → ${xpEnd} (+${xpGain})${xpEnd === 100 ? ' MAX' : ''}`, level,
-    host?.kind !== 'camp' && cardId && t('prize'), host?.kind !== 'camp' && `${gold}G`, curse && t('hungover')].filter(Boolean).join(' · ');
+    `XP ${xpStart} → ${xpEnd} (+${xpGain})${xpEnd === 100 ? ' MAX' : ''}`, level].filter(Boolean).join(' · ');
 }
 
 function recap(last, locale) {
@@ -196,32 +260,65 @@ function cups(view, w, b) {
   }).join('');
 }
 
-function hand(view, w, b, cinema = false) {
+const locks = {
+  seal: ['Sealed', '封手', 'M12 2l4 2 4 1 1 5 1 4-3 4-3 3-5-1-4 1-3-4-2-4 2-5 2-4z M8 8l8 8m0-8-8 8'],
+  threshold: ['Threshold', '门槛', 'M2 20h20L12 3v5H9v4H6v4H2z'],
+  tax: ['Toll', '杯税', 'M12 2a10 10 0 1 0 .01 0 M9 9h6v6H9z'],
+  'no-target': ['No target', '无目标', 'M12 4a8 8 0 1 0 .01 0 M12 1v5m0 12v5M1 12h5m12 0h5'],
+};
+
+function cardCue({ why }, zh, delta) {
+  if (!why) return '';
+  const icon = locks[why], label = icon[zh ? 1 : 0];
+  return `<small data-why="${why}"><svg role="img" aria-label="${label}" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="${icon[2]}"/></svg>${why === 'threshold' ? '' : label}${delta ? `<strong>${delta}</strong>` : ''}</small>`;
+}
+
+function hand(view, risk, w, b, cinema) {
   const { name, short, effect, micro, zh } = w;
   return Array.from({ length: cinema ? 5 : view.handCap }, (_, i) => {
     const card = view.hand[i];
     if (!card) return '<span aria-hidden="true"></span>';
     const { id, min } = card, why = reason(card, view, w);
-    const label = [name(id), `≥${min}`, effect(id), why].filter(Boolean).join(' · ');
-    if (cinema) {
-      const playable = view.phase === 'play' && !why && !card.locked &&
-        view.choices?.['mg-cup-card']?.some(choice => choice.startsWith(i + '-'));
-      const glow = playable ? (min >= 4 ? ' data-playable="high"' : ' data-playable="low"') : '';
-      const lock = why ? '<i class="clasp" aria-hidden="true"></i>' : '';
-      return b(`tarot-${i}`, `<i class="back" data-tarot-art-slot="${i}" aria-hidden="true"></i><b>${short(id)}<em>${micro(id)}</em></b><span>≥${min}</span>${lock}`,
-        `data-tarot-slot="${i}" data-locked="${!!why}"${card.why === 'seal' ? ' data-sealed' : ''}${glow} aria-pressed="false" aria-label="${label}" title="${label}"`);
-    }
-    return b(`tarot-${i}`, `${badge(id)}<b>${short(id)}</b><span>≥${min}</span>${micro(id)}${why ? zh ? ' · 锁' : ' · ×' : ''}`,
-      `data-tarot-slot="${i}" aria-pressed="false" aria-label="${label}" title="${label}" data-locked="${!!why}"`);
+    const cue = risk.hand[i];
+    const delta = cue.need && (zh ? `差 ${cue.need}` : `Need +${cue.need}`);
+    const reasonLabel = cue.why ? locks[cue.why][zh ? 1 : 0] : why;
+    const label = [name(id), `≥${min}`, effect(id), reasonLabel, delta].filter(Boolean).join(' · ');
+    const playable = !why && !card.locked && view.choices?.['mg-cup-card']?.some(choice => choice.startsWith(i + '-'));
+    const glow = playable ? (min >= 4 ? ' data-playable="high"' : ' data-playable="low"') : '';
+    const face = cinema ? `<i class="back" data-tarot-art-slot="${i}" aria-hidden="true"></i><b>${short(id)}<em>${micro(id)}</em></b><span>≥${min}</span>` :
+      `${badge(id)}<b>${short(id)}</b><span>≥${min}</span>${micro(id)}`;
+    return b(`tarot-${i}`, face + cardCue(cue, zh, delta),
+      `data-tarot-slot="${i}" data-locked="${!!why}"${cue.why === 'seal' ? ' data-sealed' : ''}${glow} aria-pressed="false" aria-label="${label}" title="${label}"`);
   }).join('');
 }
 
-function meters(view, { t }) {
+function bustCue({ bustCount, mode }, zh) {
+  if (mode === 'cupid') return zh ? '正值转赠司炉人，负值自留' : 'Pass positive Tipsy to the Keeper. Keep negative values.';
+  if (mode === 'ares') return zh ? '砸杯免饮，不补牌' : 'Smash one cup. Skip your drink and draw.';
+  if (bustCount === null) return '';
+  const label = mode === 'dionysus'
+    ? (zh ? '指定给对方后，另两杯使你倒下的选择' : 'After passing one, other two bust you:')
+    : (zh ? '自饮越线' : 'Self-bust risk');
+  return `${label} ${bustCount}/3`;
+}
+
+const tipped = new WeakSet();
+function trialBanner(view, w, risk) {
+  const doc = globalThis.document;
+  const first = !doc || !tipped.has(doc);
+  if (doc) tipped.add(doc);
+  const tip = w.zh ? '锁盘后可先出牌，选杯再确认' : 'After locking, you can play cards. Pick a cup, then confirm.';
+  const bust = bustCue(risk, w.zh);
+  return `<div data-trial>${first ? `<p data-cup-tip>${tip}</p>` : ''}${trialLines(view, w).map(line).join('')}
+    <div data-cup-risk aria-live="polite"><b>${margins(risk.toKO, w)}</b>${bust ? `<span>${bust}</span>` : ''}</div></div>`;
+}
+
+function meters(view, { t }, showXP) {
   const bar = (label, n, max) => `<div>${label} <b>${n}/${max}</b><meter aria-label="${label} · ${t('tipsy')}" max="${max}" value="${Math.min(n, max)}"></meter></div>`;
   const { playerTipsy, keeperTipsy, xpStart } = view;
   const { playerMaxTipsy } = cupTier(xpStart);
   return `<div class="scores" aria-live="polite">${bar(t('player'), playerTipsy, playerMaxTipsy)}${bar(t('keeper'), keeperTipsy, 15)}</div>
-    ${tolerance(view, t)}`;
+    ${showXP ? tolerance(view, t) : ''}`;
 }
 
 function tolerance({ xpStart, xpEnd = xpStart }, t) {
@@ -262,7 +359,7 @@ function cinemaStage(data, { zh, t }, b, settings, terminal, soundOn) {
       ${plaque('player', playerTipsy, max, risk)}
       <div class="seat" aria-hidden="true"><div class="pantheon-keeper-art" data-art-slot="keeper"></div>${trial ? '<i data-wax></i>' : ''}</div>
       ${plaque('keeper', keeperTipsy, 15, banter[trial ? 'trial' : pose][zh ? 1 : 0])}
-    </div>${tolerance(data, t)}`;
+    </div>${terminal || data.phase === 'claim' ? '' : tolerance(data, t)}`;
 }
 
 function cinemaCups(view, w, b) {
@@ -280,39 +377,48 @@ function cinemaCups(view, w, b) {
 }
 
 export function pantheonMarkup(view, locale, { story = false, receipt, host, gameId = KILN_CUP_DUEL_V2 } = {}) {
-  const w = words(locale), { zh, t, short, brew } = w;
+  const w = words(locale), { zh, t, brew } = w;
+  if (!host?.kind) host = { ...host, kind: story ? 'story' : 'sandbox' };
   const b = (suffix, label, attrs) => control(gameId, suffix, label, attrs);
-  const data = receipt ?? view, terminal = receipt || view.phase === 'terminal';
-  const cinema = host?.kind === 'tavern' && host.cinema;
-  const settings = host?.settings ?? (terminal && !cinema ? '' : story && host?.kind !== 'camp' ?
-    button('hamlet-recall', t('recall'), dialog) : button('settings', '⚙', `aria-label="${t('settings')}" ${dialog}`));
+  const data = receipt ?? view, terminal = !!receipt || view.phase === 'terminal';
+  const cinema = ['story', 'sandbox', 'tavern'].includes(host.kind) && host.cinema;
+  const result = terminal || view.phase === 'claim';
+  const settings = host.settings ?? (host.kind === 'story' ? button('hamlet-recall', t('recall'), dialog) :
+    terminal && !cinema ? '' : button('settings', '⚙', `aria-label="${t('settings')}" ${dialog}`));
   const header = cinema ? '' : `<header><h1>${t('title')} <small>${data.round}/9</small></h1>${b('rules', t('rules'), dialog)}${settings}
     ${terminal ? '' : b('leave', t('leave'), dialog)}</header>`;
   const review = data.last ? b('recap', t('recap'), dialog) : '';
   const open = cinema ? cinemaStage(data, w, b, settings, terminal, cinema.soundOn) :
-    `<main class="minigame-scene" data-pantheon data-testid="pantheon-${terminal ? 'receipt' : 'table'}">${header}${meters(data, w)}`;
-  if (terminal || view.phase === 'claim') {
-    const summary = receipt ? pantheonReceiptText(receipt, locale, host) : resultText(data, t);
-    const name = view?.prize && (worldCopy(zh ? 'zh' : 'en', view.prize) ?? view.prize.name);
-    const actions = terminal ? b('again', t('again'), disabled(!!host?.againDisabled)) + b('picker', esc(host?.back ?? t('picker'))) :
+    `<main class="minigame-scene" data-pantheon data-testid="pantheon-${terminal ? 'receipt' : 'table'}">${header}${meters(data, w, !result)}`;
+  if (result) {
+    const sections = host.kind === 'camp' || (terminal && !receipt) ? {
+      last: [resultText(data, t)], xp: receipt ? [pantheonReceiptText(receipt, locale, host)] : [],
+      prize: [], details: [], actions: {},
+    } : resultSections(data, locale, host);
+    const { playAgain, leaveSandbox } = sections.actions;
+    const again = playAgain && !host.retry ? b('again', t('again'), disabled(!!host.againDisabled)) : '';
+    const back = playAgain || leaveSandbox ? b('picker', esc(host.back ?? t('picker'))) : '';
+    const actions = terminal ? again + back :
       (view.prize ? b('claim', t('prize') + (view.overkill ? ' +6G' : ''), dialog) : '') +
       b('gold', view.overkill ? '12G + 6G = 18G' : '12G');
     return `${open}
-      <section class="result" aria-live="polite"><h2>${t(data.outcome)}</h2>${line(summary)}
-      ${!terminal ? line(mode(host, zh)) + (name ? line(name) : '') : ''}${review}</section><nav>${actions}</nav></main>`;
+      <section class="result" aria-live="polite"><h2>${t(data.outcome)}</h2>
+      <div data-result="last">${sections.last.map(line).join('')}</div>
+      <div data-result="xp">${tolerance(data, t)}${sections.xp.map(line).join('')}</div>
+      <div data-result="prize">${sections.prize.map(line).join('')}</div>
+      <div data-result="details">${sections.details.map(line).join('')}${review}</div></section>
+      ${actions ? `<nav>${actions}</nav>` : ''}</main>`;
   }
-  const tray = view.phase === 'tray';
-  const context = cinema ? (zh ? '奖品仅模拟' : 'Simulated prizes') : mode(host ?? (!story ? { kind: 'sandbox' } : null), zh);
+  const tray = view.phase === 'tray', risk = cupRisk(view);
   const actions = tray ? b('reroll', t(view.rerolled ? 'used' : 'reroll'), disabled(view.rerolled)) + b('lock', t('lock')) :
     b('cancel', t('cancel'), disabled(true)) + b('confirm', t(view.finisher === 'ares' ? 'smash' : 'confirm'), disabled(true));
-  const menu = cinema && !tray ? (zh ? '酒单 · 已洗乱' : 'Menu · shuffled') : t(tray ? 'tray' : 'menu');
   return `${open}
-    <div data-trial>${trialLines(view, w).map(line).join('')}</div>
-    <div class="menu"><div><b>${menu}</b><small>${context}</small></div>
-      ${view.tray.map(id => `<span>${badge(id)}${brew(id)} ${signed(pairs[id].value)} · ${short(id)}</span>`).join('')}</div>
+    ${trialBanner(view, w, risk)}
+    <div class="menu"><div><b>${t(tray ? 'tray' : 'menu')}</b><small>${mode(host, zh)}</small></div>
+      ${risk.menu.map(({ id, value }) => `<span>${brew(id)} ${signed(value)}</span>`).join('')}</div>
     <div class="cups">${cinema ? cinemaCups(view, w, b) : cups(view, w, b)}</div>
     <div class="feedback"><p aria-live="polite">${prompt(view, w)}</p>${review}${cinema ? '<i class="mini" aria-hidden="true"></i>' : ''}</div>
-    <div class="tarot"${cinema ? ' data-rail' : ''}>${hand(view, w, b, cinema)}</div>
+    <div class="tarot"${cinema ? ' data-rail' : ''}>${hand(view, risk, w, b, cinema)}</div>
     <nav>${actions}</nav></main>`;
 }
 
@@ -383,10 +489,10 @@ export function handlePantheonControl(clicked, { view, receipt, locale, modal, s
     else return false;
     return true;
   }
-  if (id === key('rules')) sheet(id, t('title'), pantheonRules(locale, { prize: view?.prize, host }), '', clicked);
+  if (id === key('rules')) sheet(id, t('title'), pantheonRules(locale, { prize: view?.prize, host, view }), '', clicked);
   else if (id === key('recap') && (receipt ?? view).last) sheet(id, t('recap'), recap((receipt ?? view).last, locale), '', clicked);
   else if (!view || receipt) return false;
-  else if (id === key('leave')) sheet(id, t('leave'), line(t('loss')), control(gameId, 'confirm-leave', t('leave')), clicked);
+  else if (id === key('leave')) sheet(id, t('leave'), line(lossText(host, w)), control(gameId, 'confirm-leave', t('leave')), clicked);
   else if (id === key('claim') && view.phase === 'claim' && view.prize) {
     sheet(id, t('prize'), prizeDetail(view.prize, w.zh ? 'zh' : 'en'),
       control(gameId, 'award', t('prize') + (view.overkill ? ' +6G' : '')), clicked);

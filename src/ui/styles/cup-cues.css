@@ -1,0 +1,119 @@
+/* Match the stage selector even when this sheet precedes the base rules.
+   Let text determine row heights. On short screens the whole table scrolls. */
+:is(#tavern-page > main, main).minigame-scene[data-pantheon][data-testid] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: none;
+  grid-auto-rows: max-content;
+  align-content: safe center;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  gap: clamp(3px, .65dvh, 7px);
+
+  &:has(.result) { grid-template-rows: max-content max-content minmax(0, 1fr); }
+  & .result { overflow: auto; align-content: safe center; }
+  & header { flex-wrap: wrap; }
+  & header h1 { min-width: 6em; line-height: 1.16; }
+  & header small, & [data-meter] small { white-space: normal; line-height: 1.2; }
+  & header button, & button {
+    min-width: 44px;
+    min-height: 44px;
+    height: auto;
+    width: auto;
+    flex-basis: auto;
+    white-space: normal;
+  }
+  & [data-stage] { min-height: 86px; }
+  & [data-trial] { line-height: 1.3; padding: 3px; }
+  & [data-cup-tip] { color: #ffdb95; }
+  & [data-cup-risk] {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 2px 6px;
+    font-variant-numeric: tabular-nums;
+  }
+  & [data-cup-risk] > * {
+    padding: 2px 6px;
+    border-radius: 6px;
+    color: #ffe8b3;
+    background: #28171e;
+  }
+  & [data-cup-risk] span { background: #762838; color: #fff4e4; }
+
+  /* A single list beside its heading, independent of the three slot columns. */
+  & .menu {
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: repeat(3, auto);
+    padding: 3px 6px;
+    line-height: 1.3;
+    border-inline-start: 3px solid #cda467;
+  }
+  & .menu span { white-space: normal; text-align: start; color: #ffdfac; }
+  & .cups > * { min-height: clamp(96px, 15dvh, 140px); min-width: 0; }
+  & .cups > section > :last-child { box-sizing: border-box; line-height: 1.25; }
+  & .cups :is(span, b) { max-width: 100%; box-sizing: border-box; }
+  & .feedback p { height: auto; max-height: none; line-height: 1.25; }
+  & .feedback { min-height: max(44px, 3.75em); }
+
+  & .tarot { gap: 3px; }
+  & .tarot button {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    min-width: 44px;
+    min-height: 96px;
+    padding: 2px 1px;
+    font-size: .75rem;
+    line-height: 1.2;
+    white-space: normal;
+    gap: 2px;
+  }
+  & .tarot button > :is(b, span, small) {
+    position: static;
+    height: auto;
+    max-width: 100%;
+    box-sizing: border-box;
+    line-height: 1.2;
+  }
+  & [data-rail] button > b { width: 100%; order: 2; margin-top: auto; }
+  & [data-rail] button > span { align-self: start; margin-bottom: 24px; }
+  & [data-rail] [data-sealed]::after { display: none; }
+  & .tarot [data-why] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    padding: 1px 2px;
+    background: #311d25;
+    border-radius: 4px;
+    color: #ffe2a7;
+    font-size: inherit;
+  }
+  & [data-why] svg { flex: none; color: inherit; }
+  & [data-why="seal"] svg { color: #ffafa4; }
+  & [data-why="tax"] svg { color: #ffdf70; }
+  & [data-why="no-target"] svg { color: #dcd6ff; }
+  & .result { justify-items: stretch; gap: 6px; line-height: 1.35; }
+  & [data-result] { padding: 4px; }
+  & [data-result="xp"] { color: #ffdf9c; background: #291c22; border-block: 1px solid #a97c54; }
+  & [data-result="details"] { color: #ead2b6; font-size: .85rem; }
+  & [data-result="details"] button { margin-top: 4px; }
+
+  @media (max-height: 680px) {
+    & { gap: 3px; padding-block: 4px; }
+    & [data-stage] { min-height: 76px; }
+    & [data-meter] { padding-block: 2px; }
+    & .menu, & [data-trial] { padding-block: 1px; }
+    & .feedback { min-height: 45px; }
+    & .cups > * { min-height: 88px; }
+    & [data-rail] button > span { margin-bottom: 16px; }
+  }
+}
+
+[data-pantheon] [data-quick-rules] {
+  border-inline-start: 3px solid #ce9755;
+  padding-inline-start: .75em;
+  line-height: 1.4;
+}

@@ -809,10 +809,12 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
     if (card.picker) return choose({ ...card.picker, title: card.name }, null, clicked);
     if (card.op) return propose(card.op, card.name, clicked);
   });
-  async function refreshExternal({ verify = false, localeChanged = false } = {}) {
+  const revealSensitive = run => run?.scene.kind === 'minigame' || Boolean(run?.minigameReceipt);
+  async function refreshExternal({ initial = false, verify = false, localeChanged = false } = {}) {
     if (blocked()) return;
     let next = readCustomSlot(storage);
-    if (verify || !matches(next)) {
+    // Passive discovery must not open the coordinator before a run exists.
+    if (initial ? revealSensitive(state) || revealSensitive(next.run.state) : verify || !matches(next)) {
       if (!matches(next)) table.cancel();
       awaitingPublication = true;
       do {
@@ -944,7 +946,7 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
     }
     await refreshExternal({ verify: persisted, localeChanged: locale !== loadLocale(storage, navigator) });
   }
-  await refreshExternal({ verify: true });
+  await refreshExternal({ initial: true });
   signal.throwIfAborted();
   return { snapshotUI, canLeave, safeForUpdate, refresh, dispose: () => scope.abort() };
 }

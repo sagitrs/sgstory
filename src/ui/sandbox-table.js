@@ -1,6 +1,7 @@
 import { G2c } from '../engine/cup-version.js';
 import { minigamePrinting } from '../worlds/minigame-printings.js';
 import { mountGameAudio } from './audio-bus.js';
+import { poolSummary } from './sandbox-pool-view.js';
 import { mountTablePresentation } from './table-motion.js';
 
 export function mountSandboxTable({ root, storage, life, pace, signal, locale, route, fallback,
@@ -44,8 +45,10 @@ export function mountSandboxTable({ root, storage, life, pace, signal, locale, r
   }
   function context(state) {
     const gameId = state.scene.gameId ?? state.minigameReceipt?.gameId;
-    const printing = gameId && state.pool.event.map(minigamePrinting).find(item => item?.gameId === gameId);
-    return { kind: 'sandbox', printing, cinema: gameId === G2c && !unavailable && { soundOn: audio.enabled } };
+    const printing = gameId && state.pool?.event.map(minigamePrinting).find(item => item?.gameId === gameId);
+    const lang = locale();
+    const poolLine = state.pool && (lang === 'zh' ? '当前池 · ' : 'Current pool · ') + poolSummary(state.pool, lang).line;
+    return { kind: 'sandbox', printing, poolLine, cinema: gameId === G2c && !unavailable && { soundOn: audio.enabled } };
   }
   function identity({ runId, revision, scene, minigameReceipt }) {
     const { gameId, r, col } = minigameReceipt ?? scene;

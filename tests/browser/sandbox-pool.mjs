@@ -1,7 +1,7 @@
 // CHROMIUM_BIN=... FONTCONFIG_FILE=... node tests/browser/sandbox-pool.mjs [/external/screenshots]
 import { assertSandbox, expandExpert } from './e4-sandbox.mjs';
 import assert from 'node:assert/strict';
-import { assertCreated, creationKey, customBytes } from './e5-codecs.mjs';
+import { assertCreated, savedCustom, creationKey, customBytes } from './e5-codecs.mjs';
 import { execFileSync } from 'node:child_process';
 import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -55,7 +55,7 @@ const path = '/sgstory/custom.html', setupPath = `${path}#sandbox`;
 const cfg = '[data-testid="available-counts"]', quote = '[data-testid="endpoint-quotes"]';
 const kind = id => `[data-pool-kind="${id}"]`, printing = id => `[data-printing="${id}"]`;
 const click = (p, id, scope = '') => press(p, `${scope} ${control(id)}`);
-const snapshot = async p => customCodec.decode(await customBytes(p)).run.state;
+const snapshot = savedCustom;
 const clean = async p => assert.deepEqual(await writes(p), [], 'draft/read-only view may not write or open IDB');
 const noOtherSlotReads = p => p.evaluate(keys => window.slotReads.every(key => !keys.includes(key)),
   [WORLDS_SAVE_KEY, SAVE_KEY, KILN_SAVE_KEY]);

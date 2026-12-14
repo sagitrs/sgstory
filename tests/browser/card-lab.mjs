@@ -1,7 +1,7 @@
 // CHROMIUM_BIN=... FONTCONFIG_FILE=... node tests/browser/card-lab.mjs [/external/screenshots]
 import { assertSandbox, expandExpert, monitorStoryReads, observedWrites as writes, sourceRoute } from './e4-sandbox.mjs';
 import assert from 'node:assert/strict';
-import { assertCreated, creationKey, customBytes, customKeyFor, defaultCup, installCustom } from './e5-codecs.mjs';
+import { assertCreated, savedCustom, creationKey, customBytes, customKeyFor, defaultCup, installCustom } from './e5-codecs.mjs';
 import { execFileSync } from 'node:child_process';
 import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -20,7 +20,8 @@ import { previewLabEndTurn } from '../../src/engine/lab-combat.js';
 import { createRng } from '../../src/engine/rng.js';
 import { sealTowerLedgerPages } from '../../src/engine/tower-serialize.js';
 import { LAB_CATALOG, labCard } from '../../src/worlds/lab-catalog.js';
-import { CUSTOM_SAVE_KEY as KEY, customCodec } from '../../src/ui/custom-storage.js';
+import { serializeCustom } from '../../src/engine/custom-serialize.js';
+import { CUSTOM_SAVE_KEY as KEY } from '../../src/ui/custom-storage.js';
 import { KILN_SAVE_KEY } from '../../src/ui/kiln-storage.js';
 import { SAVE_KEY } from '../../src/ui/storage.js';
 import { towerPageKey, WORLDS_SAVE_KEY, worldsTowerCodec } from '../../src/ui/tower-storage.js';
@@ -64,7 +65,7 @@ const camp = '[data-portal-camp]';
 const tap = (p, id) => press(p, control(id));
 const has = (p, selector) => p.evaluate(s => !!document.querySelector(s), selector);
 const save = customBytes;
-const saved = async p => customCodec.decode(await save(p)).run.state;
+const saved = savedCustom;
 const clean = async p => assert.deepEqual(await writes(p), [], 'storage mutation or IDB open during read-only UI');
 const clear = p => p.evaluate(() => { window.writes = []; });
 const setSlot = installCustom;
@@ -106,8 +107,10 @@ const abandon = async p => { await settings(p); await tap(p, 'abandon'); };
 async function receipt(p, state, locale) {
   const href = new URL(campReturnHref(state.runId, state.revision), new URL('/sgstory/', p.url)).href;
   await p.until((href, s) => location.href === href && !!document.querySelector(s), href, camp);
-  const t = portalTranslator(locale);
-  assert.equal(await text(p, '.camp-status'), `${t('customReturn', t(state.scene.result))} · ${t('unchangedRow', state.scene.r)}`);
+  if (customKeyFor(state) === KEY) {
+    const t = portalTranslator(locale);
+    assert.equal(await text(p, '.camp-status'), `${t('customReturn', t(state.scene.result))} · ${t('unchangedRow', state.scene.r)}`);
+  }
   assert.deepEqual(await saved(p), state);
   // The E4 router may keep the publishing document alive at Camp.
   // Check that publication, then cold-read the receipt with a fresh ledger.
@@ -115,7 +118,7 @@ async function receipt(p, state, locale) {
   if (published.length) {
     assert.deepEqual(published.filter(([type]) => type === 'storage'), [['storage', 'setItem', customKeyFor(state)]]);
     assert.ok(published.every(([type, op, key]) => type === 'storage' ||
-      (op === 'put' ? key === customKeyFor(state) : op === 'open' && key === 'sgstory.save-coordinator')));
+      (op === 'put' ? [KEY, creationKey].includes(key) : op === 'open' && key === 'sgstory.save-coordinator')));
     await load(p, href, camp);
     assert.deepEqual(await saved(p), state);
   }
@@ -380,7 +383,16 @@ async function matrix(p, baseline) {
     }
     await setSlot(p, state); await showRun(p, state);
     await abandon(p); await tap(p, 'confirm-custom');
-    await receipt(p, step(state, ['abandon']), locale); await snap('08-f20-receipt');
+    await receipt(p, step(state, ['abandon']), locale);
+    assert.equal(await p.evaluate(key => localStorage.getItem(key), KEY), null);
+
+    // Story reads v1 receipts. Replay the same actions on a real custom/3 run.
+    const legacy = JSON.parse(serializeCustom(state)).commands.reduce((run, op) => step(run, op),
+      createSandboxRun({ seed: 0, lab }));
+    assert.equal(legacy.schema, 'custom/3');
+    await setSlot(p, legacy); await showRun(p, legacy);
+    await abandon(p); await tap(p, 'confirm-custom');
+    await receipt(p, step(legacy, ['abandon']), locale); await snap('08-f20-receipt');
     await tap(p, 'camp-returns');
     assert.ok(await has(p, '[data-returns-group="custom"][data-return-highlight]'));
     assert.deepEqual(await isolated(p), baseline);
@@ -493,7 +505,7 @@ async function reverse(p) {
   await tap(p, 'start-custom'); await ready(p, 'map');
   const { runId } = await saved(p);
   const envelope = JSON.parse(await save(p));
-  assert.equal(envelope.snapshot, JSON.parse(customCodec.encode(createSandboxRun({ ...defaultCup, seed: base.seed, runId }))).snapshot);
+  assert.equal(envelope.snapshot, serializeCustom(createSandboxRun({ ...defaultCup, seed: base.seed, runId })));
   assertCreated(JSON.parse(JSON.parse(await save(p)).snapshot));
 }
 

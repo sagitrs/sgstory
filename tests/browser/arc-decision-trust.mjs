@@ -1,6 +1,6 @@
 // CHROME_BIN=... FONTCONFIG_FILE=... node tests/browser/arc-decision-trust.mjs [--out /external/dir] [--shard=0/4]
 import assert from 'node:assert/strict';
-import { assertCreated, customBytes, installCustom } from './e5-codecs.mjs';
+import { assertCreated, savedCustom, customBytes, installCustom } from './e5-codecs.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -334,7 +334,7 @@ async function sandbox(h, p, input = '0', capture = true) {
   if (input) await type(p, '#custom-seed', input);
   await tap(p, control('start-custom'));
   await ready(p, quote);
-  const raw = await rawCustom(p), state = customCodec.decode(raw).run.state;
+  const raw = await rawCustom(p), state = await savedCustom(p);
   assertCreated(state);
   if (input) assert.equal(state.seed, Number(input));
   await reset(p);
@@ -403,7 +403,7 @@ async function profiles(h, p) {
   await tap(p, control('start-custom'));
   await ready(p, quote);
   const raw = await rawCustom(p);
-  assertCreated(customCodec.decode(raw).run.state, true);
+  assertCreated(await savedCustom(p), true);
   await custom(h, p, raw, quote);
   await quotes(p, names.colossus[lang], 78, 30, 50);
 }

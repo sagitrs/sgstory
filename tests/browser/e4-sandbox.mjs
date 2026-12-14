@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { assertCreated, creationKey, defaultCup, pantheonPrinting } from './e5-codecs.mjs';
+import { assertCreated, damagedLegacy, savedCustom, creationKey, defaultCup, pantheonPrinting } from './e5-codecs.mjs';
 import { CAMP_HREF, campReturnHref } from '../../src/ui/portal-routes.js';
 import { card, closeModal, control, modal, monitor, navigate, press, raw, ready, reload,
-  target, text, waitModal, writes } from './worlds.mjs';
+  target, text, waitModal } from './worlds.mjs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -33,11 +33,11 @@ export async function expandExpert(p) {
 }
 
 // The Story entry barrier opens the coordinator even on a fresh profile.
-// Identify only completed readonly Story lookups. Keep the original ledger
+// Release reloads also read both Custom generations. Keep the original ledger
 // intact so failed opens, other slots and all mutations remain observable.
-export async function monitorStoryReads(p) {
+export async function monitorStoryReads(p, includeCustom = false) {
   await monitor(p);
-  await p.command('Page.addScriptToEvaluateOnNewDocument', { source: `(${() => {
+  await p.command('Page.addScriptToEvaluateOnNewDocument', { source: `(${includeCustom => {
     const opens = new WeakMap();
     window.storyReads = new Set();
     const open = IDBFactory.prototype.open;
@@ -53,15 +53,17 @@ export async function monitorStoryReads(p) {
     IDBObjectStore.prototype.get = function (key) {
       const result = get.call(this, key);
       const tx = this.transaction, row = opens.get(tx.db);
-      if (row && tx.mode === 'readonly' && this.name === 'slots' && key === 'sgstory.worlds.v1') {
+      const barrier = key === 'sgstory.worlds.v1' || (includeCustom && key === 'sgstory.custom.v1');
+      if (row && tx.mode === 'readonly' && this.name === 'slots' && barrier) {
         tx.addEventListener('complete', () => window.storyReads.add(row));
       }
       return result;
     };
-  }})()` });
+  }})(${includeCustom})` });
 }
 
 export const observedWrites = p => p.evaluate(() => window.writes.filter(row => !window.storyReads.has(row)));
+const writes = observedWrites;
 
 // A host switch prepares the new module before the router commits history.
 export function sourceRoute(p) {
@@ -82,7 +84,7 @@ const expert = '.sandbox-expert > summary';
 const footer = control('start-custom');
 const targets = '.portal-header > *, .sandbox-lane button, ' + expert + ', ' + footer;
 const saved = async p => customCodec.decode(await raw(p, KEY)).run.state;
-const created = async p => customCodec.decode(await raw(p, creationKey)).run.state;
+const created = savedCustom;
 const click = (p, id) => press(p, control(id));
 const input = (p, selector, value) => p.evaluate((selector, value) => {
   const field = document.querySelector(selector);
@@ -95,7 +97,7 @@ async function observe(p, locale) {
   if (locale) await p.command('Page.addScriptToEvaluateOnNewDocument', {
     source: `localStorage.setItem(${JSON.stringify(LOCALE_KEY)}, ${JSON.stringify(locale)})`,
   });
-  await monitor(p);
+  await monitorStoryReads(p, true);
   await p.command('Page.addScriptToEvaluateOnNewDocument', { source: `(${() => {
     window.reads = [];
     window.randomCalls = [];
@@ -298,9 +300,8 @@ async function drafts(p, locale) {
       await press(p, '[data-lab-toggle]');
       await click(p, 'lab-pack-verdict');
     } else if (i === 1) {
-      const cup = creationKey === KEY ? MINIGAME_PRINTINGS.find(item => item.id !== forge).id : pantheonPrinting;
-      await input(p, '#custom-printing', cup);
-      assert.equal((await read())[2], cup);
+      await input(p, '#custom-printing', pantheonPrinting);
+      assert.equal((await read())[2], pantheonPrinting);
       await click(p, 'mix-enabled');
     } else {
       await press(p, '[data-preset-group]:has([data-preset="f21-0"]) summary');
@@ -430,7 +431,11 @@ async function practice(p, h, locale) {
     await p.tap(control('mg-coal')); await p.settled();
     const move = dispatchCustom(state, ['mg-coal']);
     assert.deepEqual(await created(p), move);
-    await p.tap(control('mg-take-out')); await p.settled();
+    // A tap during the coal animation skips playback instead of taking out the piece.
+    await p.until(() => document.querySelector('[data-testid=story-live]').textContent ===
+      document.querySelector('.forge-feedback p').textContent);
+    await p.tap(control('mg-take-out'));
+    await p.until(() => !!document.querySelector('[data-testid=forge-receipt]')); await p.settled();
     const receipt = dispatchCustom(move, ['mg-take-out']);
     assert.equal(receipt.scene.kind, 'result');
     assert.deepEqual(await created(p), receipt);
@@ -545,7 +550,7 @@ async function resume(p, locale) {
   assert.match(await text(p, '.camp-status'), locale === 'zh-CN' ? /已放弃.*营地资产未变/ : /Abandoned.*Camp unchanged/);
   assert.equal(await raw(p, KEY), receipt);
   await check(p);
-  await cold(p, locale, '{broken');
+  await cold(p, locale, damagedLegacy());
   await cancel(p, 'play-practice-encounter');
   await cold(p, locale);
   await p.evaluate(key => {
@@ -586,7 +591,7 @@ async function replaceRace(p, opts, watch) {
     await p.settled(); await peer.settled();
     const state = await created(p);
     assertCreated(state);
-    if (creationKey !== KEY) assert.equal(await raw(p, KEY), bytes);
+    assert.equal(await raw(p, KEY), bytes);
     assert.notEqual(state.runId, 'custom');
     assert.equal(state.revision, 0);
     const [winner, loser] = state.heroId === 'warrior' ? [p, peer] : [peer, p];

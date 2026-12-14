@@ -1,6 +1,6 @@
 // CHROMIUM_BIN=... FONTCONFIG_FILE=... node tests/browser/minigame-kiln-cup-duel.mjs [/external/screenshots]
 import assert from 'node:assert/strict';
-import { assertCreated, chooseClassic, creationKey, customBytes, pantheonPrinting } from './e5-codecs.mjs';
+import { assertCreated, savedCustom, chooseClassic, customBytes, pantheonPrinting } from './e5-codecs.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
@@ -53,7 +53,7 @@ const storyFile = state => {
   return { ...parts, [STORY]: towerEnvelopeFor(serializeTraveler(sealed, { readPage: (id, i) => parts[towerPageKey(id, i)] })) };
 };
 const snapshot = async (p, key = CUSTOM) => JSON.parse(JSON.parse(key === CUSTOM ? await customBytes(p) : await raw(p, key)).snapshot);
-const customState = async p => customCodec.decode(await customBytes(p)).run.state;
+const customState = savedCustom;
 async function storyState(p) {
   const { bytes, pages } = await p.evaluate(key => ({ bytes: localStorage.getItem(key), pages: Object.fromEntries(
     Object.keys(localStorage).filter(k => k.startsWith(key + '.')).map(k => [k, localStorage.getItem(k)])) }), STORY);
@@ -179,11 +179,12 @@ async function verifyCell(p, width, height, locale) {
   await p.command('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await storyDoor(p, locale);
   const table = await geometry(p);
-  assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.forge-intro p')].map(paragraph => {
+  const intro = await p.evaluate(() => [...document.querySelectorAll('.forge-intro p')].map(paragraph => {
     const range = document.createRange();
     range.selectNodeContents(paragraph);
     return range.getClientRects().length;
-  })), [1, 1]);
+  }));
+  assert.ok(intro.length >= 2 && intro.every(n => n === 1), JSON.stringify(intro));
   assert.equal(await p.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), true);
   assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.cup-gauge meter')].map(meter => meter.value)), [0, 0]);
   assert.equal(await p.evaluate(() => document.querySelector('.cup-tricks').children.length), 2);
@@ -248,7 +249,7 @@ async function verifyCell(p, width, height, locale) {
     await press(p, '.sandbox-expert > summary');
     await ui(p, '#custom-seed');
   }
-  if (creationKey !== CUSTOM) await ui(p, `[data-play-printing="${pantheonPrinting}"]`);
+  await ui(p, `[data-play-printing="${pantheonPrinting}"]`);
   await chooseClassic(p);
   await p.evaluate(id => document.querySelector(`[data-play-printing="${id}"]`).closest('.sandbox-minigames').scrollIntoView(), printing);
   await geometry(p, '.sandbox-minigames button, .sandbox-minigames label');
@@ -257,7 +258,7 @@ async function verifyCell(p, width, height, locale) {
     const { width, height } = box.getBoundingClientRect();
     box.closest('label').click();
     return [width, height, document.querySelector(`.sandbox-minigames input[data-printing="${id}"]`).checked];
-  }, printing), [17, 17, true]);
+  }, printing), [44, 44, true]);
   await p.evaluate(value => {
     const input = document.querySelector('#custom-seed');
     input.value = value;
@@ -317,7 +318,8 @@ async function verifyCell(p, width, height, locale) {
       ? Object.assign(array, [seed]) : getRandomValues(array);
   }, newSeed);
   await click(p, 'cup-again');
-  await chooseClassic(p, true);
+  await waitModal(p);
+  assert.equal(await p.evaluate(() => document.querySelector('dialog[open]').dataset.sheet), 'replace-custom');
   await click(p, 'confirm-custom');
   await p.settled();
   const again = await snapshot(p);

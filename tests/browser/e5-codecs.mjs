@@ -3,7 +3,7 @@ import { createCustomRun, createSandboxRun, dispatchCustom, isInstantPlaytest } 
 import { deserializeCustom, isCustomSuccessor, serializeCustom } from '../../src/engine/custom-serialize.js';
 import { createTavernRules, tavernRules } from '../../src/engine/tavern.js';
 import { sealTravelerLedgerPages, serializeTraveler } from '../../src/engine/traveler-serialize.js';
-import { customCodec } from '../../src/ui/custom-storage.js';
+import { readCustomSlot } from '../../src/ui/custom-storage.js';
 import { LOCALE_KEY } from '../../src/ui/i18n.js';
 import { minigameControl } from '../../src/ui/minigame-view.js';
 import { tavernCodec, TAVERN_KEY } from '../../src/ui/tavern-storage.js';
@@ -23,25 +23,30 @@ const identity = (mix, cupGameId) => ({
   schema: mix ? 'custom/6' : 'custom/5', rules: mix ? 'sandbox-job-mix/2' : 'sandbox-deal/2', cupGameId,
 });
 
-// Older suites also run at the pre-E5 pin. Probe an independent canonical
-// snapshot before starting, never infer the expected writer from its output.
-const { revision, commands, ...base } = JSON.parse(serializeCustom(createSandboxRun({ seed: 0 })));
-const probe = JSON.stringify({ ...base, ...identity(false, pantheon), revision, commands });
-const modern = !!customCodec.decode(JSON.stringify({ revision: '0-1-2-3', snapshot: probe })).run.state;
-export const creationKey = modern ? v2 : v1;
-export const defaultCup = modern ? identity(false, pantheon) : {};
+export const creationKey = v2;
+export const defaultCup = identity(false, pantheon);
 export function assertCreated(state, mix = false, game = pantheon) {
-  const expected = modern ? identity(mix, game) :
-    { schema: mix ? 'custom/4' : 'custom/3', rules: mix ? 'sandbox-job-mix/1' : 'sandbox-deal/1' };
-  for (const [field, value] of Object.entries(expected)) assert.equal(state[field], value, field);
+  for (const [field, value] of Object.entries(identity(mix, game))) assert.equal(state[field], value, field);
 }
 export const customKeyFor = state => ['custom/5', 'custom/6'].includes(state?.schema) ? v2 : v1;
 export const customBytes = p => p.evaluate((old, next) => localStorage.getItem(next) ?? localStorage.getItem(old), v1, v2);
 
+export async function savedCustom(p) {
+  const roots = await p.evaluate(keys => Object.fromEntries(keys.map(key => [key, localStorage.getItem(key)])), [v1, v2]);
+  return readCustomSlot({ getItem: key => roots[key] }).run.state;
+}
+
+// Damage the journal while retaining a known, replaceable legacy format.
+export function damagedLegacy() {
+  const outer = JSON.parse(envelope(createSandboxRun({ seed: 42 })));
+  outer.snapshot = JSON.stringify({ ...JSON.parse(outer.snapshot), revision: 1 });
+  return JSON.stringify(outer);
+}
+
 // Fixture boundaries only. Clear the other physical slot before reloading.
 export async function installCustom(p, value) {
-  const bytes = typeof value === 'string' ? value : value && customCodec.encode(value);
-  const state = typeof value === 'string' ? customCodec.decode(value).run.state : value;
+  const bytes = typeof value === 'string' ? value : value && envelope(value);
+  const state = typeof value === 'string' ? JSON.parse(JSON.parse(value).snapshot) : value;
   await p.evaluate((keys, target, bytes) => {
     for (const key of keys) {
       if (key === target && bytes != null) localStorage.setItem(key, bytes);
@@ -52,8 +57,8 @@ export async function installCustom(p, value) {
 
 const play = id => `[data-play-printing="${id}"]`;
 const classicLabel = /递杯旧玩法|Classic Cup Passing/i;
-export async function chooseClassic(p, dialog = false) {
-  const scope = dialog ? 'dialog[open]' : '.sandbox-entry';
+export async function chooseClassic(p) {
+  const scope = '.sandbox-entry';
   const changed = await p.evaluate((scope, label, id) => {
     const root = document.querySelector(scope);
     if (!root) return false;
@@ -68,10 +73,8 @@ export async function chooseClassic(p, dialog = false) {
     }
     return false;
   }, scope, classicLabel.source, classic);
-  if (modern || changed) {
-    assert.ok(changed, 'Missing Classic Cup Passing choice');
-    if (!dialog) await p.until(s => !!document.querySelector(s), play(printing));
-  }
+  assert.ok(changed, 'Missing Classic Cup Passing choice');
+  await p.until(s => !!document.querySelector(s), play(printing));
 }
 
 const gold = ['mg-claim', 'gold'];
@@ -86,14 +89,14 @@ const wait = (p, selector) => p.until(s => !window.reloading && !!document.query
   !document.querySelector('#game[data-save-pending]'), selector);
 const envelope = state => JSON.stringify({ revision: '0-1-2-3', snapshot: serializeCustom(state) });
 
-function unpack(bytes) {
+function unpack(bytes, key) {
   const outer = JSON.parse(bytes);
   assert.deepEqual(Object.keys(outer), ['revision', 'snapshot']);
   assert.match(outer.revision, /^\d{1,10}(-\d{1,10}){3}$/);
   assert.ok(outer.revision.split('-').every(n => Number(n) <= 0xffffffff));
   const cold = deserializeCustom(outer.snapshot, { cache: false });
   assert.deepEqual(deserializeCustom(outer.snapshot), cold);
-  assert.deepEqual(customCodec.decode(bytes).run.state, cold);
+  assert.deepEqual(readCustomSlot({ getItem: id => id === key ? bytes : null }).run.state, cold);
   assert.equal(serializeCustom(cold), outer.snapshot);
   return cold;
 }
@@ -143,7 +146,7 @@ async function move({ p, store }, key, selector) {
 
 async function step(ctx, state, op, selector) {
   const key = customKeyFor(state);
-  const next = unpack(await move(ctx, key, selector));
+  const next = unpack(await move(ctx, key, selector), key);
   assert.ok(isCustomSuccessor(state, next));
   assert.deepEqual(next, dispatchCustom(state, op));
   return next;
@@ -187,7 +190,7 @@ async function legacy(ctx, fast) {
       if (version <= 2) {
         state = await step(ctx, state, ['node', 1, 0], control('node-1-0'));
         await restore(ctx, '.bands[data-phase=combat]');
-        assert.deepEqual(unpack(await raw(p, v1)), state);
+        assert.deepEqual(unpack(await raw(p, v1), v1), state);
       } else await classicSandbox(ctx, state);
       store.isolated([v1], ctx.since);
       assert.equal(await raw(p, v2), null);
@@ -323,7 +326,7 @@ async function creation(ctx, fast) {
       const entry = direct ? game === classic ? classicTable : c('lock') : control('node-1-0');
       await wait(p, entry);
       assert.equal(store.count(v2, ctx.since), 1);
-      const state = unpack(await raw(p, v2));
+      const state = unpack(await raw(p, v2), v2);
       assert.deepEqual({ schema: state.schema, rules: state.rules, cupGameId: state.cupGameId }, identity(mix, game));
       assert.equal(state.seed, seed);
       assert.equal(state.revision, 0);
@@ -358,15 +361,16 @@ function fresh(game = classic) {
 async function rejected(ctx, candidate, replace) {
   const { p, store } = ctx;
   const before = await store.snapshot(), since = store.writes.length;
-  const result = await p.evaluate(async (bytes, replace) => {
-    const { openCustomSlot, customCodec } = await import('./src/ui/custom-storage.js');
-    const state = customCodec.decode(bytes).run.state;
+  const result = await p.evaluate(async (bytes, key, replace) => {
+    const { openCustomSlot, readCustomSlot } = await import('./src/ui/custom-storage.js');
+    const state = readCustomSlot({ getItem: id => id === key ? bytes : null }).run.state;
     if (!state) throw Error('Invalid candidate for rejection test');
     const slot = await openCustomSlot(localStorage);
     try { return await slot.commit(state, undefined, undefined, { replace }); }
     finally { slot.close?.(); }
-  }, envelope(candidate), replace);
-  assert.ok(['stale', 'failed'].includes(result), String(result));
+  }, envelope(candidate), customKeyFor(candidate), replace);
+  if (replace) assert.equal(result, 'recovery');
+  else assert.ok(['stale', 'failed'].includes(result), String(result));
   store.isolated([], since);
   assert.deepEqual(await store.snapshot(), before);
 }
@@ -376,7 +380,7 @@ async function protectedRoots(ctx) {
   const prior = envelope(createCustomRun({ seed: 2 }));
   const candidate = fresh();
   const bytes = envelope(candidate);
-  const wire = JSON.parse(probe);
+  const wire = JSON.parse(serializeCustom(candidate));
   const invalid = change => JSON.stringify({ revision: '0-1-2-3', snapshot: JSON.stringify({ ...wire, ...change }) });
   for (const bad of [invalid({ schema: 'custom/7' }), invalid({ rules: 'sandbox-deal/3' }),
     invalid({ cupGameId: 'kiln-cup-duel/7' }), prior, '', '{broken']) {
@@ -451,7 +455,7 @@ async function raceFor(ctx, key, start) {
     assert.equal(store.count(key, ctx.since), 1);
     store.isolated([key], ctx.since);
     other.isolated([]);
-    const won = unpack(await raw(p, key));
+    const won = unpack(await raw(p, key), key);
     assert.deepEqual(won, dispatchCustom(pending, gold));
     assert.equal(won.gold, start.gold + 12);
     if (key === v2) assert.equal(await raw(p, v1), prior);

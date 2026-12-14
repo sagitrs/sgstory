@@ -24,7 +24,7 @@ import { holdAdmission, observeTurns } from './r3-races.mjs';
 import { closeModal, control, monitor, navigate, press, raw, ready, reload, saved, text, viewport, waitModal, writes } from './worlds.mjs';
 
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
-const bin = process.env.CHROMIUM_BIN ?? 'chromium';
+const bin = process.env.CHROME_BIN ?? process.env.CHROMIUM_BIN ?? 'chromium';
 const paths = [];
 const racesOnly = process.argv[2] === '--races-only';
 let dir;
@@ -64,7 +64,15 @@ const tap = async (p, id) => {
 };
 const ui = (p, selector) => p.until(sel => !window.reloading &&
   !!document.querySelector(sel)?.checkVisibility({ visibilityProperty: true }), selector);
-const clickCell = (p, cell) => click(p, `dig-cell-${cell}`);
+async function activate(p, id) {
+  await click(p, id);
+  // Five-column saves and pre-preview builds submit on the cell itself.
+  if (id.startsWith('dig-cell-') && await p.evaluate(() =>
+    !!document.querySelector('.dig-duel [data-control="dig-confirm"]:enabled:not([aria-disabled=true])')?.checkVisibility())) {
+    await click(p, 'dig-confirm');
+  }
+}
+const clickCell = (p, cell) => activate(p, `dig-cell-${cell}`);
 const wire = async (p, key = CUSTOM) => JSON.parse(JSON.parse(await raw(p, key)).snapshot);
 const customState = async p => customCodec.decode(await raw(p, CUSTOM)).run.state;
 
@@ -80,6 +88,10 @@ async function open(p, mount, path, locale, values, phase) {
   }, Object.entries(values), LOCALE_KEY, locale);
   await p.evaluate(path => { history.replaceState(null, '', path); }, mount + path);
   await reload(p, phase);
+  if (phase === 'setup') {
+    await press(p, '.sandbox-expert > summary');
+    await ui(p, '.sandbox-expert[open] #custom-seed');
+  }
 }
 
 async function shot(p, name, width, height, locale, metadata) {
@@ -138,7 +150,7 @@ async function geometry(p, width) {
 
 async function move(p, id, key = CUSTOM) {
   const before = await wire(p, key);
-  await click(p, id);
+  await activate(p, id);
   await p.until((key, revision) => JSON.parse(JSON.parse(localStorage.getItem(key)).snapshot).revision === revision + 1 &&
     !document.querySelector('[data-save-pending], [data-pending]'), key, before.revision);
 }
@@ -499,10 +511,10 @@ async function heldDuelCommits(p) {
       await holdAdmission(p);
       await observeTurns(p, true, CUSTOM);
       if (rival) await observeTurns(rival, false, CUSTOM);
-      await click(p, start ? 'confirm-custom' : commandControl(action));
+      await activate(p, start ? 'confirm-custom' : commandControl(action));
       await ui(p, '#game[data-save-pending]');
       if (rival) {
-        await click(rival, commandControl(action));
+        await activate(rival, commandControl(action));
         await ui(rival, '#game[data-save-pending]');
       }
       const before = await publicDOM(p), beforeAX = await ax(p);

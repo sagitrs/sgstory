@@ -1,0 +1,45 @@
+.dig-stage-tile, .dig-stage-preview, .dig-stage-card {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  fill: none;
+  stroke-linejoin: round;
+}
+.dig-stage-tile { color: #ffce77; }
+.dig-stage-tile [data-dark="true"] { color: #b7a397; }
+.dig-stage-rim { stroke: currentColor; stroke-width: 16; }
+.dig-stage-track { stroke: #452e27; stroke-width: 9; }
+.dig-stage-tile [data-dark="true"] .dig-stage-light { opacity: 0; }
+.dig-stage-tile [data-removed="true"] .dig-stage-rim { stroke-dasharray: 4 3; }
+.dig-stage-tile [data-removed="true"] .dig-stage-track { stroke: #261e23; }
+.dig-stage-lamp, .dig-stage-impact { transform-origin: center; transform-box: fill-box; }
+.dig-stage-impact { stroke: #ffb298; stroke-width: 2.5; }
+.dig-stage-preview, .dig-stage-card { position: absolute; inset: 0; z-index: 2; }
+.dig-stage-preview {
+  stroke: #92fbe1;
+  stroke-width: 8;
+  stroke-dasharray: 6 4;
+  background: #102b2eaa;
+  border-radius: inherit;
+}
+.dig-stage-preview circle { fill: #122c31; stroke-width: 3; stroke-dasharray: none; }
+.dig-stage-card {
+  z-index: 4;
+  opacity: 0;
+  border-radius: 12%;
+  background: #44242a;
+  box-shadow: inset 0 0 0 2px #ec9a72;
+}
+.dig-stage-recap {
+  color: #ffe0b7;
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: .85rem;
+  line-height: 1.35;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dig-stage-card { display: none; }
+  .dig-stage-lamp, .dig-stage-impact, .dig-stage-recap { transform: none !important; }
+}

@@ -20,7 +20,7 @@ import { eraAction, eraFightAction, end, step, verb } from '../fixtures/world-er
 import { holdAdmission, observeTurns } from './r3-races.mjs';
 import { openChromium } from './chromium.mjs';
 import { assetCount, assertOtherSlots, card, carried, closeModal, control, embarkUI, encode, install, live, modal, monitor, navigate,
-  playFightAction, press, raw, ready, reload, saved, shots, target, text, viewport, waitModal, watch, writes, openPortal, closePortal } from './worlds.mjs';
+  playFightAction, press, raw, ready, reload, campStartKey, saved, shots, target, text, viewport, waitModal, watch, writes, openPortal, closePortal } from './worlds.mjs';
 
 const clock = performance.now();
 const shot = await shots('era');
@@ -468,7 +468,7 @@ async function organic(p) {
   await p.evaluate(() => { const seed = document.querySelector('#worlds-seed'); seed.value = '0'; seed.dispatchEvent(new Event('input', { bubbles: true })); });
   await p.tap(control('start-warrior')); await ready(p, 'base');
   const registered = await saved(p);
-  assert.equal(registered.schema, 'worlds/9');
+  await campStartKey(p, registered);
   assert.deepEqual(registered.actor, createTraveler({ seed: '0', campaignId: registered.campaignId }));
 
   // Keep the funded Chronicle and Marsh journey on the original traveler rules.

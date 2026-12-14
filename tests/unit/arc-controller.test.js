@@ -6,6 +6,9 @@ import assert from 'node:assert/strict';
 import * as engine from '../../src/engine/arc-run.js';
 import { readKeepsakes, withArcMemory } from '../../src/ui/arc-memory.js';
 import { presentArc, readArcAction } from '../../src/ui/arc-presenter.js';
+import { arc as connector } from '../../src/ui/arc-link.js';
+import { locked, deployment } from '../fixtures/e5-story.mjs';
+import { storySnapshot } from '../fixtures/arc-journeys.mjs';
 import { campaignCase } from '../fixtures/arc-campaigns.js';
 import { registerHooks } from 'node:module';
 import { setImmediate as settled } from 'node:timers/promises';
@@ -15,6 +18,9 @@ import { serializeTraveler } from '../../src/engine/traveler-serialize.js';
 import { openCoordinatedWorldsTravelerSlot } from '../../src/ui/traveler-storage.js';
 import { memorySlot } from '../fixtures/traveler-policy.js';
 import { towerEnvelopeFor, worldsTowerCodec, WORLDS_SAVE_KEY } from '../../src/ui/tower-storage.js';
+import { WORLDS_SAVE_KEY_V2 } from '../../src/ui/story-envelope.js';
+import * as storyCup from '../../src/ui/story-cup.js';
+import { embarkCupPanel } from '../../src/ui/arc-panels.js';
 import { GAME_SOUND_KEY } from '../../src/ui/audio-bus.js';
 import { LOCALE_KEY } from '../../src/ui/i18n.js';
 export { WORLDS_SAVE_KEY, travelerCarryKey, worldsTravelerCodec } from '../../src/ui/traveler-storage.js';
@@ -36,7 +42,7 @@ test('only start and empty fragments opt into quick start or pending resume', ()
 
 // Import the actual entrypoint with a minimal event surface and module
 // doubles. No test hooks are installed in the controller or connector.
-export let arc, waitForSaveTurn, openWorldsTravelerSlot;
+export let arc, waitForDualSaveTurn, openWorldsTravelerSlot;
 const arcRoot = JSON.stringify({ snapshot: JSON.stringify({ schema: 'worlds/9' }) });
 const guardKey = 'sgstory.endTurnGuard.v1';
 let serial = 0;
@@ -45,18 +51,19 @@ function campaign(n, name = 'legacy') {
   const { init, commands } = campaignCase(name);
   return commands.slice(0, n).reduce((state, cmd) => engine.stepArc(state, cmd).state, engine.createArc(init));
 }
-async function mount(t, { raw = null, pending = null, recovery = false, enabled = true, coordinator = true, legacy = false,
+async function mount(t, { raw = null, v2 = null, disk, pending = null, recovery = false, enabled = true, coordinator = true, legacy = false,
   real, legacyState, options = {}, hash = '#start', memories = readKeepsakes, keepsakeMarkup, fresh = false, preference = null, sound = null, unknownRisk = false } = {}) {
   const writes = [], commits = [], quotes = [], reads = [];
   const projections = [], batches = [], sounds = [];
   observeCommit = event => projections.push(event);
-  if (real) raw = arcRoot;
+  if (real?.schema === 'worlds/10') v2 = towerEnvelopeFor(JSON.stringify({ schema: real.schema, rules: real.rules }));
+  else if (real) raw = arcRoot;
   const elements = new Map();
   const doc = new EventTarget();
   function element() {
     return Object.assign(new EventTarget(), {
       ownerDocument: doc, isConnected: true, textContent: '', style: {}, dataset: {}, classList: { add() {} }, open: false,
-      remove() {}, append() {}, attrs: new Map(), setAttribute(k, v) { this.attrs.set(k, v); },
+      remove() {}, append() {}, insertAdjacentHTML(_, html) { this.innerHTML = (this.innerHTML ?? '') + html; }, attrs: new Map(), setAttribute(k, v) { this.attrs.set(k, v); },
       getAttribute(k) { return this.attrs.get(k) ?? null; }, removeAttribute(k) { this.attrs.delete(k); },
       toggleAttribute() {}, focus() { doc.activeElement = this; },
       close() { this.open = false; }, showModal() { this.open = true; },
@@ -92,12 +99,22 @@ async function mount(t, { raw = null, pending = null, recovery = false, enabled 
     window.dispatchEvent(Object.assign(new Event('storage'), { key: null }));
   }
   const storage = {
-    getItem: key => (reads.push(key), key) === WORLDS_SAVE_KEY ? raw : key === LOCALE_KEY ? locale : key === guardKey ? preference : key === GAME_SOUND_KEY ? sound : null,
+    getItem(key) {
+      reads.push(key);
+      if (disk && key.startsWith('sgstory.worlds.')) return disk[key] ?? null;
+      return key === WORLDS_SAVE_KEY ? raw : key === WORLDS_SAVE_KEY_V2 ? v2 :
+        key === LOCALE_KEY ? locale : key === guardKey ? preference : key === GAME_SOUND_KEY ? sound : null;
+    },
     setItem(key, data) {
       if (stats.denyPreference && [guardKey, GAME_SOUND_KEY].includes(key)) throw Error('unavailable');
       writes.push(key);
+      if (disk && key.startsWith('sgstory.worlds.')) {
+        disk[key] = data;
+        return;
+      }
       if (key === guardKey) preference = data;
       else if (key === GAME_SOUND_KEY) sound = data;
+      else if (key === WORLDS_SAVE_KEY_V2) v2 = data;
       else raw = data;
     },
   };
@@ -111,7 +128,7 @@ async function mount(t, { raw = null, pending = null, recovery = false, enabled 
   Object.assign(globalThis, { location, history, document: doc, window });
   t.after(() => { for (const k of ['location', 'history', 'document', 'window']) delete globalThis[k]; });
   const makeState = (campaignId = 'arc-fixture', revision = 12) => ({
-    schema: 'worlds/9', mode: 'arc', campaignId, revision, meta: { pending }, actor: createTraveler({ campaignId }),
+    schema: 'worlds/9', rules: 'arc/1', mode: 'arc', campaignId, revision, meta: { pending }, actor: createTraveler({ campaignId }),
   });
   const stats = { coordinator, legacy: [], turns: 0, opens: 0, reads: 0, fail: false, generation: null };
   const api = {
@@ -137,6 +154,7 @@ async function mount(t, { raw = null, pending = null, recovery = false, enabled 
     end: { kind: 'submit', intent: { type: 'END_TURN' } },
   };
   arc = enabled ? {
+    ...storyCup, embarkCupPanel,
     readKeepsakes: memories, keepsakeMarkup,
     api: real || fresh ? { ...engine, quoteArc(s, intent) {
       quotes.push(intent);
@@ -148,12 +166,13 @@ async function mount(t, { raw = null, pending = null, recovery = false, enabled 
     createArcStore(writer) {
       function publish(state, receipts = [], facts = []) {
         if (stats.fail) return { status: 'failed' };
-        writer.setItem(WORLDS_SAVE_KEY, String(state.revision));
+        writer.setItem(state.schema === 'worlds/10' ? WORLDS_SAVE_KEY_V2 : WORLDS_SAVE_KEY, String(state.revision));
         return { status: 'saved', state, facts, receipts };
       }
       return {
         invalidate() {},
-        inspect(bytes) {
+        inspect(roots) {
+          const bytes = roots.v2 ?? roots.v1;
           stats.reads++;
           if (recovery) return { kind: 'recovery', refs: new Map(), state: null };
           const tower = legacy && bytes !== null && bytes !== arcRoot;
@@ -162,8 +181,8 @@ async function mount(t, { raw = null, pending = null, recovery = false, enabled 
         },
         async open(admission) {
           stats.opens++;
-          assert.deepEqual(admission, { raw, generation: stats.generation });
-          return { generation: stats.generation,
+          assert.deepEqual(admission, { v1: { raw, generation: stats.generation }, v2: { raw: v2, generation: null } });
+          return { generations: { v1: stats.generation, v2: null },
             start(init, opts) {
               commits.push({ init, opts });
               if (!fresh) return publish(makeState(init.campaignId, 0));
@@ -183,11 +202,21 @@ async function mount(t, { raw = null, pending = null, recovery = false, enabled 
       };
     },
   } : null;
-  waitForSaveTurn = async (key, options) => {
+  const metas = {};
+  if (disk) {
+    const exclusiveDual = operate => operate(metas, {
+      putV1(value) { metas.v1 = value; }, putV2(value) { metas.v2 = value; },
+    });
+    arc = { ...connector, createArcStore: (writer, api, opts) =>
+      connector.createArcStore(writer, api, { ...opts, exclusiveDual }) };
+  }
+  waitForDualSaveTurn = async (key, nextKey, options) => {
     stats.turns++;
     assert.equal(key, WORLDS_SAVE_KEY);
+    assert.equal(nextKey, WORLDS_SAVE_KEY_V2);
     assert.deepEqual(options, { requireCoordinator: true });
-    return { status: stats.coordinator ? 'ready' : 'failed', generation: stats.generation };
+    return { status: stats.coordinator ? 'ready' : 'failed',
+      generations: { v1: metas.v1?.generation ?? stats.generation, v2: metas.v2?.generation ?? null } };
   };
   openWorldsTravelerSlot = async () => {
     stats.legacy.push('open');
@@ -347,7 +376,7 @@ test('one durable quick start, pause and resume are local, failed commits retain
   assert.equal(p.commits.length, 1);
   assert.equal(p.commits[0].init.start, 'quick');
   assert.equal(p.commits[0].init.initialJobId, 'rogue');
-  assert.deepEqual(p.commits[0].opts, { replace: false });
+  assert.deepEqual(p.commits[0].opts, { replace: false, rules: 'arc/2', startCup: 'kiln-cup-duel/2' });
   p.click('pause');
   assert.equal(p.bands.innerHTML, 'pause');
   p.click('resume');
@@ -464,7 +493,7 @@ test('replacing a legacy camp requires v9 admission before start', async t => {
   await settled();
   assert.equal(p.stats.turns, 1);
   assert.equal(p.stats.opens, 1);
-  assert.deepEqual(p.commits[0].opts, { replace: true });
+  assert.deepEqual(p.commits[0].opts, { replace: true, rules: 'arc/2', startCup: null });
 });
 
 test('incoming v9 and minigame events keep the barrier even if storage has already cleared', async t => {
@@ -1459,9 +1488,11 @@ test('host import is inert with only declared stylesheet and template contracts'
 
 test('boot consumes the current empty admission once and preserves seed type', async t => {
   const route = { routeKey: 'launch' };
-  const bootIntent = { routeToken: 'launch', generation: null, job: 'rogue', seed: '0' };
+  const bootIntent = Object.freeze({ routeToken: 'launch', generation: null, job: 'rogue', seed: '0',
+    singleUse: true, rules: 'arc/2', cupGameId: 'kiln-cup-duel/2', generations: Object.freeze({ v1: null, v2: null }),
+    signal: new AbortController().signal, intentId: 'launch', isCurrent: () => true });
   for (const seed of ['0', 0]) {
-    const p = await mount(t, { options: { route, bootIntent: { ...bootIntent, seed } } });
+    const p = await mount(t, { options: { route, bootIntent: Object.freeze({ ...bootIntent, seed, intentId: typeof seed }) } });
     assert.equal(p.commits.length, 1);
     assert.equal(p.commits[0].init.seed, seed);
     assert.equal(p.commits[0].init.initialJobId, 'rogue');
@@ -1470,7 +1501,7 @@ test('boot consumes the current empty admission once and preserves seed type', a
     assert.equal(p.commits.length, 1);
   }
   for (const override of [{ generation: 1 }, { routeToken: 'stale' }, { isCurrent: () => false }]) {
-    const p = await mount(t, { options: { route, bootIntent: { ...bootIntent, ...override } } });
+    const p = await mount(t, { options: { route, bootIntent: Object.freeze({ ...bootIntent, ...override }) } });
     assert.deepEqual(p.writes, []);
   }
   const occupied = await mount(t, { raw: arcRoot, options: { route, bootIntent } });
@@ -1489,7 +1520,7 @@ test('active Story prepares its offline packages once even if preparation fails 
   };
   const p = await mount(t, { real: campaign(0), hash: '', options: { release: { offline } } });
   const packages = ['worlds', 'story-quick', 'story-current',
-    'table-forge-overheat', 'table-kiln-cup-duel', 'table-dwarven-vein-dig'];
+    'table-cup-v1'];
   assert.deepEqual(calls, [packages, 'prepare']);
   p.host.render();
   p.host.render();
@@ -1786,4 +1817,108 @@ test('router retains Story ownership across pause, Camp and resume with the same
   assert.deepEqual(hand(), before);
   assert.deepEqual(p.writes, []);
   assert.equal(p.stats.reads, 1);
+});
+
+test('frozen Story boot creates one v2 identity and cannot be consumed by another mount', async t => {
+  const route = { routeKey: 'launch' };
+  const bootIntent = Object.freeze({ routeToken: 'launch', generation: null, job: 'rogue', value: 0,
+    singleUse: true, rules: 'arc/2', cupGameId: 'kiln-cup-duel/1', generations: Object.freeze({ v1: null, v2: null }),
+    signal: new AbortController().signal, intentId: 'launch', isCurrent: () => true });
+  const disk = {};
+  const p = await mount(t, { disk, options: { route, bootIntent } });
+  assert.deepEqual(p.writes, [WORLDS_SAVE_KEY_V2]);
+  const root = JSON.parse(JSON.parse(disk[WORLDS_SAVE_KEY_V2]).snapshot);
+  assert.deepEqual([root.schema, root.rules, root.startCup, root.init.seed], ['worlds/10', 'arc/2', bootIntent.cupGameId, 0]);
+  const duplicate = await mount(t, { disk: {}, options: { route, bootIntent } });
+  assert.deepEqual(duplicate.writes, []);
+});
+
+test('camp embark selects Classic without writes and bridges the original v1 campaign', async t => {
+  const disk = storySnapshot(locked('9-returned')), original = disk[WORLDS_SAVE_KEY];
+  const p = await mount(t, { disk, hash: '#portal/chronicle' });
+  const target = p.element();
+  Object.assign(target.dataset, { hamletDestination: 'chronicle', destination: 'tower:21' });
+  p.click('depart', true, 1, target);
+  const modal = p.elements.get('.worlds-sheet');
+  assert.match(modal.innerHTML, /cup-pantheon"[^>]+aria-pressed="true"/);
+  p.click('hamlet-review', true);
+  p.click('cup-classic');
+  assert.deepEqual(p.writes, []);
+  p.click('hamlet-depart', true);
+  await settled();
+  assert.equal(disk[WORLDS_SAVE_KEY], original);
+  assert.equal(p.writes.length, 2);
+  assert.match(p.writes[0], /\.v1\.arc10\..+\.base\./);
+  assert.equal(p.writes[1], WORLDS_SAVE_KEY_V2);
+  const root = JSON.parse(JSON.parse(disk[WORLDS_SAVE_KEY_V2]).snapshot);
+  assert.equal(root.schema, 'worlds/10');
+  assert.equal(root.tail[0].command.cupGameId, 'kiln-cup-duel/1');
+});
+
+test('v2 ignores retained root mutations and rechecks referenced pages on persisted restore', async t => {
+  const disk = storySnapshot(locked('10-bridge'));
+  const p = await mount(t, { disk, hash: '' });
+  const screen = p.host.screen;
+  disk[WORLDS_SAVE_KEY] = locked('9-quick').root;
+  for (const key of [WORLDS_SAVE_KEY, WORLDS_SAVE_KEY + '.arc9.unrelated'])
+    window.dispatchEvent(Object.assign(new Event('storage'), { key }));
+  await settled();
+  assert.equal(p.host.screen, screen);
+  p.host.commit({ type: 'END_TURN' });
+  await settled();
+  assert.deepEqual(p.writes, [WORLDS_SAVE_KEY_V2]);
+  delete disk[Object.keys(disk).find(key => key.includes('.base.'))];
+  window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+  await settled();
+  assert.match(p.bands.innerHTML, /data-portal-camp="recovery"/);
+  assert.doesNotMatch(p.bands.innerHTML, /camp-recovery|replace-warrior/);
+});
+
+test('corrupt or future roots have no replacement path even through settings', async t => {
+  const future = towerEnvelopeFor(JSON.stringify({ schema: 'worlds/11' }));
+  for (const disk of [{ [WORLDS_SAVE_KEY]: future }, { [WORLDS_SAVE_KEY_V2]: future },
+    { [WORLDS_SAVE_KEY]: locked('9-quick').root, [WORLDS_SAVE_KEY_V2]: '' }]) {
+    const p = await mount(t, { disk, hash: '#camp' });
+    assert.match(p.bands.innerHTML, /data-portal-camp="recovery"/);
+    assert.doesNotMatch(p.bands.innerHTML, /camp-recovery|replace-/);
+    p.click('camp-recovery', true);
+    p.click('new-campaign', true);
+    p.click('replace-warrior', true);
+    assert.equal(p.elements.get('.worlds-sheet').open, false);
+    assert.deepEqual(p.writes, []);
+  }
+});
+
+test('F22 deployment persists an armed badge and cues exactly the next saved opening', async t => {
+  const bytes = deployment(true);
+  for (const pick of ['block', 'energy']) {
+    const disk = storySnapshot(bytes);
+    const p = await mount(t, { disk, hash: '' });
+    assert.match(p.bands.innerHTML, /data-deployment-choice/);
+    p.click('deploy-' + pick);
+    await settled();
+    assert.match(p.bands.innerHTML, /data-deployment-badge/);
+    assert.equal(p.sounds.some(s => s.id === 'dig.deploy'), false);
+    p.click('door-kiln:2:7:0');
+    await settled();
+    assert.match(p.elements.get('.notice').innerHTML, new RegExp('data-deployment-pick="' + pick + '"'));
+    assert.equal(p.sounds.filter(s => s.id === 'dig.deploy').length, 1);
+    assert.deepEqual(p.writes, [WORLDS_SAVE_KEY_V2, WORLDS_SAVE_KEY_V2]);
+    p.host.render();
+    await p.host.refresh({ hash: '' }, { persisted: true });
+    assert.equal(p.sounds.filter(s => s.id === 'dig.deploy').length, 1);
+  }
+});
+
+test('versioned run packages stay stable through v2 play, claim and ordinary repaints', async t => {
+  for (const [stage, key] of [['10-quick', 'table-kiln-cup-duel'], ['10-claim', 'table-kiln-cup-duel'],
+    ['9-claim', 'table-cup-v1']]) {
+    const calls = [];
+    const offline = { setRun: keys => calls.push(keys), async prepare() { calls.push('prepare'); } };
+    const p = await mount(t, { disk: storySnapshot(locked(stage)), hash: '', options: { release: { offline } } });
+    p.host.render();
+    p.host.render();
+    await settled();
+    assert.deepEqual(calls, [['worlds', 'story-quick', 'story-current', key], 'prepare']);
+  }
 });

@@ -43,7 +43,7 @@ test('only start and empty fragments opt into quick start or pending resume', ()
 // Import the actual entrypoint with a minimal event surface and module
 // doubles. No test hooks are installed in the controller or connector.
 export let arc, waitForDualSaveTurn, openWorldsTravelerSlot;
-const arcRoot = JSON.stringify({ snapshot: JSON.stringify({ schema: 'worlds/9' }) });
+const arcRoot = JSON.stringify({ snapshot: JSON.stringify({ schema: 'worlds/9', rules: 'arc/1', init: { campaignId: 'fixture' } }) });
 const guardKey = 'sgstory.endTurnGuard.v1';
 let serial = 0;
 export let observeCommit;
@@ -130,7 +130,7 @@ async function mount(t, { raw = null, v2 = null, disk, pending = null, recovery 
   const makeState = (campaignId = 'arc-fixture', revision = 12) => ({
     schema: 'worlds/9', rules: 'arc/1', mode: 'arc', campaignId, revision, meta: { pending }, actor: createTraveler({ campaignId }),
   });
-  const stats = { coordinator, legacy: [], turns: 0, opens: 0, reads: 0, fail: false, generation: null };
+  const stats = { coordinator, legacy: [], requirements: [], turns: 0, opens: 0, reads: 0, fail: false, generation: null };
   const api = {
     arcTower(s) {
       const tower = travelerTowerView(s.actor);
@@ -214,7 +214,7 @@ async function mount(t, { raw = null, v2 = null, disk, pending = null, recovery 
     stats.turns++;
     assert.equal(key, WORLDS_SAVE_KEY);
     assert.equal(nextKey, WORLDS_SAVE_KEY_V2);
-    assert.deepEqual(options, { requireCoordinator: true });
+    stats.requirements.push(options.requireCoordinator);
     return { status: stats.coordinator ? 'ready' : 'failed',
       generations: { v1: metas.v1?.generation ?? stats.generation, v2: metas.v2?.generation ?? null } };
   };
@@ -322,7 +322,7 @@ test('empty and legacy discovery and passive restores defer coordination until a
       p.stats.generation = 7;
       p.click('start');
       await settled();
-      assert.equal(p.stats.turns, 1);
+      assert.deepEqual(p.stats.requirements, [true]);
       assert.equal(p.stats.opens, 1);
       assert.equal(p.commits.length, 1);
     } else {
@@ -336,6 +336,14 @@ test('empty and legacy discovery and passive restores defer coordination until a
       assert.deepEqual(p.writes, []);
     }
   }
+});
+
+test('a v9 root without init offers recovery without opening the coordinator', async t => {
+  const raw = towerEnvelopeFor(JSON.stringify({ schema: 'worlds/9', rules: 'arc/1' }));
+  const p = await mount(t, { disk: { [WORLDS_SAVE_KEY]: raw }, hash: '#camp' });
+  assert.match(p.bands.innerHTML, /data-control="camp-recovery"/);
+  assert.equal(p.stats.turns, 0);
+  assert.deepEqual(p.writes, []);
 });
 
 test('v9 coordinates discovery once, then revalidates on restore, visibility, storage and commit', async t => {
@@ -352,7 +360,7 @@ test('v9 coordinates discovery once, then revalidates on restore, visibility, st
   assert.equal(p.stats.turns, 4);
   p.click('end');
   await settled();
-  assert.equal(p.stats.turns, 5);
+  assert.deepEqual(p.stats.requirements, [false, false, false, false, true]);
   assert.equal(p.commits.length, 1);
 });
 
@@ -1494,6 +1502,7 @@ test('boot consumes the current empty admission once and preserves seed type', a
   for (const seed of ['0', 0]) {
     const p = await mount(t, { options: { route, bootIntent: Object.freeze({ ...bootIntent, seed, intentId: typeof seed }) } });
     assert.equal(p.commits.length, 1);
+    assert.deepEqual(p.stats.requirements, [true, true]);
     assert.equal(p.commits[0].init.seed, seed);
     assert.equal(p.commits[0].init.initialJobId, 'rogue');
     assert.equal(p.commits[0].init.start, 'quick');
@@ -1761,6 +1770,8 @@ test('Camp registration closes the building sheet before visiting Chronicle', as
   p.click('hamlet-building-hearth-infirmary', true);
   assert.equal(sheet.open, true);
   assert.match(sheet.innerHTML, /data-control="camp-register"/);
+  document.hidden = true;
+  assert.equal(p.host.canLeave({ mode: 'tavern' }), false);
   p.click('camp-register', true);
   await settled();
   assert.deepEqual(p.visits, ['#portal/chronicle']);
@@ -1871,20 +1882,33 @@ test('v2 ignores retained root mutations and rechecks referenced pages on persis
   window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
   await settled();
   assert.match(p.bands.innerHTML, /data-portal-camp="recovery"/);
-  assert.doesNotMatch(p.bands.innerHTML, /camp-recovery|replace-warrior/);
+  assert.match(p.bands.innerHTML, /data-control="camp-recovery"/);
+});
+
+test('a protected Story portal only offers retry', async t => {
+  const p = await mount(t, { disk: { [WORLDS_SAVE_KEY]: 'corrupt' }, hash: '#portal/chronicle' });
+  assert.match(p.bands.innerHTML, /data-control="reload-save"/);
+  assert.doesNotMatch(p.bands.innerHTML, /camp-recovery|replace-|new-campaign|start-warrior/);
+  assert.deepEqual(p.writes, []);
 });
 
 test('corrupt or future roots have no replacement path even through settings', async t => {
   const future = towerEnvelopeFor(JSON.stringify({ schema: 'worlds/11' }));
-  for (const disk of [{ [WORLDS_SAVE_KEY]: future }, { [WORLDS_SAVE_KEY_V2]: future },
+  for (const disk of [{ [WORLDS_SAVE_KEY]: '{broken' }, { [WORLDS_SAVE_KEY]: future }, { [WORLDS_SAVE_KEY_V2]: future },
     { [WORLDS_SAVE_KEY]: locked('9-quick').root, [WORLDS_SAVE_KEY_V2]: '' }]) {
     const p = await mount(t, { disk, hash: '#camp' });
     assert.match(p.bands.innerHTML, /data-portal-camp="recovery"/);
-    assert.doesNotMatch(p.bands.innerHTML, /camp-recovery|replace-/);
+    assert.match(p.bands.innerHTML, /camp-tavern-badge/);
+    assert.match(p.bands.innerHTML, /data-control="camp-recovery"/);
+    assert.doesNotMatch(p.bands.innerHTML, /data-control="replace-/);
     p.click('camp-recovery', true);
+    const sheet = p.elements.get('.worlds-sheet');
+    assert.equal(sheet.open, true);
+    assert.match(sheet.innerHTML, /data-control="reload-save"/);
+    assert.doesNotMatch(sheet.innerHTML, /replace-|new-campaign/);
     p.click('new-campaign', true);
     p.click('replace-warrior', true);
-    assert.equal(p.elements.get('.worlds-sheet').open, false);
+    assert.equal(sheet.dataset.sheet, 'new-campaign');
     assert.deepEqual(p.writes, []);
   }
 });

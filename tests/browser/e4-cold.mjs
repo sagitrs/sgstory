@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, appendFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixture } from '../fixtures/arc-build-flow.mjs';
-import { key, rootOf, end } from '../fixtures/arc-journeys.mjs';
+import { key, keyV2, rootOf, end } from '../fixtures/arc-journeys.mjs';
 
 const viewport = { width: 360, height: 640 };
 const now = () => performance.timeOrigin + performance.now();
@@ -121,10 +121,12 @@ async function start(h, url, locale, job, slow, art) {
     const target = self ? '[data-target-id=player]' : '[data-target-id]:not([data-target-id=player])';
     sample.target = await p.evaluate(now) - t0;
     await p.tap(target);
-    await p.until(k => JSON.parse(JSON.parse(localStorage.getItem(k)).snapshot).revision === 1, key);
+    await p.until(k => JSON.parse(JSON.parse(localStorage.getItem(k)).snapshot).revision === 1, keyV2);
     sample.play = await p.evaluate(now) - t0;
     await p.settled();
-    const state = rootOf({ root: await p.evaluate(k => localStorage.getItem(k), key) });
+    const [v1, v2] = await p.evaluate((a, b) => [localStorage.getItem(a), localStorage.getItem(b)], key, keyV2);
+    assert.equal(v1, null);
+    const state = rootOf({ root: v2, v1, v2 });
     assert.equal(state.init.initialJobId, job);
     assert.equal(state.revision, 1);
     assert.equal(state.tail[0].command.type, 'PLAY_CARD');

@@ -55,8 +55,8 @@ for (const locale of ['en', 'zh-CN']) {
     const html = pantheonMarkup(play, locale);
     assert.ok(html.includes(zh ? '本轮酒单 · 顺序已打乱' : 'Round menu · order shuffled'));
     const menu = html.split('class="menu"')[1].split('class="cups"')[0];
-    const positions = play.tray.map(id => menu.indexOf(PANTHEON_PAIRS.find(p => p.id === id).drink[locale]));
-    assert.ok(positions[0] >= 0 && positions[0] < positions[1] && positions[1] < positions[2]);
+    const drinks = PANTHEON_PAIRS.filter(p => play.tray.includes(p.id)).map(p => p.drink[locale]);
+    assert.deepEqual([...menu.matchAll(/<span>(.*?) [+−-]?\d+<\/span>/g)].map(m => m[1]), drinks);
     const cups = html.match(/<button [^>]*data-cup-slot[^>]*>.*?<\/button>/g);
     assert.equal(cups.length, 3);
     assert.equal(new Set(cups.map(c => c.replace(/\d/g, '#'))).size, 1);

@@ -32,12 +32,11 @@ const copy = {
   loss: ['Leaving forfeits any unclaimed duel rewards.', '离开将放弃所有未领取的拼酒奖品。'],
   version: ['Table version', '桌版本'], remaining: ['remaining', '剩余'],
   peeked: ['Peeked next cup', '闻香：下一杯'],
-  legacySummary: ['Five-cup legacy · Nose / Cool Rag / Tin Lid · pass out at 5',
-    '五杯旧制 · 闻香 / 冷布 / 锡盖 · 醉意 5 晕倒'],
-  legacyStory: ['This campaign chose the five-cup legacy table.', '本程选用五杯旧玩法。'],
-  legacySandbox: ['This sandbox table uses the five-cup legacy rules.', '本桌选用五杯旧玩法。'],
-  legacyTavern: ['Archived five-cup table · resumed with its original rules.', '归档五杯旧桌 · 按原规则续玩。'],
-  legacyGeneric: ['Five-cup legacy table · not the 3-cup default.', '五杯旧玩法 · 非默认三杯酒桌。'],
+  legacySummary: ['Tricks · Nose / Cool Rag / Tin Lid', '戏法 · 闻香 / 冷布 / 锡盖'],
+  legacyStory: ['Campaign rules', '本程规则'],
+  legacySandbox: ['Sandbox rules', '沙盒规则'],
+  legacyTavern: ['Archived rules', '归档规则'],
+  legacyGeneric: ['Classic rules', '旧版规则'],
 };
 const chinese = locale => locale === 'zh' || locale === 'zh-CN';
 export const cupText = (key, locale) => copy[key][chinese(locale) ? 1 : 0];
@@ -109,7 +108,7 @@ function legacyBanner(locale, { story, host } = {}) {
   const kind = host?.kind ?? (story ? 'story' : 'sandbox');
   const note = kind === 'story' ? t('legacyStory') : kind === 'tavern' ? t('legacyTavern') :
     kind === 'sandbox' ? t('legacySandbox') : t('legacyGeneric');
-  return `<aside class="cup-legacy-banner" role="note" data-table-version="${KILN_CUP_DUEL}" data-legacy="true" data-cup-banner="legacy" aria-label="${esc(`${t('title')} · ${t('version')}`)}"><span class="cup-version-badge">${esc(tableVersionBadge(KILN_CUP_DUEL, locale))}</span><strong>${esc(tableVersionLabel(KILN_CUP_DUEL, locale))}</strong><small>${esc(note)}</small></aside>`;
+  return `<aside class="cup-legacy-banner" role="note" data-table-version="${KILN_CUP_DUEL}" data-legacy="true" data-cup-banner="legacy" aria-label="${esc(`${t('title')} · ${t('version')} · ${note}`)}"><span class="cup-version-badge">${esc(tableVersionBadge(KILN_CUP_DUEL, locale))}</span><strong>${esc(tableVersionLabel(KILN_CUP_DUEL, locale))}</strong></aside>`;
 }
 
 function gauges(view, locale, receipt) {
@@ -140,8 +139,8 @@ export function cupMarkup(view, locale, { story, receipt, host }) {
     `aria-expanded="false" aria-controls="cup-recap" aria-disabled="${!recap.length}"`);
   if (receipt) {
     const card = receipt.cardId && knownCard(receipt.cardId);
-    return `<main class="minigame-scene cup-scene" data-testid="cup-receipt" data-table-version="${KILN_CUP_DUEL}" data-legacy="true" data-cup-outcome="${esc(receipt.outcome)}">${header}${legacyBanner(locale, { story, host })}
-      <div class="forge-intro">${line(host?.practice ? `${host.practice} · ${host.prize}` : t(receipt.outcome))}</div>
+    return `<main class="minigame-scene cup-scene" data-testid="cup-receipt" data-table-version="${KILN_CUP_DUEL}" data-legacy="true" data-cup-outcome="${esc(receipt.outcome)}">${header}
+      <div class="forge-intro">${legacyBanner(locale, { story, host })}${line(host?.practice ? `${host.practice} · ${host.prize}` : t(receipt.outcome))}</div>
       <div class="cup-table cup-result">${gauges(null, locale, receipt)}
         <div>${card ? `<strong class="cup-result-card">${esc(cardName(card, locale))}</strong>${line(host?.prize ?? t('prizeLabel'))}`
           : `<strong>${goldText(receipt.gold, locale)}</strong>`}
@@ -155,17 +154,18 @@ export function cupMarkup(view, locale, { story, receipt, host }) {
   const micro = { nose: 'peek', 'cool-rag': 'cool', 'tin-lid': 'lid' };
   const trayTotal = CUP_TYPES.reduce((sum, type) => sum + view.remaining[type], 0);
   const drinkLegal = view.legal.includes('mg-drink');
-  return `<main class="minigame-scene cup-scene" data-testid="cup-table" data-table-version="${KILN_CUP_DUEL}" data-legacy="true">${header}${legacyBanner(locale, { story, host })}
-    <div class="forge-intro">${line(host?.practice ?? t('intro'))}${line(t('risk'))}${line(t('legacySummary'))}</div>
-    <div class="cup-table">
+  const nextLabel = view.peek ? `<small class="cup-peek" data-cup-peek="${view.peek}">${t('peeked')}</small>` :
+    `<small>${t('next')}</small>`;
+  return `<main class="minigame-scene cup-scene" data-testid="cup-table" data-table-version="${KILN_CUP_DUEL}" data-legacy="true">${header}
+    <div class="forge-intro">${legacyBanner(locale, { story, host })}${line(host?.practice ?? t('intro'))}${line(t('risk'))}${line(t('legacySummary'))}</div>
+    <div class="cup-table" style="grid-template-rows: auto auto auto 48px">
       <div class="cup-round" data-cup-round="${view.round}"><strong>${roundText(view.round, locale)}</strong>
         <div class="cup-counts" data-cup-remaining="${trayTotal}">${CUP_TYPES.map(type =>
           `<span data-cup-type="${type}">${t(type)} <b>${view.remaining[type]}</b></span>`).join('')}<span class="cup-total" data-cup-total="${trayTotal}">${t('remaining')} ${trayTotal}/5</span></div></div>
       ${gauges(view, locale)}
       <div class="cup-face-row">
-        <div class="cup-face" data-known="${view.known !== null}" data-cup-known="${view.known ?? ''}"><small>${t('next')}</small>
-          <strong>${claim ? '—' : t(view.known ?? 'unknown')}</strong>
-          ${view.peek ? `<small class="cup-peek" data-cup-peek="${view.peek}">${t('peeked')} · ${t(view.peek)}</small>` : ''}</div>
+        <div class="cup-face" data-known="${view.known !== null}" data-cup-known="${view.known ?? ''}">${nextLabel}
+          <strong>${claim ? '—' : t(view.known ?? 'unknown')}</strong></div>
         ${view.prize ? button('cup-prize', `<small>${esc(host?.prize ?? t('prizeLabel'))}</small><strong>${esc(cardName(view.prize, locale))}</strong>`, dialog) : `<span>${t('gold')}</span>`}
       </div>
       ${recapList}
@@ -174,7 +174,7 @@ export function cupMarkup(view, locale, { story, receipt, host }) {
       ${line(claim ? t('win') : view.last.length ? describeEvent(view.last[0], locale) : t('opened'))}
       ${recapButton}
     </div>
-    <div class="cup-tricks" data-cup-trick="${claim ? 'closed' : view.legal.includes('mg-trick') ? 'ready' : 'used'}" aria-label="${chinese(locale) ? '手中戏法' : 'Trick hand'}">${[0, 1].map(index => {
+    <div class="cup-tricks" style="min-height: 52px" data-cup-trick="${claim ? 'closed' : view.legal.includes('mg-trick') ? 'ready' : 'used'}" aria-label="${chinese(locale) ? '手中戏法' : 'Trick hand'}">${[0, 1].map(index => {
       const trick = view.player.hand[index];
       if (!trick) return `<span class="cup-empty">${t('empty')}</span>`;
       const legal = view.choices['mg-trick']?.includes(trick) ?? false;

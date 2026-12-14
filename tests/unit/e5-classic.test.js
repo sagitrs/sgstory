@@ -129,7 +129,7 @@ test('classic table shows a prominent legacy banner, five-cup tray, meters and l
       assert.match(html, /data-testid="cup-table"/);
       assert.match(html, /data-table-version="kiln-cup-duel\/1"/);
       assert.match(html, /data-legacy="true"/);
-      assert.match(html, /data-cup-banner="legacy"/);
+      assert.match(html, /<div class="forge-intro"><aside class="cup-legacy-banner"[^>]*data-cup-banner="legacy"/);
       assert.ok(html.includes(tableVersionLabel(KILN_CUP_DUEL, locale)));
       assert.ok(html.includes(tableVersionBadge(KILN_CUP_DUEL, locale)));
       assert.ok(html.includes(cupText(note, locale)));
@@ -146,6 +146,7 @@ test('classic table shows a prominent legacy banner, five-cup tray, meters and l
       assert.match(html, /data-cup-seat="keeper" data-tipsy="0"/);
       assert.match(html, /data-cup-known="kiln-red"/);
       assert.match(html, /data-cup-peek="kiln-red"/);
+      assert.match(html, /class="cup-face"[^>]*><small class="cup-peek"[^>]*>[^<]+<\/small>\s*<strong>[^<]+<\/strong><\/div>/);
       assert.match(html, /data-cup-trick="ready"/);
       assert.match(html, /data-action="mg-drink" data-choice="self"/);
       assert.match(html, /data-action="mg-drink" data-choice="keeper"/);
@@ -206,7 +207,7 @@ test('claim, gold, card and forfeit receipts stay distinct across story, sandbox
     const goldHtml = renderKilnCupMarkup(null, locale, { ...options, receipt: goldReceipt });
     assert.match(goldHtml, /data-testid="cup-receipt"/);
     assert.match(goldHtml, /data-cup-outcome="win"/);
-    assert.match(goldHtml, /data-cup-banner="legacy"/);
+    assert.match(goldHtml, /<div class="forge-intro"><aside class="cup-legacy-banner"[^>]*data-cup-banner="legacy"/);
     assert.ok(goldHtml.includes(isZh(locale) ? '12 金' : '12G'));
     assert.ok(goldHtml.includes(cupText('win', locale)));
     noXP(goldHtml);

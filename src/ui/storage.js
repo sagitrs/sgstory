@@ -302,3 +302,159 @@ export async function openKeyedCoordinatedSlot(storage, exclusive, slotKey, { de
     },
   };
 }
+
+export async function waitForDualSaveTurn(v1Key, v2Key, { requireCoordinator = false } = {}) {
+  if (!globalThis.indexedDB) return { status: 'failed' };
+  try {
+    if (!requireCoordinator && indexedDB.databases && !(await indexedDB.databases()).some(db => db.name === coordinatorName)) {
+      return { status: 'ready', generations: { v1: null, v2: null } };
+    }
+    const db = await openCoordinator();
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(coordinatorStore, 'readonly');
+        const slots = tx.objectStore(coordinatorStore);
+        const r1 = slots.get(v1Key);
+        const r2 = slots.get(v2Key);
+        tx.oncomplete = () => resolve({ status: 'ready', generations: {
+          v1: r1.result?.generation ?? null, v2: r2.result?.generation ?? null,
+        } });
+        tx.onabort = reject;
+      });
+    } finally { db.close(); }
+  } catch { return { status: 'failed' }; }
+}
+
+function exclusiveDualTurn(db, v1Key, v2Key, operate) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(coordinatorStore, 'readwrite', { durability: 'strict' });
+    const slots = tx.objectStore(coordinatorStore);
+    const r1 = slots.get(v1Key);
+    const r2 = slots.get(v2Key);
+    let result, error;
+    tx.oncomplete = () => resolve(result);
+    tx.onabort = () => reject(error ?? tx.error ?? new Error('Save coordinator aborted'));
+    r2.onsuccess = () => {
+      try {
+        result = operate({ v1: r1.result, v2: r2.result }, {
+          putV1: meta => slots.put(meta, v1Key), putV2: meta => slots.put(meta, v2Key),
+        });
+      } catch (cause) {
+        error = cause;
+        tx.abort();
+      }
+    };
+  });
+}
+
+export async function openDualKeyedSlot(storage, { v1Key, v2Key }, codec, admission) {
+  const db = await openCoordinator().catch(() => null);
+  const slot = await openDualKeyedCoordinatedSlot(storage,
+    operate => exclusiveDualTurn(db, v1Key, v2Key, operate), { v1Key, v2Key }, codec, admission);
+  return Object.assign(slot, { close: () => db?.close() });
+}
+
+function reconcile(meta, raw, put) {
+  if (meta && meta.digest === rawDigest(raw)) return meta;
+  const next = nextMeta(meta, raw);
+  put(next);
+  return next;
+}
+
+export async function openDualKeyedCoordinatedSlot(storage, exclusiveDual, { v1Key, v2Key }, codec, admission) {
+  const read = () => ({ v2: readSlot(storage, v2Key), v1: readSlot(storage, v1Key) });
+  let expected, generations = {}, rejected = false;
+  try {
+    ({ raws: expected, generations } = await exclusiveDual((metas, puts) => {
+      const raws = read();
+      if (raws.v1 === undefined || raws.v2 === undefined) throw new Error('Cannot read save slot');
+      if (admission && ['v1', 'v2'].some(k => admission[k]?.raw !== raws[k] ||
+          admission[k].generation !== (metas[k]?.generation ?? null))) {
+        rejected = true;
+        return { raws, generations: { v1: undefined, v2: undefined } };
+      }
+      const v1 = reconcile(metas.v1, raws.v1, puts.putV1);
+      const v2 = reconcile(metas.v2, raws.v2, puts.putV2);
+      return { raws, generations: { v1: v1.generation, v2: v2.generation } };
+    }));
+  } catch { expected = read(); }
+  const unavailable = generations.v1 === undefined || generations.v2 === undefined;
+  const { run, repair, activeKey: initialKey } = codec.decode({ ...expected });
+  let activeKey = initialKey ?? null, recovery = !!run.recovery, blockReplace = !!run.blockReplace;
+  let busy = false, halted = false;
+  function stale() {
+    halted = true;
+    return { result: 'stale' };
+  }
+  function failed() {
+    if (readSlot(storage, v2Key) !== expected.v2 ||
+        (expected.v2 === null && readSlot(storage, v1Key) !== expected.v1)) return stale().result;
+    return 'failed';
+  }
+  async function commit(state, history, feedback, options = {}) {
+    if (halted || rejected) return 'stale';
+    if (unavailable || busy) return failed();
+    if (blockReplace || (recovery && options?.replace !== true)) return 'recovery';
+    busy = true;
+    let wrote = false;
+    try {
+      const encoded = codec.encode(state, history, feedback, options);
+      const { target, data } = encoded;
+      if ((target !== 'v1' && target !== 'v2') || typeof data !== 'string') return failed();
+      if (expected.v2 !== null && target === 'v1') return 'failed';
+      const turn = await exclusiveDual((metas, puts) => {
+        const raws = read();
+        if (raws.v1 === undefined || raws.v2 === undefined) return stale();
+        const legacy = expected.v2 === null;
+        const { v1, v2 } = metas;
+        const driftV1 = legacy && (!v1 || v1.digest !== rawDigest(raws.v1));
+        const driftV2 = !v2 || v2.digest !== rawDigest(raws.v2);
+        if (driftV1 || driftV2) {
+          // Halt even if a reconciliation put or the transaction itself fails.
+          const result = stale();
+          if (driftV1) puts.putV1(nextMeta(v1, raws.v1));
+          if (driftV2) puts.putV2(nextMeta(v2, raws.v2));
+          return result;
+        }
+        if (v2.generation !== generations.v2 || raws.v2 !== expected.v2 ||
+            (legacy && (v1.generation !== generations.v1 || raws.v1 !== expected.v1))) return stale();
+
+        encoded.beforeWrite?.({ storage, raws, metas });
+        storage.setItem(target === 'v1' ? v1Key : v2Key, data);
+        wrote = true;
+        const next = nextMeta(metas[target], data);
+        const updated = { ...generations, [target]: next.generation };
+        if (target === 'v1') puts.putV1(next);
+        else {
+          puts.putV2(next);
+          if (legacy) {
+            // Invalidate retained writers without changing a byte of their root.
+            const fence = nextMeta(v1, raws.v1);
+            puts.putV1(fence);
+            updated.v1 = fence.generation;
+          }
+        }
+        return { result: 'saved', target, generations: updated, raws: { ...raws, [target]: data } };
+      });
+      if (turn.result === 'saved') {
+        expected = turn.raws;
+        generations = turn.generations;
+        activeKey = turn.target;
+        recovery = blockReplace = false;
+      }
+      return turn.result;
+    } catch {
+      // A root survives an IDB abort. Only a new admission may adopt it.
+      return wrote || halted ? stale().result : failed();
+    } finally { busy = false; }
+  }
+  return {
+    run, repair, unavailable, rejected, commit,
+    get activeKey() { return activeKey; },
+    get blockReplace() { return blockReplace; },
+    get generation() { return activeKey === 'v2' ? generations.v2 : generations.v1; },
+    get generations() { return { v1: generations.v1, v2: generations.v2 }; },
+    get raw() { return activeKey === 'v2' ? expected.v2 : expected.v1; },
+    get raws() { return { v1: expected.v1, v2: expected.v2 }; },
+  };
+}

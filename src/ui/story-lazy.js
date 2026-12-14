@@ -5,13 +5,7 @@ const imports = Object.freeze({
   arc: () => import('./arc-link.js'),
   legacy: () => import('./traveler-storage.js'),
   returns: () => import('./custom-storage.js'),
-  table: async () => {
-    const [view, art, audio, fx] = await Promise.all([
-      import('./pantheon-cup-view.js'), import('./pantheon-art.js'),
-      import('./pantheon-audio.js'), import('./pantheon-fx.js'),
-    ]);
-    return { view, art, audio, fx };
-  },
+  table: () => import('./table-cinema.js'),
   laterPresentation: async () => {
     const [tower, art] = await Promise.all([import('./tower-view.js'), import('./arc-art.js')]);
     return { tower, art };
@@ -39,11 +33,14 @@ export function createStoryLoader(overrides = {}) {
   // store with { decodeLegacy, signal } and calling inspect(raw) once.
   async function prepare(raw, previousStore) {
     previousStore?.invalidate();
+    const dual = raw && typeof raw === 'object';
+    const v2 = dual && raw.v2 !== null;
+    if (dual) raw = v2 ? raw.v2 : raw.v1;
     if (raw === null) return { hint: 'empty' };
     if (typeof raw !== 'string') throw new TypeError('unreadable story root');
     const { peekStoryEnvelope } = await import('./story-envelope.js');
     const hint = peekStoryEnvelope(raw);
-    if (hint === 'arc') return { hint };
+    if (v2 || hint === 'arc' || hint === 'future') return { hint };
     const { worldsTravelerCodec } = await load('legacy');
     if (typeof worldsTravelerCodec !== 'function') throw new TypeError('legacy adapter unavailable');
     return { hint, decodeLegacy: (bytes, getItem) => worldsTravelerCodec({ getItem }).decode(bytes) };

@@ -5,6 +5,6 @@ export { arcPageKey } from './story-envelope.js';
 
 const decodeLegacy = (raw, getItem) => worldsTravelerCodec({ getItem }).decode(raw);
 
-export function createArcStore(storage, api, { exclusive, signal } = {}) {
-  return createStore(storage, api, { exclusive, signal, decodeLegacy });
+export function createArcStore(storage, api, { exclusive, exclusiveDual, signal } = {}) {
+  return createStore(storage, api, { exclusive, exclusiveDual, signal, decodeLegacy });
 }

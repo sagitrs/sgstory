@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { arc } from '../../src/ui/arc-link.js';
 import { createArcStore } from '../../src/ui/arc-storage.js';
+import { createArcStore as createCoreStore } from '../../src/ui/arc-store-core.js';
 import { createStoryLoader } from '../../src/ui/story-lazy.js';
 import { peekStoryEnvelope, peekStoryRoots, sha256Hex, towerEnvelopeFor,
   WORLDS_SAVE_KEY as v1Key, WORLDS_SAVE_KEY_V2 as v2Key } from '../../src/ui/story-envelope.js';
@@ -202,19 +203,38 @@ async function protectedRecovery(db) {
   assert.equal(db.writes.length, writes);
 }
 
+test('legacy bridge without rules decodes while unknown rules and protected recovery prevent replacement', async () => {
+  const db = memory();
+  const snapshot = readFileSync(new URL('../fixtures/worlds-v4/bridge.json', import.meta.url), 'utf8').trimEnd();
+  const bridge = JSON.parse(snapshot);
+  assert.equal(bridge.schema, 'worlds/4');
+  assert.equal(bridge.mode, 'bridge');
+  assert.equal(Object.hasOwn(bridge, 'rules'), false);
+  db.values.set(v1Key, towerEnvelopeFor(snapshot));
+  assert.equal(db.store().inspect(db.raws).kind, 'legacy');
+
+  const protectedStore = createCoreStore(db.storage, api, {
+    decodeLegacy: () => ({ run: { state: null, recovery: true, blockReplace: true } }),
+  });
+  assert.equal(protectedStore.inspect(db.raws).blockReplace, true);
+  db.values.set(v1Key, towerEnvelopeFor(JSON.stringify({ ...bridge, rules: 'w4.99' })));
+  await protectedRecovery(db);
+});
+
 test('future, wrong slot, unknown rules, malformed envelopes and failed replay protect original bytes', async () => {
   const seed = memory(), session = await returned(seed);
   await session.commit(embark);
   const { v1, v2 } = seed.raws;
   const future = towerEnvelopeFor('{"schema":"worlds/11"}');
+  const wrongRules = towerEnvelopeFor(JSON.parse(v2).snapshot.replace('arc/2', 'arc/7'));
   const bad = towerEnvelopeFor(JSON.parse(v2).snapshot.replace(/"receiptDigest":"\w+"/, '"receiptDigest":"' + '0'.repeat(64) + '"'));
-  for (const [key, values] of [[v1Key, [future, v2, v1.replace('arc/1', 'arc/7')]],
-    [v2Key, [future, '', '{', '{}', v1, v2, ' ' + v2, bad]]]) {
+  for (const [key, values] of [[v1Key, [future, '{broken', 'corrupt', v2, v1.replace('arc/1', 'arc/7')]],
+    [v2Key, [future, '', '{', '{}', v1, v2, ' ' + v2, wrongRules, bad]]]) {
     for (const value of values) {
       const db = memory();
       db.values.set(v1Key, v1);
       db.values.set(key, value);
-      if (value === bad) db.values.set(base, seed.values.get(base));
+      if (value === bad || value === wrongRules) db.values.set(base, seed.values.get(base));
       await protectedRecovery(db);
     }
   }

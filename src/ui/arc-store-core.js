@@ -96,15 +96,17 @@ export function createArcStore(storage, api, { exclusive, exclusiveDual, decodeL
         need(schema === 'worlds/10' && (!dual || v2), 'wrong slot');
       } else {
         need(typeof schema === 'string' && /^worlds\/[1-9]$/.test(schema), 'unknown schema');
-        // Only the original injected v1 harness retains its historical
-        // confirmed-repair behavior for a damaged arc/1 rules field.
-        blockReplace = root.rules !== rules[schema] && !(legacyAdapter && schema === 'worlds/9');
-        if (blockReplace) return result('recovery');
         if (schema !== 'worlds/9') {
           if (!decodeLegacy) return result('needs-legacy');
           const { run } = decodeLegacy(raw, read);
-          return run.state && !run.recovery ? result('legacy', run.state) : result('recovery');
+          // Early saves and bridge snapshots can omit the rules stamp.
+          blockReplace = !!run.blockReplace || (Object.hasOwn(root, 'rules') && root.rules !== rules[schema]);
+          return !blockReplace && run.state && !run.recovery ? result('legacy', run.state) : result('recovery');
         }
+        // Only the original injected v1 harness retains its historical
+        // confirmed-repair behavior for a damaged arc/1 rules field.
+        blockReplace = !legacyAdapter && root.rules !== rules[schema];
+        if (blockReplace) return result('recovery');
       }
       need(towerEnvelopeFor(snapshot) === raw, 'invalid envelope');
       const { state, verified } = journal.restore(snapshot, read);

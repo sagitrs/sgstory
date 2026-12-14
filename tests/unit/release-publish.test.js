@@ -73,12 +73,13 @@ test('only green main pushes and optional rollback dispatch can publish', () => 
   assert.match(workflow, /concurrency:\n  group: pages-release-publish\n  cancel-in-progress: false/);
   assert.match(workflow, /^permissions: \{\}$/m);
   assert.doesNotMatch(workflow, /self-hosted|ci13600|pull-requests|gh release/);
+  assert(!workflow.includes('github.ref_protected'));
   const limits = { resolve: 5, build_stage: 20, deploy_stage: 15, build_promote: 15, deploy_promote: 15 };
   assert.deepEqual(Object.keys(jobs), Object.keys(limits));
   for (const [name, body] of Object.entries(jobs)) {
     const deploy = name.startsWith('deploy_');
     const guard = body.split('    if: >-')[1].split('    runs-on:')[0].replace(/\s+/g, ' ');
-    assert(guard.includes("github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1 && " +
+    assert(guard.includes("github.ref == 'refs/heads/main' && github.run_attempt == 1 && " +
       "(github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && " +
       "github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && " +
       "github.event.workflow_run.head_branch == 'main'))"), name);

@@ -21,7 +21,7 @@ permissions: {}
 jobs:
   resolve:
     if: >-
-      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
         github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main'))
@@ -112,7 +112,7 @@ jobs:
   build_stage:
     needs: resolve
     if: >-
-      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
         github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')) &&
@@ -216,7 +216,7 @@ jobs:
   deploy_stage:
     needs: [resolve, build_stage]
     if: >-
-      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
         github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')) &&
@@ -298,7 +298,7 @@ jobs:
     needs: [resolve, build_stage, deploy_stage]
     if: >-
       always() && !cancelled() &&
-      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
         github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')) &&
@@ -370,7 +370,7 @@ jobs:
     needs: [resolve, build_promote]
     if: >-
       always() && !cancelled() &&
-      github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
         github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')) &&

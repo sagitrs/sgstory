@@ -86,7 +86,7 @@ const mixOptions = { schema: 'custom/4', rules: 'sandbox-job-mix/1', jobCatalog:
 const classicTable = '[data-testid="cup-table"]';
 const c = suffix => control(minigameControl(pantheon, suffix));
 const wait = (p, selector) => p.until(s => !window.reloading && !!document.querySelector(s) &&
-  !document.querySelector('#game[data-save-pending]'), selector);
+  !document.querySelector('#game[data-save-pending], [data-pending], [data-checking]'), selector);
 const envelope = state => JSON.stringify({ revision: '0-1-2-3', snapshot: serializeCustom(state) });
 
 function unpack(bytes, key) {
@@ -235,7 +235,7 @@ async function tavern(ctx) {
   const historical = old.open(null, table(classic, 0));
   const bytes = JSON.stringify({ revision: 'a'.repeat(32), snapshot: JSON.stringify(historical) });
   let state = tavernCodec.decode(bytes).run.state;
-  await open(ctx, 'tavern.html', { [TAVERN_KEY]: bytes }, '.tavern-lobby:not(:has(.tavern-notice))');
+  await open(ctx, 'tavern.html', { [TAVERN_KEY]: bytes }, '.tavern-lobby[data-state="active"]:not(:has(.tavern-notice))');
   const resume = await ctx.p.evaluate(() => document.querySelector('[data-control=tavern-resume]')?.dataset.control);
   assert.ok(resume, 'Tavern must allow resuming an archived Classic table');
   await press(ctx.p, control(resume));

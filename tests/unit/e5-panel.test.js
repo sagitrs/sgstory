@@ -268,6 +268,13 @@ test('launcher resets host keys, gates downloads and hands the leased minimum to
   release.offline.setRun(['story-legacy', 'table-cup-v1', 'table-dig-v1']);
   await release.afterPaint();
   assert.deepEqual(starts[0].packageKeys, ['worlds', 'story-legacy', 'table-cup-v1', 'table-dig-v1']);
+  assert.equal(await release.offline.prepare({ auto: true }), false);
+  assert.deepEqual(downloads, []);
+  assert.equal(await release.offline.prepare(), true);
+  assert.deepEqual(downloads, ['run']);
+  assert.equal(await release.offline.prepare({ userInitiated: true }), true);
+  assert.deepEqual(downloads, ['run', 'run']);
+  downloads.length = 0;
   release.enter('tavern');
   assert.deepEqual(starts[1].packageKeys, ['tavern']);
   assert.throws(() => runKeys('tavern', ['table-unknown']));

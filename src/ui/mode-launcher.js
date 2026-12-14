@@ -474,8 +474,9 @@ export function createReleaseController({ evidenceFor, makeOffline = createOffli
         packages.clear();
         offline.setRun([...run]);
       },
-      prepare: ({ userInitiated = false } = {}) => !userInitiated && run.some(key => TABLE_PACKAGE_KEYS.includes(key))
-        ? Promise.resolve(false) : offline.prepare(),
+      prepare: ({ userInitiated = false, auto = false } = {}) =>
+        !userInitiated && (auto || mode === 'tavern') && run.some(key => TABLE_PACKAGE_KEYS.includes(key))
+          ? Promise.resolve(false) : offline.prepare(),
       verify: () => offline.verify(), revoke: () => offline.revoke(),
       status: () => offline.status(), invalidate: () => offline.invalidate(),
       table: (key, manifest) => offline.table(key, manifest),

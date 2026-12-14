@@ -4,7 +4,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { observeTurns } from './r3-races.mjs';
 import * as driver from '../fixtures/e5-driver.mjs';
-import { host, wait, holdAdmission, unlock, pending, client } from '../fixtures/e4-switch.mjs';
+import { host, wait, holdAdmission, unlock, pending } from '../fixtures/e4-switch.mjs';
 import { action, control, end, key, keyV2, readStory, storySnapshot, storyWitness, verifyStoryWrite } from '../fixtures/arc-journeys.mjs';
 import { locked, successor } from '../fixtures/e5-story.mjs';
 import { attest, baseline, cinema, cup, custom, customV2, digest, graph, matrix, races, retained } from '../fixtures/e5-release.mjs';
@@ -383,13 +383,27 @@ async function race(ctx, p, old, live, sample) {
   assert.equal(command.verbId, 'embark');
   const [won, lost] = await Promise.all([winner, loser].map(page => page.evaluate(() => window.race)));
   assert.equal(won.afterMeta.generation, won.beforeMeta.generation + 1);
-  if (sample.name === 'cutover-first' || lost.beforeMeta)
+  // A stale admission can reject before the loser reads coordinator metadata.
+  if (lost.beforeMeta !== undefined)
     assert.equal(lost.beforeMeta.generation, won.afterMeta.generation);
+  else assert.equal(lost.queued, 0);
+  assert.deepEqual(lost.writes, []);
   assert.equal(lost.afterMeta, undefined);
   ctx.events.push({ order: sample.name, won, lost, revision: state.revision });
 }
 const panel = name => '[data-release-action="' + name + '"]';
 const checkButton = panel('check') + ',' + panel('retry');
+
+async function closeSettings(p) {
+  // The dialog loses [open] before its close handlers dispose the panel.
+  await p.evaluate(() => {
+    window.settingsClosed = new Promise(resolve =>
+      document.querySelector('dialog[open]').addEventListener('close', () => resolve(true), { once: true }));
+  });
+  await p.key('Escape');
+  await p.evaluate(() => window.settingsClosed);
+  await p.until(() => !document.querySelector('dialog[open]'));
+}
 
 async function panelCheck(ctx, p, target, evidence, expected = 'ready') {
   const before = await p.store.snapshot(), since = p.store.writes.length;
@@ -426,8 +440,7 @@ async function panelCheck(ctx, p, target, evidence, expected = 'ready') {
   if (expected !== 'ready') {
     assert.deepEqual(await p.evaluate(async () => [switchTrace.client.ready,
       await switchTrace.controller.activateReadyBuild()]), [null, false]);
-    await p.key('Escape');
-    await p.until(() => !document.querySelector('dialog[open]'));
+    await closeSettings(p);
     return;
   }
   const verified = ctx.browser.slice(mark).filter(r => r.phase === 'verify');
@@ -538,10 +551,11 @@ async function gates(ctx, p, live, old, next, evidence) {
     await ready(p, panel('retry'));
     ctx.origin.switchTo('A');
     await click(p, panel('retry'));
+    await click(p, panel('verify'));
     await ready(p, '[data-release-panel=current]');
   } finally { gate.release(); }
   assert.equal(await p.evaluate(() => switchTrace.client.ready), null);
-  await p.key('Escape');
+  await closeSettings(p);
   ctx.origin.switchTo('B');
   const delayed = ctx.block(row => row.pathname === ctx.prefix + next.manifestUrl);
   try {
@@ -630,7 +644,30 @@ const publicCup = p => p.evaluate(() => {
     [b.dataset.control, b.disabled, b.getAttribute('aria-disabled'), b.getAttribute('aria-pressed')])];
 });
 
-async function offline(ctx, p, pin, next) {
+// Both the controller and client export update actions. Only the independent
+// client exposes a ready pin and can stay armed across Settings and gestures.
+async function armClient(p, pin, next, evidence) {
+  await p.evaluate(async (pin, evidence) => {
+    const trace = switchTrace;
+    const prefix = document.baseURI + 'r/' + pin.buildId + '/js/';
+    for (const { name, initiatorType } of performance.getEntriesByType('resource')) {
+      if (initiatorType !== 'script' || !name.startsWith(prefix)) continue;
+      const create = Object.values(await import(name)).find(fn => typeof fn === 'function' &&
+        String(fn).includes('activateReadyBuild') && String(fn).includes('get ready('));
+      if (!create) continue;
+      trace.test = create({ ...pin, base: document.baseURI, evidenceFor: () => evidence,
+        safeForUpdate: trace.router.safeForUpdate,
+        acquire() { trace.acquired = true; return null; } });
+      trace.test.checkForUpdate().then(status => { trace.outcome = status; });
+      return;
+    }
+    throw Error('Missing compiled release client');
+  }, { buildId: pin.buildId, manifestSha256: pin.manifestSha256 }, evidence);
+  assert.equal(await wait(() => p.evaluate(() => switchTrace.outcome), 'verification', 65000), 'ready');
+  assert.equal(await p.evaluate(() => switchTrace.test.ready.buildId), next.buildId);
+}
+
+async function offline(ctx, p, pin, next, evidence) {
   await install(ctx, p, retained(5));
   const missing = ctx.origin.fault(ctx.prefix + pin.path(cinema), '404', { times: Infinity });
   await open(ctx, p, pin, 'custom', lock);
@@ -666,12 +703,7 @@ async function offline(ctx, p, pin, next) {
   await p.command('ServiceWorker.disable');
   // Keep a fully verified target pending during asynchronous revalidation.
   ctx.origin.switchTo('B');
-  await client(p, pin);
-  await p.evaluate(() => {
-    switchTrace.test.checkForUpdate().then(status => { switchTrace.outcome = status; });
-  });
-  assert.equal(await wait(() => p.evaluate(() => switchTrace.outcome), 'pending target', 65000), 'ready');
-  assert.equal(await p.evaluate(() => switchTrace.test.ready.buildId), next.buildId);
+  await armClient(p, pin, next, evidence);
   ctx.origin.switchTo('A');
   assert.deepEqual(await p.evaluate(async () => {
     const checking = runAPI.verify();
@@ -723,16 +755,11 @@ async function offline(ctx, p, pin, next) {
     await switchTrace.controller.offline.verify(), switchTrace.controller.offline.state.available]), [false, false, false]);
 }
 
-async function unsafe(ctx, p, live, next) {
+async function unsafe(ctx, p, live, next, evidence) {
   async function arm() {
     ctx.origin.switchTo('B');
     await host(p);
-    await client(p, live);
-    await p.evaluate(() => {
-      switchTrace.test.checkForUpdate().then(status => { switchTrace.outcome = status; });
-    });
-    assert.equal(await wait(() => p.evaluate(() => switchTrace.outcome), 'verification', 65000), 'ready');
-    assert.equal(await p.evaluate(() => switchTrace.test.ready.buildId), next.buildId);
+    await armClient(p, live, next, evidence);
     ctx.origin.switchTo('A');
   }
   async function refused(label) {
@@ -748,6 +775,10 @@ async function unsafe(ctx, p, live, next) {
   await click(p, control('new-campaign'));
   await ready(p, control('replace-warrior'));
   await refused('confirmation');
+  // Complete a real save so holdAdmission has a coordinator store to lock.
+  await p.tap('dialog[open] ' + control('replace-warrior'));
+  await p.until((k, raw) => localStorage.getItem(k) !== raw, keyV2, locked('10-camp').root);
+  await p.settled();
   await install(ctx, p, storySnapshot(locked('10-quick')));
   await open(ctx, p, live, 'worlds', end);
   await arm();
@@ -865,8 +896,8 @@ export async function run(h, { root, a, b, next, prefix }) {
   add('baseline-refusal', b, a, false, (ctx, p) => gates(ctx, p, live, old, null, evidence.get(live.buildId)));
   add('missing-edge', b, next, false, (ctx, p) => missingEdge(ctx, p, live, other));
   add('gates', b, next, false, (ctx, p) => gates(ctx, p, live, null, other, evidence.get(other.buildId)));
-  add('unsafe', b, next, false, (ctx, p) => unsafe(ctx, p, live, other));
-  add('offline', root, next, true, (ctx, p) => offline(ctx, p, live, other));
+  add('unsafe', b, next, false, (ctx, p) => unsafe(ctx, p, live, other, evidence.get(other.buildId)));
+  add('offline', root, next, true, (ctx, p) => offline(ctx, p, live, other, evidence.get(other.buildId)));
   add('rollback', b, next, false, (ctx, p) => rollback(ctx, p, live, other, evidence));
   assert.deepEqual([...tests.keys()], cases);
   const results = [];

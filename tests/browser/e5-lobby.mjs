@@ -123,11 +123,11 @@ async function load(c, state, hash, selector) {
   const { p, url, store } = c;
   const bytes = state ? tavernCodec.encode(state) : null;
   await p.evaluate((key, value, locale, path) => {
+    window.reloading = true;
     localStorage.setItem('sgstory.locale.v1', locale);
     if (value) localStorage.setItem(key, value);
     else localStorage.removeItem(key);
     history.replaceState(null, '', path);
-    window.reloading = true;
   }, TAVERN_KEY, bytes, p.sample.locale, url + hash);
   const since = store.writes.length;
   await p.command('Page.reload');
@@ -447,6 +447,7 @@ export async function cupRoutes(p, ledger) {
   await p.command('Page.addScriptToEvaluateOnNewDocument', { source: `(${() => {
     const get = Storage.prototype.getItem;
     const report = () => {
+      if (window.reloading) return;
       const path = location.pathname, key = history.state?.routeKey;
       const slot = location.hash === '#table' ? 'active' : location.hash === '#receipt' ? 'last' : null;
       const raw = slot && path.endsWith('/tavern.html') && get.call(localStorage, 'sgstory.tavern.v1');

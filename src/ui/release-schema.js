@@ -1,3 +1,5 @@
+import { TABLE_PACKAGE_KEYS } from './table-packages.js';
+
 // Shared by the publisher and the browser. Pass raw JSON at wire boundaries:
 // once parsed, an object no longer carries evidence of duplicate keys.
 export const entryKeys = Object.freeze(['index', 'worlds', 'tavern', 'custom', 'classic', 'kiln']);
@@ -76,6 +78,11 @@ function validatePath(path, root, digest) {
     requireValid(types.has(ext) && !['html', 'js', 'webmanifest'].includes(ext)
       && path === `o/${digest}.${ext}`);
   }
+}
+
+// Capability check for an already validated release. Retained pins remain readable.
+export function hasE5TablePackages(manifest) {
+  return !!manifest?.entries && TABLE_PACKAGE_KEYS.every(key => Object.hasOwn(manifest.entries, key));
 }
 
 export function validateManifest(input, expectedBuildId) {

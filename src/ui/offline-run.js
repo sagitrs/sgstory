@@ -1,4 +1,31 @@
-import { CACHE_PROTOCOL, isCacheReply, isCacheRequest } from './cache-protocol.js';
+import { CACHE_PROTOCOL, isCacheReply, isCacheRequest, isTableSelection } from './cache-protocol.js';
+import { CINEMA_PACKAGE_KEY } from './table-packages.js';
+
+function assetIds(manifest, keys) {
+  const ids = new Set();
+  for (const key of keys) {
+    if (!Object.hasOwn(manifest.entries, key)) throw new TypeError('Unknown package');
+    const { entry, critical } = manifest.entries[key];
+    ids.add(entry);
+    for (const id of critical) ids.add(id);
+  }
+  return ids;
+}
+
+// Exclusions affect the displayed increment only. Each transaction is self-contained.
+export function measurePackageBytes(manifest, packageKeys, { excludeKeys = [] } = {}) {
+  const ids = assetIds(manifest, packageKeys);
+  for (const id of assetIds(manifest, excludeKeys)) ids.delete(id);
+  let total = 0;
+  for (const id of ids) {
+    const { url, bytes } = manifest.assets[id];
+    if (/(?:^|\/)(?:version\.json|sw\.js|manifest\.webmanifest)$/.test(url)) continue;
+    if (!Number.isSafeInteger(bytes) || bytes <= 0) throw new TypeError('Invalid asset size');
+    total += bytes;
+  }
+  if (!Number.isSafeInteger(total)) throw new TypeError('Invalid package size');
+  return total;
+}
 
 const labels = {
   development: '开发版 · 不提供更新/离线 / Development build · updates and offline unavailable',
@@ -20,7 +47,12 @@ export function createOfflineRun({
     try { base = new URL(root, host?.location?.href).href; } catch { /* Stay online. */ }
   }
   const pin = { base, buildId, manifestSha256, entryKey };
-  let keys = [...packageKeys];
+  function runKeys(input) {
+    const unique = Array.isArray(input) ? [...new Set(input)] : [];
+    return isCacheRequest({ ...pin, protocol: CACHE_PROTOCOL, op: 'PIN', requestId: 'run', packageKeys: unique })
+      ? unique : [];
+  }
+  let keys = runKeys(packageKeys);
   let epoch = 0;
   let controller;
   let container;
@@ -67,8 +99,9 @@ export function createOfflineRun({
       port1.onmessage = event => finish(event.data);
       try { worker.postMessage(request, [port2]); } catch { cancel(); }
     });
-    if (worker !== controller || !connected() || !isCacheReply(reply, request) || !reply.controlled || !reply.ok)
+    if (worker !== controller || !connected() || !isCacheReply(reply, request) || !reply.controlled)
       throw new Error('Offline verification failed');
+    if (!reply.ok) throw new Error('Package unavailable', { cause: reply });
     if (op === 'VERIFY' && (!reply.expectedCount || reply.expectedCount !== reply.verifiedCount))
       throw new Error('Incomplete offline package');
     return reply;
@@ -76,7 +109,7 @@ export function createOfflineRun({
 
   async function run(prepare) {
     revoke();
-    if (!connected() || !keys.length) return false;
+    if (!connected() || !keys.length || keys.every(key => key.startsWith('table-'))) return false;
     const turn = epoch;
     const target = current();
     publish(prepare ? 'preparing' : 'verifying');
@@ -116,10 +149,12 @@ export function createOfflineRun({
       listen(host, 'pagehide', revoke);
       listen(host, 'pageshow', e => { if (e.persisted) verify(); });
       listen(host, 'offline', verify);
+      const turn = epoch;
       const registration = await container.register(base + 'sw.js', { scope: base, updateViaCache: 'none' });
       if (disposed || registration.scope !== base || !container.controller
         || registration.active !== container.controller) return revoke();
       controller = container.controller;
+      if (turn !== epoch) return state;
       if (keys.length) await verify();
       else await send('PIN', { ...pin, packageKeys: [entryKey] });
     } catch { revoke(); }
@@ -141,20 +176,18 @@ export function createOfflineRun({
     } catch { return false; }
   }
 
-  function table(key, manifest) {
+  function table(key, manifest, { packageKeys = [key], excludeKeys = [] } = {}) {
     let bytes = 0;
     let status = 'unavailable';
-    const target = { ...pin, packageKeys: [key] };
+    const target = { ...pin, packageKeys: Object.freeze(runKeys(packageKeys)) };
     try {
-      if (connected() && manifest.buildId === buildId && /^table-[a-z0-9-]+$/.test(key)
-        && Object.hasOwn(manifest.entries, key)) {
-        const ids = new Set();
-        for (const name of ['index', entryKey, key]) {
-          const mode = manifest.entries[name];
-          for (const id of [mode.entry, ...mode.critical]) ids.add(id);
-        }
-        for (const id of ids) bytes += manifest.assets[id].bytes;
-        if (Number.isSafeInteger(bytes) && bytes > 0) status = 'download';
+      if (connected() && manifest.buildId === buildId && target.packageKeys.includes(key)
+        && key.startsWith('table-') && isTableSelection(target.packageKeys)) {
+        const chain = ['index', entryKey];
+        bytes = measurePackageBytes(manifest, [...chain, ...target.packageKeys], {
+          excludeKeys: excludeKeys.length ? [...chain, ...excludeKeys] : [],
+        });
+        status = 'download';
       }
     } catch { bytes = 0; }
     let checked = epoch;
@@ -167,14 +200,15 @@ export function createOfflineRun({
         if (checked === epoch) await send('VERIFY', target);
         status = checked === epoch ? 'ready' : 'retry';
         return status === 'ready';
-      } catch {
+      } catch (error) {
         status = 'retry';
-        if (checked === epoch) revoke();
+        // A controlled negative cinema result says nothing about the minimum package.
+        if (checked === epoch && !(key === CINEMA_PACKAGE_KEY && error.cause?.ok === false)) revoke();
         return false;
       }
     }
     return {
-      bytes, get status() {
+      bytes, packageKeys: target.packageKeys, get status() {
         if (!connected()) return 'unavailable';
         return checked !== epoch && status === 'ready' ? 'retry' : status;
       },
@@ -185,8 +219,8 @@ export function createOfflineRun({
   revoke();
   return {
     afterPaint, verify, prepare: () => run(true), table, candidate, revoke,
-    get state() { return state; },
-    setRun(packageKeys) { revoke(); keys = [...packageKeys]; },
+    get state() { return state.available && !connected() ? revoke() : state; },
+    setRun(packageKeys) { keys = runKeys(packageKeys); revoke(); },
     async status() {
       const turn = epoch;
       try { return await send('STATUS', current()); }

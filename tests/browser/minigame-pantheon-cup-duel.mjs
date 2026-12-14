@@ -421,6 +421,16 @@ try {
   await instrument(p);
   await navigate(p, '/tavern.html');
   await ready(p, '.tavern-lobby');
+  await press(p, control('play-2'));
+  const confirmJob = control('job-confirm');
+  await ready(p, table + ', ' + confirmJob);
+  if (await p.evaluate(sel => !!document.querySelector(sel), confirmJob)) {
+    assert.equal(await raw(p, TAVERN_KEY), null);
+    await press(p, control('job-warrior'));
+    await press(p, confirmJob);
+  }
+  await ready(p, table);
+  assert.equal((await read(p)).active.practiceJobId, 'warrior');
   await p.command('Page.removeScriptToEvaluateOnNewDocument', { identifier });
   await p.command('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   for (const [w, h] of [[350, 740], [360, 640], [390, 844]]) {

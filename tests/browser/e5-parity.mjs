@@ -304,7 +304,11 @@ function network(p, requests = [], source = 'page') {
     requests.push(row);
   });
   p.on('Network.resourceChangedPriority', ({ requestId, newPriority }) => ids.get(requestId)?.changes.push(newPriority));
-  p.on('Network.requestServedFromCache', ({ requestId }) => { ids.get(requestId).cached = true; });
+  p.on('Network.requestServedFromCache', ({ requestId }) => {
+    const row = ids.get(requestId);
+    if (row) row.cached = true;
+    else requests.push({ source, cached: true });
+  });
   p.on('Network.responseReceived', ({ requestId, response: r }) => {
     const row = ids.get(requestId);
     if (row) Object.assign(row, { status: r.status, disk: r.fromDiskCache,
@@ -421,6 +425,38 @@ async function artReady(p) {
       box.querySelector('img')?.naturalWidth > 0 || box.querySelector('canvas[data-painted=true]')), artObjects);
 }
 
+// Controlled reloads bypass page Fetch interception. Let the real worker serve
+// the whole art batch before registration resolves to the app and starts PIN.
+// Release simultaneous decodes together so the next batch cannot interleave
+// with worker requests from the previous one. Keep native src dispatch intact.
+function sequenceArt() {
+  if (!navigator.serviceWorker?.controller) return;
+  const registered = ServiceWorkerContainer.prototype.register;
+  const painted = new Promise(resolve => { window.parityPainted = resolve; });
+  ServiceWorkerContainer.prototype.register = async function (...args) {
+    const registration = await registered.apply(this, args);
+    await painted;
+    return registration;
+  };
+  const decode = HTMLImageElement.prototype.decode;
+  let batch;
+  HTMLImageElement.prototype.decode = function () {
+    const result = decode.call(this);
+    if (!this.src.endsWith('.webp')) return result;
+    if (!batch) {
+      const pending = [];
+      batch = { pending, done: Promise.resolve().then(() => {
+        batch = null;
+        return Promise.allSettled(pending);
+      }) };
+    }
+    batch.pending.push(result);
+    return batch.done.then(() => result);
+  };
+}
+
+const cinemaImports = [{ urlPattern: '*/table-cinema.js' }, { urlPattern: '*/table-cinema-*.js' }];
+
 async function openPage(h, origin, example, options) {
   const { host, kind, values } = example;
   const { prefix, locale, pace, reduced, cinema } = options;
@@ -428,18 +464,18 @@ async function openPage(h, origin, example, options) {
   try {
     await h.configure(p, { width: 360, height: 640, locale, reduced });
     const requests = network(p);
-    await watchWorkers(p, requests);
-    if (options.privacy) await sequenceRequests(p);
+    await watchWorkers(p, requests, cinema, !cinema && kind === 'cup');
+    const drain = options.privacy && await sequenceRequests(p);
     const store = await h.monitor(p);
     if (!cinema && kind === 'cup') {
       // Abort the import without replacing a release chunk protected by SRI.
-      await p.command('Fetch.enable', { patterns: [
-        { urlPattern: '*/table-cinema.js' }, { urlPattern: '*/table-cinema-*.js' },
-      ] });
+      await p.command('Fetch.enable', { patterns: cinemaImports });
       p.on('Fetch.requestPaused', ({ requestId }) =>
         p.command('Fetch.failRequest', { requestId, errorReason: 'Aborted' }));
     }
     await p.command('Page.addScriptToEvaluateOnNewDocument', { source: '(' + observe + ')()' });
+    if (cinema)
+      await p.command('Page.addScriptToEvaluateOnNewDocument', { source: '(' + sequenceArt + ')()' });
     const initial = { ...values, 'sgstory.locale.v1': locale, 'sgstory.combat.pace.v1': pace, 'sgstory.sound.v1': '1' };
     const { identifier } = await p.command('Page.addScriptToEvaluateOnNewDocument', {
       source: 'for(const [key,value] of Object.entries(' + JSON.stringify(initial) + ')) localStorage.setItem(key,value)',
@@ -458,17 +494,26 @@ async function openPage(h, origin, example, options) {
       if (cinema) await artReady(p);
     }
     if (kind !== 'cup' || !cinema) assert.ok(!requests.some(r => isArt(r.url)));
-    return { p, store, requests, start };
+    if (h.buildId || await p.evaluate(() => parityTrace.workers.some(([op]) => op === 'register')))
+      await p.until(async () => (await navigator.serviceWorker.getRegistration())?.active?.state === 'activated');
+    return { p, store, requests, start, drain };
   } catch (e) { await p.close(); throw e; }
 }
 
-async function reload(p, store) {
+async function reload(p, store, cinema) {
   const before = await store.snapshot();
   await p.evaluate(() => { window.parityLeaving = true; });
   await p.command('Page.reload');
   await p.until(() => !window.parityLeaving && !!window.parityTrace);
   await ready(p);
-  if (await p.evaluate(() => !!document.querySelector('[data-cinema]'))) await artReady(p);
+  if (cinema) {
+    await p.until(() => !!document.querySelector('[data-cinema]'));
+    await artReady(p);
+  } else await p.until(() => !document.querySelector('[data-cinema]'));
+  if (await p.evaluate(() => !!window.parityPainted)) {
+    await p.evaluate(() => { window.parityPainted(); });
+    await p.until(() => parityTrace.workers.some(([, message]) => message?.op === 'VERIFY'));
+  }
   eq(await store.snapshot(), before);
   eq(await p.evaluate(() => [parityTrace.fx.length, parityTrace.audio.length]), [0, 0]);
 }
@@ -477,6 +522,12 @@ async function reload(p, store) {
 // dependency cannot race to become its recorded initiator.
 async function sequenceRequests(p) {
   const queue = [];
+  const pending = new Set();
+  let activity = 0;
+  p.on('Network.requestWillBeSent', ({ requestId }) => {
+    pending.add(requestId);
+    activity++;
+  });
   let active;
   function next() {
     if (active || !queue.length) return;
@@ -485,17 +536,27 @@ async function sequenceRequests(p) {
   }
   p.on('Fetch.requestPaused', event => { queue.push(event); next(); });
   for (const name of ['Network.loadingFinished', 'Network.loadingFailed']) p.on(name, ({ requestId }) => {
+    pending.delete(requestId);
     if (active?.networkId === requestId) {
       active = null;
       next();
     }
   });
   await p.command('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+  return async () => {
+    const deadline = performance.now() + 5500;
+    do {
+      const before = activity;
+      await new Promise(resolve => setTimeout(resolve, 150));
+      if (activity === before && !pending.size && !active && !queue.length) return;
+    } while (performance.now() < deadline);
+    assert.fail('Parity requests did not settle');
+  };
 }
 
 async function privacy(h, origin, example, options) {
   const { kind, host } = example;
-  const { p, store, requests, start } = await openPage(h, origin, example, { ...options, privacy: true });
+  const { p, store, requests, start, drain } = await openPage(h, origin, example, { ...options, privacy: true });
   try {
     const snapshots = {};
     // The Wave 1 probe starts with the real M0 table ready. Product runs
@@ -503,6 +564,8 @@ async function privacy(h, origin, example, options) {
     let index = options.strict ? 0 : requests.length;
     let http = options.strict ? start : origin.requests.length;
     const save = async name => {
+      if (options.cinema) await artReady(p);
+      await drain();
       const snapshot = await capture(p, requests.slice(index), origin, http);
       // Also compare the entire M0 art sequence, including cold and warm loads
       // before the UI is ready, on both the CDP and HTTP sides.
@@ -514,11 +577,16 @@ async function privacy(h, origin, example, options) {
     await save('open');
     const key = keyFor[host], since = store.writes.length;
     if (kind === 'cup') {
-      // Touch activation arrives at touchend, after the pointerdown unlock.
-      // Send a trusted non-command key before the first audible turn.
       if (options.cinema) {
-        await p.evaluate(sel => document.querySelector(sel).focus(), button('lock'));
-        await p.key('a', 65);
+        if (host === 'tavern') {
+          // Tavern only unlocks on a trusted table click. Restore sound before play.
+          await p.tap(button('sound'));
+          await p.tap(button('sound'));
+        } else {
+          // Touch activation arrives after pointerdown. Unlock with a trusted non-command key.
+          await p.evaluate(sel => document.querySelector(sel).focus(), button('lock'));
+          await p.key('a', 65);
+        }
         await p.until(() => parityUnlocked());
       }
       await p.tap(button('lock'));
@@ -554,12 +622,12 @@ async function privacy(h, origin, example, options) {
       eq(store.count(key, since), 0);
       await save('cancelled');
     }
-    await reload(p, store);
+    await reload(p, store, options.cinema);
     if (!options.strict) { index = requests.length; http = origin.requests.length; }
     await save('reloaded');
     await failBeforeReveal(p, store, key, kind);
     await save('failure');
-    await reload(p, store);
+    await reload(p, store, options.cinema);
     await checkReveal(p, store, example);
     await p.until(() => parityActive()[1] === 0);
     eq(p.errors, []);
@@ -823,7 +891,10 @@ async function cupJourney(h, origin, { example, steps }, options) {
       await p.tap(button(verb === 'mg-claim' ? 'gold' : verb === 'mg-cup-lock' ? 'lock' : 'confirm'));
       await p.until((key, old) => localStorage.getItem(key) !== old, key, before[key]);
       if (!i && options.cinema && !options.reduced) {
-        await p.until(() => !!document.querySelector('[data-cinema-masked]'));
+        // Story and Sandbox mask the scene directly. Tavern marks its page.
+        await p.until((host, skip) => !!document.querySelector(skip) && (host === 'tavern' ?
+          !!document.querySelector('[data-cinema-masked]') :
+          document.querySelector('[data-cinema][inert]')?.style.visibility === 'hidden'), host, button('skip'));
         await p.tap(button('skip'));
       }
       if (!receipt) await ready(p);
@@ -833,7 +904,7 @@ async function cupJourney(h, origin, { example, steps }, options) {
       store.isolated([key, ...Object.keys(after).filter(k => host === 'story' && k.startsWith('sgstory.worlds.v1.arc10.'))], since);
       if (!i) {
         await p.until(() => parityActive()[1] === 0);
-        await reload(p, store);
+        await reload(p, store, options.cinema);
       }
       if (receipt) {
         const result = projection(host, after);
@@ -861,31 +932,80 @@ async function cupJourney(h, origin, { example, steps }, options) {
 
 // Nested CDP sessions have independent request IDs. Keep one ordered stream
 // and resume workers only once observation of their first request is armed.
-async function watchWorkers(p, requests) {
+async function watchWorkers(p, requests, cinema, blockCinema) {
   const workers = new Map();
   p.on('Target.attachedToTarget', ({ sessionId, targetInfo, waitingForDebugger }) => {
     const events = new Map();
     workers.set(sessionId, events);
     network({ on: (name, fn) => events.set(name, fn) }, requests, targetInfo.type);
     requests.push({ worker: targetInfo.type, url: targetInfo.url });
-    const send = (id, method, params = {}) => p.command('Target.sendMessageToTarget',
-      { sessionId, message: JSON.stringify({ id, method, params }) });
-    void send(1, 'Network.enable').then(() => send(2, 'Runtime.addBinding', { name: 'parityCache' }))
-      .then(() => send(3, 'Runtime.evaluate', { expression: '(' + workerCache + ')()' }))
-      .then(() => waitingForDebugger && send(4, 'Runtime.runIfWaitingForDebugger'))
+    let id = 0;
+    const send = async (method, params = {}) => {
+      const reply = Promise.withResolvers();
+      events.set(++id, reply.resolve);
+      await p.command('Target.sendMessageToTarget', { sessionId, message: JSON.stringify({ id, method, params }) });
+      return reply.promise;
+    };
+    const sequence = cinema && targetInfo.type === 'service_worker';
+    // The browser fetches sw.js itself (recorded at the origin). Wait for the
+    // paused worker context before enabling Network so that download cannot
+    // race into the worker trace. Arm observation before its first instruction.
+    void send('Runtime.addBinding', { name: 'parityCache' })
+      .then(() => sequence && send('Runtime.addBinding', { name: 'parityFetch' }))
+      .then(() => sequence && send('Runtime.evaluate', { expression: '(' + sequenceWorker + ')()' }))
+      .then(() => send('Runtime.evaluate', { expression: '(' + workerCache + ')()' }))
+      .then(() => send('Network.enable'))
+      .then(() => blockCinema && send('Runtime.evaluate', { expression: '(' + passCinema + ')()' }))
+      .then(() => waitingForDebugger && send('Runtime.runIfWaitingForDebugger'))
       .catch(error => p.errors.push(String(error)));
     events.set('Runtime.bindingCalled', event => {
+      // Flush the renderer's dispatch events before the worker starts its fetch.
+      if (event.name === 'parityFetch') void p.evaluate(() => true)
+        .then(() => send('Runtime.evaluate', { expression: 'self.parityResume.shift()()' }))
+        .catch(error => p.errors.push(String(error)));
       if (event.name === 'parityCache') requests.push({ cache: JSON.parse(event.payload) });
     });
   });
   p.on('Target.receivedMessageFromTarget', ({ sessionId, message }) => {
-    const { method, params, error, result } = JSON.parse(message);
+    const { id, method, params, error, result } = JSON.parse(message);
     assert.ok(!error && !result?.exceptionDetails, message.slice(0, 400));
-    workers.get(sessionId)?.get(method)?.(params);
+    const events = workers.get(sessionId);
+    events?.get(id ?? method)?.(params);
+    if (id) events?.delete(id);
   });
   p.on('Target.detachedFromTarget', ({ sessionId }) => workers.delete(sessionId));
   await p.command('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: false,
     filter: [{ type: 'service_worker' }, { type: 'worker' }, { type: 'shared_worker' }, { exclude: true }] });
+}
+
+// In the fallback journey let only the blocked import fall through to the
+// page's Fetch.failRequest on a controlled reload.
+function passCinema() {
+  self.addEventListener('fetch', event => {
+    if (/\/table-cinema(?:-[^/]+)?\.js$/.test(event.request.url)) event.stopImmediatePropagation();
+  });
+}
+
+// Fetch interception on the page cannot pause a controlled request. Reserve
+// respondWith synchronously and run the worker's own handler in arrival order.
+function sequenceWorker() {
+  const listen = self.addEventListener;
+  self.parityResume = [];
+  let tail = Promise.resolve();
+  self.addEventListener = function (type, listener, options) {
+    if (type !== 'fetch') return listen.call(this, type, listener, options);
+    return listen.call(this, type, event => {
+      if (!/table-cinema|\.webp/.test(event.request.url)) return listener.call(this, event);
+      const dispatched = new Promise(resolve => self.parityResume.push(resolve));
+      self.parityFetch(event.request.url);
+      const response = tail.then(() => dispatched).then(() => new Promise(resolve => {
+        event.respondWith = resolve;
+        listener.call(this, event);
+      }));
+      event.respondWith(response);
+      tail = response.catch(() => {});
+    }, options);
+  };
 }
 
 function workerCache() {

@@ -368,12 +368,17 @@ async function visit(h, browser, row, f, { save, pick = 'block', pace = 'standar
         parseInt(document.querySelector('[data-testid=energy] strong')?.textContent)]);
       assert.deepEqual(row.stats, pick === 'block' ? [6, 3] : [0, 4]);
       assert.equal(store.count(f.key), 2);
+      // Both deployment choices record rail text for prefix parity.
+      await p.evaluate(() => document.activeElement?.blur?.());
+      await p.until(() => {
+        const rail = document.querySelector('[data-context-rail="right"]');
+        return !rail?.checkVisibility() || /静态说明|Static guidance/i.test(rail.innerText);
+      });
       if (pick === 'energy') {
         row.delta.after = await read();
         row.checks.push({ label: 'Initiative trigger', ok: await exists('[data-deployment-triggered=true][data-deployment-pick=energy]') });
         return;
       }
-      await p.evaluate(() => document.activeElement?.blur?.());
     }
     await frames(p);
     await capture(h, p, row, name, f, save);

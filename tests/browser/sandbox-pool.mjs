@@ -1,6 +1,7 @@
 // CHROMIUM_BIN=... FONTCONFIG_FILE=... node tests/browser/sandbox-pool.mjs [/external/screenshots]
 import { assertSandbox, expandExpert } from './e4-sandbox.mjs';
 import assert from 'node:assert/strict';
+import { assertCreated, creationKey, customBytes } from './e5-codecs.mjs';
 import { execFileSync } from 'node:child_process';
 import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -54,7 +55,7 @@ const path = '/sgstory/custom.html', setupPath = `${path}#sandbox`;
 const cfg = '[data-testid="available-counts"]', quote = '[data-testid="endpoint-quotes"]';
 const kind = id => `[data-pool-kind="${id}"]`, printing = id => `[data-printing="${id}"]`;
 const click = (p, id, scope = '') => press(p, `${scope} ${control(id)}`);
-const snapshot = async p => customCodec.decode(await raw(p, KEY)).run.state;
+const snapshot = async p => customCodec.decode(await customBytes(p)).run.state;
 const clean = async p => assert.deepEqual(await writes(p), [], 'draft/read-only view may not write or open IDB');
 const noOtherSlotReads = p => p.evaluate(keys => window.slotReads.every(key => !keys.includes(key)),
   [WORLDS_SAVE_KEY, SAVE_KEY, KILN_SAVE_KEY]);
@@ -62,6 +63,7 @@ const baseline = p => Promise.all([WORLDS_SAVE_KEY, SAVE_KEY, KILN_SAVE_KEY].map
 const has = (p, selector) => p.evaluate(s => Boolean(document.querySelector(s)), selector);
 const all = (p, selector) => p.evaluate(s => [...document.querySelectorAll(s)].map(el => el.textContent.trim()), selector);
 const set = (p, value, locale) => p.evaluate((key, bytes, langKey, lang) => {
+  localStorage.removeItem('sgstory.custom.v2');
   if (bytes == null) localStorage.removeItem(key); else localStorage.setItem(key, bytes);
   if (lang) localStorage.setItem(langKey, lang);
 }, KEY, value == null ? null : customCodec.encode(value), LOCALE_KEY, locale);
@@ -156,7 +158,7 @@ async function endpointNames(p, untouched) {
     await clean(p);
     await p.tap(control('start-custom')); await ready(p, 'map');
     const state = await snapshot(p);
-    assert.equal(state.schema, 'custom/3');
+    assertCreated(state);
     assert.equal(typeof state.seed, 'number');
     if (typed) assert.equal(state.seed, Number(typed));
     assert.deepEqual(await visible(p, `${quote} p`), defaultQuotes[locale], `${locale} seed="${typed}"`);
@@ -285,7 +287,8 @@ async function matrix(p, untouched) {
       await clean(p);
       await p.tap(control('start-custom')); await ready(p, 'map');
       const state = await snapshot(p);
-      assert.deepEqual([state.schema, state.pool, state.heroId, state.seed, state.lab], ['custom/3', poolFor(), 'rogue', 0, verdict]);
+      assertCreated(state);
+      assert.deepEqual([state.pool, state.heroId, state.seed, state.lab], [poolFor(), 'rogue', 0, verdict]);
       assert.match(await text(p, '.hud .floor-chip'), zh ? /沙盘 · 第 1\/11 站/ : /Sandbox · Stop 1\/11/);
       assert.match(await text(p, quote), zh ? /148 HP.*钟舌.*30.*45/s : /148 HP.*Bell Clapper.*30.*45/s);
       for (const r of [2, 3, 6, 7]) assert.equal((await all(p, `[data-row="${r}"] button`)).length, 1);
@@ -307,11 +310,11 @@ async function matrix(p, untouched) {
       assert.match(await text(p, '#lab-end-preview'), zh ? /巡根者行动后预定「空印」/ : /Root Patrol queues Unsigned/);
       const enemy = fight.scene.combat.enemies[0].id;
       const from = await point(p, card(writ.id)), to = await point(p, target(enemy));
-      const rects = await hitRects(p), bytes = await raw(p, KEY);
+      const rects = await hitRects(p), bytes = await customBytes(p);
       await touch(p, 'touchStart', from); await touch(p, 'touchMove', { ...from, y: from.y - 34 }); await touch(p, 'touchMove', to);
       await p.until(() => !!document.querySelector('.enemy[data-drop-state="active"]') && document.querySelector('.targeting-arrow').style.visibility === 'visible');
       assert.deepEqual(await hitRects(p), rects, 'exact 0.00px (unrounded) pre-release hit-rect shift');
-      assert.equal(await raw(p, KEY), bytes);
+      assert.equal(await customBytes(p), bytes);
       await capture('06-combat-aim', false);
       await touch(p, 'touchEnd'); await p.settled();
       assert.equal((await snapshot(p)).revision, fight.revision + 1);
@@ -410,15 +413,16 @@ async function runScenarios(p) {
 async function race(a, b) {
   await open(a, null, 'en'); await navigate(b, setupPath); await ready(b, 'setup'); await clean(b);
   await holdAdmission(a);
-  for (const p of [a, b]) await observeTurns(p, false, KEY);
+  for (const p of [a, b]) await observeTurns(p, false, creationKey);
   for (const p of [a, b]) {
     await click(p, 'start-custom'); await p.until(() => window.race.queued === 1 && !!document.querySelector('[data-save-pending]'));
   }
   assert.equal(await raw(a, KEY), null);
+  assert.equal(await raw(a, creationKey), null);
   await a.evaluate(() => { window.releaseAdmission = true; }); await a.settled(); await b.settled();
   const entries = await Promise.all([a, b].map(p => p.evaluate(() => window.race.writes.length)));
   assert.deepEqual(entries.sort(), [0, 1]);
-  assert.equal((await snapshot(a)).schema, 'custom/3');
+  assertCreated(await snapshot(a));
   assert.notEqual(await has(a, '.save-conflict[open]'), await has(b, '.save-conflict[open]'));
 }
 
@@ -453,5 +457,5 @@ try {
     assert.equal(new Set(pngs).size, 48);
     await writeFile(await artifact('paths.txt'), `HEAD ${git('rev-parse', 'HEAD')}\nTree ${git('rev-parse', 'HEAD^{tree}')}\n${pngs.join('\n')}\n`);
   }
-  console.log(`Sandbox: 6 default starts, 8 bilingual endpoint families, read-only custom/3+4, 48 geometry states${dir ? ' / 48 PNGs' : ''}, 44×44px controls, zero overflow, 0.00px aim shift, v3 owner flow, isolated bytes, race; ${((performance.now() - time) / 1000).toFixed(2)}s.`);
+  console.log(`Sandbox: 6 default starts, 8 bilingual endpoint families, read-only custom/3+4, 48 geometry states${dir ? ' / 48 PNGs' : ''}, 44×44px controls, zero overflow, 0.00px aim shift, Sandbox owner flow, isolated bytes, race; ${((performance.now() - time) / 1000).toFixed(2)}s.`);
 } finally { await a.close(); await server.close(); }

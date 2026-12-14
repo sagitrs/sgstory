@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { assertCreated, creationKey, defaultCup, pantheonPrinting } from './e5-codecs.mjs';
 import { CAMP_HREF, campReturnHref } from '../../src/ui/portal-routes.js';
 import { card, closeModal, control, modal, monitor, navigate, press, raw, ready, reload,
   target, text, waitModal, writes } from './worlds.mjs';
@@ -81,6 +82,7 @@ const expert = '.sandbox-expert > summary';
 const footer = control('start-custom');
 const targets = '.portal-header > *, .sandbox-lane button, ' + expert + ', ' + footer;
 const saved = async p => customCodec.decode(await raw(p, KEY)).run.state;
+const created = async p => customCodec.decode(await raw(p, creationKey)).run.state;
 const click = (p, id) => press(p, control(id));
 const input = (p, selector, value) => p.evaluate((selector, value) => {
   const field = document.querySelector(selector);
@@ -133,8 +135,8 @@ async function check(p) {
   assert.deepEqual(await p.evaluate(() => { window.checkCopy(); return window.leaks; }), []);
   for (const [type, op, key] of await writes(p)) {
     assert.notEqual(op, 'clear');
-    if (type === 'storage') assert.ok([KEY, LOCALE_KEY].includes(key), key);
-    else if (op !== 'open') assert.equal(key, KEY);
+    if (type === 'storage') assert.ok([KEY, creationKey, LOCALE_KEY].includes(key), key);
+    else if (op !== 'open') assert.ok([KEY, creationKey].includes(key), key);
   }
 }
 
@@ -192,6 +194,7 @@ async function audit(p, h, opts, network) {
   }));
   assert.deepEqual(meta.before, meta.after);
   assert.equal(meta.before[KEY], undefined);
+  assert.equal(meta.before[creationKey], undefined);
   assert.deepEqual(meta.writes, []);
   const row = await h.capture(p, opts.frame, { ...layout, ...meta, prefix: opts.prefix,
     font: { css: meta.font, match: execFileSync('fc-match', ['sans-serif:lang=' + v.locale], { encoding: 'utf8' }).trim() },
@@ -233,6 +236,7 @@ export async function run(h, opts) {
 async function cold(p, locale, state = null, hash = '#sandbox') {
   await check(p);
   await p.evaluate((key, bytes, langKey, lang, hash) => {
+    localStorage.removeItem('sgstory.custom.v2');
     if (bytes === null) localStorage.removeItem(key);
     else localStorage.setItem(key, bytes);
     localStorage.setItem(langKey, lang);
@@ -294,7 +298,9 @@ async function drafts(p, locale) {
       await press(p, '[data-lab-toggle]');
       await click(p, 'lab-pack-verdict');
     } else if (i === 1) {
-      await input(p, '#custom-printing', MINIGAME_PRINTINGS.find(item => item.id !== forge).id);
+      const cup = creationKey === KEY ? MINIGAME_PRINTINGS.find(item => item.id !== forge).id : pantheonPrinting;
+      await input(p, '#custom-printing', cup);
+      assert.equal((await read())[2], cup);
       await click(p, 'mix-enabled');
     } else {
       await press(p, '[data-preset-group]:has([data-preset="f21-0"]) summary');
@@ -356,7 +362,7 @@ async function drafts(p, locale) {
   await click(p, 'mix-enabled');
   await press(p, `.sandbox-minigames [data-printing="${forge}"]`);
   await click(p, 'start-custom'); await ready(p, 'map');
-  assert.equal((await saved(p)).schema, 'custom/4');
+  assertCreated(await created(p), true);
   await click(p, 'run-encounter-pool'); await waitModal(p);
   await press(p, '.sandbox-run-list details:nth-child(3) summary');
   const publicList = await p.evaluate(() => document.querySelector('.sandbox-run-list').innerText);
@@ -383,27 +389,27 @@ async function seeds(p, h, locale) {
     await p.evaluate(() => { window.randomCalls = []; });
     await h.press(p, typed === '炉口 0042' ? footer : control('play-' + lane), { group: targets });
     await ready(p, 'map');
-    const state = await saved(p);
+    const state = await created(p);
     const calls = await p.evaluate(() => window.randomCalls);
     assert.equal(calls.filter(values => values.join('-') === state.runId).length, 1);
     assert.deepEqual(calls.filter(values => values.length === 1), typed ? [] : [[state.seed]]);
     if (typed) assert.equal(state.seed, /^\d+$/.test(typed) ? Number(typed) : typed);
     else assert.ok(Number.isSafeInteger(state.seed));
-    assert.deepEqual(state, createSandboxRun({ heroId: route ? 'rogue' : 'warrior', seed: state.seed, runId: state.runId,
+    assert.deepEqual(state, createSandboxRun({ ...defaultCup, heroId: route ? 'rogue' : 'warrior', seed: state.seed, runId: state.runId,
       pool: sandboxPoolFromPreset('f21-3') }));
-    assert.deepEqual((await writes(p)).filter(([type]) => type === 'storage'), [['storage', 'setItem', KEY]]);
+    assert.deepEqual((await writes(p)).filter(([type]) => type === 'storage'), [['storage', 'setItem', creationKey]]);
     if (typed === '0') {
       await p.tap(control('node-1-0')); await ready(p, 'combat');
       const fight = dispatchCustom(state, ['node', 1, 0]);
       const { hand, enemies } = fight.scene.combat;
       const { id } = hand.find(c => c.cardId === 'breaching-blow');
       await p.tap(card(id)); await p.tap(target(enemies[0].id)); await p.settled();
-      assert.deepEqual(await saved(p), dispatchCustom(fight, ['play', id, enemies[0].id]));
+      assert.deepEqual(await created(p), dispatchCustom(fight, ['play', id, enemies[0].id]));
     }
     if (route) {
       assert.match(await text(p, '.sandbox-quote'), locale === 'zh-CN' ? /活塞巨像.*王冠铁砧/s : /Piston Colossus.*Crown Anvil/s);
       await p.tap(control('node-1-0')); await ready(p, 'combat');
-      assert.deepEqual(await saved(p), dispatchCustom(state, ['node', 1, 0]));
+      assert.deepEqual(await created(p), dispatchCustom(state, ['node', 1, 0]));
     }
   }
 }
@@ -412,34 +418,36 @@ async function practice(p, h, locale) {
   await cold(p, locale);
   await h.press(p, control('play-practice-encounter'), { group: targets });
   await ready(p, 'minigame');
-  const first = await saved(p);
+  const first = await created(p);
+  assertCreated(first);
   assert.ok(isInstantPlaytest(first));
   assert.deepEqual(first.pool, { normal: [], elite: [], event: [forge], boss: [] });
   for (let i = 0; i < 2; i++) {
-    const state = await saved(p);
+    const state = await created(p);
+    assertCreated(state);
     assert.equal(state.heroId, 'warrior');
     assert.ok(state.scene.view.legal.includes('mg-coal'));
     await p.tap(control('mg-coal')); await p.settled();
     const move = dispatchCustom(state, ['mg-coal']);
-    assert.deepEqual(await saved(p), move);
+    assert.deepEqual(await created(p), move);
     await p.tap(control('mg-take-out')); await p.settled();
     const receipt = dispatchCustom(move, ['mg-take-out']);
     assert.equal(receipt.scene.kind, 'result');
-    assert.deepEqual(await saved(p), receipt);
-    const bytes = await raw(p, KEY);
+    assert.deepEqual(await created(p), receipt);
+    const bytes = await raw(p, creationKey);
     await check(p);
     await reload(p, 'minigame');
     await p.until(() => !!document.querySelector('[data-testid=forge-receipt]'));
-    assert.equal(await raw(p, KEY), bytes);
+    assert.equal(await raw(p, creationKey), bytes);
     assert.deepEqual((await writes(p)).filter(([, op]) => op !== 'open'), []);
     if (!i) {
       await click(p, 'forge-again'); await waitModal(p);
       await click(p, 'confirm-custom'); await p.settled();
-      assert.notEqual((await saved(p)).runId, first.runId);
-      assert.notEqual((await saved(p)).seed, first.seed);
+      assert.notEqual((await created(p)).runId, first.runId);
+      assert.notEqual((await created(p)).seed, first.seed);
     } else {
       await click(p, 'forge-picker'); await ready(p, 'setup');
-      assert.equal(await raw(p, KEY), bytes);
+      assert.equal(await raw(p, creationKey), bytes);
     }
   }
   await check(p);
@@ -521,6 +529,7 @@ async function resume(p, locale) {
     await closeModal(p);
     await click(p, 'node-1-0'); await ready(p, 'combat');
     assert.deepEqual(await saved(p), dispatchCustom(state, ['node', 1, 0]));
+    assert.equal(await raw(p, 'sgstory.custom.v2'), null);
   }
   const terminal = dispatchCustom(await saved(p), ['abandon']);
   await click(p, 'settings'); await waitModal(p);
@@ -529,6 +538,7 @@ async function resume(p, locale) {
   await p.until(href => location.hash === new URL(href, document.baseURI).hash &&
     !!document.querySelector('[data-portal-camp] .camp-status'), href);
   const receipt = await raw(p, KEY);
+  assert.equal(await raw(p, 'sgstory.custom.v2'), null);
   assert.deepEqual(await saved(p), terminal);
   await check(p);
   await reload(p, 'base');
@@ -547,9 +557,10 @@ async function resume(p, locale) {
       }
       return write.call(this, id, value);
     };
-  }, KEY);
+  }, creationKey);
   await click(p, 'play-try-deck'); await p.settled();
   assert.equal(await raw(p, KEY), null);
+  assert.equal(await raw(p, creationKey), null);
   assert.equal(await text(p, '#setup-refusal'), locale === 'en' ? 'Storage unavailable. Cannot start.' : '存档不可用，无法开局。');
   assert.equal(await p.evaluate(() => document.querySelectorAll('[data-play-lane]:disabled, [data-control=start-custom]:disabled').length), 4);
 }
@@ -565,7 +576,7 @@ async function replaceRace(p, opts, watch) {
     await ready(peer, 'setup');
     await holdAdmission(p);
     for (const [page, lane] of [[p, 'try-deck'], [peer, 'build-route']]) {
-      await observeTurns(page, false, KEY);
+      await observeTurns(page, false, creationKey);
       await click(page, 'play-' + lane); await waitModal(page);
       await click(page, 'confirm-custom');
       await page.until(() => window.race.queued === 1 && !!document.querySelector('[data-save-pending]'));
@@ -573,13 +584,15 @@ async function replaceRace(p, opts, watch) {
     assert.equal(await raw(p, KEY), bytes);
     await p.evaluate(() => { window.releaseAdmission = true; });
     await p.settled(); await peer.settled();
-    const state = await saved(p);
+    const state = await created(p);
+    assertCreated(state);
+    if (creationKey !== KEY) assert.equal(await raw(p, KEY), bytes);
     assert.notEqual(state.runId, 'custom');
     assert.equal(state.revision, 0);
     const [winner, loser] = state.heroId === 'warrior' ? [p, peer] : [peer, p];
     await ready(winner, 'map');
     await loser.until(() => !!document.querySelector('.save-conflict[open]'));
-    assert.deepEqual(await winner.evaluate(() => window.race.writes), [await raw(p, KEY)]);
+    assert.deepEqual(await winner.evaluate(() => window.race.writes), [await raw(p, creationKey)]);
     assert.deepEqual(await loser.evaluate(() => window.race.writes), []);
     await check(winner); await check(loser);
   } finally {

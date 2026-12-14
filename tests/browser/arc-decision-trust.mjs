@@ -1,5 +1,6 @@
 // CHROME_BIN=... FONTCONFIG_FILE=... node tests/browser/arc-decision-trust.mjs [--out /external/dir] [--shard=0/4]
 import assert from 'node:assert/strict';
+import { assertCreated, customBytes, installCustom } from './e5-codecs.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -137,7 +138,7 @@ async function firstFloor(h, p) {
 // sealed page and changes to coordinator metadata during local interactions.
 function observe(key, customKey) {
   window.changes = [];
-  const game = id => id === key || id === customKey || id.startsWith(key + '.arc9.');
+  const game = id => id === key || id === customKey || id === 'sgstory.custom.v2' || id.startsWith(key + '.arc9.');
   for (const method of ['setItem', 'removeItem', 'clear']) {
     const original = Storage.prototype[method];
     Storage.prototype[method] = function (...args) {
@@ -147,7 +148,7 @@ function observe(key, customKey) {
   }
   const put = IDBObjectStore.prototype.put;
   IDBObjectStore.prototype.put = function (v, id) {
-    if (id === key || id === customKey) changes.push(['put', id]);
+    if (id === key || id === customKey || id === 'sgstory.custom.v2') changes.push(['put', id]);
     return put.call(this, v, id);
   };
 }
@@ -302,13 +303,17 @@ const names = {
   'takeover-sentinel': [['接岗哨机', '城钟座'], ['Takeover Sentinel', 'Keep Bell Seat']],
   'bell-arbiter': [['司钟衡机', '末钟座'], ['Bell Arbiter', 'Final Bell Seat']],
 };
-const rawCustom = p => p.evaluate(k => localStorage.getItem(k), customKey);
+const rawCustom = customBytes;
 const cleanText = line => assert.doesNotMatch(line, /undefined|null|\[object |&(?:amp|lt|gt|quot|#\d+);|[a-z]+-[a-z]+/);
 async function custom(h, p, raw, selector) {
   await navigate(p, 'assets/icon.svg');
-  await p.evaluate((k,v) => v ? localStorage.setItem(k,v) : localStorage.removeItem(k), customKey, raw);
+  await installCustom(p, raw);
   await h.ctx.load(p, empty, 'custom.html');
   await ready(p, selector);
+  if (!raw && !await visible(p, '#custom-seed')) {
+    await tap(p, '.sandbox-expert > summary');
+    await ready(p, '#custom-seed');
+  }
   await settle(p);
   assert.equal(await rawCustom(p), raw);
   assert.deepEqual(await writes(p), []);
@@ -330,7 +335,7 @@ async function sandbox(h, p, input = '0', capture = true) {
   await tap(p, control('start-custom'));
   await ready(p, quote);
   const raw = await rawCustom(p), state = customCodec.decode(raw).run.state;
-  assert.equal(state.schema, 'custom/3');
+  assertCreated(state);
   if (input) assert.equal(state.seed, Number(input));
   await reset(p);
   const i = locales.indexOf(p.locale);
@@ -393,11 +398,12 @@ async function profiles(h, p) {
     assert.deepEqual(await writes(p), []);
   }
   await custom(h, p, null, control('start-custom'));
+  await reveal(p, control('mix-enabled'));
   await tap(p, control('mix-enabled'));
   await tap(p, control('start-custom'));
   await ready(p, quote);
   const raw = await rawCustom(p);
-  assert.equal(customCodec.decode(raw).run.state.schema, 'custom/4');
+  assertCreated(customCodec.decode(raw).run.state, true);
   await custom(h, p, raw, quote);
   await quotes(p, names.colossus[lang], 78, 30, 50);
 }

@@ -848,7 +848,7 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
   for (const type of ['pointerup', 'pointercancel']) {
     scope.listen(window, type, event => pointers.delete(event.pointerId), true);
   }
-  scope.listen(window, 'blur', () => { pointers.clear(); cancelCinema(); });
+  scope.listen(window, 'blur', () => pointers.clear());
   scope.listen(document, 'freeze', () => {
     frozen = true;
     pointers.clear();

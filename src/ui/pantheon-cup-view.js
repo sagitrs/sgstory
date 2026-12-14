@@ -313,16 +313,19 @@ function trialBanner(view, w, risk) {
     <div data-cup-risk aria-live="polite"><b>${margins(risk.toKO, w)}</b>${bust ? `<span>${bust}</span>` : ''}</div></div>`;
 }
 
-function meters(view, { t }, showXP) {
+function meters(view, { t }) {
   const bar = (label, n, max) => `<div>${label} <b>${n}/${max}</b><meter aria-label="${label} · ${t('tipsy')}" max="${max}" value="${Math.min(n, max)}"></meter></div>`;
   const { playerTipsy, keeperTipsy, xpStart } = view;
   const { playerMaxTipsy } = cupTier(xpStart);
-  return `<div class="scores" aria-live="polite">${bar(t('player'), playerTipsy, playerMaxTipsy)}${bar(t('keeper'), keeperTipsy, 15)}</div>
-    ${showXP ? tolerance(view, t) : ''}`;
+  return `<div class="scores" aria-live="polite">${bar(t('player'), playerTipsy, playerMaxTipsy)}${bar(t('keeper'), keeperTipsy, 15)}</div>`;
 }
 
-function tolerance({ xpStart, xpEnd = xpStart }, t) {
+function tolerance({ xpStart, xpEnd = xpStart }, t, host) {
   const { nextXP, level } = cupTier(xpEnd);
+  // Sandbox has no XP gain. Reuse the progress row so the controls stay in place.
+  if (host?.kind === 'sandbox' && host.poolLine) {
+    return `<div data-tolerance="${level}">${t('tolerance')} Lv${level}<small>${esc(host.poolLine)}</small></div>`;
+  }
   return `<div data-tolerance="${level}">${t('tolerance')} Lv${level}
       <progress aria-label="XP" max="${nextXP ?? 100}" value="${xpEnd}"></progress> XP ${xpEnd}${nextXP ? '/' + nextXP : ' MAX'}</div>`;
 }
@@ -359,7 +362,7 @@ function cinemaStage(data, { zh, t }, b, settings, terminal, soundOn) {
       ${plaque('player', playerTipsy, max, risk)}
       <div class="seat" aria-hidden="true"><div class="pantheon-keeper-art" data-art-slot="keeper"></div>${trial ? '<i data-wax></i>' : ''}</div>
       ${plaque('keeper', keeperTipsy, 15, banter[trial ? 'trial' : pose][zh ? 1 : 0])}
-    </div>${terminal || data.phase === 'claim' ? '' : tolerance(data, t)}`;
+    </div>`;
 }
 
 function cinemaCups(view, w, b) {
@@ -389,7 +392,7 @@ export function pantheonMarkup(view, locale, { story = false, receipt, host, gam
     ${terminal ? '' : b('leave', t('leave'), dialog)}</header>`;
   const review = data.last ? b('recap', t('recap'), dialog) : '';
   const open = cinema ? cinemaStage(data, w, b, settings, terminal, cinema.soundOn) :
-    `<main class="minigame-scene" data-pantheon data-testid="pantheon-${terminal ? 'receipt' : 'table'}">${header}${meters(data, w, !result)}`;
+    `<main class="minigame-scene" data-pantheon data-testid="pantheon-${terminal ? 'receipt' : 'table'}">${header}${meters(data, w)}`;
   if (result) {
     const sections = host.kind === 'camp' || (terminal && !receipt) ? {
       last: [resultText(data, t)], xp: receipt ? [pantheonReceiptText(receipt, locale, host)] : [],
@@ -413,6 +416,7 @@ export function pantheonMarkup(view, locale, { story = false, receipt, host, gam
   const actions = tray ? b('reroll', t(view.rerolled ? 'used' : 'reroll'), disabled(view.rerolled)) + b('lock', t('lock')) :
     b('cancel', t('cancel'), disabled(true)) + b('confirm', t(view.finisher === 'ares' ? 'smash' : 'confirm'), disabled(true));
   return `${open}
+    ${tolerance(data, t, host)}
     ${trialBanner(view, w, risk)}
     <div class="menu"><div><b>${t(tray ? 'tray' : 'menu')}</b><small>${mode(host, zh)}</small></div>
       ${risk.menu.map(({ id, value }) => `<span>${brew(id)} ${signed(value)}</span>`).join('')}</div>

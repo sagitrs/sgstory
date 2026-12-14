@@ -47,6 +47,23 @@ for (const locale of ['en', 'zh-CN']) {
     });
   }
 
+  test(`${locale} sandbox shows only the supplied, escaped current pool`, () => {
+    const pool = zh ? '当前池 · 常规 0 · 精英 0 · 事件 1 · 首领 0' : 'Current pool · Normal 0 · Elite 0 · Event 1 · Boss 0';
+    const stakes = zh ? '沙盘 · 真实奖励 · 经验不累计' : 'Sandbox · Real prizes · No XP';
+    for (const cinema of [undefined, { soundOn: true }]) {
+      const host = { kind: 'sandbox', cinema };
+      const bare = render(full, locale, host);
+      assert.ok(bare.includes(`<small>${stakes}</small>`));
+      assert.doesNotMatch(bare, /当前池|Current pool|undefined/);
+      const poolLine = `${pool} <&>`;
+      const html = render(full, locale, { ...host, poolLine });
+      assert.ok(html.includes(stakes));
+      assert.ok(html.includes(`${pool} &lt;&amp;&gt;`));
+      assert.ok(!html.includes(poolLine));
+      assert.ok(!render(full, locale, { kind: 'story', cinema, poolLine }).includes(pool));
+    }
+  });
+
   test(`${locale} seed 0 reports both margins and both Chariot deficits, including before lock`, () => {
     for (const cmd of ['A', 'A L']) {
       const html = render(replay(0, cmd), locale);

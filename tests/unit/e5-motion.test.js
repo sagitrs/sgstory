@@ -20,7 +20,7 @@ function fire(target, type, props) {
   return event.defaultPrevented;
 }
 
-function fixture(t, { kind = 'story', reduced = false, inject = false, live = {}, ...options } = {}) {
+function fixture(t, { kind = 'story', reduced = false, inject = false, live = {}, setup, ...options } = {}) {
   const events = new EventTarget(), motion = Object.assign(new EventTarget(), { matches: reduced });
   const doc = Object.assign(new EventTarget(), { defaultView: events });
   events.matchMedia = () => motion;
@@ -38,6 +38,7 @@ function fixture(t, { kind = 'story', reduced = false, inject = false, live = {}
       return animation;
     },
   });
+  setup?.(root, events);
   const host = { kind, current: () => live, onPlan: p => plans.push(p), onFinish: p => finishes.push(p) };
   const life = inject ? mountPresentationLife({ root }) : undefined;
   const api = mountTablePresentation({ root, host, audio, life, signal: signal.signal, ...options });
@@ -290,6 +291,102 @@ test('real M0 queue limits claim/receipt, preserves public order and rejects sta
   await tick();
   assert.ok(!bg.image && !keeper.image);
   assert.equal(requests.length, 12);
+});
+
+test('cold and completed cinema boards paint only the public tray, cups and hand', async t => {
+  const { mountCinemaArt } = await import('../../src/ui/table-cinema.js');
+  const hand = [{ slot: 2, id: 'hecate' }];
+  const pick = { ...afterCup, phase: 'pick', cups: [
+    { slot: 2, id: 'hermes' }, { slot: 0, id: null }, { slot: 1, id: 'ares' },
+  ] };
+  for (const [phase, view, keys] of [
+    ['tray', { ...afterCup, phase: 'tray' }, ['brew-hermes', 'brew-zeus', 'brew-ares']],
+    ['play', afterCup, Array(3).fill('cup-cloche')],
+    ['pick', pick, ['cup-cloche', 'brew-ares', 'brew-hermes']],
+    ['claim', { ...pick, phase: 'claim' }, []],
+    ['receipt', pick, []],
+  ]) {
+    const f = fixture(t, { loadCinema: async () => ({ mountCinemaArt, playCinema: flow => flow.onFinish() }) });
+    const data = { ...view, hand, keeperTipsy: 6 };
+    const afterPublic = { gameId: cup, [phase === 'receipt' ? 'receipt' : 'view']: data };
+    for (const action of [false, true]) {
+      const box = dataset => ({ dataset, style: {}, setAttribute() {} });
+      const cups = tray.map((_, slot) => box({ artBox: String(slot) }));
+      const card = box({ tarotArtSlot: '2' }), keeper = box({});
+      const scene = {
+        querySelector: key => key === '.pantheon-keeper-art' ? keeper : null,
+        querySelectorAll: key => key === '[data-art-box]' ? cups : key === '[data-tarot-art-slot]' ? [card] : [],
+      };
+      f.root.querySelector = key => key === '[data-cinema]' ? scene : null;
+      const frame = action ? f.lock() : { sceneId: 'scene', cinemaAllowed: true, revision: 10 };
+      assert.ok(await f.publish({ ...frame, afterPublic }));
+      assert.equal(keeper.dataset.artKey, 'keeper-flushed');
+      assert.deepEqual(cups.map(c => c.dataset.artKey), keys.length ? keys : Array(3).fill(undefined));
+      assert.equal(card.dataset.artKey, keys.length ? 'tarot-hecate' : undefined);
+    }
+  }
+});
+
+test('Tavern waits for the replacement view after restore and fails open if publish is cancelled', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let replaced, scene, loads = 0;
+  const page = { querySelector: () => scene };
+  const f = fixture(t, {
+    kind: 'tavern',
+    setup(root, events) {
+      root.querySelector = key => key === '#tavern-page' ? page : null;
+      events.MutationObserver = class {
+        constructor(callback) { this.callback = callback; }
+        observe(target) { if (target === page) replaced = this.callback; }
+        disconnect() {}
+      };
+    },
+    async loadCinema() {
+      loads++;
+      return { mountCinemaArt(_, view) { scene.phase = view.phase; } };
+    },
+  });
+  const render = () => {
+    scene = { style: { visibility: '' }, querySelector: () => ({}) };
+    replaced();
+    assert.equal(scene.style.visibility, 'hidden');
+    assert.equal(scene.phase, undefined);
+  };
+  const publish = view => f.publish({ sceneId: 'scene', revision: 10, cinemaAllowed: true,
+    afterPublic: { gameId: cup, view } });
+  render();
+  assert.equal(loads, 0);
+  await publish(beforeCup);
+  assert.deepEqual([scene.style.visibility, scene.phase], ['', 'tray']);
+  fire(f.events, 'pagehide');
+  fire(f.events, 'pageshow');
+  render();
+  t.mock.timers.tick(100);
+  assert.equal(scene.style.visibility, 'hidden');
+  await publish(afterCup);
+  assert.deepEqual([scene.style.visibility, scene.phase, loads], ['', 'play', 1]);
+  f.cancel();
+  render();
+  t.mock.timers.tick(200);
+  assert.equal(scene.style.visibility, '');
+});
+
+test('cinema retries rejected imports and starts warm rituals synchronously across cancellation', async t => {
+  let loads = 0, plays = 0;
+  const f = fixture(t, { async loadCinema() {
+    if (++loads === 1) throw Error('offline');
+    return { mountCinemaArt() {}, playCinema(flow) { plays++; flow.onFinish(); } };
+  } });
+  const cold = { sceneId: 'scene', revision: 10, cinemaAllowed: true, afterPublic: { gameId: cup, view: beforeCup } };
+  await f.publish(cold);
+  await f.publish(cold);
+  assert.equal(loads, 2);
+  f.cancel();
+  const result = f.publish(f.lock());
+  assert.deepEqual([loads, plays], [2, 1]);
+  assert.ok(await result);
+  await f.publish({ ...f.lock(), revision: 12, cinemaAllowed: false });
+  assert.deepEqual([loads, plays], [2, 1]);
 });
 
 test('same-command receipt supplies the terminal frame across Story automatic steps', async t => {

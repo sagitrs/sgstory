@@ -89,7 +89,7 @@ export function mountTablePresentation({ root, overlay = root, host, locale = 'e
   const kind = host?.kind ?? host;
   const current = () => host?.current?.() ?? host ?? {};
   const revisions = new Map();
-  let turn, ownedAudio;
+  let turn, ownedAudio, cachedCinema, revealBoard;
   function storage() {
     try { return events.localStorage; } catch { return undefined; }
   }
@@ -113,6 +113,8 @@ export function mountTablePresentation({ root, overlay = root, host, locale = 'e
     old?.scope.abort();
   }
   function dispose() {
+    cachedCinema = undefined;
+    revealBoard?.();
     cancel();
     scope.abort();
   }
@@ -156,6 +158,29 @@ export function mountTablePresentation({ root, overlay = root, host, locale = 'e
     const observer = new events.MutationObserver(() => check());
     observer.observe(root, { attributes: true, attributeFilter: ['data-life-state', 'data-life-reduced', 'lang', 'data-pace'] });
     scope.own(() => observer.disconnect());
+    // Tavern replaces the entire page on refresh (including BFCache resume),
+    // then coalesces its cold publication for 100ms. Keep a replacement board
+    // hidden until its own public view arrives. Never reuse the previous deal.
+    const page = kind === 'tavern' && root.querySelector('#tavern-page');
+    if (page) {
+      const boards = new events.MutationObserver(() => {
+        revealBoard?.();
+        if (turn || doc.hidden) return;
+        const scene = page.querySelector('[data-cinema]');
+        if (!scene?.querySelector('[data-art-box]')) return;
+        const { visibility } = scene.style;
+        scene.style.visibility = 'hidden';
+        // Fail open if navigation, a dialog or cancellation suppresses publish.
+        const clear = scope.timeout(() => revealBoard?.(), 200);
+        revealBoard = () => {
+          clear();
+          scene.style.visibility = visibility;
+          revealBoard = undefined;
+        };
+      });
+      boards.observe(page, { childList: true });
+      scope.own(() => boards.disconnect());
+    }
   }
   if (events.ResizeObserver) {
     const observer = new events.ResizeObserver(() => check());
@@ -273,13 +298,14 @@ export function mountTablePresentation({ root, overlay = root, host, locale = 'e
     function paint() {
       try { cinema.mountCinemaArt(root, after, t.scope.signal, !!receipt, () => valid(t)); }
       catch { /* Keep inline SVG. */ }
+      revealBoard?.();
     }
     function finish() {
       if (finished || !check(t)) return;
       finished = true;
       t.playing = false;
-      unmask?.();
       if (cinema) paint();
+      unmask?.();
       if (action && host.onFinish) {
         const align = () => { if (check(t)) host.onFinish({ sceneId, revision, facts }); };
         if (globalThis.requestAnimationFrame) t.scope.raf(align);
@@ -303,9 +329,10 @@ export function mountTablePresentation({ root, overlay = root, host, locale = 'e
         let clearDeadline;
         if (action && t.geometry && !reduced) {
           unmask = maskBoard(root, overlay, t.scope);
-          if (globalThis.requestAnimationFrame) clearDeadline = t.scope.raf(finish);
+          if (!cachedCinema && globalThis.requestAnimationFrame) clearDeadline = t.scope.raf(finish);
         }
-        cinema = await loadCinema();
+        cinema = cachedCinema ?? await loadCinema();
+        if (!scope.signal.aborted) cachedCinema = cinema;
         clearDeadline?.();
         if (!check(t)) return false;
         sound(cinema.mountPantheonAudio);

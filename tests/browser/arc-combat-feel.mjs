@@ -1,5 +1,7 @@
 // Run from the repository root with Chrome 144 and an empty external --out.
 // Shards are zero-based, as in arc-story. Each worker owns its output directory.
+import { withHidden } from '../fixtures/e5-driver.mjs';
+import { m0Source } from './e5-parity.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -217,7 +219,7 @@ async function configure(p, sample) {
         new URL(event.documentURL).pathname === sample.prefix + 'custom.html') {
       sample.browserFavicon = event.request.url;
     } else check(event);
-  }) }, { audit: sample.requests });
+  }) }, { source: m0Source(p), audit: sample.requests });
   p.on('Network.responseReceived', ({ type, response }) => {
     assert.ok(type !== 'Media' && !response.mimeType.startsWith('audio/'), response.url);
   });
@@ -913,12 +915,10 @@ async function interrupts(p) {
     if (how === 'hide') {
       const other = await p.newPage();
       try {
-        await other.command('Page.bringToFront');
-        await p.until(() => document.hidden);
-        await p.command('Page.setWebLifecycleState', { state: 'frozen' });
-        await p.command('Page.setWebLifecycleState', { state: 'active' });
-        await p.command('Page.bringToFront');
-        await p.until(() => !document.hidden);
+        await withHidden(p, other, async () => {
+          await p.command('Page.setWebLifecycleState', { state: 'frozen' });
+          await p.command('Page.setWebLifecycleState', { state: 'active' });
+        });
       } finally { await other.closePage(); }
     }
     if (how === 'redraw') await p.evaluate(() => dispatchEvent(new Event('resize')));
@@ -1146,8 +1146,10 @@ async function acts(p) {
   }
 }
 
-// Expected part offsets in ms. Only Story recipes scale their internal offsets.
+// Expected part offsets in ms. Forge and Dig use 0.4, combat uses 0.65.
 const recipes = {
+  'forge.drop':[0,0], 'forge.hammer':[0,0,0], 'forge.steam':[0],
+  'dig.join':[0,42], 'dig.plug':[0,0], 'dig.collapse':[0,18,70], 'dig.deploy':[0,25,65],
   'combat.draw':[0], 'combat.play':[0,0], 'combat.cut1':[0,0], 'combat.cut2':[0,0],
   'combat.evade':[0], 'combat.poison':[0,12], 'combat.block':[0,0], 'combat.break':[0,0],
   'combat.leak':[0,0], 'combat.bell':[0,3], 'map.door':[0,14], 'shop.pay':[0,38], 'reward.take':[0,52],
@@ -1184,7 +1186,8 @@ async function stress(recipes) {
     // Each owner anchors its batch on the first play's audio-clock read.
     let base;
     function cue(owner, id, delayMs, required = true) {
-      const offsets = recipes[id].map(ms => ms * (short && id.includes('.') ? .65 : 1));
+      const scale = /^(forge|dig)\./.test(id) ? .4 : .65;
+      const offsets = recipes[id].map(ms => ms * (short && id.includes('.') ? scale : 1));
       const start = t.voices.length;
       t.cue = { id, short, base, delayMs, owner: owner === a ? 'a' : 'b' };
       owner.play(id, { delayMs, short, signal: controller.signal });
@@ -1247,6 +1250,24 @@ async function stress(recipes) {
     await wait(20);
     check(active().length === 0, 'abort left a source');
   }
+  for (const short of [false, true]) {
+    const tables = batch(short), combat = batch(short);
+    tables.cue(a, 'forge.drop', 0);
+    combat.cue(b, 'combat.play', 40);
+    tables.cue(a, 'dig.join', 200);
+    combat.cue(b, 'flip', 300);
+    check(active().length <= 8, 'table mix exceeded the pending source cap');
+    tables.abort();
+    combat.abort();
+    await wait(20);
+    check(!active().length, 'mixed cancellation left a source');
+  }
+  const reduced = new AbortController(), countBefore = t.voices.length;
+  for (const id of ['forge.hammer', 'dig.deploy', 'deal', 'combat.play'])
+    a.play(id, { signal: reduced.signal, reduced: true, delayMs: 200 });
+  check(t.voices.length === countBefore + 1, 'reduced batch must emit one tap');
+  reduced.abort();
+  check(active().length === 0, 'reduced batch leaked');
   const j = batch(false);
   j.cue(a, 'pulse', 0);
   j.cue(b, 'bell-overkill', 0);
@@ -1285,6 +1306,11 @@ async function enterTavernTable(p) {
   await p.evaluate(s => document.querySelector(s).scrollIntoView({ block: 'center' }), play);
   await twoFrames(p);
   await press(p, play, 0);
+  await p.until(() => !!document.querySelector('[data-control=pantheon-sound], [data-control=job-confirm]'));
+  if (await visible(p, control('job-confirm'))) {
+    await press(p, control('job-warrior'));
+    await press(p, control('job-confirm'));
+  }
 }
 
 async function backForward(p) {
@@ -1351,6 +1377,10 @@ async function preferences(p) {
     localStorage.clear();
     dispatchEvent(new StorageEvent('storage', { key: null, storageArea: localStorage }));
   });
+  // Clearing all keys invalidates the E4 entry shell, even on an empty slot.
+  if (await visible(p, '[data-retry]')) await press(p, '[data-retry]');
+  await ready(p, opener);
+  await twoFrames(p);
   await press(p, opener);
   await ready(p, end);
   await enabled(p, true);
@@ -1359,6 +1389,8 @@ async function preferences(p) {
   await enabled(p, false);
   await p.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
   await enabled(p, false);
+  await ready(p, end);
+  await twoFrames(p);
   await press(p, control('settings'));
   assert.match(await body(p, 'dialog[open]'), /仅本页生效|this page only/i);
   for (const fault of ['missing','reject']) {
@@ -1534,7 +1566,7 @@ async function execute(origin, sample) {
 // integrated() parser never sees a feel case or a foreign output directory.
 function regressions(group) {
   if (group === 'audio') {
-    execFileSync(process.execPath, ['--test', 'tests/unit/audio-bus.test.js', 'tests/unit/pantheon-audio.test.js'],
+    execFileSync(process.execPath, ['--test', '--test-concurrency=4', 'tests/unit/audio-bus.test.js', 'tests/unit/pantheon-audio.test.js'],
       { stdio: 'inherit' });
     (index.regressions ??= []).push('audio-bus.test.js', 'pantheon-audio.test.js');
   }

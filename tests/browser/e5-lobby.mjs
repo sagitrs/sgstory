@@ -158,6 +158,10 @@ async function press(c, id) {
 async function command(c, id, tuple = [id], twice = false) {
   const { p, store } = c, before = await read(p), since = store.writes.length;
   const expected = advance(before, tuple);
+  const reduced = ['combined', 'reduced'].includes(p.sample.mode);
+  const afterView = expected.active ? publicView(expected) : tavernRules.replay(expected.last).receipt;
+  const expectedFx = oldForge ? 0 : planForgeTransition(publicView(before), tuple[0], afterView, { reduced }).animations.length;
+  const fxStart = await p.evaluate(() => forgeTrace.completed.length);
   if (twice) await holdAdmission(p);
   try {
     await press(c, id);
@@ -170,6 +174,8 @@ async function command(c, id, tuple = [id], twice = false) {
     if (twice) await p.evaluate(() => { window.releaseAdmission = true; });
   }
   await ready(p, expected.active ? board : receipt);
+  // The board can be ready before the lazy Forge import starts the timeline.
+  if (expectedFx > 0) await p.until(n => forgeTrace.completed.length >= n, fxStart + expectedFx);
   await p.evaluate(async () => {
     await Promise.all(document.getAnimations().filter(a => a.effect.target?.dataset.forgeFx).map(a => a.finished));
   });

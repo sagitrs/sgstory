@@ -1,5 +1,7 @@
 import { DWARVEN_VEIN_DIG, DWARVEN_VEIN_DIG_V2, isDigCellAction } from './dwarven-vein-dig.js';
-import { cupPrize, KILN_CUP_DUEL } from './kiln-cup-duel.js';
+import { cupPrize } from './kiln-cup-duel.js';
+import { G1c, G2c, cupPairForGameId, isCupGameId, resolveCupVersion } from './cup-version.js';
+import { validCupCommand } from './pantheon-cup-duel.js';
 import { FORGE_OVERHEAT } from './forge-overheat.js';
 import { allowsMinigameAction, isMinigameVerb, minigameRng, openMinigame, playMinigame } from './minigames.js';
 import { composePacks, CUSTOM_DEAL_RULES, dealFloorFromPacks, resolveFloorCard, storyRngForFloor } from './floor-pack-deal.js';
@@ -198,20 +200,62 @@ export const currentTowerNode = state => {
   return node ? visibleNode(node, !isEcho(state.activeLeg)) : null;
 };
 export const currentTowerEvent = state => ['event', 'district'].includes(state.activeLeg?.scene.kind) ? currentNode(state)?.event ?? null : null;
+const isCupLeg = leg => leg.world === 'kiln' && leg.routeKind === 'chronicle' && !leg.peaceful && !leg.transit &&
+  leg.depthId === 'tower:21' && leg.routeId === 'kiln:year0';
+
+function cupConflict() {
+  throw new TypeError('cupVersionConflict');
+}
+
+function dataField(record, key) {
+  const field = Object.getOwnPropertyDescriptor(record, key);
+  return field?.enumerable && Object.hasOwn(field, 'value') ? field.value : undefined;
+}
+
+function cupPort(ports) {
+  if (!ports || !Object.hasOwn(ports, 'cup')) return null;
+  const cup = dataField(ports, 'cup');
+  if (!cup || typeof cup !== 'object' || ![null, Object.prototype].includes(Object.getPrototypeOf(cup)) ||
+      Reflect.ownKeys(cup).length !== 3) cupConflict();
+  const gameId = dataField(cup, 'gameId'), printingId = dataField(cup, 'printingId'), xpStart = dataField(cup, 'xpStart');
+  if (!isCupGameId(gameId) || !printingId || !Number.isInteger(xpStart) || xpStart < 0 || xpStart > 100) cupConflict();
+  return { gameId, printingId, xpStart };
+}
+
+// Traveler projects both Arc generations onto the same Tower schema. Bind
+// rules independently of cup so arc/2 can never default a missing selection.
+function towerCupVersion(state) {
+  const ports = state[arcPorts];
+  const leg = state.activeLeg;
+  const { scene } = leg;
+  if (!state.equippedJobId || !isCupLeg(leg) || scene.r !== 6) cupConflict();
+  const cup = cupPort(ports);
+  const rules = !ports ? 'traveler-jobs/1' : Object.hasOwn(ports, 'rules') ?
+    dataField(ports, 'rules') : cup ? 'arc/2' : 'arc/1';
+  const schema = rules === 'arc/2' ? 'worlds/10' : ports ? 'worlds/9' : 'worlds/8';
+  const opening = scene.kind === 'minigame' ? cupPairForGameId(rowOf(state)?.gameId) : null;
+  const pair = resolveCupVersion({ host: 'story', rules: { schema, rules, cupGameId: cup?.gameId ?? null },
+    opening, sourceId: leg.routeId });
+  if (cup && pair.printingId !== cup.printingId) cupConflict();
+  if (opening && (scene.gameId !== pair.gameId || pair.gameId === G2c && scene.view.xpStart !== cup.xpStart)) cupConflict();
+  return pair.gameId;
+}
+
 export function towerMinigameEntry(state) {
   const leg = state.activeLeg;
   if (!state.equippedJobId || !leg || leg.world !== 'kiln' || leg.routeKind !== 'chronicle' ||
       leg.peaceful || leg.transit) return null;
-  const cup = leg.depthId === 'tower:21' && leg.routeId === 'kiln:year0';
+  const cup = isCupLeg(leg);
   const forge = leg.depthId === 'tower:23' && ['kiln:year20', 'kiln:rebel2'].includes(leg.routeId);
   const dig = leg.depthId === 'tower:22' && ['kiln:year10', 'kiln:rebel1'].includes(leg.routeId);
   if (!cup && !forge && !dig) return null;
-  const gameId = cup ? KILN_CUP_DUEL : dig ? DWARVEN_VEIN_DIG : FORGE_OVERHEAT;
+  const doorId = cup ? G1c : dig ? DWARVEN_VEIN_DIG : FORGE_OVERHEAT;
   const { scene } = leg;
   const row = rowOf(state);
   if (scene.kind !== 'event' || scene.r !== 6 || !row || row.done || row.attack || row.gameId) return null;
-  const col = minigameRng(gameId, { seed: state.seed, source: leg.routeId, r: 6, col: 0 }, 'door').nextInt(0, 1);
-  return scene.col === col ? (dig ? DWARVEN_VEIN_DIG_V2 : gameId) : null;
+  const col = minigameRng(doorId, { seed: state.seed, source: leg.routeId, r: 6, col: 0 }, 'door').nextInt(0, 1);
+  const gameId = cup ? towerCupVersion(state) : dig ? DWARVEN_VEIN_DIG_V2 : doorId;
+  return scene.col === col ? gameId : null;
 }
 
 export const towerDraft = state => state.activeLeg?.scene.draft ?? [];
@@ -535,18 +579,28 @@ export function towerMinigameUpgrades(state) {
   return state.activeLeg.deck.map(card => minigameUpgrade(state, card.id)).filter(Boolean);
 }
 
-function towerCupContext(state) {
+function towerCupContext(state, gameId) {
   const { jobId, routeId, scene: { r, col } } = state.activeLeg;
   const classCards = getTravelerJob(jobId).jobCards.filter(def => canOffer(jobId, { kind: 'event', worldId: 'kiln' }, def));
-  return { seed: state.seed, source: routeId, r, col, classCards };
+  return { seed: state.seed, source: routeId, r, col,
+    ...(gameId === G2c && { host: 'story', xpStart: state[arcPorts].cup.xpStart }), classCards };
+}
+
+function previewCupPrize(gameId, context) {
+  return cupPrize(context.classCards, minigameRng(gameId, context, 'reward/class'));
 }
 
 export function towerCupPrize(state) {
-  const context = towerCupContext(state);
-  return cupPrize(context.classCards, minigameRng(KILN_CUP_DUEL, context, 'reward/class'));
+  const gameId = towerCupVersion(state);
+  return previewCupPrize(gameId, towerCupContext(state, gameId));
 }
 
-function minigameAction(verb, entity, selection) {
+function minigameAction(scene, verb, entity, selection) {
+  if (scene.gameId === G2c) {
+    const action = entity === null ? [verb] : [verb, entity];
+    need(selection === undefined && validCupCommand(action), 'invalidMinigameAction');
+    return action;
+  }
   if (isDigCellAction(verb) || verb === 'mg-discard') {
     need(typeof entity === 'string' && /^[012]$/.test(entity), 'wrongTarget');
     const slot = Number(entity);
@@ -564,12 +618,15 @@ function minigameAction(verb, entity, selection) {
 }
 
 function planMinigame(state, verb, entity, selection) {
-  const action = minigameAction(verb, entity, selection);
-  if (verb === 'mg-start') return towerMinigameEntry(state) === entity ? allow() : deny('wrongScene');
+  if (verb === 'mg-start') return selection === undefined && typeof entity === 'string' &&
+    towerMinigameEntry(state) === entity ? allow() : deny('wrongScene');
   const { scene } = state.activeLeg;
+  if (scene.kind !== 'minigame') return deny('wrongScene');
+  const action = minigameAction(scene, verb, entity, selection);
   if (!allowsMinigameAction(scene, action)) return deny('invalidMinigameAction');
   if (verb === 'mg-claim') {
-    const allowed = scene.gameId === KILN_CUP_DUEL ? entity === 'gold' || acquire(state, 'event', 'kiln', entity) :
+    const allowed = isCupGameId(scene.gameId) ?
+      entity === 'gold' || entity === scene.view.prize?.id && acquire(state, 'event', 'kiln', entity) :
       entity === 'skip' || minigameUpgrade(state, entity);
     if (!allowed) return deny('invalidMinigameAction');
   }
@@ -581,6 +638,7 @@ function planUpstairs(state, verb, entity, selection, maxAct) {
   const { scene, peaceful, transit } = leg;
   const { kind } = scene;
   const plain = selection == null;
+  if (kind === 'minigame' && isCupGameId(scene.gameId)) towerCupVersion(state);
   if ((verb === 'recall' || verb === 'return') && entity === null && plain) return allow({ quote: quoteReturn(state) }, true);
   if (isMinigameVerb(verb)) return planMinigame(state, verb, entity, selection);
   if (kind === 'minigame') return deny('invalidMinigameAction');
@@ -1056,6 +1114,7 @@ function settleReturn(state, claim) {
   let minigameReceipt;
   if (state.activeLeg?.scene.kind === 'minigame') {
     const tx = transaction(state);
+    if (isCupGameId(state.activeLeg.scene.gameId)) towerCupVersion(state);
     commitMinigame(tx, ['mg-forfeit']);
     state = tx.flush();
     minigameReceipt = rowOf(state).receipt[1];
@@ -1383,15 +1442,16 @@ function commitVerb(state, { verbId, entityId, selection }, params, record) {
   }
   const { scene } = leg;
   if (verbId === 'mg-start') {
-    const context = entityId === KILN_CUP_DUEL ? towerCupContext(state) :
+    const context = isCupGameId(entityId) ? towerCupContext(state, entityId) :
       { seed: state.seed, source: leg.routeId, r: scene.r, col: scene.col,
         ...(entityId === FORGE_OVERHEAT && { upgrades: towerMinigameUpgrades(state) }) };
     leg.scene = openMinigame(entityId, context);
+    if (isCupGameId(entityId)) need(leg.scene.view.prize?.id === previewCupPrize(entityId, context)?.id, 'invalidCupPrize');
     patchRow(next, { gameId: entityId });
     return tx.publish();
   }
   if (isMinigameVerb(verbId)) {
-    commitMinigame(tx, minigameAction(verbId, entityId, selection));
+    commitMinigame(tx, minigameAction(scene, verbId, entityId, selection));
     return tx.publish();
   }
   if (params.node) {
@@ -1523,6 +1583,12 @@ const stampFields = ['type', 'campaignId', 'revision'];
 function reduceTower(state, command, record, maxAct, replayingJournal) {
   need(schemaOk(state), 'wrong schema or rules');
   need(enabledLeg(state, maxAct), 'unimplementedDepth');
+  if (state.activeLeg && isCupLeg(state.activeLeg) && state.activeLeg.scene.r === 6) {
+    need(command && typeof command === 'object' && Reflect.ownKeys(command).every(key => {
+      const field = Object.getOwnPropertyDescriptor(command, key);
+      return field.enumerable && Object.hasOwn(field, 'value');
+    }), 'invalid cup command fields');
+  }
   need(command?.campaignId === state.campaignId && command.revision === state.revision, 'stale revision');
   need(state.revision < MAX_WORLD_REVISION, 'revision exhausted');
   if (command.type === 'RETURN') {

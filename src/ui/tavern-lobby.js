@@ -249,16 +249,6 @@ export function projectTavernLobby({ state = null, locale = 'en', checking = fal
 
 export const tavernLobbyRows = input => projectTavernLobby(input).rows;
 
-// The host routes play-N clicks and owns the checks for resuming a table.
-// Forward the shortcut to that same row, including for archived games.
-if (typeof document !== 'undefined') {
-  document.addEventListener('click', event => {
-    const shortcut = event.target.closest?.('#tavern-page .tavern-subheader [data-control="tavern-resume"]');
-    if (!shortcut || event.defaultPrevented) return;
-    shortcut.closest('#tavern-page').querySelector('.tavern-row [data-action="resume"]')?.click();
-  });
-}
-
 export function renderTavernLobby(input = {}) {
   const model = projectTavernLobby(input);
   const record = model.record;

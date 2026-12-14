@@ -1,6 +1,6 @@
 # Pages release runbook
 
-Use one release owner, protected main, a required reviewer and a main-only deployment rule on the github-pages environment. Block other publishers. Dispatch only from main. Require a signed, verified commit on main with a successful push run of test.yml. Start a fresh dispatch for a retry. Re-running an existing attempt is blocked. No GitHub Release is involved.
+Use one release owner. Configure the `github-pages` environment to require a reviewer and allow deployments only from `main`. Block other publishers. Dispatch only from main. Require a signed, verified commit on main with a successful push run of test.yml. Start a fresh dispatch for a retry. Re-running an existing attempt is blocked. No GitHub Release is involved.
 
 ## Before switching
 
@@ -10,7 +10,7 @@ Use one release owner, protected main, a required reviewer and a main-only deplo
 
 ## Automatic releases and one-click dispatch
 
-A successful **test** push run on protected main triggers `pages.yml` via `workflow_run` with no inputs. The workflow checks the tested SHA for main ancestry, a valid signature and a successful latest push run of `test.yml`. For a manual release, choose **Pages release → Run workflow** on main and leave `rollback_build_id` blank. This `workflow_dispatch` selects the main SHA at dispatch time. Environment approvals still apply.
+A successful **test** push run on `main` triggers `pages.yml` via `workflow_run` with no inputs. The workflow checks the tested SHA for main ancestry, a valid signature and a successful latest push run of `test.yml`. For a manual release, choose **Pages release → Run workflow** on main and leave `rollback_build_id` blank. This `workflow_dispatch` selects the main SHA at dispatch time. Environment approvals still apply.
 
 - **First deployment** requires no published history and HTTP 404 for live `version.json`. It archives the Phase A runtime from the commit below and publishes A directly.
 - **Later releases** audit the latest successful published archive across both triggers. If the current build already matches the selected commit, the run reports a successful no-op without installing dependencies or deploying. Future runs skip these archive-free no-ops.

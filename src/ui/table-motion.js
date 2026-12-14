@@ -344,7 +344,7 @@ export function mountTablePresentation({ root, overlay = root, host, locale = 'e
           // A held pointer can outlive the turn. Only host disposal should
           // tear down its release guard once playback has finished.
           const fxAbort = new AbortController();
-          const abort = () => fxAbort.abort();
+          const abort = fxAbort.abort.bind(fxAbort, undefined);
           scope.signal.addEventListener('abort', abort, { once: true, signal: fxAbort.signal });
           detachPlayback = t.scope.listen(t.scope.signal, 'abort', abort, { once: true });
           cinema.playCinema({ geometry: t.geometry, before, action, after, locale: t.locale, overlay, pace, reduced,

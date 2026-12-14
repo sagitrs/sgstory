@@ -200,22 +200,42 @@ async function auditTargets(p) {
   const { rects, overflow, obscured } = await p.evaluate(() => {
     const main = document.querySelector('main');
     const all = [...main.querySelectorAll('button, a[href], [role="button"]')].filter(el => el.checkVisibility());
-    const measure = () => all.map(el => {
+    const measure = (controls = all) => controls.map(el => {
       const { x, y, width, height } = el.getBoundingClientRect();
       return [el.dataset.control, x, y, width, height];
     });
-    const overflow = [document.documentElement, document.body, document.querySelector('#game'), main,
-      ...main.querySelectorAll('*')].filter(el => el.clientWidth && el.checkVisibility() &&
-        (el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight))
+    const panel = main.querySelector(':scope[data-pantheon] > section.result:has(> [data-result="details"])');
+    const overflow = [...document.querySelectorAll('*')].filter(el => el.clientWidth && el.checkVisibility() &&
+      (el.scrollWidth > el.clientWidth || (el !== panel && el.scrollHeight > el.clientHeight)))
       .map(el => [el.tagName, el.className, el.textContent.slice(0, 36)]);
     const obscured = [];
-    for (const el of all) {
+    const hitTest = el => {
       const { left, top, right, bottom, width, height } = el.getBoundingClientRect();
+      if (left < 0 || top < 0 || right > innerWidth || bottom > innerHeight)
+        obscured.push([el.dataset.control, left, top, right, bottom]);
       for (const [x, y] of [[left + width / 2, top + height / 2], [left + 3, top + height / 2],
         [right - 3, top + height / 2], [left + width / 2, top + 3], [left + width / 2, bottom - 3]]) {
         if (!el.contains(document.elementFromPoint(x, y))) obscured.push([el.dataset.control, x, y]);
       }
+    };
+    // Only the E5 result panel may scroll. Its recap must be reachable while
+    // the header and primary actions stay fixed at both ends of the scroll.
+    if (panel && panel.scrollHeight > panel.clientHeight) {
+      if (getComputedStyle(panel).overflowY !== 'auto') throw new Error('Result panel is not scrollable');
+      const pinned = all.filter(el => el.dataset.control !== 'pantheon-recap');
+      panel.scrollTop = 0;
+      const before = measure(pinned);
+      pinned.forEach(hitTest);
+      const top = panel.getBoundingClientRect().top + panel.clientTop;
+      if (panel.scrollTop !== 0 || panel.firstElementChild.getBoundingClientRect().top < top)
+        throw new Error('Result heading clipped');
+      panel.scrollTop = panel.scrollHeight;
+      if (panel.scrollTop <= 0 || Math.abs(panel.scrollHeight - panel.clientHeight - panel.scrollTop) > 1 ||
+          panel.lastElementChild.getBoundingClientRect().bottom > top + panel.clientHeight)
+        throw new Error('Result details unreachable');
+      if (JSON.stringify(measure(pinned)) !== JSON.stringify(before)) throw new Error('Pinned controls moved');
     }
+    all.forEach(hitTest);
     window.measure = measure;
     document.addEventListener('pointerdown', e => {
       window.down = [e.target.closest('button')?.dataset.control, measure()];

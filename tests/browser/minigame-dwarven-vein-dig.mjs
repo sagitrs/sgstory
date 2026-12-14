@@ -10,7 +10,7 @@ import { SABOTEUR_DIG_PRINTING as duelPrinting } from '../../src/worlds/minigame
 import { resolveTravelerVerb } from '../../src/engine/traveler-run.js';
 import { sealTravelerLedgerPages, serializeTraveler } from '../../src/engine/traveler-serialize.js';
 import { tavernRules } from '../../src/engine/tavern.js';
-import { customCodec, CUSTOM_SAVE_KEY as CUSTOM } from '../../src/ui/custom-storage.js';
+import { customCodec, CUSTOM_SAVE_KEY as CUSTOM, CUSTOM_SAVE_KEY_V2 as CUSTOM_V2 } from '../../src/ui/custom-storage.js';
 import { LOCALE_KEY } from '../../src/ui/i18n.js';
 import { tavernCodec, TAVERN_KEY } from '../../src/ui/tavern-storage.js';
 import { towerEnvelopeFor, towerPageKey, WORLDS_SAVE_KEY as STORY } from '../../src/ui/tower-storage.js';
@@ -56,7 +56,7 @@ const storyRoot = state => {
     readPage: (id, i) => storyPages[towerPageKey(id, i)],
   })) };
 };
-const protectedKeys = [STORY, CUSTOM, 'sgstory.run.v1', 'sgstory.kiln.v1'];
+const protectedKeys = [STORY, CUSTOM, CUSTOM_V2, 'sgstory.run.v1', 'sgstory.kiln.v1'];
 const click = (p, id) => press(p, control(id));
 const tap = async (p, id) => {
   await p.evaluate(sel => document.querySelector(sel).scrollIntoView({ block: 'nearest' }), control(id));
@@ -79,6 +79,8 @@ const customState = async p => customCodec.decode(await raw(p, CUSTOM)).run.stat
 async function open(p, mount, path, locale, values, phase) {
   await navigate(p, mount + 'worlds.html#camp');
   await ui(p, '[data-portal-camp]');
+  // A previous Play Now run would mask an explicitly seeded legacy save.
+  if (CUSTOM in values) values = { [CUSTOM_V2]: null, ...values };
   await p.evaluate((entries, key, locale) => {
     for (const [name, value] of entries) {
       if (value === null) localStorage.removeItem(name);
@@ -114,10 +116,11 @@ async function shot(p, name, width, height, locale, metadata) {
 
 async function rectangles(p, selector) {
   await p.evaluate(() => document.fonts.ready.then(() => true));
-  return p.evaluate(sel => Object.fromEntries([...document.querySelectorAll(sel)].map(el => {
-    const { x, y, width, height } = el.getBoundingClientRect();
-    return [el.dataset.control ?? el.dataset.cell ?? el.className, [x, y, width, height]];
-  })), selector);
+  return p.evaluate(sel => Object.fromEntries([...document.querySelectorAll(sel)]
+    .filter(el => el.checkVisibility({ visibilityProperty: true })).map(el => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return [el.dataset.control ?? el.dataset.cell ?? el.className, [x, y, width, height]];
+    })), selector);
 }
 
 async function hitboxes(p, selector) {
@@ -126,7 +129,7 @@ async function hitboxes(p, selector) {
   for (const [id, [, , w, h]] of Object.entries(boxes)) assert.ok(w >= 44 && h >= 44, `${id} ${w}×${h}`);
 }
 
-async function geometry(p, width) {
+async function geometry(p, width, intro = [1, 1]) {
   const buttons = await rectangles(p, '.dig-scene button, .dig-cell, .dig-board');
   const size = width === 350 ? 62 : 64;
   assert.deepEqual(buttons['dig-board'].slice(2), [size * 5 + 16, size * 4 + 12]);
@@ -144,7 +147,7 @@ async function geometry(p, width) {
       return range.getClientRects().length;
     }),
     motion: matchMedia('(prefers-reduced-motion: reduce)').matches,
-  })), { overflow: [], intro: [1, 1], motion: true });
+  })), { overflow: [], intro, motion: true });
   return buttons;
 }
 
@@ -176,7 +179,7 @@ async function enter(p, key) {
   await ui(p, '[data-testid="dig-table"]');
 }
 
-async function duelGeometry(p, width) {
+async function duelGeometry(p, width, preview = false) {
   const boxes = await rectangles(p, '.dig-scene button, .dig-cell, .dig-board, .dig-intent, .dig-feedback');
   const cells = Object.entries(boxes).filter(([key]) => /^dig-cell-|^\d+$/.test(key));
   assert.equal(cells.length, 24);
@@ -185,7 +188,11 @@ async function duelGeometry(p, width) {
     assert.ok(Math.abs(w - expected) < 0.02 && Math.abs(h - expected) < 0.02, `${id} ${w}×${h}`);
     assert.ok(x >= 10 && x + w <= width - 10 && y >= 0);
   }
-  assert.deepEqual(boxes['dig-recap'].slice(2), [64, 44]);
+  if (preview) {
+    for (const id of ['dig-rotate', 'dig-cancel', 'dig-confirm', 'dig-discard']) assert.ok(boxes[id], id);
+  } else {
+    assert.deepEqual(boxes['dig-recap'].slice(2), [64, 44]);
+  }
   const header = await p.evaluate(() => [...document.querySelectorAll('.dig-duel header :is(h1, button)')].map(el => {
     const range = document.createRange();
     range.selectNodeContents(document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode());
@@ -209,6 +216,14 @@ async function duelGeometry(p, width) {
   return boxes;
 }
 
+async function previewGeometry(p, width, layout) {
+  const boxes = await duelGeometry(p, width, true);
+  // The hand replaces the idle actions. Everything else must stay put.
+  for (const [id, rect] of Object.entries(layout)) {
+    if (!['dig-recap', 'dig-cashout', 'dig-leave'].includes(id)) assert.deepEqual(boxes[id], rect, id);
+  }
+}
+
 async function story(p, mount, locale, capture, width) {
   const { map, col } = bellyDoor(locale === 'en');
   const values = storyRoot(map);
@@ -226,9 +241,9 @@ async function story(p, mount, locale, capture, width) {
   const before = await raw(p, STORY);
   await tap(p, 'dig-slot-0');
   await tap(p, 'dig-rotate');
-  assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('[data-target]')].map(el => el.dataset.cell)), ['1', '13']);
+  assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('[data-target]')].map(el => el.dataset.cell)), ['1', '8', '13']);
   await capture('02-tee-rotate-fork-highlights', { ...metadata, preview: { slot: 0, rot: 1 } });
-  assert.deepEqual(await duelGeometry(p, width), layout);
+  await previewGeometry(p, width, layout);
   assert.equal(await raw(p, STORY), before);
   await click(p, 'hamlet-recall');
   await waitModal(p);
@@ -263,16 +278,16 @@ async function sandbox(p, mount, locale, capture, width) {
   await click(p, 'dig-play-now');
   await click(p, 'confirm-custom');
   await ready(p, 'minigame');
-  const opening = await wire(p);
+  const opening = await wire(p, CUSTOM_V2);
   assert.deepEqual([opening.revision, opening.commands, opening.pool.event, opening.seed], [0, [], [duelPrinting], 4171]);
   const layout = await duelGeometry(p, width);
   assert.equal(await text(p, control('dig-cashout')), locale === 'zh-CN' ? '收工 0 金' : 'Cash out 0G');
   const block = ['mg-place', 0, 8, 0];
-  await play(p, [block]);
+  await play(p, [block], CUSTOM_V2);
   await ui(p, '[data-cell="9"][data-kind="dead-end"][data-sabotage-mark]');
   await capture('03-deadend-block-recap', { host: 'Sandbox Play Now', seed: 4171, commands: [block] });
   assert.deepEqual(await duelGeometry(p, width), layout);
-  await play(p, [['mg-blast', 0, 9]]);
+  await play(p, [['mg-blast', 0, 9]], CUSTOM_V2);
   await ui(p, '[data-cell="9"][data-kind="empty"]');
 
   await open(p, mount, 'custom.html', locale, { [CUSTOM]: customCodec.encode(duelInstant(4115)) }, 'minigame');
@@ -280,7 +295,11 @@ async function sandbox(p, mount, locale, capture, width) {
   await ui(p, '[data-connected="false"]');
   await ui(p, '[data-kind="empty"][data-sabotage-mark]');
   assert.equal(await text(p, control('dig-cashout')), locale === 'zh-CN' ? '收工 4 金' : 'Cash out 4G');
-  assert.deepEqual(await duelGeometry(p, width), layout);
+  const island = await duelGeometry(p, width);
+  // The two-line recap centers its button in a taller grid row.
+  const recapY = island['dig-recap'][1];
+  assert.ok(Math.abs(recapY - layout['dig-recap'][1]) <= 3);
+  assert.deepEqual(island, { ...layout, 'dig-recap': [layout['dig-recap'][0], recapY, 64, 44] });
   await capture('04-rockfall-island-cashout4g', { host: 'Sandbox Play Now', seed: 4115, commands: islandPath });
   await move(p, 'dig-cashout');
   assert.equal((await customState(p)).minigameReceipt.gold, 4);
@@ -314,25 +333,30 @@ async function sandbox(p, mount, locale, capture, width) {
   await click(p, 'dig-again');
   await click(p, 'confirm-custom');
   await ready(p, 'minigame');
-  assert.deepEqual((await wire(p)).pool.event, [duelPrinting]);
-  assert.equal((await wire(p)).revision, 0);
+  assert.deepEqual((await wire(p, CUSTOM_V2)).pool.event, [duelPrinting]);
+  assert.equal((await wire(p, CUSTOM_V2)).revision, 0);
   assert.equal(await raw(p, STORY), priorStory);
 }
 
+// Camp prepares Tavern in the same document before the route changes.
+let tavernRoute;
 async function tavern(p, mount, locale, capture, width) {
   const old = legacy.tavern.mineActive.raw;
   await open(p, mount, 'worlds.html#camp', locale, { [TAVERN_KEY]: old }, 'base');
   assert.equal(await text(p, '.camp-tavern-badge'), locale === 'zh-CN' ? '3 桌开放' : '3 tables');
+  tavernRoute = '/tavern.html';
   await tap(p, 'camp-tavern');
-  await ui(p, '.tavern-resume');
+  await ui(p, '[data-control="play-3"]:enabled');
   assert.equal(await p.evaluate(() => document.querySelectorAll('[data-control^="play-"]').length), 3);
+  assert.match(await text(p, '.tavern-row-legacy'), /Classic Vein Dig|旧版掘金/);
   await click(p, 'rules-3');
   await ui(p, '#tavern-sheet[open]');
-  assert.match(await text(p, '#tavern-sheet'), /Legacy Record|旧版记录/);
+  assert.match(await text(p, '#tavern-sheet'), /A2/);
   await click(p, 'tavern-close');
-  await click(p, 'tavern-resume');
+  await click(p, 'play-3');
   await ui(p, '[data-testid="dig-table"]');
-  await geometry(p, width);
+  // The English practice label wraps the first line at 350px.
+  await geometry(p, width, locale === 'en' ? [2, 1] : [1, 1]);
   await click(p, 'dig-rules');
   await ui(p, '#tavern-sheet[open]');
   await click(p, 'tavern-close');
@@ -341,6 +365,7 @@ async function tavern(p, mount, locale, capture, width) {
   await play(p, [['mg-place', 0, 7, 0], ['mg-place', 0, 8, 0]], TAVERN_KEY);
   await ui(p, '[data-testid="dig-receipt"]:not(.dig-duel)');
   await click(p, 'dig-picker');
+  await click(p, 'tavern-record');
   await click(p, 'tavern-last');
   await ui(p, '[data-testid="dig-receipt"]:not(.dig-duel)');
 
@@ -366,6 +391,7 @@ async function tavern(p, mount, locale, capture, width) {
     return [window.protectedReads, window.writes.filter(([, method, key]) => protectedKey(key) || method === 'clear')];
   }, protectedKeys);
   assert.deepEqual([reads, changes], [[], []]);
+  tavernRoute = undefined;
 }
 
 const publicDOM = p => p.evaluate(() => ({
@@ -474,18 +500,29 @@ async function heldDuelCommits(p) {
       selector: '[data-cell="8"][data-kind="empty"][data-sabotage-mark]' },
     { name: 'discard with Dead End', seed: 4171, prefix: [], action: ['mg-discard', 1],
       selector: '[data-kind="dead-end"][data-sabotage-mark]', race: true },
+    { name: 'blast', seed: 4171, prefix: islandPath.slice(0, 1), action: ['mg-blast', 0, 9],
+      selector: '[data-cell="9"][data-kind="empty"]' },
+    { name: 'cashout', seed: 4115, prefix: islandPath, action: ['mg-cashout'],
+      selector: '[data-testid="dig-receipt"] [data-outcome="deep-cashout"]' },
     { name: 'survey', seed: 4171, prefix: [], action: ['mg-survey', 2, 11],
       selector: '[data-cell="11"][data-vein="gold-vein"]' },
     { name: 'settlement', seed: 4105, prefix: gold.slice(0, -1), action: gold.at(-1),
       selector: '[data-testid="dig-receipt"] [data-outcome="gold-vein"]' },
   ];
-  const stage = async (page, [, slot, , rot]) => {
-    await click(page, `dig-slot-${slot}`);
+  const stage = async (page, [, slot, cell, rot]) => {
+    const before = await writes(page);
+    if (slot !== undefined) await click(page, `dig-slot-${slot}`);
     for (let i = 0; i < rot; i++) await click(page, 'dig-rotate');
+    if (cell !== undefined) {
+      await click(page, `dig-cell-${cell}`);
+      await ui(page, `[data-cell="${cell}"][data-preview="locked"]`);
+    }
+    assert.deepEqual(await writes(page), before);
   };
-  const commandControl = ([verb, , cell]) => cell === undefined ? verb.replace('mg-', 'dig-') : `dig-cell-${cell}`;
+  const commandControl = ([verb, , cell]) => cell === undefined ? verb.replace('mg-', 'dig-') : 'dig-confirm';
 
   for (const { name, start, seed, prefix, action, selector, race } of cases) {
+    const saveKey = start ? CUSTOM_V2 : CUSTOM;
     const baseline = customCodec.encode(start ?? prefix.reduce(dispatchCustom, duelInstant(seed)));
     const mount = name === 'survey' ? '/sgstory/' : '/';
     const path = mount + 'custom.html';
@@ -509,20 +546,21 @@ async function heldDuelCommits(p) {
         if (rival) await stage(rival, action);
       }
       await holdAdmission(p);
-      await observeTurns(p, true, CUSTOM);
-      if (rival) await observeTurns(rival, false, CUSTOM);
-      await activate(p, start ? 'confirm-custom' : commandControl(action));
+      await observeTurns(p, true, saveKey);
+      if (rival) await observeTurns(rival, false, saveKey);
+      await click(p, start ? 'confirm-custom' : commandControl(action));
       await ui(p, '#game[data-save-pending]');
       if (rival) {
-        await activate(rival, commandControl(action));
+        await click(rival, commandControl(action));
         await ui(rival, '#game[data-save-pending]');
       }
       const before = await publicDOM(p), beforeAX = await ax(p);
       const passiveBefore = await publicDOM(passive);
       assert.equal(await raw(p, CUSTOM), baseline, name);
+      assert.equal(await raw(p, CUSTOM_V2), null, name);
       await p.evaluate(() => { window.releaseAdmission = true; });
       await p.until(() => window.race.writes.length === 1);
-      await passive.evaluate(key => dispatchEvent(new StorageEvent('storage', { key })), CUSTOM);
+      await passive.evaluate(key => dispatchEvent(new StorageEvent('storage', { key })), saveKey);
       assert.deepEqual(await publicDOM(p), before, name);
       assert.deepEqual(await ax(p), beforeAX, name);
       assert.deepEqual(await publicDOM(passive), passiveBefore, name);
@@ -538,7 +576,7 @@ async function heldDuelCommits(p) {
         await ui(rival, '.save-conflict[open]');
         assert.deepEqual(await rival.evaluate(() => window.race.writes), []);
       }
-      const { revision, commands } = await wire(p);
+      const { revision, commands } = await wire(p, saveKey);
       assert.equal(revision, start ? 0 : prefix.length + 1, name);
       assert.deepEqual(commands, start ? [] : [...prefix, action], name);
       assert.equal(await p.evaluate(() => window.race.writes.length), 1, name);
@@ -569,8 +607,8 @@ async function visualAudit(p, mount, locale, capture, width) {
   await capture('01-v2-open-hub-intent', metadata);
   await tap(p, 'dig-slot-0');
   await tap(p, 'dig-rotate');
-  await p.until(() => document.querySelectorAll('[data-target]').length === 2);
-  assert.deepEqual(await duelGeometry(p, width), layout);
+  await p.until(() => document.querySelectorAll('[data-target]').length === 3);
+  await previewGeometry(p, width, layout);
   await capture('02-tee-rotate-fork-highlights', { ...metadata, preview: { slot: 0, rot: 1 } });
 
   const sandboxStates = [
@@ -602,7 +640,7 @@ async function visualAudit(p, mount, locale, capture, width) {
 
 const started = performance.now();
 try {
-  watch(browser);
+  watch(browser, { route: ({ documentURL }) => tavernRoute ?? new URL(documentURL).pathname.replace('/sgstory/', '/') });
   await monitor(browser);
   await browser.command('Page.addScriptToEvaluateOnNewDocument', { source: `(${keys => {
     window.protectedReads = [];

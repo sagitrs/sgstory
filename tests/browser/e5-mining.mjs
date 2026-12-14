@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import * as api from '../../src/engine/arc-run.js';
 import { makeArcJournal } from '../../src/engine/arc-journal.js';
 import { createSandboxRun, dispatchCustom } from '../../src/engine/custom-run.js';
+import { G2c } from '../../src/engine/cup-version.js';
 import { tavernRules } from '../../src/engine/tavern.js';
 import { SABOTEUR_DIG_PRINTING } from '../../src/worlds/minigame-printings.js';
 import { digDelta, digDirections, digPreview, digTile, planDigTransition } from '../../src/ui/dig-stage.js';
@@ -12,7 +14,7 @@ import { LOCALE_KEY } from '../../src/ui/i18n.js';
 import { TAVERN_KEY, tavernCodec } from '../../src/ui/tavern-storage.js';
 import { towerEnvelopeFor, WORLDS_SAVE_KEY as STORY } from '../../src/ui/tower-storage.js';
 import { campaignCase } from '../fixtures/arc-campaigns.js';
-import { action, click, control, end, ready, visible } from '../fixtures/arc-journeys.mjs';
+import { action, click, control, end, keyV2, readStory, ready, verifyStoryWrite, visible } from '../fixtures/arc-journeys.mjs';
 import { simulateMining } from '../fixtures/saboteur-policy.js';
 import { holdAdmission } from './r3-races.mjs';
 
@@ -37,7 +39,12 @@ const body = p => p.evaluate(() => document.body.innerText);
 const wait = (p, selector) => ready(p, selector).catch(async error => {
   throw new Error(selector + ' ' + (await body(p)).slice(0, 380), { cause: error });
 });
-const press = async (p, selector) => { await wait(p, selector); await click(p, selector); };
+const press = async (p, selector) => {
+  await wait(p, selector);
+  // Leave the cell with the mouse button up so the preview is not cancelled as a drag.
+  await p.command('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
+  await click(p, selector);
+};
 const settle = p => p.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))));
 const read = path => readFile(new URL(path, import.meta.url), 'utf8');
 
@@ -107,29 +114,55 @@ function noCinema(urls) {
   assert.deepEqual(urls.filter(url => /\/art\/pantheon\/|\/(?:pantheon-(?:art|fx|audio)|table-cinema)\b/.test(url)), []);
 }
 
+async function releaseAssets(h, root) {
+  const site = await h.graph(root);
+  const common = new Set(Object.entries(site.entries).filter(([key]) => key !== 'table-cup-cinema')
+    .flatMap(([, entry]) => entry.critical));
+  const cinema = site.entries['table-cup-cinema'].critical.filter(id => !common.has(id)).map(id => site.assets[id].url);
+  assert.ok(cinema.length);
+  // Locate the play function before its muted-page guard, even with minified names.
+  for (const id of site.entries['tavern-lobby'].critical) {
+    const { url } = site.assets[id];
+    if (!url.endsWith('.js')) continue;
+    const source = await readFile(join(root, url), 'utf8');
+    const guard = /\}\s*=\s*\{\}\)\s*\{\s*(?=if\s*\([^)]*\.audible\b[^)]*\))/.exec(source);
+    if (!guard || !source.includes('bell-overkill')) continue;
+    const lines = source.slice(0, guard.index + guard[0].length).split('\n');
+    return { cinema, url, lineNumber: lines.length - 1, columnNumber: lines.at(-1).length };
+  }
+  assert.fail('Missing compiled audio bus');
+}
+
 // Observe calls at the audio bus boundary without substituting a player or
 // changing the application module. The condition records the cue and never pauses.
-async function observeCues(p) {
-  const source = await read('../../src/ui/audio-bus.js');
-  const start = source.indexOf('function play(id,');
-  const line = source.indexOf('} = {}) {', start);
-  assert.ok(start >= 0 && line > start);
+async function observeCues(p, release, prefix) {
+  let location;
+  if (release) {
+    const { url, lineNumber, columnNumber } = release;
+    location = { url: new URL(prefix + url, p.url).href, lineNumber, columnNumber };
+  } else {
+    const source = await read('../../src/ui/audio-bus.js');
+    const start = source.indexOf('function play(id,');
+    const line = source.indexOf('} = {}) {', start);
+    assert.ok(start >= 0 && line > start);
+    location = { urlRegex: '/audio-bus\\.js$', lineNumber: source.slice(0, line).split('\n').length };
+  }
   await p.command('Debugger.enable');
   await p.command('Debugger.setBreakpointByUrl', {
-    urlRegex: '/audio-bus\\.js$', lineNumber: source.slice(0, line).split('\n').length,
-    condition: 'String(id).startsWith("dig.") && (globalThis.miningCues ??= []).push(id) && false',
+    ...location,
+    condition: 'String(arguments[0]).startsWith("dig.") && (globalThis.miningCues ??= []).push(arguments[0]) && false',
   });
 }
 
 const cues = p => p.evaluate(() => globalThis.miningCues ?? []);
-async function page(h, browser, prefix, locale, fixture) {
+async function page(h, browser, prefix, locale, fixture, release) {
   const p = await browser.newPage();
   await h.configure(p, { width: 390, height: 844, locale });
   const store = await h.monitor(p);
-  const ledger = await h.sourceLedger(p, prefix);
+  const ledger = release ? null : await h.sourceLedger(p, prefix);
   const urls = [];
   p.on('Network.requestWillBeSent', e => urls.push(e.request.url));
-  await observeCues(p);
+  await observeCues(p, release, prefix);
   async function go(path) {
     await p.evaluate(() => { window.leaving = true; });
     await p.command('Page.navigate', { url: new URL(prefix + path, p.url).href });
@@ -152,7 +185,10 @@ async function page(h, browser, prefix, locale, fixture) {
   async function finish() {
     try {
       noCinema(urls);
-      assert.ok(ledger.count() > 0);
+      if (release) {
+        assert.ok(urls.some(url => url.endsWith(prefix + release.url)));
+        assert.deepEqual(urls.filter(url => release.cinema.includes(new URL(url).pathname.slice(prefix.length))), []);
+      } else assert.ok(ledger.count() > 0);
       assert.deepEqual(p.errors, []);
     } finally { await p.closePage(); }
   }
@@ -220,7 +256,7 @@ async function previewRejections(p) {
   await noWrites(p, async () => {
     await press(p, dig('slot-2'));
     await press(p, cell(16));
-    assert.match(await body(p), p.locale === 'en' ? /cannot|can't|illegal|invalid|does not fit|no (?:valid|legal)/i : /不能|无法|不可|不符|无合法|不连/);
+    assert.ok((await body(p)).includes(p.locale === 'en' ? 'No orientation connects and matches here' : '无朝向可匹配并连通入口'));
     assert.equal(await visible(p, '.dig-stage-preview'), false);
     assert.equal(await visible(p, dig('confirm') + ':enabled:not([aria-disabled=true])'), false);
     await p.key('Escape');
@@ -409,6 +445,7 @@ async function resume(p, setup, branch = 'live') {
   const live = setup[branch];
   await p.load('worlds.html#start', [...setup.parts, [STORY, towerEnvelopeFor(live.snapshot)]],
     branch === 'live' ? pickButton('block') : table);
+  p.story = await readStory(p);
   p.live = journal.restore(live.snapshot, k => setup.parts.get(k));
   p.triggers = 0;
 }
@@ -417,16 +454,20 @@ async function commit(p, intent, perform, triggered = false) {
   const prior = p.live;
   const before = p.store.writes.length;
   await perform();
-  await p.until((k, revision) => JSON.parse(JSON.parse(localStorage.getItem(k)).snapshot).revision === revision &&
-    !document.querySelector('[data-save-pending]'), STORY, prior.state.revision + 1)
+  await p.until((v1, v2, revision) => {
+    const envelope = JSON.parse(localStorage.getItem(v2) ?? localStorage.getItem(v1));
+    return JSON.parse(envelope.snapshot).revision === revision && !document.querySelector('[data-save-pending]');
+  }, STORY, keyV2, prior.state.revision + 1)
     .catch(async cause => { throw new Error(JSON.stringify(intent) + ' ' + (await body(p)).slice(0, 500), { cause }); });
   return verifyCommit(p, intent, before, triggered);
 }
 
 async function verifyCommit(p, intent, before, triggered = false) {
   const prior = p.live;
-  assert.equal(p.store.count(STORY, before), 1);
-  const bytes = await raw(p, STORY);
+  const story = await readStory(p);
+  verifyStoryWrite(p.story, story, p.store.writes.slice(before));
+  p.story = story;
+  const bytes = story.root;
   const root = JSON.parse(JSON.parse(bytes).snapshot);
   const cmd = root.tail.at(-1).command;
   const { campaignId, revision, confirmed, ...actual } = cmd;
@@ -439,7 +480,7 @@ async function verifyCommit(p, intent, before, triggered = false) {
   checkTrigger(next.receipts, triggered);
   p.triggers += next.receipts.filter(r => r.kind === 'deployed').length;
   p.live = next;
-  p.store.isolated([STORY], p.since);
+  p.store.isolated([STORY, keyV2, ...story.parts.map(([id]) => id)], p.since);
   return next;
 }
 
@@ -491,8 +532,8 @@ async function enterFight(p, pick) {
     await settle(p);
     assert.deepEqual((await cues(p)).slice(before), pick ? ['dig.deploy'] : []);
     if (pick) {
-      await wait(p, badge);
-      const text = await p.evaluate(sel => [...document.querySelectorAll(sel)].map(el => el.innerText).join(' '), badge);
+      await wait(p, '[data-deployment-triggered]');
+      const text = await p.evaluate(() => document.querySelector('[data-deployment-triggered]').innerText);
       assert.match(text, pick === 'block' ? /Brace|支架|格挡|Block/i : /Initiative|先手|能量|Energy/i);
     }
   }
@@ -537,8 +578,9 @@ async function recall(p, pick) {
     await press(p, control('hamlet-aid'));
     await press(p, control('confirm-verb'));
   });
-  await commit(p, verb('embark', 'tower:22', { routeKind: 'chronicle',
-    loadout: { upgradedStarterIds: [], vaultCardIds: [], relicIds: [], activeKeepsake: null, principal: 0 } }), async () => {
+  const embark = verb('embark', 'tower:22', { routeKind: 'chronicle',
+    loadout: { upgradedStarterIds: [], vaultCardIds: [], relicIds: [], activeKeepsake: null, principal: 0 } });
+  await commit(p, { ...embark, cupGameId: G2c }, async () => {
     await press(p, control('camp-portal'));
     await press(p, '[data-hamlet-destination=chronicle][data-destination="tower:22"]');
     await press(p, control('hamlet-review'));
@@ -564,6 +606,8 @@ async function negativeStory(p, branch) {
   assert.equal(p.live.state.meta.spent.includes(key), false);
   await wait(p, door);
   await noDeployment(p);
+  await noWrites(p, () => reload(p, door));
+  await noDeployment(p);
   return enterFight(p, null);
 }
 
@@ -582,7 +626,7 @@ async function race(p, rival) {
   await wait(rival, pickButton('energy'));
   const tabs = [p, rival];
   for (const tab of tabs) await tab.command('Emulation.setFocusEmulationEnabled', { enabled: true });
-  Object.assign(rival, { live: p.live, triggers: 0, since: rival.store.writes.length });
+  Object.assign(rival, { live: p.live, story: p.story, triggers: 0, since: rival.store.writes.length });
   const before = tabs.map(tab => tab.store.writes.length);
   await holdAdmission(p);
   try {
@@ -631,12 +675,13 @@ export async function run(h, opts) {
   const expected = fast ? 2 : 24;
   assert.equal(new Set(ids).size, ids.length);
   const completed = [];
-  const origin = await h.portalOrigin({ cacheControl: 'private, max-age=60' });
+  const release = opts.root && await releaseAssets(h, opts.root);
+  const origin = release ? await h.releaseOrigin({ root: opts.root }) : await h.portalOrigin({ cacheControl: 'private, max-age=60' });
   let browser;
   try {
     browser = await h.openChromium(h.binary, { url: origin.url });
     for (const locale of locales) {
-      const p = await page(h, browser, prefix, locale, fixture);
+      const p = await page(h, browser, prefix, locale, fixture, release);
       let controlStats;
       const full = await mine(p, 0, gold);
       assert.deepEqual(full, gold);
@@ -654,7 +699,7 @@ export async function run(h, opts) {
           } else {
             await resume(p, setup);
             if (id === 'race') {
-              const rival = await page(h, browser, prefix, locale, fixture);
+              const rival = await page(h, browser, prefix, locale, fixture, release);
               try { await race(p, rival); } finally { await rival.finish(); }
             } else if (id.startsWith('recall-')) await recall(p, id === 'recall-before' ? null : id.slice(7));
             else {
@@ -681,7 +726,7 @@ export async function run(h, opts) {
     noCinema(origin.requests.map(r => r.path));
     assert.equal(completed.length, expected);
     return { expected, run: completed.length, completed, chrome: browser.version,
-      mode: fixture ? 'Wave 0 fixtures + existing pages' : 'source pages',
+      mode: fixture ? 'Wave 0 fixtures + existing pages' : release ? 'compiled pages' : 'source pages',
       productPending: fixture ? ['N', 'VIEW', 'A1', 'T2', 'W3'] : [], cinema: 0 };
   } finally {
     await browser?.close();

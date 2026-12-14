@@ -8,7 +8,7 @@ const short = id => id.slice(0, 8) + '…' + id.slice(-8);
 // Only request confirming after closing Settings, restoring focus and checking
 // the safe point. The release client must revalidate when handling "switch".
 export function releasePanelModel({ locale, buildId, state = 'idle', candidateId, safe, confirming,
-  unverifiedBytes, completedBytes, totalBytes, offline, tables = [] } = {}) {
+  unverifiedBytes, completedBytes, totalBytes, offline, runBytes, tables = [] } = {}) {
   const t = (zh, en) => locale === 'zh' || locale === 'zh-CN' ? zh : en;
   const messages = {
     dev: t('开发版 · 不提供更新/离线', 'Dev build · Updates & offline disabled'),
@@ -43,11 +43,16 @@ export function releasePanelModel({ locale, buildId, state = 'idle', candidateId
   } else if (['offline', 'invalid', 'quota'].includes(state)) add('retry', retry);
   else if (!dev && state !== 'blocked-unsafe') add('check', t('检查更新', 'Check for updates'));
 
+  if (!dev && !confirm && bytes(runBytes)) {
+    add('download-run', t('下载此程基础玩法', 'Download base play for this run') + ' · ' + runBytes + ' B', String(runBytes));
+  }
   const rows = [];
+  const listed = new Set();
   if (!dev && !confirm && Array.isArray(tables)) {
     for (const row of tables) {
       if (typeof row?.key !== 'string' || !/^table-[a-z0-9-]+$/.test(row.key) ||
-          typeof row.name !== 'string' || !row.name.trim()) continue;
+          typeof row.name !== 'string' || !row.name.trim() || listed.has(row.key)) continue;
+      listed.add(row.key);
       const available = bytes(row.bytes);
       const download = available && ['missing', 'failed'].includes(row.state);
       rows.push({ name: row.name, size: available ? row.bytes + ' B' : '',
@@ -65,7 +70,9 @@ export function releasePanelModel({ locale, buildId, state = 'idle', candidateId
     progress: state === 'checking' && bytes(totalBytes) && totalBytes > 0 && bytes(completedBytes)
       ? { value: Math.min(completedBytes, totalBytes), max: totalBytes } : null,
     // "ready" is the current run qualification from offline-run, never a cache hit.
-    run: dev || confirm ? '' : offline === 'ready' ? t('此程可离线', 'This run is available offline') :
+    run: dev || confirm ? '' : offline === 'ready' || (offline?.base === 'ready' && offline.cinema === 'ready')
+      ? t('此程可离线', 'This run is available offline') :
+      offline === 'base-ready' || offline?.base === 'ready' ? t('基础玩法可离线', 'Base play available offline') :
       offline === 'pending' ? t('下次安全进入后验证', 'Verify on the next safe entry') : t('需联网', 'Internet required'),
   };
 }
@@ -99,6 +106,7 @@ export function bindReleasePanel(root, { read, onAction, opener, signal,
   copy = id => navigator.clipboard.writeText(id) }) {
   let disposed = false;
   const consumed = new WeakSet();
+  const downloads = new WeakSet();
   let copyRequest = 0;
   async function click(event) {
     const control = event.target.closest?.('[data-release-action]');
@@ -120,7 +128,8 @@ export function bindReleasePanel(root, { read, onAction, opener, signal,
     }
     const allowed = [...model.actions, ...model.rows.map(row => row.button)].some(item =>
       item?.action === action && item.value === value);
-    if (!allowed) return;
+    if (!allowed || downloads.has(control)) return;
+    if (action === 'download' || action === 'download-run') downloads.add(control);
     if (['switch', 'later', 'review', 'verify'].includes(action)) consumed.add(panel);
     onAction(action, value);
   }

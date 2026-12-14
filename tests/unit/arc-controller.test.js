@@ -1525,16 +1525,16 @@ test('active Story prepares its offline packages once even if preparation fails 
   const calls = [];
   const offline = {
     setRun(keys) { calls.push([...keys]); },
-    async prepare() { calls.push('prepare'); throw new Error('offline'); },
+    async prepare(options) { calls.push(options); throw new Error('offline'); },
   };
   const p = await mount(t, { real: campaign(0), hash: '', options: { release: { offline } } });
   const packages = ['worlds', 'story-quick', 'story-current',
     'table-cup-v1'];
-  assert.deepEqual(calls, [packages, 'prepare']);
+  assert.deepEqual(calls, [packages, { auto: true }]);
   p.host.render();
   p.host.render();
   await settled();
-  assert.deepEqual(calls, [packages, 'prepare']);
+  assert.deepEqual(calls, [packages, { auto: true }]);
 });
 
 test('Camp opens preferences and restores focus to the current Settings control', async t => {
@@ -1938,11 +1938,11 @@ test('versioned run packages stay stable through v2 play, claim and ordinary rep
   for (const [stage, key] of [['10-quick', 'table-kiln-cup-duel'], ['10-claim', 'table-kiln-cup-duel'],
     ['9-claim', 'table-cup-v1']]) {
     const calls = [];
-    const offline = { setRun: keys => calls.push(keys), async prepare() { calls.push('prepare'); } };
+    const offline = { setRun: keys => calls.push(keys), async prepare(options) { calls.push(options); } };
     const p = await mount(t, { disk: storySnapshot(locked(stage)), hash: '', options: { release: { offline } } });
     p.host.render();
     p.host.render();
     await settled();
-    assert.deepEqual(calls, [['worlds', 'story-quick', 'story-current', key], 'prepare']);
+    assert.deepEqual(calls, [['worlds', 'story-quick', 'story-current', key], { auto: true }]);
   }
 });

@@ -456,7 +456,7 @@ function syncRun() {
     const prepare = () => {
       if (signal.aborted || pendingPrepare !== prepare || document.hidden) return;
       pendingPrepare = null;
-      void offline.prepare().catch(() => {});
+      void offline.prepare({ auto: true }).catch(() => {});
     };
     pendingPrepare = prepare;
     if (typeof requestAnimationFrame === 'function') scope.raf(prepare);

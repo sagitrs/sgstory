@@ -1,3 +1,5 @@
+import { consumeBootIntent } from './story-cup.js';
+
 export const HOST_MODE = 'worlds';
 export const HOST_STYLES = [
   './src/ui/styles/main.css', './src/ui/styles/worlds.css', './src/ui/styles/battle-stage.css',
@@ -17,6 +19,14 @@ export function createHostTemplate() {
       <path class="arrow-tip" d="M0 0 L8 4 L0 8 L2 4 Z"/></marker></defs>
     <path class="arrow-curve" marker-end="url(#climb-aim-tip)"/>
   </svg>`;
+}
+
+// Call after host admission, immediately before starting an empty slot.
+// Keep isCurrent live for the writer's subsequent cancellation checks.
+export function consumeStoryBoot(intent, route, generations) {
+  return !!intent && intent.routeToken === (route?.routeToken ?? route?.routeKey) &&
+    intent.generations?.v1 === generations?.v1 && intent.generations?.v2 === generations?.v2 &&
+    consumeBootIntent(intent);
 }
 
 // One owner per live root, including while admission or lazy imports are pending.

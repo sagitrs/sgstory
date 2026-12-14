@@ -249,9 +249,22 @@ export function projectTavernLobby({ state = null, locale = 'en', checking = fal
 
 export const tavernLobbyRows = input => projectTavernLobby(input).rows;
 
+// The host routes play-N clicks and owns the checks for resuming a table.
+// Forward the shortcut to that same row, including for archived games.
+if (typeof document !== 'undefined') {
+  document.addEventListener('click', event => {
+    const shortcut = event.target.closest?.('#tavern-page .tavern-subheader [data-control="tavern-resume"]');
+    if (!shortcut || event.defaultPrevented) return;
+    shortcut.closest('#tavern-page').querySelector('.tavern-row [data-action="resume"]')?.click();
+  });
+}
+
 export function renderTavernLobby(input = {}) {
   const model = projectTavernLobby(input);
   const record = model.record;
+  const resume = model.state === LOBBY_STATES.ACTIVE
+    ? control({ id: 'tavern-resume', action: 'resume-active', label: lobbyText(model.locale, 'resume') })
+    : '';
   return `<header class="tavern-header">
       <h1>${esc(model.header.title)}</h1>
       <a data-focus-key="camp" data-action="back" href="${esc(model.header.back.href)}">${esc(model.header.back.label)}</a>
@@ -259,7 +272,7 @@ export function renderTavernLobby(input = {}) {
     </header>
     <div class="tavern-subheader">
       <p class="tavern-note">${esc(model.note)}</p>
-      <button type="button" data-control="${esc(record.control)}" data-action="${esc(record.action)}" data-testid="${esc(record.control)}" aria-label="${esc(record.ariaLabel)}"${record.disabled ? ' aria-disabled="true"' : ''}>${esc(record.label)}</button>
+      ${resume}<button type="button" data-control="${esc(record.control)}" data-action="${esc(record.action)}" data-testid="${esc(record.control)}" aria-label="${esc(record.ariaLabel)}"${record.disabled ? ' aria-disabled="true"' : ''}>${esc(record.label)}</button>
     </div>
     <main class="tavern-lobby" data-state="${model.state}" data-table-count="${model.tableCount}" aria-busy="${model.checking}">
       ${model.checking ? `<p class="tavern-checking" role="status">${esc(model.checkingText)}</p>` : ''}

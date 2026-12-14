@@ -49,6 +49,7 @@ test('best headline uses each table metric, keeps zero and falls back to an em d
 
 test('idle lobby renders three ready Play buttons, three Rules drawers and the camp header', () => {
   const html = renderTavernLobby({ locale: 'en' });
+  assert.doesNotMatch(html, /data-control="tavern-resume"/);
   assert.equal(articles(html).length, 3);
   assert.match(html, new RegExp(`class="tavern-header"[\\s\\S]*href="${CAMP_HREF.replace('.', '\\.')}"`));
   assert.match(html, /class="tavern-subheader"[\s\S]*aria-label="Badges \/ Recent"/);
@@ -74,13 +75,27 @@ test('each row owns a distinct inline SVG vignette with no bitmap or external UR
 });
 
 test('checking paints a status line and never claims a ready or active table', () => {
-  const html = renderTavernLobby({ locale: 'zh-CN', checking: true });
+  const html = renderTavernLobby({ locale: 'zh-CN', checking: true, active: activeTable('kiln-cup-duel/2') });
+  assert.doesNotMatch(html, /data-control="tavern-resume"/);
   assert.match(html, /class="tavern-lobby" data-state="checking" data-table-count="3" aria-busy="true"/);
   assert.match(html, /role="status">正在核对酒馆记录…/);
   for (const order of [1, 2, 3]) assert.match(tag(html, `play-${order}`), /aria-disabled="true"/);
   assert.doesNotMatch(html, /data-action="resume"|data-action="leave"/);
   assert.match(tag(html, 'tavern-record'), /aria-disabled="true"/);
   assert.equal(projectTavernLobby({ locale: 'en', checking: true }).state, LOBBY_STATES.CHECKING);
+});
+
+test('active shortcut preserves all three Play controls and the single row resume', () => {
+  for (const { gameId, order } of [...TAVERN_TABLES, ...ARCHIVED_TAVERN_TABLES]) {
+    for (const locale of ['en', 'zh-CN']) {
+      const html = renderTavernLobby({ locale, state: { active: activeTable(gameId) } });
+      assert.match(tag(html, 'tavern-resume'), /data-action="resume-active" data-testid="tavern-resume"/);
+      assert.ok(html.includes(tag(html, 'tavern-resume') + lobbyText(locale, 'resume') + '</button>'));
+      assert.equal((html.match(/data-action="resume"/g) ?? []).length, 1);
+      for (const n of [1, 2, 3]) assert.ok(tag(html, `play-${n}`));
+      assert.match(tag(html, `play-${order}`), /data-action="resume"/);
+    }
+  }
 });
 
 test('an active current table resumes one row, locks the other two and keeps Rules enabled', () => {

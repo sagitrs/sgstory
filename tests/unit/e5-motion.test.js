@@ -118,6 +118,7 @@ test('skip swallows only the matching release and click, and cancels batch audio
   assert.ok(fire(f.root, 'pointerdown', { pointerId: 7 }));
   assert.equal(f.getState().playing, false);
   assert.ok(f.sounds[0].signal.aborted);
+  f.setCovered('sheet', true);
   assert.equal(fire(f.events, 'pointerup', { pointerId: 6 }), false);
   assert.ok(fire(f.events, 'pointerup', { pointerId: 7 }));
   assert.ok(fire(f.events, 'click', { pointerId: 7, detail: 1 }));
@@ -433,6 +434,23 @@ test('slow cinema never replays after the static board is exposed, and aligns fa
   frames.get(2)();
   assert.deepEqual([plays, paints, f.finishes.length], [0, 1, 1]);
   assert.equal(f.finishes[0].revision, p.revision);
+});
+
+test('finished cinema retains its release guard across turn cancellation until disposal', async t => {
+  for (const cover of [true, false]) {
+    let flow;
+    const f = fixture(t, { loadCinema: () => ({ playCinema(args) { flow = args; }, mountCinemaArt() {} }) });
+    await f.publish(f.lock());
+    assert.equal(f.getState().playing, true);
+    flow.onFinish();
+    assert.equal(f.getState().playing, false);
+    if (cover) f.setCovered('sheet', true);
+    else f.cancel();
+    assert.equal(f.getState().revision, undefined);
+    assert.equal(flow.signal.aborted, false);
+    f.dispose();
+    assert.equal(flow.signal.aborted, true);
+  }
 });
 
 test('cancel during cinema restores the board and aborts the original flow without a focus callback', async t => {

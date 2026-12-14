@@ -216,13 +216,13 @@ export function mountTablePresentation({ root, overlay = root, host, locale = 'e
   }
 
   // Keep the release guard alive after skipping, independently of WAAPI.
-  function skippable(t, batch, duration, finish) {
+  function skippable(batch, duration, finish) {
     const stop = () => { batch.abort(); finish(); };
     const consume = e => { e.preventDefault(); e.stopImmediatePropagation(); };
     batch.listen(root, 'pointerdown', e => {
       consume(e);
       const guard = createMountScope();
-      t.scope.own(guard.abort);
+      guard.listen(scope.signal, 'abort', guard.abort);
       for (const type of ['pointerup', 'pointercancel', 'click', 'pointerdown']) {
         guard.listen(events, type, next => {
           if (next.pointerId !== e.pointerId && !(type === 'click' && next.pointerId == null && next.detail)) return;
@@ -294,7 +294,7 @@ export function mountTablePresentation({ root, overlay = root, host, locale = 'e
     t.scope.own(batch.abort);
     const { before, pace, reduced } = t;
     let after, unmask;
-    let cinema, finished = false;
+    let cinema, detachPlayback, finished = false;
     function paint() {
       try { cinema.mountCinemaArt(root, after, t.scope.signal, !!receipt, () => valid(t)); }
       catch { /* Keep inline SVG. */ }
@@ -304,6 +304,7 @@ export function mountTablePresentation({ root, overlay = root, host, locale = 'e
       if (finished || !check(t)) return;
       finished = true;
       t.playing = false;
+      detachPlayback?.();
       if (cinema) paint();
       unmask?.();
       if (action && host.onFinish) {
@@ -321,7 +322,7 @@ export function mountTablePresentation({ root, overlay = root, host, locale = 'e
           const fx = root.querySelector('[data-dig-deploy]')?.animate?.([{ opacity: .3 }, { opacity: 1 }], { duration });
           if (fx) batch.own(() => fx.cancel());
           t.playing = true;
-          skippable(t, batch, duration, finish);
+          skippable(batch, duration, finish);
         } else finish();
       } else if (gameId === cup && cinemaAllowed === true && after) {
         // Never reveal a fresh round under the ritual. If a cold import
@@ -340,8 +341,14 @@ export function mountTablePresentation({ root, overlay = root, host, locale = 'e
         else if (!action || !t.geometry) finish();
         else {
           t.playing = true;
+          // A held pointer can outlive the turn. Only host disposal should
+          // tear down its release guard once playback has finished.
+          const fxAbort = new AbortController();
+          const abort = () => fxAbort.abort();
+          scope.signal.addEventListener('abort', abort, { once: true, signal: fxAbort.signal });
+          detachPlayback = t.scope.listen(t.scope.signal, 'abort', abort, { once: true });
           cinema.playCinema({ geometry: t.geometry, before, action, after, locale: t.locale, overlay, pace, reduced,
-            signal: t.scope.signal, audio: bus, onFinish: finish });
+            signal: fxAbort.signal, audio: bus, onFinish: finish });
         }
       } else if (action && before && after && (gameId === forge || (gameId === dig && before.cells))) {
         const stage = gameId === forge ? await import('./forge-stage.js') : await import('./dig-stage.js');
@@ -357,7 +364,7 @@ export function mountTablePresentation({ root, overlay = root, host, locale = 'e
         else stage.playDigTimeline(args).catch(() => { batch.abort(); finish(); });
         if (plan.durationMs) {
           t.playing = true;
-          skippable(t, batch, plan.durationMs, finish);
+          skippable(batch, plan.durationMs, finish);
         } else finish();
       } else finish();
     } catch {

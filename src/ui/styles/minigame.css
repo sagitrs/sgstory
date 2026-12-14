@@ -339,9 +339,9 @@ main.cup-scene.minigame-scene .cup-table,
 .dig-intent p:first-child { display: flex; justify-content: center; align-items: center; gap: 6px; }
 .dig-intent svg { width: 19px; height: 19px; color: #ffa58d; }
 .dig-intent span { color: #ffb89f; }
-.dig-duel .dig-feedback { grid-template-columns: minmax(0, 1fr) 64px; font-size: .72rem; }
+.dig-duel .dig-feedback { grid-template-columns: minmax(0, 1fr) 84px; font-size: .72rem; }
 .dig-duel .dig-feedback div > p + p { margin-top: 3px; color: #e6c4ae; }
-.dig-duel .dig-feedback button { width: 64px; height: 44px; }
+.dig-duel .dig-feedback button { width: 84px; height: 44px; overflow-wrap: normal; }
 .dig-duel .dig-card-glyph svg { display: block; width: 100%; height: 100%; }
 .dig-duel .dig-cell[data-kind="hub"] { background: #543d2e; color: var(--mine-light); border-color: #b78f63; }
 .dig-hub rect { fill: #4d3422; stroke: currentColor; stroke-width: 2px; }

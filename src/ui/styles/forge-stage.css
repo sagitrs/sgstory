@@ -55,6 +55,7 @@
   position: absolute;
   top: 0;
   transform: translateX(-50%);
+  white-space: nowrap;
 }
 .forge-stage .forge-scale span::before {
   display: block;

@@ -191,7 +191,7 @@ async function duelGeometry(p, width, preview = false) {
   if (preview) {
     for (const id of ['dig-rotate', 'dig-cancel', 'dig-confirm', 'dig-discard']) assert.ok(boxes[id], id);
   } else {
-    assert.deepEqual(boxes['dig-recap'].slice(2), [64, 44]);
+    assert.deepEqual(boxes['dig-recap'].slice(2), [84, 44]);
   }
   const header = await p.evaluate(() => [...document.querySelectorAll('.dig-duel header :is(h1, button)')].map(el => {
     const range = document.createRange();

@@ -194,6 +194,40 @@ test('one reduced confirmation per signal across mounts, ambient and foreground,
   assert.equal(sources.length, 2);
 });
 
+test('tagged Pantheon scores keep disjoint voices and stop only the selected turn', t => {
+  const { cup, ctx, live, sources } = device(t);
+  const owner = {}, { signal } = new AbortController();
+  const delays = [0, 300, 600, 900, 1200, 1500, 1800, 1960, 2300, 2600, 2900, 3200];
+  for (const delayMs of delays) {
+    cup.play(delayMs === 1960 ? 'burn' : 'gulp', { owner, signal, delayMs });
+  }
+  assert.equal(live().length, delays.length);
+  delays.forEach((ms, i) => near(sources[i].at, ctx.currentTime + ms / 1000));
+  const [active, ...pending] = sources;
+  cup.play('deal', { owner: {}, delayMs: 3500 });
+  const other = sources.at(-1), otherEnd = other.end;
+  ctx.advance(10);
+  cup.stop(owner);
+  assert.ok(pending.every(s => !s.next && s.end === ctx.currentTime));
+  near(active.end, ctx.currentTime + .012);
+  assert.equal(active.next.gain.points.at(-1)[0], 0);
+  ctx.advance(13);
+  assert.equal(listeners(signal), 0);
+  assert.equal(live().length, 1);
+  assert.equal(live()[0], other);
+  assert.equal(other.end, otherEnd);
+});
+
+test('forge and dig each cap disjoint future voices at eight', t => {
+  const { audio, live, ctx } = device(t);
+  for (const id of ['forge.steam', 'dig.join']) {
+    for (let i = 1; i <= 12; i++) audio.play(id, { delayMs: i * 250 });
+    assert.equal(live().length, 8, id);
+    ctx.advance(3500);
+    assert.equal(live().length, 0);
+  }
+});
+
 test('eight slots include disjoint future tails across forge, dig, combat, transitions and Pantheon', t => {
   const { audio, cup, live, ctx, sources } = device(t);
   audio.play('forge.steam');

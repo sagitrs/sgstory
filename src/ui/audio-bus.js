@@ -472,7 +472,7 @@ export function mountGameAudio({
     if (id === 'bell-overkill') { id = 'bell'; overkill = true; }
     let parts = recipe(id, overkill, short, act);
     if (!parts.length) return;
-    const table = parts[0].table || tag !== undefined;
+    const table = Boolean(parts[0].table);
     const bus = page.graph;
     const batches = ambient ? ambientBatches : page.batches;
     const batch = batches.get(signal) ?? makeBatch(bus.ctx, now, signal);

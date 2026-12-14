@@ -77,6 +77,9 @@ export function stronglyConnected(adjacency) {
   return groups
 }
 
+const isOptional = edge => edge.kind === 'optional' || edge.kind === 'worker'
+const appliesTo = (edge, mode) => edge.mode === null || edge.mode === mode
+
 export function createGraph() {
   const edges = new Map()
   function add(id) {
@@ -108,8 +111,7 @@ export function createGraph() {
       // import alone does not make its target a separately installable package.
       const declaredOptional = new Set()
       for (const edge of edges.get(entry)) {
-        if (edge.mode !== null && edge.mode !== mode) continue
-        if (edge.kind === 'optional' || edge.kind === 'worker') declaredOptional.add(edge.to)
+        if (appliesTo(edge, mode) && isOptional(edge)) declaredOptional.add(edge.to)
       }
       const critical = new Set(), optional = new Set()
       const visited = new Set()
@@ -119,8 +121,7 @@ export function createGraph() {
         visited.add(state)
         critical.add(id)
         for (const edge of edges.get(id)) {
-          if (edge.mode !== null && edge.mode !== scope) continue
-          if (edge.kind === 'optional' || edge.kind === 'worker') continue
+          if (!appliesTo(edge, scope) || isOptional(edge)) continue
           if (edge.kind === 'dynamic' && declaredOptional.has(edge.to)) continue
           visit(edge.to, edge.packageKey ?? scope)
         }

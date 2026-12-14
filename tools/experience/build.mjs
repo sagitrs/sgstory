@@ -13,9 +13,10 @@ const pages = ['index', 'worlds', 'tavern', 'custom', 'classic', 'kiln']
 // P authorizes index's standees and starter cards directly. Even story-quick
 // includes the full Pantheon inventory, so index needs no package expansion.
 function ownsPackage(entry, pkg) {
+  if (pkg.startsWith('table-')) return ['worlds', 'custom', 'tavern'].includes(entry)
   if (entry === 'worlds') return ['story-quick', 'story-current', 'story-legacy', 'story-returns'].includes(pkg)
   if (entry === 'custom') return pkg === 'sandbox-editor'
-  if (entry === 'tavern') return pkg === 'tavern-lobby' || pkg.startsWith('table-')
+  if (entry === 'tavern') return pkg === 'tavern-lobby'
   return false
 }
 
@@ -31,11 +32,12 @@ const hostSheets = {
 
 // A host can draw an optional table without needing its artwork offline
 // until that table is selected. Hashed URLs no longer encode the art directory.
-function requiresArt(key, { path, modes = [] }) {
+export function requiresArt(key, { path, modes = [] }, hasCinema) {
   if (!path.endsWith('.webp') || !modes.includes(key)) return false
-  const pantheon = path.startsWith('assets/art/pantheon/')
-  if (key === 'table-kiln-cup-duel') return pantheon
-  return !pantheon && (key === 'story-current' || key === 'sandbox-editor')
+  if (path.startsWith('assets/art/pantheon/')) {
+    return key === (hasCinema ? 'table-cup-cinema' : 'table-kiln-cup-duel')
+  }
+  return key === 'story-current' || key === 'sandbox-editor'
 }
 
 const placeholder = '0'.repeat(40) + '-' + '0'.repeat(64)
@@ -225,6 +227,7 @@ export async function build({ commit, out, source = repo, inventory }) {
     if (!/^[a-z][a-z0-9-]*$/.test(key) || pages.includes(key)) throw new Error('Invalid package: ' + key)
   }
   const modes = { ...entries, ...packages }
+  const hasCinema = Object.hasOwn(modes, 'table-cup-cinema')
   const graph = createGraph(), files = new Map(), paths = new Map(), templates = new Map()
   const lookup = Object.fromEntries(Object.keys(modes).map(key => [key, Object.create(null)]))
   function add(id, contents) {
@@ -371,7 +374,7 @@ export async function build({ commit, out, source = repo, inventory }) {
       linked.add(id)
     }
     for (const asset of assets) {
-      if (!requiresArt(key, asset)) continue
+      if (!requiresArt(key, asset, hasCinema)) continue
       const id = mapped(asset.path)
       graph.link(roots[key], id, 'required', key)
       linked.add(id)

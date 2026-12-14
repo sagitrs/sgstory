@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { createCustomRun } from '../../src/engine/custom-run.js'
-import { build } from '../../tools/experience/build.mjs'
+import { build, requiresArt } from '../../tools/experience/build.mjs'
 import { buildIdFor, canonical, checkDynamicImports, createGraph, resolveEdge, sha256, stronglyConnected } from '../../tools/experience/graph.mjs'
 
 const tools = resolve(import.meta.dirname, '../../tools/experience')
@@ -359,7 +359,8 @@ if (installed && process.env.CHROMIUM_BIN) test('Chrome loads both entry URLs an
 if (installed) test('cross-host navigation does not expand entry media permissions', async t => {
   const { dir, source, put, inventory } = fixture(t)
   const story = ['story-quick', 'story-current', 'story-legacy', 'story-returns']
-  const tavern = ['tavern-lobby', 'table-kiln-cup-duel']
+  const tables = ['table-kiln-cup-duel', 'table-cup-cinema']
+  const tavern = ['tavern-lobby', ...tables]
   const packages = [...story, ...tavern, 'sandbox-editor']
   for (const pkg of packages) {
     if (!inventory.packages[pkg]) {
@@ -386,7 +387,7 @@ if (installed) test('cross-host navigation does not expand entry media permissio
   assert.equal(lookup.index['./' + pantheon], undefined)
   assert.equal(lookup['story-quick']['./' + pantheon], paths[pantheon])
   for (const key of ['worlds', 'tavern', 'custom']) assert.equal(lookup[key]['./' + pantheon], paths[pantheon])
-  const allowed = { index: [], worlds: story, custom: ['sandbox-editor'], tavern, classic: [], kiln: [] }
+  const allowed = { index: [], worlds: [...story, ...tables], custom: [...tables, 'sandbox-editor'], tavern, classic: [], kiln: [] }
   for (const [key, owned] of Object.entries(allowed)) {
     assert.deepEqual(packages.filter(pkg => Object.hasOwn(lookup[key], './' + pkg + '.webp')), owned, key)
   }
@@ -430,6 +431,15 @@ if (installed) test('story-current keeps internal split dependencies and defers 
   }
   assert.equal(lookup.classic['./ui/host.css'], undefined)
   assert.ok(!entries.classic.optional.includes(sheet))
+})
+
+test('Pantheon art moves from the legacy cup to cinema only when the inventory includes cinema', () => {
+  const cup = 'table-kiln-cup-duel', cinema = 'table-cup-cinema'
+  const asset = { path: 'assets/art/pantheon/keeper-calm.webp', modes: ['story-current', 'sandbox-editor', cup] }
+  assert.deepEqual(asset.modes.filter(key => requiresArt(key, asset, false)), [cup])
+  assert.equal(requiresArt(cinema, asset, true), false)
+  asset.modes.push(cinema)
+  assert.deepEqual(asset.modes.filter(key => requiresArt(key, asset, true)), [cinema])
 })
 
 if (installed) test('offline art follows package permissions and keeps Pantheon separate from Story and Sandbox', async t => {

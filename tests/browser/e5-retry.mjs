@@ -383,7 +383,7 @@ export async function run(h, opts) {
         await settlement(ctx);
         await playAgain(ctx);
       }
-      const probe = await observeRetry(p);
+      const probe = await observeRetry(p, root && new URL(prefix + 'r/' + h.buildId + '/js/', server.url).href);
       ctx.steps = probe.steps;
       for (const [state, branch] of scenarios) {
         for (const moves of fast ? [state.last.commands] : [state.last.commands, branch]) {
@@ -417,18 +417,46 @@ export async function run(h, opts) {
 
 // A non-pausing CDP breakpoint observes the actual private session at its commit
 // point. No product hooks, replacement reducer, or host-visible receipt field.
-async function observeRetry(p) {
-  const source = await readFile(new URL('../../src/ui/tavern-retry.js', import.meta.url), 'utf8');
-  const lineNumber = source.split('\n').findIndex(line => line.includes('current = next;'));
-  assert.ok(lineNumber >= 0, 'Retry commit point moved');
+async function retryBreakpoint(p, bundleDir) {
+  if (!bundleDir) {
+    const source = await readFile(new URL('../../src/ui/tavern-retry.js', import.meta.url), 'utf8');
+    const lineNumber = source.split('\n').findIndex(line => line.includes('current = next;'));
+    assert.ok(lineNumber >= 0, 'Retry commit point moved');
+    await p.command('Debugger.enable');
+    return { urlRegex: '/src/ui/tavern-retry[.]js$', lineNumber, value: 'next' };
+  }
+
+  // Debugger.enable reports the loaded bundle, even if the release retains older builds.
+  const bundles = [];
+  const detach = p.on('Debugger.scriptParsed', script => {
+    if (script.url.startsWith(bundleDir) && /^tavern-app-[^/]+\.js$/.test(script.url.slice(bundleDir.length))) bundles.push(script);
+  });
+  try {
+    await p.command('Debugger.enable');
+  } finally { detach(); }
+  assert.equal(bundles.length, 1, 'Expected one loaded Tavern bundle');
+  const [{ url, scriptId }] = bundles;
+  const { scriptSource } = await p.command('Debugger.getScriptSource', { scriptId });
+  // esbuild combines the accepted step into a comma expression. Break at the
+  // token refresh just before current = next, capturing the renamed next binding.
+  const commitPattern = /"Stale Tavern retry"\);return [\w$]+\.add\([\w$]+\),[\w$]+=Symbol\(\),([\w$]+)=([\w$]+),\1\}finally/g;
+  const commits = [...scriptSource.matchAll(commitPattern)];
+  assert.equal(commits.length, 1, 'Expected one compiled Retry commit point');
+  const [commit] = commits;
+  const offset = commit.index + commit[0].indexOf('Symbol()');
+  const lines = scriptSource.slice(0, offset).split('\n');
+  return { url, lineNumber: lines.length - 1, columnNumber: lines.at(-1).length, value: commit[2] };
+}
+
+async function observeRetry(p, bundleDir) {
   const steps = [];
   const detach = p.on('Runtime.bindingCalled', event => {
     if (event.name === 'b5Step') steps.push(JSON.parse(event.payload));
   });
   await p.command('Runtime.addBinding', { name: 'b5Step' });
-  await p.command('Debugger.enable');
-  await p.command('Debugger.setBreakpointByUrl', { urlRegex: '/src/ui/tavern-retry[.]js$', lineNumber,
-    condition: '(globalThis.b5Step(JSON.stringify(next)), false)' });
+  const { value, ...location } = await retryBreakpoint(p, bundleDir);
+  await p.command('Debugger.setBreakpointByUrl', { ...location,
+    condition: `(globalThis.b5Step(JSON.stringify(${value})), false)` });
   return { steps, detach };
 }
 

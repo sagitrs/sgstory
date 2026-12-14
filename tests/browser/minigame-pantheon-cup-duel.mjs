@@ -12,6 +12,7 @@ import { claim, cupCommands, double, trial } from '../fixtures/pantheon-cup.js';
 import { cup, openCup, readCup, trainedCup } from '../fixtures/tavern.js';
 import { portalOrigin, watch } from '../fixtures/portal-origin.mjs';
 import { openChromium } from './chromium.mjs';
+import { m0Source } from './e5-parity.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
 import { control, navigate, press, raw, text, viewport } from './worlds.mjs';
 
@@ -48,7 +49,7 @@ const ready = (p, selector) => p.until(sel => !window.loading && document.queryS
   !document.querySelector('[data-pending], [data-checking], [data-suspended]'), selector);
 
 async function instrument(p) {
-  watch(p);
+  watch(p, { source: m0Source(p) });
   await p.command('Page.addScriptToEvaluateOnNewDocument', { source: `(${keys => {
     const protectedKey = key => keys.some(root => String(key).startsWith(root));
     const get = Storage.prototype.getItem;

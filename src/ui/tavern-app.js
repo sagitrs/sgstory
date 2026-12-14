@@ -1,16 +1,23 @@
-import { KILN_CUP_DUEL } from '../engine/kiln-cup-duel.js';
+import { isCupGameId, resolveCupVersion } from '../engine/cup-version.js';
 import { cupTier, KILN_CUP_DUEL_V2 } from '../engine/pantheon-cup-duel.js';
 import { tavernRules } from '../engine/tavern.js';
 import { ARCHIVED_TAVERN_TABLES, PRACTICE_JOBS, TAVERN_TABLES } from '../worlds/tavern-tables.js';
-import { GAME_SOUND_KEY } from './audio-bus.js';
+import { GAME_SOUND_KEY, mountGameAudio } from './audio-bus.js';
 import { button, esc } from './components/primitives.js';
 import { COMBAT_PACE_KEY, combatPaceMarkup, mountCombatPace, paintCombatPacePreferences } from './combat-pace.js';
 import { LOCALE_KEY, loadLocale, saveLocale } from './i18n.js';
 import { MINIGAME_VIEWS, handleMinigameControl, minigameAnnouncement, minigameControl,
   minigameMarkup, minigameText, miningFocus, minigameReceiptText, minigameRules } from './minigame-view.js';
-import { mountPantheonArt, paintPantheonArt } from './pantheon-art.js';
-import { mountPantheonAudio, PANTHEON_SOUND_KEY } from './pantheon-audio.js';
-import { capturePantheon, playPantheon } from './pantheon-fx.js';
+import { digDelta } from './dig-stage.js';
+import { createOfflineRun } from './offline-run.js';
+import { validateManifest, validateRelease } from './release-schema.js';
+import { decodeJson, deploymentRoot, fetchEntity } from './version-probe.js';
+import { mountTablePresentation } from './table-motion.js';
+import { CINEMA_PACKAGE_KEY, tablePackageForGame, tavernTablePackages } from './table-packages.js';
+import { tavernBadgesProjection, tableResult } from './table-result.js';
+import { lobbyJobFor, lobbyJobPrompt, lobbyLegacyLabel, lobbyTableFor, lobbyText,
+  renderJobPrompt, renderTavernLobby } from './tavern-lobby.js';
+import { assertFreshTavernTable, beginRetry } from './tavern-retry.js';
 import { CAMP_HREF, TAVERN_HREF } from './portal-routes.js';
 import { tavernText } from './tavern-copy.js';
 import { TAVERN_KEY, openTavernSlot, randomTable, readTavern } from './tavern-storage.js';
@@ -34,7 +41,7 @@ export function createHostTemplate() {
 // The legacy Pantheon mute preference is a read-only fallback for the shared sound key.
 function preferences(storage, scope) {
   const writable = new Set([TRAVELER_PERSONA_KEY, COMBAT_PACE_KEY, GAME_SOUND_KEY]);
-  const readable = new Set([...writable, PANTHEON_SOUND_KEY]);
+  const readable = new Set([...writable, 'sgstory.pantheon.sound.v1']);
   const listeners = new Set();
   const prefs = storage && {
     getItem: key => readable.has(key) ? storage.getItem(key) : null,
@@ -60,15 +67,19 @@ function preferences(storage, scope) {
   return { storage: prefs, events };
 }
 
-const tablePackage = table => 'table-' + table.gameId.split('/')[0];
-const visibleArchives = ARCHIVED_TAVERN_TABLES.filter(table => table.gameId !== KILN_CUP_DUEL);
-const byId = new Map([...TAVERN_TABLES, ...visibleArchives].map(table => {
+const catalog = [...TAVERN_TABLES, ...ARCHIVED_TAVERN_TABLES];
+const byId = new Map(catalog.map(table => {
   if (!MINIGAME_VIEWS.includes(table.gameId)) throw new TypeError('Missing Tavern table view');
+  if (isCupGameId(table.gameId)) {
+    const { gameId, printingId } = table;
+    resolveCupVersion({ host: HOST_MODE, rules: { schema: 'tavern/1', rules: 'starter/1', cupGameId: null },
+      opening: ARCHIVED_TAVERN_TABLES.includes(table) ? { gameId, printingId } : null, sourceId: 'tavern/' + printingId });
+  }
   return [table.gameId, table];
 }));
 
 export async function mountHost({ root, route: initialRoute, pin, scope, navigate: routerNavigate,
-  publishContext, release, contextRails, life }) {
+  publishContext, release, contextRails, life, loadCinema = () => import('./table-cinema.js') }) {
   const { signal } = scope;
   signal.throwIfAborted();
   let currentRoute = initialRoute ?? { hash: location.hash };
@@ -93,13 +104,38 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
   let practiceJob = 'warrior', published, projection, notice = 'checking', focusReturn;
   let pending = false, readId = 0, suspended = false, refreshPending = false;
   let offlineTableId;
-  let audio = null, mountAbort = null;
-  let presenting = false, cinemaFlow = null, cinemaAbort = null, cinemaToken = 0;
+  const downloads = new Set();
+  let retry, jobTable, board, finishTurn, cancelCold;
+  let presenting = false, cinemaFailed = false, cinemaToken = 0;
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
-  const reducedMotion = () => motion.matches;
   const cinemaScene = () => page.querySelector('[data-pantheon][data-cinema]');
-  const isCinemaActive = () => !notice && !suspended && !page.inert && !page.hasAttribute('data-checking') &&
-    projection?.table.gameId === KILN_CUP_DUEL_V2 && !!cinemaScene();
+  const audio = mountGameAudio({ ...prefs, signal, onChange: syncSoundUi });
+  // Only actual table controls unlock sound. Capture listeners on the shared
+  // root also see the lobby, dialogs and the gesture that opens a table.
+  const presentation = mountTablePresentation({
+    root, life, signal, pace: () => pace.pace, locale: () => locale,
+    audio: { play: audio.play, stop: audio.stop, unlock() {} },
+    host: {
+      kind: HOST_MODE, onFinish: () => finishTurn?.(),
+      onPlan({ plan, delta }) {
+        // WAAPI starts on the next frame. Let the last frame finish before
+        // the shared wall-clock cleanup cancels the animation handles.
+        if (!delta && plan.durationMs) plan.durationMs += 50;
+      },
+    },
+    async loadCinema() {
+      const owner = board;
+      try { return await loadCinema(); }
+      catch (error) {
+        if (owner === board && !owner.signal.aborted && !pending && !suspended && cinemaScene()) {
+          cinemaFailed = true;
+          cancelCinema();
+          render();
+        }
+        throw error;
+      }
+    },
+  });
   const appearance = mountTravelerPersona(prefs.storage, prefs.events,
     () => paintTravelerPreferences(modal, appearance, locale), { signal });
   const pace = mountCombatPace(prefs.storage, prefs.events, () => {
@@ -120,9 +156,13 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
     `${dialog} aria-label="${esc(t('settings'))}"`);
   const abandonText = () => t(published?.state?.active?.gameId === KILN_CUP_DUEL_V2 ? 'abandonCup' : 'abandonText');
   const host = table => ({
-    ...(table?.gameId === KILN_CUP_DUEL_V2 && !notice && { cinema: { soundOn: audio.enabled } }),
-    kind: 'tavern',
-    settings: settingsButton(), practice: t('practice'), back: t('back'), prize: t('prize'), upgrade: t('upgrade'),
+    ...(table?.gameId === KILN_CUP_DUEL_V2 && !notice && !retry && !cinemaFailed && { cinema: { soundOn: audio.enabled } }),
+    kind: HOST_MODE, retry: !!retry, ledger: published?.state?.ledger, printing: byId.get(table?.gameId)?.printing,
+    settings: retry ? button('tavern-exit-retry', esc(t('back'))) : settingsButton(),
+    practice: lobbyLegacyLabel(table?.gameId, locale)
+      ? [lobbyLegacyLabel(table.gameId, locale), jobName(table.practiceJobId, locale), retry?.read().badge].filter(Boolean).join(' · ')
+      : retry ? retry.read().badge : t('practice'),
+    back: t('back'), prize: t('prize'), upgrade: t('upgrade'),
     againDisabled: Boolean(published?.state?.active), awardUpgrade: t('awardUpgrade'), hungover: t('hungover'), abandon: t('abandon'), abandonText: abandonText(),
   });
 
@@ -141,90 +181,61 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
   }
 
   function lobby() {
-    const { active, last } = published?.state ?? {};
-    const locked = Boolean(active || notice);
-    const archivedReceipt = visibleArchives.some(table => table.gameId === last?.gameId);
-    return `<header class="tavern-header"><h1>${t('title')}</h1>
-      <a data-focus-key="camp" href="${CAMP_HREF}">${t('camp')}</a>${settingsButton()}</header>
-      <main class="tavern-lobby">
-        <p class="tavern-note">${t('note')}</p>
-        <fieldset><legend>${t('job')}</legend><div class="tavern-pair">${PRACTICE_JOBS.map(id =>
-          button(`practice-${id}`, esc(jobName(id, locale)), `aria-pressed="${id === practiceJob}"`)).join('')}</div></fieldset>
-        ${notice ? `<section class="tavern-notice" role="status">${paragraph(t(notice))}
-          ${notice === 'checking' ? '' : label('tavern-reload', 'reload')}</section>` : ''}
-        ${active?.gameId === KILN_CUP_DUEL ? label('tavern-abandon', 'abandon', dialog) : active ? `<section class="tavern-resume"><h2>${esc(title(byId.get(active.gameId)))} · ${esc(jobName(active.practiceJobId, locale))}</h2>
-          <p>${t('locked')}</p><div class="tavern-pair">${label('tavern-resume', 'resume')}${label('tavern-abandon', 'abandon', dialog)}</div></section>` : ''}
-        ${archivedReceipt ? label('tavern-last', 'lastResult') : ''}
-        ${TAVERN_TABLES.map(table => {
-          const { source, sourceTitle } = table.printing;
-          const origin = `${sourceTitle[lang()].split(' · ')[0]} · F${source.depthId.split(':').at(-1)}`;
-          return `<article class="tavern-card"><header><h2>${esc(title(table))}</h2><small>${esc(origin)}</small></header>
-            ${paragraph(localized(table.hook))}<p class="tavern-record">${esc(ledgerText(table))}</p>
-            <div class="tavern-pair">${label(`rules-${table.order}`, 'rules', dialog)}
-            ${label(`play-${table.order}`, 'play', `aria-disabled="${locked}"`)}</div></article>`;
-        }).join('')}
-      </main>`;
+    const html = renderTavernLobby({ state: published?.state, locale, checking: !!notice });
+    if (!notice || notice === 'checking') return html;
+    return html.replace(/<p class="tavern-checking".*?<\/p>/,
+      `<section class="tavern-notice" role="status">${paragraph(t(notice))}${label('tavern-reload', 'reload')}</section>`);
+  }
+
+  function records(trigger) {
+    const { ledger = {}, last, active } = published.state ?? {};
+    const model = tavernBadgesProjection({ ledger, last, printings: catalog.map(row => row.printing), locale: lang() });
+    const recent = last ? `<section><h3>${esc(model.last.title)} · ${esc(jobName(last.practiceJobId, locale))}</h3>
+      ${label('tavern-last', 'lastResult')}${active ? '' : button('tavern-retry', esc(model.last.label))}</section>` : '';
+    const rows = model.tables.map(({ gameId, title, origin, medals, bests }) => {
+      const marks = [['finished', medals.firstFinished], ['wins', medals.firstWin], ['perfects', medals.perfect]]
+        .map(([key, earned]) => `${earned ? '★' : '☆'} ${t(key)}`).join(' · ');
+      return `<section><h3>${esc(title)}</h3>${paragraph([origin.label, origin.sourceTitle, origin.sourcePackId].join(' · '))}
+        ${paragraph(marks)}${paragraph(Object.values(bests).map(item => item.display).join(' · '))}
+        ${paragraph(ledgerText(byId.get(gameId)))}</section>`;
+    });
+    const legacy = ARCHIVED_TAVERN_TABLES.filter(row => ledger[row.gameId]?.played)
+      .map(row => `<h3>${esc(lobbyLegacyLabel(row.gameId, locale))}</h3>${paragraph(ledgerText(row))}`);
+    sheet('records', lobbyText(locale, 'recordLabel'), recent + rows.join('') + legacy.join(''), '', trigger);
   }
 
   function syncSoundUi() {
     const toggle = page.querySelector('[data-control="pantheon-sound"]');
-    if (!toggle || !audio) return;
+    if (!toggle) return;
     toggle.setAttribute('aria-pressed', String(audio.enabled));
     toggle.querySelector('svg path:last-child').setAttribute('d', audio.enabled ? 'M16 9q3 3 0 6M19 6q6 6 0 12' : 'M4 3l16 18');
   }
 
-  function mountSceneArt(cold = false) {
-    if (pending || presenting || !isCinemaActive()) return;
-    const view = projection.receipt ?? projection.scene.view;
-    const artData = { keeperTipsy: view.keeperTipsy };
-    if (!projection.receipt && ['tray', 'play', 'pick'].includes(view.phase)) {
-      artData.hand = view.hand.map(({ slot, id }) => ({ slot, id }));
-      artData.tray = [...view.tray];
-      artData.cups = view.cups.map(({ slot, id }) => ({ slot, id }));
-    }
-    const scene = cinemaScene();
-    mountAbort = new AbortController();
-    const { signal } = mountAbort;
-    const mount = () => mountPantheonArt(scene, artData, signal);
-    if (!cold) return mount();
-
-    // Paint a complete cold scene immediately. Coalesce rapid initial navigation
-    // and commands before spending network work on a short-lived board.
-    paintPantheonArt('table-backdrop', scene.querySelector('.pantheon-bg'), signal, true);
-    paintPantheonArt('keeper-' + scene.dataset.keeperPose, scene.querySelector('.pantheon-keeper-art'), signal, true);
-    for (const box of scene.querySelectorAll('[data-art-box]')) {
-      const slot = Number(box.dataset.artBox);
-      const id = artData.cups.length ? artData.cups.find(cup => cup.slot === slot)?.id : artData.tray[slot];
-      paintPantheonArt(id ? 'brew-' + id : 'cup-cloche', box, signal, true);
-    }
-    for (const box of scene.querySelectorAll('[data-tarot-art-slot]')) {
-      const card = artData.hand?.find(card => card.slot === Number(box.dataset.tarotArtSlot));
-      if (card) paintPantheonArt('tarot-' + card.id, box, signal, true);
-    }
-    const cancel = scope.timeout(mount, 100);
-    signal.addEventListener('abort', cancel, { once: true });
-  }
-
   function unmaskCinema() {
     presenting = false;
-    cinemaFlow = null;
     delete page.dataset.cinemaMasked;
     if (!suspended && !page.hasAttribute('data-checking')) page.inert = false;
   }
 
   function cancelCinema(replacing = false) {
-    // Invalidate pending captures too, even if the original settings return before publication.
-    if (replacing || !presenting) cinemaToken++;
-    const controller = cinemaAbort;
-    cinemaFlow?.cancel();
-    controller?.abort();
-    cinemaAbort = null;
-    // A replacement owns its own focus, announcement and art.
+    cancelCold?.();
+    cinemaToken++;
+    presentation.cancel();
+    if (!replacing) finishTurn?.();
+    finishTurn = null;
     if (presenting) unmaskCinema();
   }
 
+  function discardRetry() {
+    if (!retry) return;
+    retry.dispose();
+    retry = null;
+    board?.abort();
+    closeSheet(false);
+  }
+
   function publish() {
-    if (!publishContext || signal.aborted || suspended || presenting) return;
+    if (retry || !publishContext || signal.aborted || suspended || presenting) return;
     const { table, scene, receipt } = projection ?? {};
     const descriptor = byId.get(table?.gameId);
     const word = key => minigameText(key, locale, table.gameId);
@@ -251,15 +262,45 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
     }
     const line = (kind, text) => ({ public: true, kind, text });
     publishContext(contextModel({ host: HOST_MODE, locale, revision: published?.state?.revision ?? 0,
-      scene: line('scene', `${t('job')} · ${jobName(table?.practiceJobId ?? practiceJob, locale)}`),
+      scene: line('scene', table ? `${t('job')} · ${jobName(table.practiceJobId, locale)}` : t('title')),
       objective: descriptor && line('objective', `${title(descriptor)} · ${word('intro')}`),
       publicRoute: line('route', t('note')), hints: hints.map(text => line('hint', text)) }));
   }
 
-  function render(focus = document.activeElement?.dataset.control, replay, mask = false) {
-    mountAbort?.abort();
-    mountAbort = null;
+  function publicFrame() {
+    const { table, receipt, scene } = projection;
+    return { sceneId: table.tableId, tableId: table.tableId, gameId: table.gameId,
+      revision: published.state.revision, cinemaAllowed: !!host(table).cinema,
+      afterPublic: receipt ? { receipt } : { view: scene.view }, signal: board.signal };
+  }
+
+  function boardMarkup(table, effect) {
+    const { scene, receipt } = projection;
+    const gameId = table.gameId;
+    const before = effect?.beforePublic;
+    const delta = before?.saboteur ? digDelta(before, effect.action, receipt ?? scene.view) : undefined;
+    const markup = minigameMarkup(scene?.view, locale, { gameId, receipt, host: host(table),
+      before, delta, action: effect?.action });
+    const legacy = lobbyLegacyLabel(gameId, locale);
+    const badge = legacy ? paragraph(legacy + ' · ' + jobName(table.practiceJobId, locale)) : '';
+    const recap = retry && receipt ? tableResult({ host: HOST_MODE, receipt, locale: lang(), retry: true })
+      .last.lines.map(paragraph).join('') : '';
+    if (receipt) {
+      const extra = badge + (retry ? paragraph(retry.read().badge) + recap : '');
+      return extra ? markup.replace('<nav>', extra + '<nav>') : markup;
+    }
+    if (retry && scene.view.saboteur) {
+      return markup.replace('</h1>', `<small>${esc(localized(['Replay · Unscored', '复盘 · 不计分']))}</small></h1>`);
+    }
+    return markup;
+  }
+
+  function render(focus = document.activeElement?.dataset.control, effect) {
     if (suspended || page.hasAttribute('data-checking')) return;
+    if (!effect) cancelCinema(true);
+    board?.abort();
+    board = new AbortController();
+    const mask = effect?.cinemaAllowed && !motion.matches;
     if (mask) {
       presenting = true;
       page.dataset.cinemaMasked = '';
@@ -269,23 +310,32 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
     document.documentElement.lang = lang();
     document.title = `SGStory · ${t('title')}`;
     const state = published?.state, target = route();
-    const table = target === 'table' ? state?.active : target === 'receipt' ? state?.last : null;
-    projection = byId.has(table?.gameId) && !notice ? replay ?? tavernRules.replay(table) : null;
-    // setRun revokes offline verification, so only reset it on a run change.
-    const active = target === 'table' && projection ? table : null;
+    const replay = retry?.read();
+    const table = replay?.table ?? (target === 'table' ? state?.active : target === 'receipt' ? state?.last : null);
+    projection = replay ? { table, receipt: replay.receipt, scene: { gameId: table.gameId, view: replay.view } } :
+      byId.has(table?.gameId) && !notice ? tavernRules.replay(table) : null;
+    const active = state?.active;
     const tableId = active?.tableId ?? null;
     if (offlineTableId !== tableId) {
       offlineTableId = tableId;
-      const packages = ['tavern', 'tavern-lobby'];
-      if (active) packages.push(tablePackage(active));
-      release?.offline?.setRun?.(packages);
+      release?.offline?.setRun?.(['tavern', 'tavern-lobby', ...tavernTablePackages({ activeGameId: active?.gameId })]);
     }
-    const cold = projection?.table.gameId === KILN_CUP_DUEL_V2 && !audio;
-    if (cold) {
-      audio = mountPantheonAudio({ ...prefs, signal, onChange: syncSoundUi });
+    // The first-play hint disappears on reroll. Reserve its space so
+    // the two tray actions stay under the same fingers.
+    const trayHeight = effect?.action[0] === 'mg-cup-reroll' &&
+      page.querySelector('[data-trial]')?.getBoundingClientRect().height;
+    page.innerHTML = projection ? boardMarkup(table, effect) : lobby();
+    // Keep translated controls in fixed slots, including the text menu
+    // which shares the compact board icon's selector.
+    if (!projection) {
+      for (const item of page.querySelectorAll('.tavern-header a, .tavern-header button, .tavern-subheader button, .tavern-row button')) {
+        item.style.minHeight = '46px';
+        item.style.fontSize = '14px';
+        item.style.paddingInline = '6px';
+        item.style.flex = '0 0 72px';
+      }
     }
-    page.innerHTML = projection ? minigameMarkup(projection.scene?.view, locale,
-      { gameId: table.gameId, receipt: projection.receipt, host: host(table) }) : lobby();
+    if (trayHeight) page.querySelector('[data-trial]').style.minHeight = trayHeight + 'px';
     const main = page.querySelector('main');
     if (main) {
       main.dataset.panelKey = 'tavern';
@@ -295,15 +345,20 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
     const scene = cinemaScene();
     if (scene) scene.dataset.pace = pace.pace;
     if (presenting) return;
-    mountSceneArt(cold);
+    if (!retry && !effect && scene && !modal.open) {
+      // Coalesce a cold board with immediate navigation or a first move.
+      cancelCold = scope.timeout(() => {
+        if (!pending && !modal.open && !suspended && cinemaScene()) void presentation.publish(publicFrame());
+      }, 100);
+    }
     if (!modal.open && focus) control(focus)?.focus({ preventScroll: true });
   }
 
-  async function navigate(target, focus, replace = false, replay, mask = false) {
+  async function navigate(target, focus, replace = false, effect) {
     const hash = target ? `#${target}` : '';
     const paint = () => {
       live.textContent = '';
-      render(focus, replay, mask);
+      render(focus, effect);
     };
     // The router calls refresh before resolving navigation. Paint the saved
     // projection there, without a second slot read or a second history entry.
@@ -327,7 +382,7 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
 
   function cover(open) {
     life.setCovered('tavern-sheet', open);
-    contextRails?.setCovered?.('tavern-sheet', open);
+    contextRails?.setModal(open);
   }
 
   function releaseBinding() {
@@ -339,14 +394,17 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
   function closeSheet(restore = true) {
     if (!modal.open) return;
     releaseBinding();
+    jobTable = null;
     modal.close();
     cover(false);
     modal.replaceChildren();
     delete modal.dataset.sheet;
+    if (restore && cinemaScene() && !retry) void presentation.publish(publicFrame());
     if (restore) control(focusReturn)?.focus({ preventScroll: true });
   }
 
   function sheet(id, heading, body, footer, trigger) {
+    cancelCinema();
     const open = modal.open;
     if (!open) focusReturn = trigger?.dataset.control;
     modal.dataset.sheet = id;
@@ -359,10 +417,68 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
     } else modal.querySelector('button').focus();
   }
 
+  // The release controller owns the run and optional cinema. A table
+  // download must verify the lobby and one minimum together without changing
+  // the current run. Read only pinned metadata on an explicit download.
+  async function downloadTable(key, target) {
+    const { offline } = release;
+    const activeId = offlineTableId;
+    const valid = () => !signal.aborted && !suspended && activeId === offlineTableId;
+    if (downloads.has(key)) return;
+    downloads.add(key);
+    let disposeClient, ok = false;
+    target.disabled = true;
+    target.textContent = localized(['Downloading', '下载中']);
+    try {
+      const base = deploymentRoot(pin.base);
+      const read = path => fetchEntity(base + path, { signal });
+      const version = validateRelease(decodeJson(await read('r/' + pin.buildId + '/version.json')), pin.buildId);
+      const bytes = await read(version.manifestUrl);
+      const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+      if (Array.from(hash, b => b.toString(16).padStart(2, '0')).join('') !== version.manifestSha256) return;
+      const manifest = validateManifest(decodeJson(bytes), pin.buildId);
+      if (!valid()) return;
+      const options = { packageKeys: ['tavern-lobby', key] };
+      let transaction = offline.table(key, manifest, options);
+      // The two-argument launcher adapter only exposes single-key selections.
+      // Use the same pinned C4 implementation for this joint transaction.
+      if (!transaction.packageKeys.includes('tavern-lobby')) {
+        const client = createOfflineRun({ built: true, root: base, entryKey: HOST_MODE,
+          buildId: pin.buildId, manifestSha256: version.manifestSha256, packageKeys: offline.packageKeys });
+        disposeClient = scope.own(client.dispose);
+        await client.afterPaint();
+        transaction = client.table(key, manifest, options);
+      }
+      if (valid()) ok = await transaction.download();
+    } catch { /* A failed joint transaction never qualifies the run. */ }
+    finally {
+      downloads.delete(key);
+      disposeClient?.();
+      if (valid()) {
+        target.disabled = ok;
+        target.textContent = ok ? localized(['Downloaded', '已下载']) : localized(['Retry', '重试']);
+      }
+    }
+  }
+
+  scope.listen(modal, 'click', event => {
+    const target = event.target.closest('[data-release-action="download"]');
+    if (!target || !release?.offline?.table || !pin || modal.dataset.sheet !== 'preferences') return;
+    const key = target.dataset.releaseValue;
+    if (key === CINEMA_PACKAGE_KEY) return;
+    event.stopImmediatePropagation();
+    if (!target.disabled && (TAVERN_TABLES.some(row => tablePackageForGame(row.gameId) === key) ||
+        (published?.state?.active && tablePackageForGame(published.state.active.gameId) === key))) {
+      void downloadTable(key, target);
+    }
+  }, true);
+
   function settings(trigger, focus) {
     releaseBinding();
     const options = { locale, buildId: release ? pin?.buildId : undefined, safe: safeForUpdate(),
-      tables: TAVERN_TABLES.map(table => ({ key: tablePackage(table), name: title(table) })) };
+      tables: [...TAVERN_TABLES, ...ARCHIVED_TAVERN_TABLES.filter(row => row.gameId === published?.state?.active?.gameId)]
+        .map(table => ({ key: tablePackageForGame(table.gameId), name: title(table) }))
+        .concat({ key: CINEMA_PACKAGE_KEY, name: localized(['Optional cinema', '可选影院']) }) };
     const panel = release?.panelModel?.(options);
     const model = panel?.actions ? panel : releasePanelModel({ ...options, ...panel });
     const language = travelerTranslator(locale)('language');
@@ -389,7 +505,8 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
   async function refresh({ watch = false, forceConflict = false } = {}) {
     if (suspended) return;
     if (pending) { refreshPending = true; return; }
-    mountAbort?.abort();
+    discardRetry();
+    board?.abort();
     refreshPending = false;
     const token = ++readId, previous = published;
     const hold = forceConflict || notice === 'conflict' || (watch && (route() === 'table' || modal.open));
@@ -421,51 +538,35 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
     } else render(focus);
   }
 
-  const cinemaCommands = new Set(['mg-cup-lock', 'mg-cup-reroll', 'mg-cup-card', 'mg-cup-take']);
-  let startWidth, startHeight;
-
   function captureTurn(action, prior, table) {
-    if (action.kind !== 'command' || !cinemaCommands.has(action.command[0]) ||
-        table?.gameId !== KILN_CUP_DUEL_V2 || route() !== 'table' || !isCinemaActive() ||
-        projection.table !== table || modal.open) return null;
-    const shot = capturePantheon(root, projection.scene.view, action.command, locale);
-    if (!shot) return null;
-    startWidth = root.clientWidth;
-    startHeight = root.clientHeight;
-    return { shot, token: cinemaToken, scene: projection, startRoute: route(), startLocale: locale,
-      startPace: pace.pace, startWidth, startHeight, startHidden: document.hidden, startReduced: reducedMotion(),
-      startTableId: table.tableId, startCommandCount: table.commands.length, startRevision: prior.revision,
-      startAction: shot.command };
+    if (action.kind !== 'command' || route() !== 'table' || !projection?.scene ||
+        (table?.gameId === KILN_CUP_DUEL_V2 && !action.command[0].startsWith('mg-cup-')) ||
+        projection.table !== table || modal.open || document.hidden) return;
+    const beforePublic = projection.scene.view;
+    const meta = { sceneId: table.tableId, tableId: table.tableId, gameId: table.gameId,
+      action: action.command, revision: prior.revision, expectedRevision: prior.revision + 1 };
+    const token = presentation.capture(beforePublic, meta);
+    if (token) return { ...meta, token, beforePublic, epoch: cinemaToken, scene: projection };
   }
 
   function publishedTurn(turn, result) {
-    if (!turn || result.status !== 'saved' || suspended || notice || turn.token !== cinemaToken ||
-        turn.scene !== projection || published?.raw !== result.raw || published.generation !== result.generation ||
-        turn.startRoute !== 'table' || route() !== 'table' || document.hidden || turn.startHidden ||
-        locale !== turn.startLocale || pace.pace !== turn.startPace || reducedMotion() !== turn.startReduced ||
-        root.clientWidth !== turn.startWidth || root.clientHeight !== turn.startHeight) return null;
-    const nextTable = result.state.active ?? result.state.last;
-    if (nextTable?.tableId !== turn.startTableId || nextTable.commands.length !== turn.startCommandCount + 1 ||
-        result.state.revision !== turn.startRevision + 1) return null;
-    const command = nextTable.commands.at(-1);
-    if (command.length !== turn.startAction.length || command.some((v, i) => v !== turn.startAction[i])) return null;
-
-    // Replay once for both the page and the public effects snapshot.
-    const replay = tavernRules.replay(nextTable);
-    const { phase = 'terminal', round, playerTipsy, keeperTipsy, playerMaxTipsy, xpStart, hand, handCap,
-      tray, cups, trialIds, finisher, outcome, overkill, last, choices, rerolled } = replay.receipt ?? replay.scene.view;
-    if (command[0] === 'mg-cup-take' && last?.round !== turn.shot.before.round) return null;
-    const after = structuredClone({ phase, round, playerTipsy, keeperTipsy, playerMaxTipsy, xpStart, hand, handCap,
-      tray, cups, trialIds, finisher, outcome, overkill, last, choices, rerolled });
-    return { replay, shot: turn.shot, after, reduced: turn.startReduced };
+    if (!turn || turn.epoch !== cinemaToken || turn.scene !== projection || route() !== 'table' ||
+        turn.expectedRevision !== result.state.revision || !presentation.getState().pending) return;
+    const table = result.state.active ?? result.state.last;
+    const command = table.commands.at(-1);
+    if (table.tableId !== turn.tableId || table.gameId !== turn.gameId ||
+        table.commands.length !== turn.scene.table.commands.length + 1 ||
+        command.length !== turn.action.length || command.some((v, i) => v !== turn.action[i])) return;
+    return { token: turn.token, beforePublic: turn.beforePublic, action: command,
+      cinemaAllowed: !!host(table).cinema };
   }
 
   async function commit(action) {
-    if (presenting || pending || notice || !published || page.inert || suspended) return;
+    if (retry || presenting || pending || notice || !published || page.inert || suspended) return;
     const baseline = published, prior = baseline.state, table = prior?.active;
     const focus = document.activeElement?.dataset.control;
+    cancelCold?.();
     const turn = captureTurn(action, prior, table);
-    mountAbort?.abort();
     pending = true;
     root.setAttribute('aria-busy', 'true');
     root.dataset.pending = '';
@@ -505,44 +606,59 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
     const effect = publishedTurn(turn, result);
     const desiredFocus = action.kind === 'open' ? 'settings' : !result.state.active ? minigameControl(table.gameId, 'again') :
       miningFocus(...action.command) ?? (closedSheet ? focusReturn : focus);
-    const myToken = ++cinemaToken;
     if (action.kind === 'open') await navigate('table', desiredFocus);
-    else if (!result.state.active) await navigate('receipt', desiredFocus, true, effect?.replay, effect && !effect.reduced);
-    else render(desiredFocus, effect?.replay, effect && !effect.reduced);
-    if (!projection || suspended || cinemaToken !== myToken || (effect && projection !== effect.replay)) return;
+    else if (!result.state.active) await navigate('receipt', desiredFocus, true, effect);
+    else render(desiredFocus, effect);
+    if (!projection || suspended || published?.raw !== result.raw) return;
     const desiredLive = projection.receipt ? minigameReceiptText(projection.receipt, locale, host()) :
       minigameAnnouncement(projection.scene, locale);
     if (!presenting) live.textContent = desiredLive;
-    if (!effect) return;
-
-    cinemaAbort?.abort();
-    cinemaAbort = new AbortController();
-    const flow = playPantheon({ shot: effect.shot, after: effect.after, overlay: root, pace: pace.pace,
-      reduced: effect.reduced, audio, signal: cinemaAbort.signal, onFinish() {
-        if (cinemaToken !== myToken || effect.reduced) return;
-        unmaskCinema();
-        publish();
-        mountSceneArt();
-        if (!modal.open && !suspended && !page.inert && desiredFocus) control(desiredFocus)?.focus({ preventScroll: true });
-        if (!suspended && !page.hasAttribute('data-checking') && !notice) live.textContent = desiredLive;
-      } });
-    // Reduced motion and unavailable animation APIs can finish synchronously.
-    if (flow.active) cinemaFlow = flow;
+    if (!effect || cinemaToken !== turn.epoch) return;
+    if (presenting) finishTurn = () => {
+      finishTurn = null;
+      unmaskCinema();
+      publish();
+      live.textContent = desiredLive;
+      if (!modal.open && desiredFocus) control(desiredFocus)?.focus({ preventScroll: true });
+    };
+    const accepted = await presentation.publish({ ...publicFrame(), ...effect });
+    if (!accepted && cinemaToken === turn.epoch) cancelCinema();
   }
 
-  const submit = (...command) => commit({ kind: 'command', command });
-  function start(gameId, job) {
-    if (notice || !published || published.state?.active) return;
-    void commit({ kind: 'open', table: randomTable(gameId, job, published.state?.last) });
+  function submit(...command) {
+    if (!retry) return commit({ kind: 'command', command });
+    retry.step(command);
+    closeSheet(false);
+    render(miningFocus(...command) ?? document.activeElement?.dataset.control);
+  }
+
+  function start(table, job) {
+    if (retry || notice || pending || !published || published.state?.active || !TAVERN_TABLES.includes(table)) return;
+    const last = published.state?.last;
+    try {
+      const next = assertFreshTavernTable(randomTable(table.gameId, job, last), last);
+      void commit({ kind: 'open', table: next });
+    } catch {
+      closeSheet(false);
+      notice = 'failed';
+      render('tavern-reload');
+    }
+  }
+
+  function chooseJob(table, trigger, job) {
+    const prompt = lobbyJobPrompt(table.order, locale, job);
+    if (!prompt) return start(table, lobbyJobFor(table.order));
+    jobTable = table;
+    practiceJob = prompt.job;
+    sheet('job', title(table), renderJobPrompt(prompt), '', trigger);
+    control('job-' + practiceJob)?.focus({ preventScroll: true });
   }
 
   function rules(table, trigger) {
-    const { upgrades } = table.practiceContext(projection?.table.practiceJobId ?? practiceJob);
+    const { upgrades } = table.practiceContext(projection?.table.practiceJobId ?? published?.state?.active?.practiceJobId ?? 'warrior');
     const metrics = Object.values(table.metricRules ?? {}).map(copy => paragraph(localized(copy))).join('');
-    const legacy = visibleArchives.find(entry => entry.order === table.order);
-    const legacyRecord = legacy ? `<h3>${t('legacyRecord')}</h3>${paragraph(ledgerText(legacy))}` : '';
     sheet('tavern-rules', title(table), minigameRules(table.gameId, locale,
-      { upgrades: upgrades?.length, prize: projection?.scene?.view.prize, host: host() }) + metrics + legacyRecord, '', trigger);
+      { upgrades: upgrades?.length, prize: projection?.scene?.view.prize, host: host() }) + metrics, '', trigger);
   }
 
   scope.listen(root, 'click', event => {
@@ -552,12 +668,16 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
         (!link.target || link.target === '_self') && !link.hasAttribute('download')) {
       event.preventDefault();
       if (modal.dataset.sheet === 'preferences') closeSheet();
-      if (canLeave()) void routerNavigate(CAMP_HREF, { returnToCamp: true });
+      if (canLeave()) {
+        discardRetry();
+        void routerNavigate(CAMP_HREF, { returnToCamp: true });
+      }
       return;
     }
     const clicked = event.target.closest('[data-control]'), id = clicked?.dataset.control;
-    if (presenting || pending || page.inert || suspended) return;
-    if (event.isTrusted && isCinemaActive() && cinemaScene().contains(event.target)) {
+    if (presenting || pending || localChange || page.inert || suspended) return;
+    if (event.isTrusted && !retry && !modal.open && projection && (!projection.receipt || id === 'pantheon-sound') &&
+        !lobbyLegacyLabel(projection.table.gameId, locale) && id && id !== 'settings' && !id.endsWith('-rules')) {
       if (id === 'pantheon-sound') {
         const next = !audio.enabled;
         audio.setEnabled(next);
@@ -567,6 +687,7 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
       }
       audio.unlock(event);
     }
+    if (retry && (id === 'settings' || id?.startsWith('lang-') || clicked?.dataset.personaChoice || clicked?.dataset.paceChoice)) return;
     if (!clicked || id === 'pantheon-sound' || clicked.getAttribute('aria-disabled') === 'true') return;
     if (id === 'settings') return settings(clicked);
     if (id === 'tavern-close') return closeSheet();
@@ -581,31 +702,56 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
       if (next !== locale) { saveLocale(storage, next); changeLocale(next); }
       return;
     }
-    if (id === 'tavern-back') {
+    if (id === 'tavern-back' || id === 'tavern-exit-retry') {
+      const order = byId.get(projection?.table.gameId)?.order;
+      discardRetry();
       closeSheet(false);
-      return navigate('', 'tavern-resume');
+      return navigate('', order && `play-${order}`);
     }
-    if (id.startsWith('practice-') && PRACTICE_JOBS.includes(id.slice(9))) {
-      practiceJob = id.slice(9);
-      return render(id);
+    if (notice || !published) return;
+    const { active, last } = published.state ?? {};
+    if (jobTable) {
+      if (id === 'job-back') return closeSheet();
+      if (id === 'job-confirm') return start(jobTable, practiceJob);
+      if (id.startsWith('job-') && PRACTICE_JOBS.includes(id.slice(4))) return chooseJob(jobTable, clicked, id.slice(4));
+      return;
     }
-    const table = TAVERN_TABLES.find(table => id === `rules-${table.order}` || id === `play-${table.order}`);
-    if (table) return id.startsWith('rules-') ? rules(table, clicked) : start(table.gameId, practiceJob);
-    if (id === 'tavern-last') return navigate('receipt', minigameControl(published.state.last.gameId, 'rules'));
-    if (id === 'tavern-resume') return navigate('table', 'settings');
-    if (id === 'tavern-abandon') return sheet('tavern-leave', t('abandon'), paragraph(abandonText()),
-      label('tavern-confirm-leave', 'abandon'), clicked);
+    if (!projection && id === 'tavern-record') return records(clicked);
+    if (id === 'tavern-last' && last) {
+      closeSheet(false);
+      return navigate('receipt', minigameControl(last.gameId, 'rules'));
+    }
+    if (id === 'tavern-retry' && !active && last && !retry) {
+      closeSheet(false);
+      retry = beginRetry(last, { active, signal });
+      return render('tavern-exit-retry');
+    }
+    const table = TAVERN_TABLES.find(row => [`rules-${row.order}`, `play-${row.order}`, `leave-${row.order}`].includes(id));
+    if (table && !projection && !modal.open) {
+      const current = byId.get(active?.gameId);
+      const resume = current?.order === table.order;
+      if (id.startsWith('rules-')) return rules(resume ? current : table, clicked);
+      if (!active && id.startsWith('play-')) return chooseJob(table, clicked);
+      if (!resume) return;
+      if (id.startsWith('play-')) return navigate('table', 'settings');
+      return sheet('tavern-leave', t('abandon'), paragraph(abandonText()),
+        label('tavern-confirm-leave', 'abandon'), clicked);
+    }
     if (!projection && modal.dataset.sheet === 'tavern-leave' && id === 'tavern-confirm-leave') return void submit('mg-forfeit');
     if (!projection) return;
     const { table: current, receipt, scene } = projection;
     const gameId = current.gameId;
     if (id === minigameControl(gameId, 'rules')) return rules(byId.get(gameId), clicked);
     if (receipt && id === minigameControl(gameId, 'again')) {
-      const currentVersion = TAVERN_TABLES.find(table => table.order === byId.get(gameId).order);
-      return start(currentVersion.gameId, current.practiceJobId);
+      if (active || retry) return;
+      const version = lobbyTableFor(gameId);
+      return version.legacy ? chooseJob(version.table, clicked) : start(version.table, current.practiceJobId);
     }
-    if (receipt && id === minigameControl(gameId, 'picker')) return navigate('', `play-${byId.get(gameId).order}`);
-    handleMinigameControl(clicked, gameId, { view: scene?.view, receipt, locale, modal, sheet, submit, host: host() });
+    if (receipt && id === minigameControl(gameId, 'picker')) {
+      discardRetry();
+      return navigate('', `play-${byId.get(gameId).order}`);
+    }
+    handleMinigameControl(clicked, gameId, { view: scene?.view, receipt, locale, modal, sheet, submit, signal: board.signal, host: host(current) });
   });
 
   scope.listen(modal, 'cancel', event => {
@@ -613,6 +759,7 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
     if (!pending) closeSheet();
   });
   if (!routerNavigate) scope.listen(window, 'hashchange', () => {
+    discardRetry();
     currentRoute = { hash: location.hash };
     if (suspended) return;
     cancelCinema(true);
@@ -624,7 +771,12 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
   });
   scope.listen(window, 'storage', event => {
     if (event.storageArea && event.storageArea !== storage) return;
+    if (retry && event.key && event.key !== TAVERN_KEY) {
+      discardRetry();
+      render('tavern-record');
+    }
     if (event.key === TAVERN_KEY || event.key === null) void refresh({ watch: true });
+    if (event.key === COMBAT_PACE_KEY) cancelCinema();
     if (event.key === LOCALE_KEY || event.key === null) {
       const next = loadLocale(storage, navigator);
       if (next === locale) cancelCinema();
@@ -637,10 +789,10 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
     readId++;
     root.dataset.suspended = '';
     root.inert = true;
-    mountAbort?.abort();
+    discardRetry();
+    board?.abort();
     cancelCinema(true);
-    audio?.dispose();
-    audio = null;
+    audio.stop();
     live.textContent = '';
   }
   scope.listen(window, 'pagehide', suspend);
@@ -666,16 +818,22 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
       cancelCinema();
     }
   });
-  scope.listen(window, 'resize', () => {
-    if (root.clientWidth !== startWidth || root.clientHeight !== startHeight) cancelCinema();
-  });
+  for (const type of ['resize', 'popstate', 'hashchange']) {
+    scope.listen(window, type, () => cancelCinema());
+  }
   scope.listen(motion, 'change', () => cancelCinema());
 
-  scope.listen(root, 'pointerdown', event => pointers.add(event.pointerId), true);
+  scope.listen(root, 'pointerdown', event => {
+    pointers.add(event.pointerId);
+    if (!presenting && projection?.table.gameId === TAVERN_TABLES[0].gameId && presentation.getState().playing &&
+        !page.getAnimations?.({ subtree: true }).some(animation => animation.effect.target?.dataset.forgeFx)) {
+      presentation.cancel();
+    }
+  }, true);
   for (const type of ['pointerup', 'pointercancel']) {
     scope.listen(window, type, event => pointers.delete(event.pointerId), true);
   }
-  scope.listen(window, 'blur', () => pointers.clear());
+  scope.listen(window, 'blur', () => { pointers.clear(); cancelCinema(); });
   scope.listen(document, 'freeze', () => {
     frozen = true;
     pointers.clear();
@@ -686,7 +844,7 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
   function interactionsSettled(allowCinemaInterrupt = false) {
     if (signal.aborted || suspended || frozen || pointers.size || pending || page.hasAttribute('data-checking')) return false;
     if (allowCinemaInterrupt) return true;
-    return !presenting && !cinemaFlow?.active &&
+    return !presenting && !presentation.getState().playing &&
       !page.querySelector('[data-control="pantheon-cancel"][aria-disabled="false"]');
   }
 
@@ -703,7 +861,7 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
         life.getState?.().reasons?.some(reason => reason !== 'tavern-sheet'))) return false;
     return interactionsSettled() && !root.inert && !localChange && !notice &&
       !document.hidden && document.visibilityState !== 'hidden' && lifeState !== 'hidden' && lifeState !== 'disposed' &&
-      !projection && !published?.state?.active && !route();
+      !retry && !projection && !published?.state?.active && !route();
   }
 
   function snapshotUI() {
@@ -730,11 +888,11 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
     readId++;
     delete root.dataset.pending;
     root.removeAttribute('aria-busy');
-    mountAbort?.abort();
+    discardRetry();
+    board?.abort();
     cancelCinema(true);
     closeSheet(false);
-    audio?.dispose();
-    audio = null;
+    audio.stop();
   });
   render();
   await refresh();

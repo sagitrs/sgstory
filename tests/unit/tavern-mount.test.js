@@ -73,7 +73,7 @@ function coordinator(log, onRead) {
   } };
 }
 
-function harness(t) {
+export function harness(t) {
   const log = [], writes = [], timers = new Set(), data = new Map(), contexts = [], audio = [];
   const win = new Element(), doc = new Element(), motion = new Element();
   const root = new Element(), page = new Element(), modal = new Element(), main = new Element(), live = new Element();
@@ -132,9 +132,10 @@ function harness(t) {
     assert.deepEqual(log.filter(key => !allowed.has(key)), []);
   }
   const nextRequest = () => new Promise(resolve => { readStarted = resolve; });
-  return { mount, nextRequest, win, doc, root, modal, page, scope, audio, timers, log, contexts, click, clean, data };
+  return { writes, mount, nextRequest, win, doc, root, modal, page, scope, audio, timers, log, contexts, click, clean, data };
 }
 
+if (import.meta.main) {
 test('Tavern module import and trusted template preparation leave the document and storage alone', async t => {
   const h = harness(t);
   const app = await import('../../src/ui/tavern-app.js');
@@ -159,6 +160,7 @@ test('Tavern shares canonical preferences and ignores other games’ storage eve
   assert.equal(h.data.get(LOCALE_KEY), 'zh');
   h.click('tavern-close');
   h.click('play-2');
+  h.click('job-confirm');
   await turn();
   h.click('pantheon-sound');
   assert.equal(h.data.get(GAME_SOUND_KEY), '0');
@@ -178,6 +180,7 @@ test('Pantheon honors legacy mute until the player sets the shared sound prefere
   h.data.set(PANTHEON_SOUND_KEY, '0');
   const host = await h.mount();
   h.click('play-2');
+  h.click('job-confirm');
   await turn();
   assert.match(h.page.innerHTML, /data-control="pantheon-sound"[^>]*aria-pressed="false"/);
   assert.equal(h.data.has(GAME_SOUND_KEY), false);
@@ -200,21 +203,22 @@ test('Tavern registers offline packages on mount and when entering or leaving a 
   const host = await h.mount({ release: { offline: { setRun: keys => runs.push(keys) } } });
   const lobby = ['tavern', 'tavern-lobby'];
   assert.deepEqual(runs, [lobby]);
-  h.click('practice-rogue');
   h.click('play-1');
+  h.click('job-rogue');
+  h.click('job-confirm');
   await turn();
   const forge = [...lobby, 'table-forge-overheat'];
   assert.deepEqual(runs, [lobby, forge]);
   h.click('settings');
   h.click('tavern-back');
   await turn();
-  assert.deepEqual(runs, [lobby, forge, lobby]);
-  h.click('tavern-resume');
+  assert.deepEqual(runs, [lobby, forge], 'a saved active table still needs its package');
+  h.click('play-1');
   await turn();
   h.click('mg-forfeit');
   h.click('forge-confirm-leave');
   await turn();
-  assert.deepEqual(runs, [lobby, forge, lobby, forge, lobby]);
+  assert.deepEqual(runs, [lobby, forge, lobby]);
   host.dispose();
   h.clean();
 });
@@ -238,6 +242,7 @@ test('only Settings over the idle lobby permits updates while still blocking nav
   assert.equal(host.safeForUpdate(), false);
   h.click('tavern-close');
   h.click('play-1');
+  h.click('job-confirm');
   await turn();
   assert.equal(host.safeForUpdate(), false);
   h.click('settings');
@@ -288,6 +293,7 @@ test('lobby safety, release packages, modal coverage and Camp interception follo
   assert.equal(h.root.dataset.lifeState, 'active');
   assert.equal(host.safeForUpdate(), true);
   h.click('play-1');
+  h.click('job-confirm');
   assert.equal(host.canLeave(), false);
   await turn();
   assert.ok(h.data.has(TAVERN_KEY));
@@ -313,6 +319,7 @@ test('lobby safety, release packages, modal coverage and Camp interception follo
 
 test('only Tavern navigation can interrupt a published Pantheon cinematic', async t => {
   const h = harness(t);
+  await import('../../src/ui/table-cinema.js');
   const host = await h.mount();
   const lobby = { mode: 'tavern', hash: '' };
   const camp = { mode: 'worlds', hash: '#camp' };
@@ -323,6 +330,7 @@ test('only Tavern navigation can interrupt a published Pantheon cinematic', asyn
     assert.equal(host.safeForUpdate(), false);
   }
   h.click('play-2');
+  h.click('job-confirm');
   await turn();
   h.click('settings');
   checkGates(false);
@@ -338,7 +346,7 @@ test('only Tavern navigation can interrupt a published Pantheon cinematic', asyn
   checkGates(true);
   await host.refresh(lobby);
   assert.ok(!('cinemaMasked' in h.page.dataset));
-  assert.match(h.page.innerHTML, /tavern-resume/);
+  assert.match(h.page.innerHTML, /data-action="resume"/);
   host.dispose();
   h.clean();
 });
@@ -347,6 +355,7 @@ test('Pantheon keeps hidden cups out of context and releases choreography, timer
   const h = harness(t);
   const host = await h.mount();
   h.click('play-2');
+  h.click('job-confirm');
   await turn();
   assert.equal(h.timers.size, 2, 'idle deadline and deferred art');
   const before = h.contexts.at(-1);
@@ -404,3 +413,4 @@ test('Saboteur context contains face-up intent and feedback without hidden veins
   host.dispose();
   h.clean();
 });
+}

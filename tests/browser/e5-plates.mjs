@@ -54,6 +54,7 @@ function observe() {
     const { delay, duration } = animation.effect.getTiming();
     const track = { part: this.dataset.forgeFx ?? this.dataset.digFx ?? this.tagName,
       at: performance.now(), delay, duration };
+    if (this.matches('.dig-stage-impact')) trace.digImpact = true;
     trace.motion.push(track);
     animation.finished.then(() => { track.finished = performance.now(); }, () => { track.cancelled = true; });
     return animation;
@@ -321,6 +322,7 @@ async function visit(h, browser, row, f, { save, pick = 'block', pace = 'standar
             [['hammer', 260 * scale, 160 * scale], ['steam', 420 * scale, 260 * scale]]);
           return;
         }
+        await p.until(() => document.getAnimations().some(a => a.effect.target?.dataset.forgeFx === 'steam'));
         row.steamMs = await p.evaluate(() => {
           let point = null;
           for (const a of document.getAnimations()) {
@@ -344,7 +346,9 @@ async function visit(h, browser, row, f, { save, pick = 'block', pace = 'standar
       if (!rotate) {
         await command('dig-confirm', ['mg-place', 1, 9, 0]);
         await ready(p, control('dig-cashout'));
-        await p.evaluate(() => Promise.all(document.getAnimations().filter(a => a.effect.target.closest('[data-testid=dig-table]') &&
+        // The committed controls can appear before the Dig timeline starts.
+        await p.until(() => plateTrace.digImpact);
+        await p.evaluate(() => Promise.allSettled(document.getAnimations().filter(a => a.effect.target.closest('[data-testid=dig-table]') &&
           Number.isFinite(a.effect.getComputedTiming().endTime)).map(a => a.finished)));
         if (name === 'plug') {
           await press(control('dig-slot-0'));
@@ -369,6 +373,7 @@ async function visit(h, browser, row, f, { save, pick = 'block', pace = 'standar
         row.checks.push({ label: 'Initiative trigger', ok: await exists('[data-deployment-triggered=true][data-deployment-pick=energy]') });
         return;
       }
+      await p.evaluate(() => document.activeElement?.blur?.());
     }
     await frames(p);
     await capture(h, p, row, name, f, save);

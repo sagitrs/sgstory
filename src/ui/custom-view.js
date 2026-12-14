@@ -1,9 +1,9 @@
 import { minigameControl, minigameMarkup, minigameReceiptText, minigameText } from './minigame-view.js';
+import { digDelta } from './dig-stage.js';
 import { formatRelicRules } from './relic-format.js';
 import { currentCustomEvent, currentCustomNode, customCache, customDraft, customMap, customMinigameEntry, customQuotes, customStock, isInstantPlaytest,
   resolveCustomDiscovery, resolveCustomOp } from '../engine/custom-run.js';
 import { resolveFloorCard } from '../engine/floor-pack-deal.js';
-import { MINIGAME_PRINTINGS } from '../worlds/minigame-printings.js';
 import { resolveEncounterPrinting } from '../worlds/encounter-catalog.js';
 import { EXPEDITION_WORLDS } from '../worlds/expedition-defs.js';
 import { TRAVELER_JOBS } from '../worlds/traveler-jobs.js';
@@ -18,7 +18,7 @@ import { floorPackButton, sourceBadge } from './floor-pack-view.js';
 import { artSlot } from './viewmodel.js';
 import { labTranslator } from './lab-copy.js';
 import { labBattleCues, labBattleModel, labDrawer } from './lab-view.js';
-import { encounterPicker, mixPicker, poolFooter, runPoolButton } from './sandbox-pool-view.js';
+import { encounterPicker, minigamePrintingsFor, mixPicker, poolFooter, runPoolButton } from './sandbox-pool-view.js';
 import { formatSourceLine } from './sandbox-source.js';
 import { endpointTargetName, sandboxText, sandboxTranslator } from './sandbox-pool-copy.js';
 import { endpointLines, endpointPanel, isSandboxRun, sandboxBattle, sandboxFormatting, sandboxPalette } from './sandbox-run-view.js';
@@ -39,14 +39,14 @@ export const customPicker = (state, locale, verb, entity, selection) => eraPicke
 
 export const separateSave = locale => locale === 'zh' ? '独立存档 · 不推进故事进度' : 'Separate save · No Story progress';
 
-export function customSetup(locale, { draft, practice = draft, panel, state, failed, expertOpen, drawerOpen }) {
+export function customSetup(locale, { draft, practice = draft, panel, state, failed, blockReplace, expertOpen, drawerOpen }) {
   if (locale === 'zh-CN') locale = 'zh';
   const t = customTranslator(locale), pt = portalTranslator(locale), zh = locale === 'zh';
   const resume = panel === 'resume';
   const lanes = SANDBOX_LANES.map(({ id, title, example, shortExample }) => {
     const active = draft.lane === id, name = sandboxText(title, locale);
     const label = zh ? '开玩' : 'Play';
-    const sample = id === 'practice-encounter' ? MINIGAME_PRINTINGS.find(p => p.id === practice.printingId)?.title : null;
+    const sample = id === 'practice-encounter' ? minigamePrintingsFor(practice.cupGameId).find(p => p.id === practice.printingId)?.title : null;
     return `<div class="sandbox-lane" data-lane="${id}">
       ${button(`select-${id}`, `<span aria-hidden="true">${active ? '✓' : '○'}</span>
         <strong>${esc(name)}</strong><small>${esc(sandboxText(sample ?? example, locale))}</small>
@@ -62,7 +62,8 @@ export function customSetup(locale, { draft, practice = draft, panel, state, fai
       <header><h1>${zh ? '沙盘' : 'Sandbox'}</h1><p>${separateSave(locale)}</p></header>
       ${resume ? `<section class="portal-resume">${button('resume-custom', esc(pt('resumeExpedition')))}
         ${p(pt('savedExpedition', t(state.heroId), state.scene.r))}</section>` : ''}
-      ${panel === 'recovery' && !failed ? p(t('corrupt')) : ''}
+      ${blockReplace ? p(zh ? '无法读取沙盘存档。原存档已保留，无法覆盖。' :
+        'Cannot read this Sandbox save. It is protected from replacement.') : panel === 'recovery' && !failed ? p(t('corrupt')) : ''}
       ${lanes}
       <details class="sandbox-expert" data-expand-key="expert"${expertOpen ? ' open' : ''}>
         <summary data-focus-key="expert">${zh ? '专家设置' : 'Expert settings'}</summary>
@@ -73,7 +74,7 @@ export function customSetup(locale, { draft, practice = draft, panel, state, fai
     <footer class="portal-footer">${poolFooter()}</footer></div>`;
 }
 
-export function expertMarkup(locale, { hero, seedText, pool, lab, mix, printingId }, drawerOpen) {
+export function expertMarkup(locale, { hero, seedText, pool, lab, mix, printingId, cupGameId }, drawerOpen) {
   if (locale === 'zh-CN') locale = 'zh';
   const pt = portalTranslator(locale);
   return `<section class="portal-custom-form"><h2>${esc(pt('configureExpedition'))}</h2>
@@ -81,12 +82,12 @@ export function expertMarkup(locale, { hero, seedText, pool, lab, mix, printingI
         ${TRAVELER_JOBS.map(({ id, name }) => `<option value="${esc(id)}"${hero === id ? ' selected' : ''}>${esc(sandboxText(name, locale))}</option>`).join('')}
         </select></label><label>${esc(pt('seed'))}<input id="custom-seed" data-focus-key="seed" maxlength="128" value="${esc(seedText)}" autocomplete="off"></label></div>
       ${printingId ? `<label>${locale === 'zh' ? '练习场次' : 'Practice encounter'}<select id="custom-printing" data-focus-key="practice">
-        ${MINIGAME_PRINTINGS.map(({ id, title }) => `<option value="${esc(id)}"${printingId === id ? ' selected' : ''}>${esc(sandboxText(title, locale))}</option>`).join('')}
+        ${minigamePrintingsFor(cupGameId).map(({ id, title }) => `<option value="${esc(id)}"${printingId === id ? ' selected' : ''}>${esc(sandboxText(title, locale))}</option>`).join('')}
       </select></label>` : ''}
       ${mixPicker(mix, locale)}
       <p class="sandbox-layers">${esc(sandboxTranslator(locale)('layers'))}</p>
       ${labDrawer(lab, locale, drawerOpen)}
-      ${encounterPicker(pool, locale)}
+      ${encounterPicker(pool, locale, cupGameId)}
     </section>`;
 }
 
@@ -200,11 +201,20 @@ function routeMarkup(state, t, locale) {
     }).join('')}</li>`).join('')}</ol>`;
 }
 
-export function customMarkup(state, vm, { page, narrative }) {
+export function customMarkup(state, vm, { page, narrative, host = { kind: 'sandbox' }, before, action }) {
   const gameId = customMinigameEntry(state);
   const { locale, phase } = vm, t = customTranslator(locale);
-  if (phase === 'minigame') return minigameMarkup(state.scene.view, locale, { receipt: state.minigameReceipt, gameId: state.scene.gameId });
-  narrative = state.minigameReceipt ? minigameReceiptText(state.minigameReceipt, locale) : narrative;
+  if (phase === 'minigame') {
+    const receipt = state.minigameReceipt;
+    const id = state.scene.gameId ?? receipt?.gameId;
+    const delta = before?.saboteur && action ? digDelta(before, action, receipt ?? state.scene.view) : undefined;
+    const html = minigameMarkup(state.scene.view, locale, { receipt, gameId: id, host, before, action, delta });
+    if (!receipt || !isInstantPlaytest(state)) return html;
+    // The shared Sandbox footer supplies the picker. Only a direct trial can restart.
+    const again = button(minigameControl(id, 'again'), esc(minigameText('again', locale, id)));
+    return html.replace('<nav>', '<nav>' + again);
+  }
+  narrative = state.minigameReceipt ? minigameReceiptText(state.minigameReceipt, locale, host) : narrative;
   const hud = worldsHud(state, vm, vm.sandbox ? (key, ...args) => key === 'floorChip' ? vm.stop : t(key, ...args) : t);
   const poolButton = vm.sandbox ? runPoolButton(locale) : floorPackButton(locale);
   const badge = vm.sandbox ? (vm.card ? `<span class="floor-pack-badge">${esc(formatSourceLine(vm.card, locale, { expert: false }))}</span>` : '') : sourceBadge(vm.card?.sourcePackId);

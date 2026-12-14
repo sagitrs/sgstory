@@ -168,7 +168,7 @@ export function forgeStageMarkup(view, locale = 'en', { plan } = {}) {
       <div class="forge-next">${next}${label('G', ' 金')}${upgrade ? label(' + upgrade', ' + 升级') : ''}</div>
     </div>
     <div class="forge-preview">${armed ? label('Stoker +2°', '鼓风 +2°') : label('Stoker idle', '未鼓风')}
-      ${peek == null ? '' : `<mark>${label('Next coal', '下一块炭')} +${peek}° → ${temperature + peek + (armed ? 2 : 0)}°</mark>`}
+      ${peek == null ? label('· Next lump of coal: unknown', '· 下一块炭：未知') : `<mark>${label('Next coal', '下一块炭')} +${peek}° → ${temperature + peek + (armed ? 2 : 0)}°</mark>`}
     </div>
     <small>${label('Room excludes Stoker, Vent and Quench.', '余量未计鼓风、泄压与急冷。')}</small>`}
     <div class="forge-change">${change}</div>

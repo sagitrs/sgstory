@@ -97,6 +97,14 @@ test('public projection is canonical, including singleton, duplicates, bands and
   assert.match(forgeStageMarkup({ ...fourteen, temperature: 17 }), /⚠ Tempered/);
 });
 
+test('14° preview explicitly keeps unpeeked coal unknown in both languages', () => {
+  for (const [locale, cue] of [['en', /Next lump of coal: unknown/], ['zh', /下一块炭：未知/]]) {
+    const preview = forgeStageMarkup(fourteen, locale).match(/<div class="forge-preview">([\s\S]*?)<\/div>/)[1];
+    assert.match(preview, cue);
+    assert.doesNotMatch(preview, /\+\d+°/);
+  }
+});
+
 test('two different hidden next coals leave markup, aria, SVG, timing and audio identical', () => {
   const project = order => {
     const game = deal(order), next = forge.step(game, ['mg-coal']);

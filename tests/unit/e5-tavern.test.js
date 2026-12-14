@@ -6,6 +6,7 @@ import { createTavernRules, tavernRules } from '../../src/engine/tavern.js';
 import { ARCHIVED_TAVERN_TABLES, TAVERN_TABLES } from '../../src/worlds/tavern-tables.js';
 import { entryKeys } from '../../src/ui/release-schema.js';
 import { TAVERN_KEY, tavernCodec } from '../../src/ui/tavern-storage.js';
+import { claim } from '../fixtures/pantheon-cup.js';
 import { advance, openCup, table } from '../fixtures/tavern.js';
 import { harness } from './tavern-mount.test.js';
 
@@ -165,6 +166,52 @@ test('unscored replay never enters the coordinator or publishes context and is d
   h.clean();
 });
 
+test('Records shows Cup bests once, keeps tolerance and opens Retry without cinema', async t => {
+  const h = harness(t), imports = [];
+  const won = advance(openCup(claim), ['mg-claim', 'gold']);
+  h.data.set(TAVERN_KEY, tavernCodec.encode(won));
+  const host = await h.mount({ loadCinema: () => imports.push('cinema') });
+  h.click('tavern-record');
+  assert.equal(h.modal.innerHTML.match(/18G/g)?.length, 1);
+  assert.equal(h.modal.innerHTML.match(/\+7/g)?.length, 1);
+  assert.match(h.modal.innerHTML, /Tolerance Lv0 · 8\/100 XP/);
+  assert.match(h.modal.innerHTML, /Saboteur Duel/);
+  assert.match(h.modal.innerHTML, /data-control="tavern-last"/);
+  h.click('tavern-retry');
+  await turn();
+  assert.match(h.page.innerHTML, /tavern-exit-retry/);
+  assert.deepEqual(imports, []);
+  host.dispose();
+  h.clean();
+});
+
+test('Resume paints the saved Cup immediately and repaints after settings without a write', async t => {
+  const h = harness(t), paints = [];
+  const initial = openCup({ seed: 499 });
+  h.data.set(TAVERN_KEY, tavernCodec.encode(initial));
+  let loads = 0;
+  const host = await h.mount({ loadCinema: async () => {
+    loads++;
+    return { mountCinemaArt: (_, view) => paints.push(view.phase) };
+  } });
+  h.click('tavern-record');
+  h.click('tavern-resume');
+  await turn();
+  assert.equal(loads, 0);
+  assert.equal(h.modal.open, true);
+  h.click('tavern-close');
+  h.click('tavern-resume');
+  await turn();
+  assert.deepEqual(paints, ['tray']);
+  h.click('settings');
+  h.click('tavern-close');
+  await turn();
+  assert.deepEqual(paints, ['tray', 'tray']);
+  assert.deepEqual(h.writes, []);
+  host.dispose();
+  h.clean();
+});
+
 test('missing cinema falls back to playable Cup and preserves the exact saved commands', async t => {
   const h = harness(t), initial = openCup({ seed: 499 });
   h.data.set(TAVERN_KEY, tavernCodec.encode(initial));
@@ -173,10 +220,6 @@ test('missing cinema falls back to playable Cup and preserves the exact saved co
     loads++;
     throw new Error('offline');
   } });
-  for (const timer of [...h.timers]) {
-    h.timers.delete(timer);
-    timer();
-  }
   await turn();
   assert.equal(loads, 1);
   assert.doesNotMatch(h.page.innerHTML, /data-cinema/);

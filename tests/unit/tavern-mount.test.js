@@ -357,7 +357,7 @@ test('Pantheon keeps hidden cups out of context and releases choreography, timer
   h.click('play-2');
   h.click('job-confirm');
   await turn();
-  assert.equal(h.timers.size, 2, 'idle deadline and deferred art');
+  assert.equal(h.timers.size, 1, 'only the idle deadline remains');
   const before = h.contexts.at(-1);
   assert.deepEqual(before.right.lines, ['Traveler 0/13 · Keeper 0/15']);
   h.click('pantheon-lock');

@@ -105,7 +105,7 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
   let pending = false, readId = 0, suspended = false, refreshPending = false;
   let offlineTableId;
   const downloads = new Set();
-  let retry, jobTable, board, finishTurn, cancelCold;
+  let retry, jobTable, board, finishTurn;
   let presenting = false, cinemaFailed = false, cinemaToken = 0;
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const cinemaScene = () => page.querySelector('[data-pantheon][data-cinema]');
@@ -168,16 +168,14 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
 
   function ledgerText(table) {
     const entry = published?.state?.ledger[table.gameId];
-    const xp = entry?.toleranceXP ?? 0;
-    const summary = table.gameId === KILN_CUP_DUEL_V2 ? `${t('tolerance')} Lv${cupTier(xp).level} · ${xp}/100 XP` : '';
-    if (!entry?.played) return summary || '—';
+    if (!entry?.played) return '—';
     const counts = ['played', 'finished', 'abandoned', 'wins', 'perfects'].map(key => `${t(key)} ${entry[key]}`);
     const bests = Object.entries(table.metricLabels).map(([key, words]) => {
       const value = entry.bests[key], unit = table.metricFormats?.[key];
       const display = value === null ? '—' : unit === '+' ? `+${value}` : `${value}${unit ?? ''}`;
       return `${localized(words)} ${display}`;
     });
-    return [summary, ...counts, ...bests].filter(Boolean).join(' · ');
+    return [...counts, ...bests].join(' · ');
   }
 
   function lobby() {
@@ -195,9 +193,12 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
     const rows = model.tables.map(({ gameId, title, origin, medals, bests }) => {
       const marks = [['finished', medals.firstFinished], ['wins', medals.firstWin], ['perfects', medals.perfect]]
         .map(([key, earned]) => `${earned ? '★' : '☆'} ${t(key)}`).join(' · ');
-      return `<section><h3>${esc(title)}</h3>${paragraph([origin.label, origin.sourceTitle, origin.sourcePackId].join(' · '))}
-        ${paragraph(marks)}${paragraph(Object.values(bests).map(item => item.display).join(' · '))}
-        ${paragraph(ledgerText(byId.get(gameId)))}</section>`;
+      const scores = Object.values(bests).map(item => item.display).join(' · ');
+      const xp = ledger[gameId]?.toleranceXP ?? 0;
+      const tolerance = gameId === KILN_CUP_DUEL_V2 ? paragraph(`${t('tolerance')} Lv${cupTier(xp).level} · ${xp}/100 XP`) : '';
+      return `<section><h3>${esc(title)} · ${esc(scores)}</h3>
+        ${paragraph([origin.label, origin.sourceTitle, origin.sourcePackId].join(' · '))}
+        ${paragraph(marks)}${tolerance}</section>`;
     });
     const legacy = ARCHIVED_TAVERN_TABLES.filter(row => ledger[row.gameId]?.played)
       .map(row => `<h3>${esc(lobbyLegacyLabel(row.gameId, locale))}</h3>${paragraph(ledgerText(row))}`);
@@ -218,7 +219,6 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
   }
 
   function cancelCinema(replacing = false) {
-    cancelCold?.();
     cinemaToken++;
     presentation.cancel();
     if (!replacing) finishTurn?.();
@@ -345,13 +345,25 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
     const scene = cinemaScene();
     if (scene) scene.dataset.pace = pace.pace;
     if (presenting) return;
-    if (!retry && !effect && scene && !modal.open) {
-      // Coalesce a cold board with immediate navigation or a first move.
-      cancelCold = scope.timeout(() => {
-        if (!pending && !modal.open && !suspended && cinemaScene()) void presentation.publish(publicFrame());
-      }, 100);
-    }
+    if (!effect) paintRestingBoard(scene);
     if (!modal.open && focus) control(focus)?.focus({ preventScroll: true });
+  }
+
+  async function paintRestingBoard(scene = cinemaScene()) {
+    if (!scene || retry || modal.open || pending || suspended) return;
+    // Publish inline art immediately. Track bitmap replacements separately from
+    // slot writes, with a bounded fallback for missing or slow images.
+    scene.dataset.pending = 'art';
+    try {
+      await presentation.publish(publicFrame());
+    } finally {
+      const settle = frames => {
+        if (frames && scene.isConnected && scene.querySelector('[data-art-key] > svg')) {
+          scope.raf(() => settle(frames - 1));
+        } else delete scene.dataset.pending;
+      };
+      settle(12);
+    }
   }
 
   async function navigate(target, focus, replace = false, effect) {
@@ -399,7 +411,7 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
     cover(false);
     modal.replaceChildren();
     delete modal.dataset.sheet;
-    if (restore && cinemaScene() && !retry) void presentation.publish(publicFrame());
+    if (restore) paintRestingBoard();
     if (restore) control(focusReturn)?.focus({ preventScroll: true });
   }
 
@@ -565,7 +577,6 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
     if (retry || presenting || pending || notice || !published || page.inert || suspended) return;
     const baseline = published, prior = baseline.state, table = prior?.active;
     const focus = document.activeElement?.dataset.control;
-    cancelCold?.();
     const turn = captureTurn(action, prior, table);
     pending = true;
     root.setAttribute('aria-busy', 'true');
@@ -715,6 +726,10 @@ export async function mountHost({ root, route: initialRoute, pin, scope, navigat
       if (id === 'job-confirm') return start(jobTable, practiceJob);
       if (id.startsWith('job-') && PRACTICE_JOBS.includes(id.slice(4))) return chooseJob(jobTable, clicked, id.slice(4));
       return;
+    }
+    if (id === 'tavern-resume' && active && !projection && !modal.open) {
+      event.preventDefault?.();
+      return navigate('table', 'settings');
     }
     if (!projection && id === 'tavern-record') return records(clicked);
     if (id === 'tavern-last' && last) {

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join, relative, resolve } from 'node:path';
+import { basename, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
+import { TABLE_PACKAGES, TABLE_PACKAGE_KEYS } from './table-packages.mjs';
 
 export const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const ENTRIES = ['index', 'worlds', 'tavern', 'custom', 'classic', 'kiln'];
@@ -19,9 +20,7 @@ export const PACKAGES = {
   'story-returns': 'src/ui/custom-storage.js',
   'sandbox-editor': 'src/ui/custom-app.js',
   'tavern-lobby': 'src/ui/tavern-app.js',
-  'table-forge-overheat': 'src/engine/forge-overheat.js',
-  'table-kiln-cup-duel': 'src/engine/pantheon-cup-duel.js',
-  'table-dwarven-vein-dig': 'src/engine/dwarven-saboteur-duel.js',
+  ...Object.fromEntries(TABLE_PACKAGE_KEYS.map(key => [key, TABLE_PACKAGES[key].root])),
 };
 export const MODES = [...ENTRIES, ...Object.keys(PACKAGES)];
 const words = s => s.trim().split(/\s+/);
@@ -75,11 +74,13 @@ for (const [group, names] of Object.entries(DRAW_SOURCES)) {
   DRAW_SOURCES[group] = names.map(name => 'src/worlds/' + name + '.js');
 }
 export const CARD_SURFACES = words('hand draft shop inspector legacy keepsake');
+const cssImports = styles('forge-stage dig-stage cup-cues deployment');
+const minigameHeader = cssImports.map(path => `@import './${basename(path)}';`).join('\n');
 export const PHASES = {
-  index: ['story-quick', 'story-current', 'story-legacy', 'story-returns', 'tavern-lobby', 'sandbox-editor'],
-  worlds: ['story-quick', 'story-current', 'story-legacy', 'story-returns', 'tavern-lobby', 'sandbox-editor'],
-  custom: ['sandbox-editor', 'story-quick', 'story-current', 'tavern-lobby'],
-  tavern: ['tavern-lobby', ...Object.keys(TABLES), 'story-quick', 'story-current', 'sandbox-editor'],
+  index: ['story-quick', 'story-current', 'story-legacy', 'story-returns', 'tavern-lobby', 'sandbox-editor', ...TABLE_PACKAGE_KEYS],
+  worlds: ['story-quick', 'story-current', 'story-legacy', 'story-returns', 'tavern-lobby', 'sandbox-editor', ...TABLE_PACKAGE_KEYS],
+  custom: ['sandbox-editor', 'story-quick', 'story-current', 'tavern-lobby', ...TABLE_PACKAGE_KEYS],
+  tavern: ['tavern-lobby', ...TABLE_PACKAGE_KEYS, 'story-quick', 'story-current', 'sandbox-editor'],
   classic: [], kiln: [],
 };
 const story = ['story-quick', 'story-current', 'story-legacy'];
@@ -96,7 +97,7 @@ function drawing(group, key) {
     fallback: key.split('-').at(-1), generator: 'StandeeArt',
   };
   if (group === 'pantheon') return {
-    modes: ['table-kiln-cup-duel', 'sandbox-editor', ...story], consumers: ui('pantheon-art pantheon-fx'),
+    modes: ['table-kiln-cup-duel', 'table-cup-cinema', 'sandbox-editor', ...story], consumers: ui('pantheon-art pantheon-fx'),
     fallback: 'inline-svg', generator: 'PANTHEON_ART',
   };
   const modes = tower.has(key) ? [...story, 'classic'] : [...common];
@@ -125,8 +126,9 @@ export function projectTavernTableCount(repoRoot = ROOT) {
   return TAVERN_TABLES.length;
 }
 
-const dynamicTargets = ui(`arc-panels arc-link traveler-storage custom-storage pantheon-cup-view pantheon-art
-  pantheon-audio pantheon-fx tower-view arc-art story-envelope story-legacy story-host entry-shell
+const dynamicTargets = ui(`arc-panels arc-link traveler-storage custom-storage pantheon-cup-view table-cinema
+  forge-stage dig-stage dwarven-dig-view kiln-cup-view story-cup story-table sandbox-table
+  tower-view arc-art story-envelope story-legacy story-host entry-shell
   worlds-app tavern-app custom-app context-view release-panel release-client offline-run`);
 const routerEntries = ['index', 'worlds', 'tavern', 'custom'];
 const HOST_STYLES = {
@@ -165,13 +167,26 @@ export function getSourceInventory(options = ROOT) {
   assert.deepEqual(files.sort(), expected, 'missing or orphan art');
   if (existsSync(join(repoRoot, '.git'))) {
     const tracked = execFileSync('git', ['ls-files', '-z', 'assets/art'], { cwd: repoRoot, encoding: 'utf8' });
+    execFileSync('git', ['ls-files', '--error-unmatch', '--', ...cssImports], { cwd: repoRoot });
     assert.deepEqual(tracked.split('\0').filter(Boolean).sort(), expected, 'untracked or orphan art');
   }
   const entries = structuredClone(ENTRYPOINTS);
   const packages = { ...PACKAGES };
   if (existsSync(join(repoRoot, 'src/ui/entry-shell.js'))) packages['story-quick'] = 'src/ui/entry-shell.js';
   if (existsSync(join(repoRoot, 'src/ui/story-legacy.js'))) packages['story-legacy'] = 'src/ui/story-legacy.js';
-  const css = [...new Set(Object.values(HOST_STYLES).flat())].filter(path => existsSync(join(repoRoot, path)));
+  // The graph only recognizes optional boundaries declared directly at each root.
+  const edges = {
+    'story-quick': TABLE_PACKAGE_KEYS,
+    'story-current': TABLE_PACKAGE_KEYS,
+    'story-legacy': ['table-forge-overheat', 'table-dig-v1', 'table-dwarven-vein-dig', 'table-cup-v1'],
+    'sandbox-editor': TABLE_PACKAGE_KEYS,
+    'tavern-lobby': TABLE_PACKAGE_KEYS,
+    ...Object.fromEntries(TABLE_PACKAGE_KEYS.map(key => [key, TABLE_PACKAGES[key].optional])),
+  };
+  for (const [key, optional] of Object.entries(edges)) {
+    if (optional.length) packages[key] = { script: packages[key], critical: [], optional };
+  }
+  const css = [...new Set(Object.values(HOST_STYLES).flat())];
   for (const [key, entry] of Object.entries(entries)) {
     const html = read(entry.html);
     const markup = html.replace(/<!--[\s\S]*?-->/g, '');
@@ -196,17 +211,28 @@ export function getSourceInventory(options = ROOT) {
       HOST_STYLES[key].includes(path) || (routerEntries.includes(key) && routerStyles.has(path))),
   }));
   const dynamicImports = dynamicTargets.filter(path => existsSync(join(repoRoot, path)));
-  for (const path of css) {
-    const text = read(path);
-    assert(!/@import\b|url\(\s*["']?(?!["'#])/i.test(text), 'unregistered CSS dependency ' + path);
+  const sheets = [...css, ...cssImports];
+  const diskSheets = readdirSync(join(repoRoot, 'src/ui/styles'), { recursive: true })
+    .filter(name => /\.css$/i.test(name)).map(name => 'src/ui/styles/' + name);
+  assert.deepEqual(diskSheets.sort(), [...sheets].sort(), 'missing or unregistered CSS source');
+  for (const path of sheets) {
+    let text = read(path).replaceAll('\r\n', '\n');
+    if (path === 'src/ui/styles/minigame.css') {
+      assert(text.startsWith(minigameHeader), 'invalid minigame CSS imports');
+      text = text.slice(minigameHeader.length);
+    }
+    // Decode CSS escapes before checking for disguised dependency tokens.
+    const tokens = text.replace(/\\(?:([a-f0-9]{1,6})\s?|(.))/gi,
+      (_, hex, char) => hex ? String.fromCodePoint(parseInt(hex, 16)) : char);
+    assert(text.trim() && !/@import\b|url\s*\(/i.test(tokens), 'empty or unregistered CSS dependency ' + path);
   }
-  for (const path of [...boot, ...css, ...MEDIA.map(a => a.path), ...DICTIONARIES, ...INLINE_STYLES,
-    ...Object.values(packages), 'manifest.webmanifest']) {
+  for (const path of [...boot, ...sheets, ...MEDIA.map(a => a.path), ...DICTIONARIES, ...INLINE_STYLES,
+    ...Object.values(packages).map(pkg => pkg.script ?? pkg), 'manifest.webmanifest']) {
     const stat = lstatSync(join(repoRoot, path));
     assert(stat.isFile() && stat.size, 'missing source ' + path);
   }
-  return structuredClone({ entries, packages, modes: MODES, phases: PHASES, css, inlineStyles: INLINE_STYLES,
-    styles: styleRecords, cssImports: [], dynamicImports,
+  return structuredClone({ entries, packages, tablePackages: TABLE_PACKAGES, modes: MODES, phases: PHASES,
+    css, inlineStyles: INLINE_STYLES, styles: styleRecords, cssImports, dynamicImports,
     worker: 'tools/experience/worker.js', manifest: 'manifest.webmanifest',
     drawSources: DRAW_SOURCES, cardSurfaces: CARD_SURFACES,
     dictionaries: DICTIONARIES, assets: MEDIA, tavernTableCount: projectTavernTableCount(repoRoot) });

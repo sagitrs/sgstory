@@ -20,6 +20,8 @@ function workspace(t) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return (...parts) => join(dir, ...parts);
 }
+const tables = ['table-forge-overheat', 'table-dig-v1', 'table-dwarven-vein-dig',
+  'table-cup-v1', 'table-kiln-cup-duel', 'table-cup-cinema'];
 const idOf = letter => letter.repeat(40) + '-' + letter.repeat(64);
 const A = idOf('a'), B = idOf('b');
 const sri = text => 'sha256-' + Buffer.from(sha(text), 'hex').toString('base64');
@@ -84,7 +86,9 @@ function fixture(root, id = A, change = () => {}) {
 test('K source entrypoints, ledgers, modes, isolated count and orphan protection', t => {
   const data = checkSourceMode();
   assert.equal(data.assets.length, 134);
-  assert(data.css.length >= 9);
+  assert.equal(data.css.length, 13);
+  assert.deepEqual(data.modes, ['index', 'worlds', 'tavern', 'custom', 'classic', 'kiln',
+    'story-quick', 'story-current', 'story-legacy', 'story-returns', 'sandbox-editor', 'tavern-lobby', ...tables]);
   assert(data.entries.worlds.inlineStyles.length >= 1);
   assert.equal(projectTavernTableCount(), TAVERN_TABLES.length);
   assert.equal(Object.keys(TABLES).length, TAVERN_TABLES.length);
@@ -103,7 +107,8 @@ test('build inventory follows actual HTML and limits dynamic imports and index m
   const data = getSourceInventory({ root: ROOT });
   assert.deepEqual(data, getSourceInventory(ROOT));
   assert.deepEqual(getSourceInventory({}), data);
-  assert.deepEqual(data.cssImports, []);
+  assert.deepEqual(data.cssImports, ['forge-stage', 'dig-stage', 'cup-cues', 'deployment']
+    .map(name => 'src/ui/styles/' + name + '.css'));
   assert.equal(data.worker, 'tools/experience/worker.js');
   assert.equal(data.manifest, 'manifest.webmanifest');
   assert(data.dynamicImports.includes('src/ui/arc-panels.js'));
@@ -130,8 +135,8 @@ test('build inventory follows actual HTML and limits dynamic imports and index m
   }
   for (const file of ['entry-shell', 'story-legacy']) rmSync(path('src/ui/' + file + '.js'), { force: true });
   const fallback = getSourceInventory(path());
-  assert.equal(fallback.packages['story-quick'], 'src/ui/worlds-app.js');
-  assert.equal(fallback.packages['story-legacy'], 'src/ui/worlds-view.js');
+  assert.equal(fallback.packages['story-quick'].script, 'src/ui/worlds-app.js');
+  assert.equal(fallback.packages['story-legacy'].script, 'src/ui/worlds-view.js');
   for (const file of ['entry', 'lifecycle', 'context', 'sandbox-entry']) {
     put(path('src/ui/styles/' + file + '.css'), 'body{}');
   }
@@ -142,18 +147,18 @@ test('build inventory follows actual HTML and limits dynamic imports and index m
   const next = getSourceInventory({ source: path() });
   assert.deepEqual(next.entries.index.styles, ['src/ui/styles/entry.css', 'src/ui/styles/main.css']);
   assert(next.dynamicImports.includes('src/ui/story-host.js'));
-  assert.equal(next.packages['story-quick'], 'src/ui/entry-shell.js');
-  assert.equal(next.packages['story-current'], 'src/ui/worlds-app.js');
-  assert.equal(next.packages['story-legacy'], 'src/ui/story-legacy.js');
+  assert.equal(next.packages['story-quick'].script, 'src/ui/entry-shell.js');
+  assert.equal(next.packages['story-current'].script, 'src/ui/worlds-app.js');
+  assert.equal(next.packages['story-legacy'].script, 'src/ui/story-legacy.js');
   assert.equal(next.packages['story-returns'], 'src/ui/custom-storage.js');
-  assert.equal(next.packages['sandbox-editor'], 'src/ui/custom-app.js');
-  assert.equal(next.packages['tavern-lobby'], 'src/ui/tavern-app.js');
-  const story = ['story-quick', 'story-current', 'story-legacy', 'story-returns', 'tavern-lobby', 'sandbox-editor'];
+  assert.equal(next.packages['sandbox-editor'].script, 'src/ui/custom-app.js');
+  assert.equal(next.packages['tavern-lobby'].script, 'src/ui/tavern-app.js');
+  const story = ['story-quick', 'story-current', 'story-legacy', 'story-returns', 'tavern-lobby', 'sandbox-editor', ...tables];
   assert.deepEqual(next.entries.index.optional, story);
   assert.deepEqual(next.entries.worlds.optional, story);
-  assert.deepEqual(next.entries.custom.optional, ['sandbox-editor', 'story-quick', 'story-current', 'tavern-lobby']);
+  assert.deepEqual(next.entries.custom.optional, ['sandbox-editor', 'story-quick', 'story-current', 'tavern-lobby', ...tables]);
   assert.deepEqual(next.entries.tavern.optional,
-    ['tavern-lobby', ...Object.keys(TABLES), 'story-quick', 'story-current', 'sandbox-editor']);
+    ['tavern-lobby', ...tables, 'story-quick', 'story-current', 'sandbox-editor']);
   assert.deepEqual(next.entries.classic.optional, []);
   assert.deepEqual(next.entries.kiln.optional, ['src/ui/styles/worlds.css']);
   assert.equal(next.styles.length, 13);
@@ -335,6 +340,8 @@ test('rehashed graphs still fail independent schema, prefix, closure, module and
   const cases = [
     [g => { g.extra = true; }, /schema fields/],
     [g => { delete g.entries['story-returns']; }, /schema fields/],
+    [g => { g.entries['table-unknown'] = g.entries['table-cup-v1']; }, /schema fields/],
+    [g => { delete g.entries['table-cup-cinema']; }, /schema fields/],
     [g => { g.assets.style.url = '../x'; }, /asset URL/],
     [g => { g.assets.style.url = 'o/%252e'; }, /asset URL/],
     [g => { g.entries.index.optional.push('shared'); }, /overlap/],

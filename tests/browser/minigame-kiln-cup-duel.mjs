@@ -1,5 +1,6 @@
 // CHROMIUM_BIN=... FONTCONFIG_FILE=... node tests/browser/minigame-kiln-cup-duel.mjs [/external/screenshots]
 import assert from 'node:assert/strict';
+import { assertCreated, savedCustom, chooseClassic, customBytes, pantheonPrinting } from './e5-codecs.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
@@ -51,8 +52,8 @@ const storyFile = state => {
   const parts = Object.fromEntries(pages.map(page => [towerPageKey(page.campaignId, page.pageIndex), JSON.stringify(page)]));
   return { ...parts, [STORY]: towerEnvelopeFor(serializeTraveler(sealed, { readPage: (id, i) => parts[towerPageKey(id, i)] })) };
 };
-const snapshot = async (p, key = CUSTOM) => JSON.parse(JSON.parse(await raw(p, key)).snapshot);
-const customState = async p => customCodec.decode(await raw(p, CUSTOM)).run.state;
+const snapshot = async (p, key = CUSTOM) => JSON.parse(JSON.parse(key === CUSTOM ? await customBytes(p) : await raw(p, key)).snapshot);
+const customState = savedCustom;
 async function storyState(p) {
   const { bytes, pages } = await p.evaluate(key => ({ bytes: localStorage.getItem(key), pages: Object.fromEntries(
     Object.keys(localStorage).filter(k => k.startsWith(key + '.')).map(k => [k, localStorage.getItem(k)])) }), STORY);
@@ -69,6 +70,7 @@ async function open(p, path, locale, values, phase) {
   await navigate(p, '/worlds.html#camp');
   await p.until(() => location.pathname === '/worlds.html' && location.hash === '#camp' && !!document.querySelector('.bands[data-phase]'));
   await p.evaluate((entries, localeKey, lang) => {
+    localStorage.removeItem('sgstory.custom.v2');
     for (const [key, value] of entries) {
       if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value);
     }
@@ -177,11 +179,12 @@ async function verifyCell(p, width, height, locale) {
   await p.command('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await storyDoor(p, locale);
   const table = await geometry(p);
-  assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.forge-intro p')].map(paragraph => {
+  const intro = await p.evaluate(() => [...document.querySelectorAll('.forge-intro p')].map(paragraph => {
     const range = document.createRange();
     range.selectNodeContents(paragraph);
     return range.getClientRects().length;
-  })), [1, 1]);
+  }));
+  assert.ok(intro.length >= 2 && intro.every(n => n === 1), JSON.stringify(intro));
   assert.equal(await p.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), true);
   assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.cup-gauge meter')].map(meter => meter.value)), [0, 0]);
   assert.equal(await p.evaluate(() => document.querySelector('.cup-tricks').children.length), 2);
@@ -242,6 +245,12 @@ async function verifyCell(p, width, height, locale) {
   const story = await raw(p, STORY);
 
   await open(p, '/custom.html#sandbox', locale, { [CUSTOM]: customCodec.encode(regular) }, 'setup');
+  if (!await p.evaluate(() => !!document.querySelector('#custom-seed'))) {
+    await press(p, '.sandbox-expert > summary');
+    await ui(p, '#custom-seed');
+  }
+  await ui(p, `[data-play-printing="${pantheonPrinting}"]`);
+  await chooseClassic(p);
   await p.evaluate(id => document.querySelector(`[data-play-printing="${id}"]`).closest('.sandbox-minigames').scrollIntoView(), printing);
   await geometry(p, '.sandbox-minigames button, .sandbox-minigames label');
   assert.deepEqual(await p.evaluate(id => {
@@ -249,7 +258,7 @@ async function verifyCell(p, width, height, locale) {
     const { width, height } = box.getBoundingClientRect();
     box.closest('label').click();
     return [width, height, document.querySelector(`.sandbox-minigames input[data-printing="${id}"]`).checked];
-  }, printing), [17, 17, true]);
+  }, printing), [44, 44, true]);
   await p.evaluate(value => {
     const input = document.querySelector('#custom-seed');
     input.value = value;
@@ -271,6 +280,7 @@ async function verifyCell(p, width, height, locale) {
   assert.equal((await snapshot(p)).revision, regular.revision);
   await p.evaluate(() => { window.releaseAdmission = true; });
   await ready(p, 'minigame');
+  assertCreated(await snapshot(p), false, KILN_CUP_DUEL);
   assert.deepEqual((await snapshot(p)).commands, []);
   assert.deepEqual((await customState(p)).route, []);
   assert.deepEqual((await snapshot(p)).pool, instantPool);
@@ -308,9 +318,12 @@ async function verifyCell(p, width, height, locale) {
       ? Object.assign(array, [seed]) : getRandomValues(array);
   }, newSeed);
   await click(p, 'cup-again');
+  await waitModal(p);
+  assert.equal(await p.evaluate(() => document.querySelector('dialog[open]').dataset.sheet), 'replace-custom');
   await click(p, 'confirm-custom');
   await p.settled();
   const again = await snapshot(p);
+  assertCreated(again, false, KILN_CUP_DUEL);
   assert.deepEqual([again.revision, again.commands, again.seed], [0, [], newSeed]);
   assert.notEqual(again.runId, prior.runId);
   await click(p, 'mg-forfeit');

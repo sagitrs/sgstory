@@ -1,3 +1,5 @@
+import { isLegacyTableVersion, tableVersionBadge, tableVersionLabel } from './table-labels.js';
+
 // Node R — pure copy mappings for the E3 route strip, story events and
 // post-purchase shop gaps. This module never reads engine state, storage or
 // hidden event/map objects: routeStrip receives only public [{row,types}]
@@ -40,6 +42,13 @@ const depthNumber = value => {
   return match ? Number(match[1]) : null;
 };
 
+export function arcTableLabel(depth, row, gameId, locale) {
+  if (row !== 6 || ![21, 22, 23].includes(depthNumber(depth))) return null;
+  if (gameId === 'minigame') return langOf(locale) === 'zh' ? '小游戏' : 'Minigame';
+  const name = tableVersionLabel(gameId, locale);
+  return isLegacyTableVersion(gameId) ? name + ' · ' + tableVersionBadge(gameId, locale) : name;
+}
+
 const positionOf = (depth, row, lang) => {
   const floor = depthNumber(depth);
   const stop = whole(row);
@@ -78,10 +87,11 @@ const materialLine = (contract, lang) => {
   return lang === 'zh' ? '缺材料' : 'Material missing';
 };
 
-const stopLabel = (types, lang) => {
+const stopLabel = (types, lang, depth, row) => {
   const list = Array.isArray(types) ? types : typeof types === 'string' ? [types] : [];
   const labels = [...new Set(list.filter(type => typeof type === 'string' && type))]
-    .map(type => LANDMARK[type]?.[lang === 'zh' ? 1 : 0] ?? '?');
+    .map(type => arcTableLabel(depth, row, type, lang) ??
+      LANDMARK[type]?.[lang === 'zh' ? 1 : 0] ?? '?');
   return labels.length ? labels.join('/') : '?';
 };
 
@@ -104,7 +114,7 @@ export function routeStrip({ depth, row, contract, rows, locale } = {}) {
   const at = target => {
     if (target > 11) return '—';
     if (!map.has(target)) return '?';
-    return stopLabel(map.get(target), lang);
+    return stopLabel(map.get(target), lang, depth, target);
   };
   const landmarks = stop === null ? ['?', '?'] : stop >= 11 ? ['—', '—'] : [at(stop + 1), at(stop + 2)];
   return { position: positionOf(depth, row, lang), seals: sealLine(contract, lang),
@@ -115,7 +125,8 @@ export function routeStrip({ depth, row, contract, rows, locale } = {}) {
 export function routeSummary(input) {
   const strip = routeStrip(input);
   const route = strip.landmarks.every(label => label === '—') ? '' : strip.landmarks.join(' → ');
-  return [strip.position, strip.seals, strip.material, route].filter(Boolean).join(' · ');
+  const table = arcTableLabel(input?.depth, input?.row, input?.gameId, input?.locale);
+  return [strip.position, strip.seals, strip.material, table, route].filter(Boolean).join(' · ');
 }
 
 const E = (en, zh) => ({ en, zh });

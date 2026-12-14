@@ -5,7 +5,7 @@ import * as api from '../../src/engine/arc-run.js';
 import { createArcStore } from '../../src/ui/arc-storage.js';
 import { campaignCase } from '../fixtures/arc-campaigns.js';
 import { portalOrigin } from '../fixtures/portal-origin.mjs';
-import { capture, prefix, action, click, context, control, empty, end, journeys, key, locales, sizes, navigate, project, ready, report, rootOf, selected, sha, unpack, floorInput, verifyFloorStep } from '../fixtures/arc-journeys.mjs';
+import { capture, prefix, action, click, context, control, empty, end, journeys, key, keyV2, readStory as read, installStory as install, locales, sizes, navigate, project, ready, report, rootOf, selected, sha, unpack, floorInput, verifyFloorStep } from '../fixtures/arc-journeys.mjs';
 import { embark, select, start } from '../fixtures/traveler-policy.js';
 import { serializeTraveler } from '../../src/engine/traveler-serialize.js';
 import { towerEnvelopeFor } from '../../src/ui/tower-storage.js';
@@ -26,15 +26,6 @@ async function build(name, options) {
   data.delete(key);
   return { root: session.raw, parts: [...data], expected };
 }
-
-const install = (p, { root, parts }) => p.evaluate((key, root, parts) => {
-  for (const [k, bytes] of parts) localStorage.setItem(k, bytes);
-  localStorage.setItem(key, root);
-}, key, root, parts);
-const read = p => p.evaluate(key => ({
-  root: localStorage.getItem(key),
-  parts: Object.entries(localStorage).filter(([k]) => k.startsWith(key + '.arc9.')).sort(),
-}), key);
 
 export async function integrated(suite) {
   const args = process.argv.slice(2);
@@ -111,7 +102,7 @@ async function firstFloor(h) {
       const { view } = project(api, bytes);
       const step = await floorInput(p, view, cmd, tap);
       steps.push(step);
-      await p.until((key, old) => localStorage.getItem(key) !== old && !document.querySelector('[data-save-pending]'), key, bytes.root);
+      await p.until((one, two, old) => (localStorage.getItem(two) ?? localStorage.getItem(one)) !== old && !document.querySelector('[data-save-pending]'), key, keyV2, bytes.root);
       const previous = bytes;
       bytes = await h.read(p);
       assert.deepEqual(unpack(bytes).slice(0, -1), unpack(previous));
@@ -155,7 +146,7 @@ async function firstPlay(h) {
       assert.ok(play);
       await click(p, '.hand [data-card-id="' + play.cardInstanceId + '"]');
       await click(p, '[data-target-id="' + (play.targetId ?? 'player') + '"]');
-      await p.until(k => JSON.parse(JSON.parse(localStorage.getItem(k)).snapshot).revision === 1, key);
+      await p.until((one, two) => JSON.parse(JSON.parse(localStorage.getItem(two) ?? localStorage.getItem(one)).snapshot).revision === 1, key, keyV2);
       const played = performance.now() - t;
       assert.deepEqual(unpack(await h.read(p))[0].command, play);
       samples.push({ job, locale, entry, playable, played });
@@ -230,6 +221,9 @@ async function visuals(h) {
         };
         const shot = async name => {
           console.log(locale, size.join('x'), mount, name);
+          // Let the desktop context rail catch up, except at frozen F27 contact.
+          if (name !== 'f27-impact') await p.evaluate(() => new Promise(resolve =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
           const text = await audit(p, name);
           if (mount === './') {
             states.set(name, text);
@@ -276,7 +270,7 @@ async function visuals(h) {
         await ready(p, action('camp'));
         await shot('pause');
         await click(p, action('camp'));
-        await ready(p, control('camp-portal'));
+        await ready(p, control('resume-story'));
         await shot('paused-camp');
         await load(old, end);
         await shot('resume-old');
@@ -353,7 +347,7 @@ async function visuals(h) {
               observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-impact-ms'] });
             }, targetId);
             await touch('touchEnd');
-            await p.until((k, prior) => localStorage.getItem(k) !== prior, key, f.root);
+            await p.until((one, two, prior) => (localStorage.getItem(two) ?? localStorage.getItem(one)) !== prior, key, keyV2, f.root);
             if (id === 'f27') {
               await p.until(() => window.impact.contact != null);
               assert.deepEqual(await p.evaluate(() => [impact.before, impact.contact]), [28, 22]);

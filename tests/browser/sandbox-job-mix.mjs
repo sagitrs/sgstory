@@ -1,6 +1,7 @@
 // CHROMIUM_BIN=... FONTCONFIG_FILE=... [SANDBOX_MIX_SHOTS_DIR=/external/dir] node tests/browser/sandbox-job-mix.mjs [--audit-only]
 import { expandExpert } from './e4-sandbox.mjs';
 import assert from 'node:assert/strict';
+import { assertCreated, creationKey, defaultCup } from './e5-codecs.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdir, realpath, lstat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -66,8 +67,8 @@ async function checkOtherModes(page) {
   }
   assert.deepEqual(page.errors, []);
 }
-const snapshot = async p => JSON.parse(JSON.parse(await raw(p, KEY)).snapshot);
-const saved = async p => deserializeCustom(JSON.stringify(await snapshot(p)), { cache: false });
+const snapshot = async p => JSON.parse(JSON.parse(await raw(p, creationKey)).snapshot);
+const saved = async p => deserializeCustom(JSON.parse(await raw(p, KEY)).snapshot, { cache: false });
 const click = (p, id) => press(p, control(id));
 const has = (p, selector) => p.evaluate(s => Boolean(document.querySelector(s)), selector);
 const clean = async p => assert.deepEqual(await writes(p), [], 'discovery, reload and aiming are read-only');
@@ -78,6 +79,7 @@ const mix = { schema: 'custom/4', rules: 'sandbox-job-mix/1', jobCatalog: 'trave
 
 async function open(p, state, locale) {
   await p.evaluate((key, bytes, langKey, lang, url) => {
+    localStorage.removeItem('sgstory.custom.v2');
     if (bytes) localStorage.setItem(key, bytes);
     else localStorage.removeItem(key);
     localStorage.setItem(langKey, lang);
@@ -190,8 +192,8 @@ async function defaults(p) {
   });
   await click(p, 'start-custom'); await ready(p, 'map');
   const data = await snapshot(p);
-  assert.equal(data.schema, 'custom/3');
-  assert.deepEqual(data, JSON.parse(serializeCustom(createSandboxRun({ heroId: 'rogue', runId: data.runId, seed: data.seed }))));
+  assertCreated(data);
+  assert.deepEqual(data, JSON.parse(serializeCustom(createSandboxRun({ ...defaultCup, heroId: 'rogue', runId: data.runId, seed: data.seed }))));
   assert.equal(await has(p, '#game[data-sandbox-mix]'), false);
 }
 
@@ -203,17 +205,18 @@ async function verifySetup(p, zh) {
   await clean(p);
   await click(p, 'start-custom'); await ready(p, 'map');
   const data = await snapshot(p);
-  assert.deepEqual([data.schema, data.rules, data.jobCatalog, data.loot, data.heroId],
-    [mix.schema, mix.rules, mix.jobCatalog, { jobIds: ['rogue'], includeLocal: false }, 'warrior']);
+  assertCreated(data, true);
+  assert.deepEqual([data.jobCatalog, data.loot, data.heroId],
+    [mix.jobCatalog, { jobIds: ['rogue'], includeLocal: false }, 'warrior']);
   assert.match(await text(p, '.hud .floor-chip'), zh ? /混池/ : /Mix/);
-  const bytes = await raw(p, KEY);
+  const bytes = await raw(p, creationKey);
   await reset(p);
   await click(p, 'run-encounter-pool'); await waitModal(p);
   assert.match(await text(p, `${modal} .sandbox-mix-summary`), zh ? /混池职业: 盗贼.*包含本地\/世界卡: 关/s : /Jobs in the loot pool: Rogue.*Include local\/world cards: Off/s);
   assert.equal(await has(p, `${modal} :is(input, select, [data-row], [data-printing], [data-row-pick])`), false);
   assert.ok(await p.evaluate(() => [...document.querySelectorAll('[data-node-type="event"]')].every(b => b.textContent === '?')));
   await closeModal(p); await clean(p);
-  assert.equal(await raw(p, KEY), bytes);
+  assert.equal(await raw(p, creationKey), bytes);
 }
 
 const server = await portalOrigin();

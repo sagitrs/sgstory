@@ -1,4 +1,4 @@
-// Keep the request predicate identical in the standalone classic worker.
+// Keep the protocol predicates identical in the standalone classic worker.
 export const CACHE_PROTOCOL = 'cache-protocol/1';
 const entries = ['index', 'worlds', 'tavern', 'custom', 'classic', 'kiln'];
 const build = /^[0-9a-f]{40}-[0-9a-f]{64}$/;
@@ -39,4 +39,11 @@ export function isCacheReply(reply, request) {
     && typeof reply.ok === 'boolean' && typeof reply.controlled === 'boolean'
     && Number.isSafeInteger(reply.expectedCount) && Number.isSafeInteger(reply.verifiedCount)
     && reply.verifiedCount >= 0 && reply.verifiedCount <= reply.expectedCount;
+}
+
+// Only these selections may use a different package set under the active pin.
+export function isTableSelection(keys) {
+  const table = keys.find(key => key.startsWith('table-'));
+  return !!table && (keys.length === 1
+    || (keys.length === 2 && keys.includes('tavern-lobby') && table !== 'table-cup-cinema'));
 }

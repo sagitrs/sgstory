@@ -7,11 +7,13 @@ import { join, relative, resolve } from 'node:path';
 import { cupTier, PANTHEON_PAIRS } from '../../src/engine/pantheon-cup-duel.js';
 import { tavernRules } from '../../src/engine/tavern.js';
 import { minigameControl } from '../../src/ui/minigame-view.js';
+import { tableResult } from '../../src/ui/table-result.js';
 import { TAVERN_KEY, tavernCodec } from '../../src/ui/tavern-storage.js';
 import { claim, cupCommands, double, trial } from '../fixtures/pantheon-cup.js';
 import { cup, openCup, readCup, trainedCup } from '../fixtures/tavern.js';
 import { portalOrigin, watch } from '../fixtures/portal-origin.mjs';
 import { openChromium } from './chromium.mjs';
+import { m0Source } from './e5-parity.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
 import { control, navigate, press, raw, text, viewport } from './worlds.mjs';
 
@@ -48,7 +50,7 @@ const ready = (p, selector) => p.until(sel => !window.loading && document.queryS
   !document.querySelector('[data-pending], [data-checking], [data-suspended]'), selector);
 
 async function instrument(p) {
-  watch(p);
+  watch(p, { source: m0Source(p) });
   await p.command('Page.addScriptToEvaluateOnNewDocument', { source: `(${keys => {
     const protectedKey = key => keys.some(root => String(key).startsWith(root));
     const get = Storage.prototype.getItem;
@@ -182,9 +184,14 @@ async function verifyState(p, name, state, locale) {
   }
   if (name === 'result') {
     assert.deepEqual([end.xpStart, end.xpGain, end.xpEnd, end.gold], [85, 15, 100, 0]);
-    assert.match(body, /Lv3\s*→\s*Lv4/);
+    const { xp } = tableResult({ host: 'tavern', receipt: end, locale });
+    assert.deepEqual([xp.tierBefore.level, xp.level], [3, 4]);
+    assert.deepEqual(xp.unlocks.map(({ type, amount, value }) => [type, amount, value]),
+      [['max-tipsy', 2, 21], ['hand-cap', 1, 5]]);
+    assert.match(body, /Lv4\b/);
     assert.match(body, /85\s*→\s*100.*\+15/);
-    assert.match(body, zh ? /上限 21.*手牌上限 5/ : /Max Tipsy 21.*Hand Cap 5/);
+    assert.equal(xp.lines.length, 4);
+    for (const line of xp.lines) assert.ok(body.includes(line), line);
     await enabled('again');
   }
 }
@@ -193,22 +200,42 @@ async function auditTargets(p) {
   const { rects, overflow, obscured } = await p.evaluate(() => {
     const main = document.querySelector('main');
     const all = [...main.querySelectorAll('button, a[href], [role="button"]')].filter(el => el.checkVisibility());
-    const measure = () => all.map(el => {
+    const measure = (controls = all) => controls.map(el => {
       const { x, y, width, height } = el.getBoundingClientRect();
       return [el.dataset.control, x, y, width, height];
     });
-    const overflow = [document.documentElement, document.body, document.querySelector('#game'), main,
-      ...main.querySelectorAll('*')].filter(el => el.clientWidth && el.checkVisibility() &&
-        (el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight))
+    const panel = main.querySelector(':scope[data-pantheon] > section.result:has(> [data-result="details"])');
+    const overflow = [...document.querySelectorAll('*')].filter(el => el.clientWidth && el.checkVisibility() &&
+      (el.scrollWidth > el.clientWidth || (el !== panel && el.scrollHeight > el.clientHeight)))
       .map(el => [el.tagName, el.className, el.textContent.slice(0, 36)]);
     const obscured = [];
-    for (const el of all) {
+    const hitTest = el => {
       const { left, top, right, bottom, width, height } = el.getBoundingClientRect();
+      if (left < 0 || top < 0 || right > innerWidth || bottom > innerHeight)
+        obscured.push([el.dataset.control, left, top, right, bottom]);
       for (const [x, y] of [[left + width / 2, top + height / 2], [left + 3, top + height / 2],
         [right - 3, top + height / 2], [left + width / 2, top + 3], [left + width / 2, bottom - 3]]) {
         if (!el.contains(document.elementFromPoint(x, y))) obscured.push([el.dataset.control, x, y]);
       }
+    };
+    // Only the E5 result panel may scroll. Its recap must be reachable while
+    // the header and primary actions stay fixed at both ends of the scroll.
+    if (panel && panel.scrollHeight > panel.clientHeight) {
+      if (getComputedStyle(panel).overflowY !== 'auto') throw new Error('Result panel is not scrollable');
+      const pinned = all.filter(el => el.dataset.control !== 'pantheon-recap');
+      panel.scrollTop = 0;
+      const before = measure(pinned);
+      pinned.forEach(hitTest);
+      const top = panel.getBoundingClientRect().top + panel.clientTop;
+      if (panel.scrollTop !== 0 || panel.firstElementChild.getBoundingClientRect().top < top)
+        throw new Error('Result heading clipped');
+      panel.scrollTop = panel.scrollHeight;
+      if (panel.scrollTop <= 0 || Math.abs(panel.scrollHeight - panel.clientHeight - panel.scrollTop) > 1 ||
+          panel.lastElementChild.getBoundingClientRect().bottom > top + panel.clientHeight)
+        throw new Error('Result details unreachable');
+      if (JSON.stringify(measure(pinned)) !== JSON.stringify(before)) throw new Error('Pinned controls moved');
     }
+    all.forEach(hitTest);
     window.measure = measure;
     document.addEventListener('pointerdown', e => {
       window.down = [e.target.closest('button')?.dataset.control, measure()];
@@ -421,6 +448,16 @@ try {
   await instrument(p);
   await navigate(p, '/tavern.html');
   await ready(p, '.tavern-lobby');
+  await press(p, control('play-2'));
+  const confirmJob = control('job-confirm');
+  await ready(p, table + ', ' + confirmJob);
+  if (await p.evaluate(sel => !!document.querySelector(sel), confirmJob)) {
+    assert.equal(await raw(p, TAVERN_KEY), null);
+    await press(p, control('job-warrior'));
+    await press(p, confirmJob);
+  }
+  await ready(p, table);
+  assert.equal((await read(p)).active.practiceJobId, 'warrior');
   await p.command('Page.removeScriptToEvaluateOnNewDocument', { identifier });
   await p.command('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   for (const [w, h] of [[350, 740], [360, 640], [390, 844]]) {

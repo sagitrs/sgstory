@@ -1,4 +1,4 @@
-// Keep the request predicate identical in the standalone classic worker.
+// Keep the protocol predicates identical in the standalone classic worker.
 const CACHE_PROTOCOL = 'cache-protocol/1';
 const entries = ['index', 'worlds', 'tavern', 'custom', 'classic', 'kiln'];
 const build = /^[0-9a-f]{40}-[0-9a-f]{64}$/;
@@ -27,6 +27,25 @@ function isCacheRequest(m) {
   return Array.isArray(keys) && keys.length > 0 && keys.length <= 64
     && Reflect.ownKeys(keys).length === keys.length + 1 && new Set(keys).size === keys.length
     && Array.from(keys).every(key => matches(/^[a-z][a-z0-9-]{0,63}$/, key));
+}
+
+function isCacheReply(reply, request) {
+  const extra = ['ok', 'controlled', 'verifiedCount', 'expectedCount'];
+  return isCacheRequest(request) && exact(reply, [...Object.keys(request), ...extra])
+    && Object.keys(request).every(key => key === 'packageKeys'
+      ? Array.isArray(reply[key]) && Reflect.ownKeys(reply[key]).length === request[key].length + 1
+        && reply[key].length === request[key].length && request[key].every((v, i) => reply[key][i] === v)
+      : reply[key] === request[key])
+    && typeof reply.ok === 'boolean' && typeof reply.controlled === 'boolean'
+    && Number.isSafeInteger(reply.expectedCount) && Number.isSafeInteger(reply.verifiedCount)
+    && reply.verifiedCount >= 0 && reply.verifiedCount <= reply.expectedCount;
+}
+
+// Only these selections may use a different package set under the active pin.
+function isTableSelection(keys) {
+  const table = keys.find(key => key.startsWith('table-'));
+  return !!table && (keys.length === 1
+    || (keys.length === 2 && keys.includes('tavern-lobby') && table !== 'table-cup-cinema'));
 }
 
 const base = self.registration.scope;
@@ -217,7 +236,7 @@ async function check(response, file) {
   requireValid(bytes.byteLength === file.bytes && await hash(bytes) === file.sha256);
 }
 const network = path => fetch(base + path, {
-  cache: 'no-store', redirect: 'error', credentials: 'omit', mode: 'same-origin',
+  method: 'GET', cache: 'no-store', redirect: 'error', credentials: 'omit', mode: 'same-origin',
 });
 
 function parse(bytes) {
@@ -272,16 +291,15 @@ function selection(graph, pin) {
   return paths;
 }
 
-async function controls(pin, cache, staging = false) {
+async function controls(pin, cache) {
   async function load(url, limit, expected) {
-    const response = cache && !staging ? await cache.match(base + url) : await network(url);
+    const response = cache ? await cache.match(base + url) : await network(url);
     checkHeaders(response, url);
     const bytes = await response.clone().arrayBuffer();
     requireValid(bytes.byteLength <= limit);
     const file = { url, bytes: bytes.byteLength, sha256: await hash(bytes) };
     requireValid(!expected || expected === file.sha256);
-    if (staging) await storeFile(cache, file, response);
-    return { file, data: parse(bytes) };
+    return { file, response, data: parse(bytes) };
   }
   const version = await load(versionPath(pin.buildId), 4096, pin.versionHash);
   const v = version.data;
@@ -292,7 +310,7 @@ async function controls(pin, cache, staging = false) {
   for (const file of [version.file, manifest.file]) graph.files.set(file.url, file);
   requireValid(!graphs.has(pin.buildId) || sameBuild(graphs.get(pin.buildId).pin, pin));
   graphs.set(pin.buildId, graph);
-  return { graph, versionHash: version.file.sha256 };
+  return { graph, versionHash: version.file.sha256, controls: [version, manifest] };
 }
 
 const namespace = hash(new TextEncoder().encode(base)).then(value => 'sgstory-assets-v1-' + value);
@@ -343,12 +361,13 @@ async function verify(record) {
 }
 
 async function prepare(pin, client) {
+  const { graph, versionHash, controls: files } = await controls(pin);
+  const paths = selection(graph, pin);
   const key = packageKey(pin);
   const name = [await namespace, key, crypto.randomUUID()].join(':');
   try {
     const cache = await caches.open(name);
-    const { graph, versionHash } = await controls(pin, cache, true);
-    const paths = selection(graph, pin);
+    for (const { file, response } of files) await storeFile(cache, file, response);
     for (const path of paths) {
       if (path === versionPath(pin.buildId) || path === manifestPath(pin)) continue;
       const file = graph.files.get(path);
@@ -369,6 +388,22 @@ async function prepare(pin, client) {
   }
 }
 
+async function checkSelection(message) {
+  let graph = graphs.get(message.buildId);
+  if (!graph) {
+    for (const record of await packages()) {
+      if (!sameBuild(record, message)) continue;
+      try {
+        graph = (await controls(record, await caches.open(record.name))).graph;
+        break;
+      } catch { /* Try another complete record or the immutable origin. */ }
+    }
+  }
+  graph ??= (await controls(message)).graph;
+  requireValid(sameBuild(graph.pin, message));
+  selection(graph, message);
+}
+
 async function handle(source, message, reply) {
   requireValid(message.base === base && source?.id && source.url.startsWith(base));
   reply.controlled = (await self.clients.matchAll({ type: 'window' })).some(client => client.id === source.id);
@@ -378,19 +413,7 @@ async function handle(source, message, reply) {
   if (message.op === 'PIN') {
     if (message.nonce) requireValid(current);
     else if (current) requireValid(sameBuild(current, message));
-    let graph = graphs.get(message.buildId);
-    if (!graph) {
-      for (const record of await packages()) {
-        if (!sameBuild(record, message)) continue;
-        try {
-          graph = (await controls(record, await caches.open(record.name))).graph;
-          break;
-        } catch { /* Try another complete record or the immutable origin. */ }
-      }
-    }
-    graph ??= (await controls(message)).graph;
-    requireValid(sameBuild(graph.pin, message));
-    selection(graph, message);
+    await checkSelection(message);
     // A one-shot handoff validates B without replacing the current document's A binding.
     if (message.nonce) handoffs.set(source.id, { ...pinOf(message), nonce: message.nonce });
     else await write(key, pinOf(message));
@@ -399,6 +422,7 @@ async function handle(source, message, reply) {
   requireValid(current);
   if (message.op === 'INVALIDATE') {
     requireValid(sameBuild(current, message));
+    await checkSelection(message);
     handoffs.delete(source.id);
     await metadata('readwrite', store => {
       store.delete('candidate:' + key);
@@ -408,14 +432,16 @@ async function handle(source, message, reply) {
   }
   // Candidate verification belongs to the tab that successfully staged that candidate.
   if (sameBuild(current, message)) {
-    const table = message.packageKeys.length === 1 && message.packageKeys[0].startsWith('table-');
+    const table = isTableSelection(message.packageKeys);
     requireValid(current.entryKey === message.entryKey && (table || packageKey(current) === packageKey(message)));
   } else {
     requireValid(current.buildId !== message.buildId);
     if (message.op !== 'PREPARE') requireValid((await read('candidate:' + key))?.candidate === packageKey(message));
   }
+  // A cold PREPARE validates the freshly fetched graph before opening its cache.
+  if (message.op !== 'PREPARE' || graphs.has(message.buildId)) await checkSelection(message);
   const record = message.op === 'PREPARE' ? await prepare(message, key) : await read(packageKey(message));
-  requireValid(record && sameBuild(record, message));
+  requireValid(record && packageKey(record) === packageKey(message));
   reply.expectedCount = record.expectedCount;
   if (message.op === 'VERIFY') reply.verifiedCount = (await verify(record)).verifiedCount;
 }
@@ -426,5 +452,5 @@ self.addEventListener('message', event => {
   if (!port || !isCacheRequest(message)) return;
   const reply = { ...message, ok: false, controlled: false, verifiedCount: 0, expectedCount: 0 };
   event.waitUntil(handle(event.source, message, reply).then(() => { reply.ok = true; }, () => {})
-    .then(() => port.postMessage(reply)));
+    .then(() => { if (isCacheReply(reply, message)) port.postMessage(reply); }));
 });

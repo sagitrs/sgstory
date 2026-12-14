@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { BASELINE_B_BUILD_ID } from '../../src/ui/release-client.js';
 import { sites, instrument, assertGraph, inject, wait, host, client, story, slot,
   contend, holdAdmission, pending, endTurn, unlock } from '../fixtures/e4-switch.mjs';
 
@@ -48,6 +49,17 @@ async function consent(p, target) {
   await p.until(() => !document.querySelector('[data-release-panel=verify]'));
 }
 
+function attest(pin) {
+  return { buildId: pin.buildId, manifestSha256: pin.manifestSha256,
+    capabilities: { worldsV1V2: true, customV1V2: true, replay: true, continuation: true } };
+}
+
+async function setEvidence(p, evidence) {
+  await p.evaluate(evidence => {
+    switchTrace.controller?.setEvidenceProvider?.(() => evidence ?? undefined);
+  }, evidence);
+}
+
 async function check(site, p, current, target) {
   const start = site.ledger.length;
   await open(p);
@@ -70,6 +82,8 @@ async function audit(h, opts, site, p) {
   const before = await slot(p);
   site.origin.switchTo('B');
   site.operation = 'audit';
+  await host(p);
+  await setEvidence(p, attest(site.B));
   assert.equal(await check(site, p, site.A, site.B), 'ready', 'idle Camp Settings must offer Review');
   const sample = await p.evaluate(async () => {
     await document.fonts.ready;
@@ -173,6 +187,7 @@ async function promote(site, p, opts, worker, failures) {
   assert.equal(await p.evaluate(async () => (await (await fetch('version.json')).json()).buildId), A.buildId);
   origin.switchTo('B');
   site.operation = 'promote';
+  await setEvidence(p, attest(B));
   let status = await check(site, p, A, B);
   assert.ok(Date.now() - start < 600000);
   if (worker) assert.ok(origin.requests.some(r => r.deployment === 'B' && r.source === 'A' &&
@@ -199,11 +214,30 @@ async function promote(site, p, opts, worker, failures) {
   await p.command('Page.bringToFront');
   origin.switchTo('A');
   site.operation = 'rollback';
-  await client(p, B, false);
-  await p.evaluate(() => { switchTrace.test.checkForUpdate().then(result => { switchTrace.refusal = result; }); });
-  assert.equal(await wait(() => p.evaluate(() => switchTrace.refusal), 'reader refusal'), 'invalid');
-  assert.equal(await p.evaluate(() => switchTrace.test.activateReadyBuild()), false);
+  const baseline = A.buildId === BASELINE_B_BUILD_ID;
+  if (baseline) {
+    await client(p, B, false);
+    await p.evaluate(() => { switchTrace.test.checkForUpdate().then(result => { switchTrace.refusal = result; }); });
+    assert.equal(await wait(() => p.evaluate(() => switchTrace.refusal), 'reader refusal'), 'invalid');
+    assert.equal(await p.evaluate(() => switchTrace.test.activateReadyBuild()), false);
+    assert.equal(await p.evaluate(() => __SG_RELEASE__.buildId), B.buildId);
+  }
+  await setEvidence(p, undefined);
+  await open(p);
+  await click(p, action('check') + ',' + action('retry'));
+  if (!baseline) await consent(p, A);
+  await state(p, 'invalid');
+  assert.equal(await p.evaluate(() => switchTrace.client.ready), null);
+  await close(p);
   assert.equal(await p.evaluate(() => __SG_RELEASE__.buildId), B.buildId);
+  if (baseline) {
+    await p.command('Page.navigate', { url: 'about:blank' });
+    await p.until(() => location.href === 'about:blank');
+    await camp(p, base + 'worlds.html#camp', A);
+    await host(p);
+    return;
+  }
+  await setEvidence(p, attest(A));
   await activate(site, p, A, await check(site, p, B, A), failures);
 }
 
@@ -224,6 +258,7 @@ export async function run(h, opts) {
       await promote(site, p, opts, worker, failures);
       if (!opts.fast && !worker) {
         site.origin.switchTo('B');
+        await setEvidence(p, attest(site.B));
         await supersede(site, p);
         await faults(site, p);
         contention = await unsafe(site, p);
@@ -269,10 +304,32 @@ async function blocked(site, p, name, begin, finish) {
   }
 }
 
+async function safetyClient(p, current, target) {
+  if (current.buildId === BASELINE_B_BUILD_ID) return client(p, current);
+  const evidence = attest(target);
+  await setEvidence(p, evidence);
+  // E5 also exports a controller with checkForUpdate. Select the independent
+  // client so the safety checks can run without a Settings consent dialog.
+  await p.evaluate(async (pin, evidence) => {
+    const prefix = document.baseURI + 'r/' + pin.buildId + '/js/';
+    for (const { name, initiatorType } of performance.getEntriesByType('resource')) {
+      if (initiatorType !== 'script' || !name.startsWith(prefix)) continue;
+      const create = Object.values(await import(name)).find(f => typeof f === 'function' &&
+        String(f).includes('activateReadyBuild') && String(f).includes('get ready()'));
+      if (!create) continue;
+      switchTrace.test = create({ ...pin, base: document.baseURI, evidenceFor: () => evidence,
+        safeForUpdate: switchTrace.router.safeForUpdate,
+        acquire() { switchTrace.acquired = true; return null; } });
+      return;
+    }
+    throw Error('Missing compiled E5 release client');
+  }, { buildId: current.buildId, manifestSha256: current.manifestSha256 }, evidence);
+}
+
 async function unsafe(site, p) {
   const { A, B, base, origin } = site;
   origin.switchTo('B');
-  await client(p, A);
+  await safetyClient(p, A, B);
   await blocked(site, p, 'drawer', () => click(p, '[data-control=hamlet-vault]'), () => close(p));
   await p.until(() => switchTrace.router.safeForUpdate());
   site.operation = 'bfcache';
@@ -301,7 +358,7 @@ async function unsafe(site, p) {
   };
   await fight(p, A);
   await host(p);
-  await client(p, A);
+  await safetyClient(p, A, B);
   const touch = (type, touchPoints) => p.command('Input.dispatchTouchEvent', { type, touchPoints });
   await blocked(site, p, 'combat', async () => {}, async () => {});
   await blocked(site, p, 'drag', async () => {
@@ -326,7 +383,7 @@ async function unsafe(site, p) {
   await p.until(() => location.href === 'about:blank');
   await fight(p, A);
   await host(p);
-  await client(p, A);
+  await safetyClient(p, A, B);
   await blocked(site, p, 'saving', async () => {
     await holdAdmission(p);
     await endTurn(p);
@@ -345,6 +402,13 @@ async function unsafe(site, p) {
 }
 
 async function supersede(site, p) {
+  const baseline = site.A.buildId === BASELINE_B_BUILD_ID;
+  if (!baseline) {
+    // E5 records a superseding pin only after full verification.
+    assert.equal(await check(site, p, site.A, site.B), 'ready');
+    await close(p);
+    await p.evaluate(() => switchTrace.controller.cancel());
+  }
   site.operation = 'out-of-order';
   const gate = site.barrier(row => row.pathname === site.prefix + site.B.manifestUrl);
   const mark = site.origin.requests.length;
@@ -357,6 +421,7 @@ async function supersede(site, p) {
     await state(p, 'offline');
     site.origin.switchTo('A');
     await click(p, action('retry'));
+    if (!baseline) await consent(p, site.A);
     await state(p, 'invalid'); // old A cannot silently supersede an observed B
   } finally {
     gate.release();

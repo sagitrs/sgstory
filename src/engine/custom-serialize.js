@@ -1,9 +1,11 @@
-import { createCustomRun, customCommands, CUSTOM_SCHEMA, dispatchCustom, isCustomRun, isSandboxRun, MAX_CUSTOM_COMMANDS,
-  normalizeSandboxLoot, SANDBOX_MIX_RULES, SANDBOX_MIX_SCHEMA } from './custom-run.js';
+import { createCustomRun, customCommands, CUSTOM_SCHEMA, dispatchCustom, isCustomRun, isMix, isSandboxRun,
+  isSandboxV2, MAX_CUSTOM_COMMANDS, normalizeSandboxLoot,
+  SANDBOX_MIX_RULES, SANDBOX_MIX_SCHEMA, SANDBOX_MIX_RULES_V2, SANDBOX_MIX_SCHEMA_V2 } from './custom-run.js';
 import { CUSTOM_DEAL_RULES, isCanonicalPackIds, isValidCustomSelection } from './floor-pack-deal.js';
 import { array, check, integer, sameData, shape } from './types.js';
 import { normalizeLab } from './lab-run-policy.js';
-import { instantPlaytestPrinting, normalizeSandboxPool, SANDBOX_DEAL_RULES, SANDBOX_SCHEMA } from './sandbox-deal.js';
+import { instantPlaytestPrinting, normalizeSandboxPool, SANDBOX_DEAL_RULES, SANDBOX_SCHEMA,
+  SANDBOX_DEAL_RULES_V2, SANDBOX_SCHEMA_V2 } from './sandbox-deal.js';
 import { ENCOUNTER_CATALOG_VERSION, ENCOUNTER_KINDS } from '../worlds/encounter-catalog.js';
 import { CUSTOM_LAB_RULES, CUSTOM_LAB_SCHEMA, LAB_CATALOG_VERSION } from '../worlds/lab-catalog.js';
 import { TRAVELER_JOB_CATALOG } from '../worlds/traveler-jobs.js';
@@ -16,8 +18,17 @@ const eraIdentity = ['schema', 'rules', 'catalog', 'runId', 'heroId', 'seed', 'p
 const labIdentity = ['schema', 'rules', 'catalog', 'labCatalog', 'runId', 'heroId', 'seed', 'packIds', 'lab'];
 const sandboxIdentity = ['schema', 'rules', 'catalog', 'labCatalog', 'runId', 'heroId', 'seed', 'pool', 'lab'];
 const mixIdentity = [...sandboxIdentity, 'jobCatalog', 'loot'];
-const identity = wire => wire?.schema === SANDBOX_MIX_SCHEMA ? mixIdentity :
-  wire?.schema === SANDBOX_SCHEMA ? sandboxIdentity : wire?.schema === CUSTOM_LAB_SCHEMA ? labIdentity : eraIdentity;
+const formats = new Map([
+  [CUSTOM_SCHEMA, { rules: CUSTOM_DEAL_RULES, identity: eraIdentity }],
+  [CUSTOM_LAB_SCHEMA, { rules: CUSTOM_LAB_RULES, identity: labIdentity }],
+  [SANDBOX_SCHEMA, { rules: SANDBOX_DEAL_RULES, identity: sandboxIdentity }],
+  [SANDBOX_MIX_SCHEMA, { rules: SANDBOX_MIX_RULES, identity: mixIdentity }],
+  [SANDBOX_SCHEMA_V2, { rules: SANDBOX_DEAL_RULES_V2, identity: [...sandboxIdentity, 'cupGameId'] }],
+  [SANDBOX_MIX_SCHEMA_V2, { rules: SANDBOX_MIX_RULES_V2, identity: [...mixIdentity, 'cupGameId'] }],
+]);
+const identity = wire => formats.get(wire.schema).identity;
+
+export class UnsupportedCustomFormat extends TypeError {}
 
 function checkSize(snapshot) {
   need(typeof snapshot === 'string' && snapshot.length <= CUSTOM_SNAPSHOT_LIMIT &&
@@ -42,25 +53,39 @@ function remember(key, state, commands) {
   if (prefixes.size > maxPrefixes) prefixes.delete(prefixes.keys().next().value);
 }
 
+function encodeSnapshot(state, commands) {
+  const wire = Object.fromEntries(identity(state).map(field => [field, state[field]]));
+  return checkSize(JSON.stringify({ ...wire, revision: state.revision, commands }));
+}
+
 export function serializeCustom(state) {
   need(isCustomRun(state), 'expected an immutable Custom reducer state');
-  const wire = Object.fromEntries(identity(state).map(field => [field, state[field]]));
   const commands = customCommands(state);
-  const snapshot = checkSize(JSON.stringify({ ...wire, revision: state.revision, commands }));
-  remember(keyOf(wire), state, commands);
+  const snapshot = encodeSnapshot(state, commands);
+  remember(keyOf(state), state, commands);
   return snapshot;
 }
 
-export function deserializeCustom(snapshot, { cache = true } = {}) {
+function parseSnapshot(snapshot) {
   const wire = JSON.parse(checkSize(snapshot));
-  const isLab = wire?.schema === CUSTOM_LAB_SCHEMA;
+  const format = formats.get(wire?.schema);
+  if (!format || wire.rules !== format.rules) throw new UnsupportedCustomFormat('custom snapshot: unknown schema or rules');
+  return wire;
+}
+
+// A damaged journal can only use legacy replacement if its format is known.
+export function isLegacyCustomSnapshot(snapshot) {
+  try { return !isSandboxV2(parseSnapshot(snapshot)); } catch { return false; }
+}
+
+export function deserializeCustom(snapshot, { cache = true } = {}) {
+  const wire = parseSnapshot(snapshot);
+  const isLab = wire.schema === CUSTOM_LAB_SCHEMA;
   shape(wire, [...identity(wire), 'revision', 'commands'], [], path);
   const instantPlaytest = isSandboxRun(wire) && Boolean(instantPlaytestPrinting(wire.pool));
   if (isSandboxRun(wire)) {
-    const mix = wire.schema === SANDBOX_MIX_SCHEMA;
-    need(wire.rules === (mix ? SANDBOX_MIX_RULES : SANDBOX_DEAL_RULES) &&
-      wire.catalog === ENCOUNTER_CATALOG_VERSION, 'unknown sandbox rules or catalog');
-    if (mix) {
+    need(wire.catalog === ENCOUNTER_CATALOG_VERSION, 'unknown sandbox catalog');
+    if (isMix(wire)) {
       need(wire.jobCatalog === TRAVELER_JOB_CATALOG, 'unknown job catalog');
       normalizeSandboxLoot(wire.loot);
     }
@@ -68,8 +93,8 @@ export function deserializeCustom(snapshot, { cache = true } = {}) {
     if (wire.lab !== null) normalizeLab(wire.lab, { canonical: true });
     normalizeSandboxPool(wire.pool, { canonical: true, instantPlaytest });
   } else {
-    need(wire.catalog === FLOOR_PACK_VERSION && (isLab ? wire.rules === CUSTOM_LAB_RULES && wire.labCatalog === LAB_CATALOG_VERSION :
-      wire.schema === CUSTOM_SCHEMA && wire.rules === CUSTOM_DEAL_RULES), 'unknown schema, rules or catalog');
+    need(wire.catalog === FLOOR_PACK_VERSION && (!isLab || wire.labCatalog === LAB_CATALOG_VERSION),
+      'unknown schema, rules or catalog');
     if (isLab) normalizeLab(wire.lab, { canonical: true });
     array(wire.packIds, path, 1, 11);
     need(isCanonicalPackIds(wire.packIds) && isValidCustomSelection(wire.packIds), 'invalid or noncanonical pack selection');
@@ -85,7 +110,9 @@ export function deserializeCustom(snapshot, { cache = true } = {}) {
   const { revision, commands, ...initial } = wire;
   let state = matches ? prefix.state : createCustomRun(initial, { instantPlaytest });
   for (let i = state.revision; i < revision; i++) state = dispatchCustom(state, commands[i]);
-  if (cache) remember(key, state, customCommands(state));
+  const journal = customCommands(state);
+  if (isSandboxV2(wire)) need(encodeSnapshot(state, journal) === snapshot, 'noncanonical sandbox snapshot');
+  if (cache) remember(key, state, journal);
   return state;
 }
 

@@ -1,6 +1,7 @@
 // CHROMIUM_BIN=... FONTCONFIG_FILE=... node tests/browser/custom.mjs [/external/screenshots]
 import { assertSandbox, expandExpert, monitorStoryReads, observedWrites as writes, sourceRoute } from './e4-sandbox.mjs';
 import assert from 'node:assert/strict';
+import { assertCreated, damagedLegacy, savedCustom, customBytes, installCustom } from './e5-codecs.mjs';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
 import { card, closeModal, control, encode, install, modal, navigate, press, raw, ready, reload,
@@ -20,15 +21,15 @@ import { eraUpgrade } from '../../src/engine/pack-event-plan.js';
 import { campReturnHref } from '../../src/ui/portal-routes.js';
 import { FREQUENCY_JAM } from '../../src/worlds/era-items.js';
 
-const customRaw = p => raw(p, KEY);
-const saved = async p => customCodec.decode(await customRaw(p)).run.state;
+const customRaw = customBytes;
+const saved = savedCustom;
 const phase = kind => kind === 'fight' ? 'combat' : kind;
 const confirm = async p => { await waitModal(p); await press(p, `${modal} ${control('confirm-custom')}`); await p.settled(); };
 const unrelated = [WORLDS_SAVE_KEY, SAVE_KEY, KILN_SAVE_KEY, LOCALE_KEY];
 const baseline = p => Promise.all(unrelated.map(key => raw(p, key)));
 const clearWrites = p => p.evaluate(() => { window.writes = []; });
 async function setCustom(p, bytes) {
-  await p.evaluate((key, value) => value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value), KEY, bytes);
+  await installCustom(p, bytes);
 }
 const story = createEra({ seed: 49, campaignId: 'custom-browser-story' });
 const storyBytes = encode(serializeEra(dispatchWorldsV5(story, resolveEraVerb(story, 'travel', 'kiln').command)));
@@ -330,7 +331,7 @@ try {
     assert.match(await text(p, '[data-testid="available-counts"]'), /9.*3.*12.*3/);
     await fit(p); assert.deepEqual(await writes(p), []);
     if (width === 360) continue;
-    // Cold-resume the original deterministic v1 journals; new v3 creation
+    // Cold-resume the original deterministic v1 journals; new Sandbox creation
     // and the flagship cross-source path are covered by sandbox-pool.mjs.
     const mixed = width === 390 ? generationMix : districtMix;
     const seed = width === 390 ? 49 : 10;
@@ -425,7 +426,7 @@ try {
 
   // Corrupt envelopes and live replacements cannot be discarded by discovery, cancellation or mode switching.
   const p = browser;
-  const corrupt = '{ Custom save deliberately broken';
+  const corrupt = damagedLegacy();
   await setCustom(p, corrupt); await navigate(p, '/custom.html'); await ready(p, 'setup');
   assert.equal(await p.evaluate(() => location.hash), '#sandbox');
   const slots = await baseline(p);
@@ -433,6 +434,8 @@ try {
   assert.equal(await customRaw(p), corrupt); assert.deepEqual(await writes(p), []);
   await p.tap(control('start-custom')); await confirm(p); await ready(p, 'map');
   const created = await saved(p);
+  assertCreated(created);
+  assert.equal(await raw(p, KEY), corrupt);
   assert.ok(Number.isSafeInteger(created.seed)); assert.equal(created.revision, 0);
   await settings(p); assert.match(await text(p, modal), new RegExp(`${created.seed}`));
   await p.tap(control('suspend-custom')); await ready(p, 'base');

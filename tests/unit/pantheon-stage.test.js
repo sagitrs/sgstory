@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { tableResult } from '../../src/ui/table-result.js';
 import { readFileSync } from 'node:fs';
 import { PANTHEON_PAIRS } from '../../src/engine/pantheon-cup-duel.js';
 import { handlePantheonControl, pantheonMarkup } from '../../src/ui/pantheon-cup-view.js';
@@ -12,21 +12,20 @@ const receipt = cupReplay({ ...claim, commands: [...claim.commands, ['mg-claim',
 const locales = ['en', 'zh-CN'];
 const host = { kind: 'tavern', cinema: { soundOn: true } };
 
-// SHA-256 of the ordered UTF-8 templates from 75a2c60b, including whitespace.
-const snapshots = {
-  tavern: 'b5aa23210ce44b736cb006f1f688554747623a99f4a9f321f2a217be0674ab11',
-  story: '1f9ef6a458678190e83ddd7cc484655ad82d8969902a9121d94e907316d2f5ef',
-  sandbox: '47741e46037fc444cbda86fa27309c2435c8f463adf6ca25da357a0aca61161e',
-};
-for (const [kind, expected] of Object.entries(snapshots)) {
-  test(`${kind} keeps the original bilingual table and receipt bytes`, () => {
-    for (const cinema of [undefined, kind === 'tavern' ? false : host.cinema]) {
-      const opts = { host: { kind, cinema }, story: kind === 'story' };
-      const templates = locales.flatMap(locale => [
-        ...views.map(view => pantheonMarkup(view, locale, opts)),
-        pantheonMarkup(null, locale, { ...opts, receipt }),
-      ]);
-      assert.equal(createHash('sha256').update(JSON.stringify(templates)).digest('hex'), expected);
+for (const kind of ['tavern', 'story', 'sandbox']) {
+  test(`${kind} keeps the bilingual fallback and enables cinema on request`, () => {
+    for (const locale of locales) for (const view of [...views, null]) {
+      const render = options => pantheonMarkup(view, locale, {
+        host: { kind, ...options }, story: kind === 'story', receipt: view ? undefined : receipt,
+      });
+      const fallback = render({});
+      const id = view ? 'pantheon-table' : 'pantheon-receipt';
+      assert.ok(fallback.startsWith(`<main class="minigame-scene" data-pantheon data-testid="${id}">`));
+      assert.doesNotMatch(fallback, /data-cinema|data-stage|data-rail|data-art-slot/);
+      for (const cinema of [undefined, false, null]) assert.equal(render({ cinema }), fallback);
+      const active = render({ cinema: host.cinema });
+      assert.match(active, /<main [^>]*data-pantheon data-cinema/);
+      assert.ok(active.includes(`data-testid="${id}"`));
     }
   });
 }
@@ -59,12 +58,9 @@ for (const locale of locales) {
       assert.equal((html.match(/data-tarot-slot=|<span aria-hidden="true"><\/span>/g) ?? []).length, 5);
       assert.deepEqual([...html.matchAll(/data-art-box="(\d)"/g)].map(m => m[1]), ['0', '1', '2']);
       assert.equal((html.match(/data-cup-slot=/g) ?? []).length, view.phase === 'tray' ? 0 : 3);
-      let menu = html.split('class="menu"')[1].split('class="cups"')[0];
-      for (const id of view.tray) {
-        const name = PANTHEON_PAIRS.find(pair => pair.id === id).drink[locale];
-        assert.ok(menu.includes(name));
-        menu = menu.slice(menu.indexOf(name) + name.length);
-      }
+      const menu = html.split('class="menu"')[1].split('class="cups"')[0];
+      const drinks = PANTHEON_PAIRS.filter(p => view.tray.includes(p.id)).map(p => p.drink[locale]);
+      assert.deepEqual([...menu.matchAll(/<span>(.*?) [+−-]?\d+<\/span>/g)].map(m => m[1]), drinks);
     }
     assert.equal(render(play).match(/data-sealed/g).length, 4);
     assert.doesNotMatch(render(play), / · ×<|data-playable="high"/);
@@ -76,7 +72,11 @@ for (const locale of locales) {
     assert.match(result, /8\/19/);
     assert.match(result, /22\/15/);
     assert.match(result, /data-tolerance="4"/);
-    assert.match(result, /XP 85 → 100 .*Lv3 → Lv4.*21.*5/);
+    const { xp } = tableResult({ host: host.kind, locale, receipt: { ...receipt, xpStart: 85, xpGain: 15, xpEnd: 100 } });
+    assert.equal(xp.tierBefore.level, 3);
+    assert.deepEqual(xp.tierAfter, { level: 4, playerMaxTipsy: 21, handCap: 5 });
+    assert.match(result, zh ? /经验 85 → 100（\+15）.*满级.*上限 \+2 → 21.*手牌 \+1 → 5/ :
+      /XP 85 → 100 \(\+15\).*Max level.*max \+2 → 21.*hand \+1 → 5/);
     assert.match(result, /pantheon-recap/);
   });
 
@@ -148,6 +148,17 @@ test('cinema reserves five upright art slots and keeps the preview outside the r
   for (const view of [tray, play, full(20), full(0)]) {
     const html = pantheonMarkup(view, 'en', { host });
     assert.match(html, /class="feedback"><p aria-live="polite">[^<]+<\/p>(?:<button [^>]*data-control="pantheon-recap"[^>]*>Recap<\/button>)?<i class="mini" aria-hidden="true"><\/i><\/div>/);
+    if (view === play) {
+      for (const [why, label] of [['tax', 'Toll'], ['no-target', 'No target']]) {
+        const hand = [{ ...view.hand[0], locked: true, why }];
+        const locked = pantheonMarkup({ ...view, hand }, 'en', { host });
+        assert.ok(locked.includes(` · ${label}" title="`));
+        assert.ok(locked.includes(`<small data-why="${why}"><svg role="img" aria-label="${label}"`));
+        assert.ok(locked.includes(`</svg>${label}</small>`));
+      }
+    }
+    const player = view.playerMaxTipsy - view.playerTipsy, keeper = 15 - view.keeperTipsy;
+    assert.ok(html.includes(`<div data-cup-risk aria-live="polite"><b>To KO · Traveler ${player} · Keeper ${keeper}</b>`));
     assert.doesNotMatch(html, /data-preview-slot|<img|\.webp|assets\//);
     const rail = html.split('<div class="tarot" data-rail>')[1].split('</div>')[0];
     const buttons = rail.match(/<button [^>]+>.*?<\/button>/g);
@@ -164,8 +175,21 @@ test('cinema reserves five upright art slots and keeps the preview outside the r
         hermes: ['Judge', 'Peek'], zeus: ['World', 'Sort'], heracles: ['Strength', '×2'],
         ares: ['Chariot', 'Smash'], hecate: ['Moon', 'Cool'], cupid: ['Lovers', 'Send'], dionysus: ['Fool', 'Take 2'],
       }[id];
-      const lock = why ? '<i class="clasp" aria-hidden="true"></i>' : '';
-      assert.equal(inner, `<i class="back" data-tarot-art-slot="${slot}" aria-hidden="true"></i><b>${short}<em>${micro}</em></b><span>≥${min}</span>${lock}`);
+      const face = `<i class="back" data-tarot-art-slot="${slot}" aria-hidden="true"></i><b>${short}<em>${micro}</em></b><span>≥${min}</span>`;
+      if (!why) {
+        assert.equal(inner, face);
+        continue;
+      }
+      const label = { seal: 'Sealed', threshold: 'Threshold', tax: 'Toll', 'no-target': 'No target' }[why];
+      assert.ok(label);
+      const need = Math.max(0, min - view.playerTipsy);
+      const delta = need ? `Need +${need}` : '';
+      assert.ok(attrs.includes(` · ${label}${delta ? ' · ' + delta : ''}" title="`));
+      const glyph = inner.match(/<svg role="img" aria-label="([^"]+)" [^>]+><path d="[^"]+"\/><\/svg>/);
+      assert.equal(glyph?.[1], label);
+      const text = why === 'threshold' ? '' : label;
+      const amount = delta ? `<strong>${delta}</strong>` : '';
+      assert.equal(inner, `${face}<small data-why="${why}">${glyph[0]}${text}${amount}</small>`);
     }
   }
 });

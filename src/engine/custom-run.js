@@ -1,13 +1,16 @@
 import { validDigCommand } from './dwarven-vein-dig.js';
 import { FORGE_OVERHEAT } from './forge-overheat.js';
-import { CUP_TRICKS, cupPrize, KILN_CUP_DUEL } from './kiln-cup-duel.js';
+import { cupPairForGameId, G2c, isCupGameId, isCupPrintingId, resolveCupVersion } from './cup-version.js';
+import { validCupCommand } from './pantheon-cup-duel.js';
+import { CUP_TRICKS, cupPrize } from './kiln-cup-duel.js';
 import { classifyCard } from './job-policy.js';
 import { composePacks, customRngForFloor, CUSTOM_DEAL_RULES, dealFloorFromPacks, resolveFloorCard } from './floor-pack-deal.js';
 import { endLabTurn, inspectLabPlay, playLabCard, previewLabEndTurn, previewLabPlay, startLabCombat } from './lab-combat.js';
 import { labExtraCards, labOpeningSamples, makeLabDraft, makeLabShop, normalizeLab } from './lab-run-policy.js';
 import { allowsMinigameAction, isMinigameVerb, MINIGAMES, minigameArity, minigameRng, openMinigame, playMinigame } from './minigames.js';
 import { addCard, attackPlan, eraUpgrade, eventPlan, legalEraSelection } from './pack-event-plan.js';
-import { dealSandbox, instantPlaytestPrinting, normalizeSandboxPool, sandboxPoolFromPreset, sandboxRng, SANDBOX_DEAL_RULES, SANDBOX_SCHEMA } from './sandbox-deal.js';
+import { dealSandbox, instantPlaytestPrinting, normalizeSandboxPool, sandboxPoolFromPreset, sandboxRng,
+  isSandboxDealSchema, SANDBOX_DEAL_RULES, SANDBOX_DEAL_RULES_V2, SANDBOX_SCHEMA, SANDBOX_SCHEMA_V2 } from './sandbox-deal.js';
 import { sandboxEventContext, sandboxQuotes } from './sandbox-events.js';
 import { sandboxCardPools, sandboxCombatOptions, sandboxDraft, sandboxLabEncounter, sandboxShopCards, sandboxSkill, sandboxUpgrade } from './sandbox-policy.js';
 import { endTowerTurn, inspectTowerPlay, playTowerCard, previewTowerEndTurn, previewTowerPlay, startTowerCombat } from './tower-combat.js';
@@ -27,8 +30,14 @@ import { getTravelerJob, TRAVELER_JOBS, TRAVELER_JOB_CATALOG } from '../worlds/t
 export const CUSTOM_SCHEMA = 'custom/1';
 export const SANDBOX_MIX_SCHEMA = 'custom/4';
 export const SANDBOX_MIX_RULES = 'sandbox-job-mix/1';
-export const isSandboxRun = state => state?.schema === SANDBOX_SCHEMA || state?.schema === SANDBOX_MIX_SCHEMA;
-const mixRequested = config => config.schema === SANDBOX_MIX_SCHEMA || config.rules === SANDBOX_MIX_RULES ||
+export const SANDBOX_MIX_SCHEMA_V2 = 'custom/6';
+export const SANDBOX_MIX_RULES_V2 = 'sandbox-job-mix/2';
+export const isMix = state => state?.schema === SANDBOX_MIX_SCHEMA || state?.schema === SANDBOX_MIX_SCHEMA_V2;
+export const isSandboxRun = state => isSandboxDealSchema(state?.schema) || isMix(state);
+export const isSandboxV2 = state => state?.schema === SANDBOX_SCHEMA_V2 || state?.schema === SANDBOX_MIX_SCHEMA_V2;
+const v2Requested = config => isSandboxV2(config) || Object.hasOwn(config, 'cupGameId') ||
+  config.rules === SANDBOX_DEAL_RULES_V2 || config.rules === SANDBOX_MIX_RULES_V2;
+const mixRequested = config => isMix(config) || config.rules === SANDBOX_MIX_RULES ||
   Object.hasOwn(config, 'loot') || Object.hasOwn(config, 'jobCatalog');
 export const MAX_CUSTOM_COMMANDS = 8320;
 const path = 'custom run';
@@ -51,11 +60,24 @@ export function customCommands(state) {
   return commands;
 }
 
+function dataFields(record) {
+  if (!record || typeof record !== 'object') return;
+  const list = Array.isArray(record);
+  if (list) need(Object.getPrototypeOf(record) === Array.prototype, 'invalid array prototype');
+  for (const key of Reflect.ownKeys(record)) {
+    if (list && key === 'length') continue;
+    const field = Object.getOwnPropertyDescriptor(record, key);
+    need(field.enumerable && Object.hasOwn(field, 'value'), 'expected enumerable data fields');
+  }
+}
+
 const cardDefs = new Map(Object.values(ERA_PACKS).flatMap(pack => pack.cards.map(card => [card.id, card])));
 export function createCustomRun(config = {}, options) {
-  if (mixRequested(config)) return createSandboxRun(config, options);
-  let { schema, runId = 'custom', heroId = 'warrior', seed = 0, packIds = ['f21-3'], pool, lab: labConfig } = config;
-  if (schema === SANDBOX_SCHEMA || pool !== undefined) return createSandboxRun({ runId, heroId, seed, pool, lab: labConfig }, options);
+  dataFields(config);
+  if (isSandboxRun(config) || v2Requested(config) || mixRequested(config) || config.pool !== undefined) {
+    return createSandboxRun(config, options);
+  }
+  let { runId = 'custom', heroId = 'warrior', seed = 0, packIds = ['f21-3'], lab: labConfig } = config;
   const hero = getHeroClass(heroId);
   need(hero && validCampaignId(runId) && validWorldSeed(seed), 'invalid hero, run identity or seed');
   if (Object.is(seed, -0)) seed = 0;
@@ -104,16 +126,32 @@ const mixLootPool = (loot, locals, labCards = []) => [...new Map([
   }) : []), ...labCards,
 ].map(def => [def.id, def])).values()];
 
+function sandboxCup({ schema, rules, cupGameId = null }, sourceId, opening = null) {
+  return resolveCupVersion({ host: 'sandbox', rules: { schema, rules, cupGameId }, sourceId, opening });
+}
+
 export function createSandboxRun(config = {}, { instantPlaytest = false } = {}) {
+  dataFields(config);
+  const v2 = v2Requested(config);
   const mix = mixRequested(config);
-  let loot;
-  if (mix) {
-    shape(config, ['schema', 'rules', 'jobCatalog', 'loot'], ['catalog', 'labCatalog', 'runId', 'heroId', 'seed', 'pool', 'lab'], path);
-    need(config.schema === SANDBOX_MIX_SCHEMA && config.rules === SANDBOX_MIX_RULES &&
-      config.jobCatalog === TRAVELER_JOB_CATALOG, 'unknown sandbox mix schema, rules or job catalog');
+  if (v2 || mix) {
+    shape(config, ['schema', 'rules', ...(v2 ? ['cupGameId'] : []), ...(mix ? ['jobCatalog', 'loot'] : [])],
+      ['catalog', 'labCatalog', 'runId', 'heroId', 'seed', 'pool', 'lab'], path);
+    need(mix === isMix(config), 'invalid sandbox mix identity');
     if (Object.hasOwn(config, 'catalog')) need(config.catalog === ENCOUNTER_CATALOG_VERSION, 'unknown encounter catalog');
-    loot = normalizeSandboxLoot(config.loot);
+    if (mix) need(config.jobCatalog === TRAVELER_JOB_CATALOG, 'unknown job catalog');
   }
+  const { schema = SANDBOX_SCHEMA, rules = SANDBOX_DEAL_RULES } = config;
+  need(v2 === isSandboxV2(config), 'invalid sandbox version');
+  if (v2) {
+    dataFields(config.pool);
+    for (const ids of Object.values(config.pool ?? {})) dataFields(ids);
+    dataFields(config.loot);
+    dataFields(config.loot?.jobIds);
+    dataFields(config.lab);
+    dataFields(config.lab?.mechanicIds);
+  }
+  const loot = mix ? normalizeSandboxLoot(config.loot) : null;
   const { runId = 'custom', heroId = 'warrior', seed: inputSeed = 0,
     pool = sandboxPoolFromPreset(DEFAULT_ENCOUNTER_PRESET_ID), lab: labConfig = null } = config;
   let seed = inputSeed;
@@ -121,13 +159,23 @@ export function createSandboxRun(config = {}, { instantPlaytest = false } = {}) 
   need(hero && validCampaignId(runId) && validWorldSeed(seed), 'invalid hero, run identity or seed');
   if (Object.is(seed, -0)) seed = 0;
   const lab = labConfig === null ? null : normalizeLab(labConfig);
-  const instant = instantPlaytest ? instantPlaytestPrinting(pool) : null;
   const deal = instantPlaytest ? { pool: normalizeSandboxPool(pool, { instantPlaytest: true }) } : dealSandbox(pool, seed);
+  const instant = instantPlaytest ? instantPlaytestPrinting(deal.pool) : null;
+  // Legacy pools may contain an incompatible ticket. Keep them readable and gate the actual door.
+  if (v2) {
+    const cups = deal.pool.event.filter(isCupPrintingId);
+    need(cups.length <= 1, 'multiple cup versions');
+    sandboxCup(config, cups[0] ?? null);
+  } else sandboxCup({ schema, rules }, null);
+  if ((mix || v2) && Object.hasOwn(config, 'labCatalog')) {
+    need(config.labCatalog === (lab ? LAB_CATALOG_VERSION : null), 'invalid sandbox Lab catalog');
+  }
   const cardPools = sandboxCardPools(deal.pool, heroId);
   const floor = { deal, boss: deal.boss, rng: sandboxRng(seed), cardPools, relics: cardPools.relics };
   const deck = mix ? hero.starterDeck.map((cardId, i) => ({ id: `card-${i + 1}`, cardId, upgraded: false })) : structuredClone(hero.starterDeck);
-  const state = { schema: SANDBOX_SCHEMA, rules: SANDBOX_DEAL_RULES, catalog: ENCOUNTER_CATALOG_VERSION,
+  const state = { schema, rules, catalog: ENCOUNTER_CATALOG_VERSION,
     labCatalog: lab ? LAB_CATALOG_VERSION : null, runId, heroId, seed, pool: deal.pool, lab,
+    ...(v2 && mix && { jobCatalog: TRAVELER_JOB_CATALOG, loot }), ...(v2 && { cupGameId: config.cupGameId }),
     revision: 0, hp: hero.maxHp, maxHP: hero.maxHp, gold: STARTING_GOLD, deck,
     nextCardId: hero.starterDeck.length + 1, items: [], route: [], scene: { kind: 'map', r: 1 } };
   if (lab) {
@@ -140,8 +188,8 @@ export function createSandboxRun(config = {}, { instantPlaytest = false } = {}) 
     }
   }
   if (loot) {
-    if (Object.hasOwn(config, 'labCatalog')) need(config.labCatalog === state.labCatalog, 'invalid sandbox Lab catalog');
-    Object.assign(state, { schema: SANDBOX_MIX_SCHEMA, rules: SANDBOX_MIX_RULES, jobCatalog: TRAVELER_JOB_CATALOG, loot });
+    // Existing projection digests include the insertion order after fightCount.
+    if (!v2) Object.assign(state, { jobCatalog: TRAVELER_JOB_CATALOG, loot });
     floor.lootCards = mixLootPool(loot, cardPools.cards, floor.extraCards);
     // Lookup is broader than loot eligibility; all selected encounter cards
     // remain usable (e.g. after an explicit event grant with includeLocal off).
@@ -198,6 +246,7 @@ function boundIdentifier(value) {
 const nullableId = value => { if (value !== null) boundIdentifier(value); };
 export function validateCustomOp(op) {
   exactArray(op, 1, 4);
+  dataFields(op);
   const [verb, first, target, selection] = op;
   need(typeof verb === 'string' && Object.hasOwn(arity, verb) && arity[verb] === op.length, 'invalid command or arity');
   switch (verb) {
@@ -218,6 +267,8 @@ export function validateCustomOp(op) {
     case 'mg-start': need(typeof first === 'string' && Object.hasOwn(MINIGAMES, first), 'unknown minigame'); break;
     case 'mg-place': case 'mg-survey': case 'mg-blast': case 'mg-discard':
       need(validDigCommand(op), 'invalid mining command'); break;
+    case 'mg-cup-reroll': case 'mg-cup-lock': case 'mg-cup-card': case 'mg-cup-take':
+      need(validCupCommand(op), 'invalid cup command'); break;
     case 'mg-trick': need(CUP_TRICKS.includes(first), 'invalid trick'); break;
     case 'mg-drink': need(first === 'self' || first === 'keeper', 'invalid drinker'); break;
     case 'mg-claim': case 'buy': case 'attack': boundIdentifier(first); break;
@@ -316,7 +367,7 @@ function makeShop(state) {
 }
 
 export function customSandboxUpgrade(state, id) {
-  if (state.schema === SANDBOX_MIX_SCHEMA) {
+  if (isMix(state)) {
     const info = classifyCard({ id: state.deck.find(card => card.id === id)?.cardId });
     if (info?.role === 'ordinary' && info.category.startsWith('job:')) {
       return sandboxUpgrade({ ...state, heroId: info.category.slice(4) }, id);
@@ -330,28 +381,47 @@ export function customMinigameUpgrades(state) {
     .map(({ instance, ...preview }) => preview);
 }
 
-const customCupCards = state => state.schema === SANDBOX_MIX_SCHEMA ? sandboxJobCards(state.loot) : getHeroClass(state.heroId).classCards;
+const customCupCards = state => isMix(state) ? sandboxJobCards(state.loot) : getHeroClass(state.heroId).classCards;
+
+function currentCup(state) {
+  const source = isInstantPlaytest(state) ? state.pool.event[0] : currentCustomNode(state).card.id;
+  const opening = state.scene.kind === 'minigame' ? cupPairForGameId(state.scene.gameId) : null;
+  return sandboxCup(state, source, opening);
+}
 
 export function customCupPrize(state) {
   const { r, col } = state.scene;
-  const context = { seed: state.seed, source: currentCustomNode(state).card.id, r, col };
-  return cupPrize(customCupCards(state), minigameRng(KILN_CUP_DUEL, context, 'reward/class'));
+  const { gameId, printingId: source } = currentCup(state);
+  return cupPrize(customCupCards(state), minigameRng(gameId, { seed: state.seed, source, r, col }, 'reward/class'));
 }
 
 function openSandboxMinigame(state, printing, r, col) {
-  return openMinigame(printing.gameId, { seed: state.seed, source: printing.id, r, col,
-    ...(printing.gameId === KILN_CUP_DUEL ? { classCards: customCupCards(state) } :
-      printing.gameId === FORGE_OVERHEAT ? { upgrades: customMinigameUpgrades(state) } : {}) });
+  const context = { seed: state.seed, source: printing.id, r, col };
+  if (isCupGameId(printing.gameId)) {
+    const { gameId } = sandboxCup(state, printing.id);
+    return openMinigame(gameId, { ...context, ...(gameId === G2c && { host: 'sandbox', xpStart: 0 }),
+      classCards: customCupCards(state) });
+  }
+  return openMinigame(printing.gameId, { ...context,
+    ...(printing.gameId === FORGE_OVERHEAT && { upgrades: customMinigameUpgrades(state) }) });
 }
 
 export function customMinigameEntry(state) {
-  return isSandbox(state) && state.scene.kind === 'event' ? currentCustomNode(state).card.gameId ?? null : null;
+  if (!isSandbox(state) || state.scene.kind !== 'event') return null;
+  const { gameId } = currentCustomNode(state).card;
+  if (!isCupGameId(gameId)) return gameId ?? null;
+  try {
+    return currentCup(state).gameId;
+  } catch (error) {
+    if (error.message === 'cupVersionConflict') return null;
+    throw error;
+  }
 }
 
 function eventContext(state, node) {
   if (isSandbox(state)) {
     const context = sandboxEventContext(state, node, floorOf(state));
-    if (state.schema === SANDBOX_MIX_SCHEMA) context.policy.upgrade = customSandboxUpgrade;
+    if (isMix(state)) context.policy.upgrade = customSandboxUpgrade;
     return context;
   }
   const { r, col, card } = node;
@@ -407,8 +477,13 @@ function plan(state, action) {
   if (kind === 'result') return deny('runEnded');
   if (state.revision >= MAX_CUSTOM_COMMANDS) return deny('journalLimit');
   if (verb === 'abandon') return allow();
+  if (isMinigameVerb(verb) && !isCustomRun(state)) return deny('wrongScene');
   if (verb === 'mg-start') return first === customMinigameEntry(state) ? allow() : deny('wrongScene');
   if (kind === 'minigame' || isMinigameVerb(verb)) {
+    if (kind === 'minigame' && isCupGameId(state.scene.gameId)) {
+      const { gameId } = currentCup(state);
+      if (gameId === G2c && !validCupCommand(action, gameId)) return deny('invalidMinigameAction');
+    }
     return allowsMinigameAction(state.scene, action) ? allow() : deny('invalidMinigameAction');
   }
   if (kind === 'fight') {
@@ -518,7 +593,7 @@ function beginFight(state, next, node, encounter, record, targetId = null, assis
   const { rng, boundCards, sampleIds } = floor;
   const sandbox = isSandbox(state);
   const activeEncounter = sandbox && state.lab ? sandboxLabEncounter(encounter) : encounter;
-  const combatState = state.schema === SANDBOX_MIX_SCHEMA ? { ...state, jobId: state.heroId } : state;
+  const combatState = isMix(state) ? { ...state, jobId: state.heroId } : state;
   const { visit, inputs, ...fight } = combatKernel(state).start(combatState, node, activeEncounter, {
     targetId, assistDef, ...(sandbox ? sandboxCombatOptions(state, floor) : { boundCards }),
     startRng: rng('combat', node.r, node.col, targetId), ...(state.lab && { sampleIds }),
@@ -619,10 +694,19 @@ export function dispatchCustom(state, op, record) {
   return publish(next, origin.floor, { op: command, prev: origin.tail });
 }
 
+// Rebuild from identity only. Instant playtest is encoded by the pool, never by a journal op.
+export function renewCustomRun(state, { runId = state.runId, seed = state.seed } = {}) {
+  need(isCustomRun(state), 'expected a Custom reducer state');
+  const { schema, rules, heroId, pool, packIds, lab, jobCatalog, loot, cupGameId } = state;
+  const initial = { runId, heroId, seed, lab, ...(pool ? { schema, rules, pool } : { packIds }),
+    ...(isMix(state) && { jobCatalog, loot }), ...(isSandboxV2(state) && { cupGameId }) };
+  return createCustomRun(initial, { instantPlaytest: isInstantPlaytest(state) });
+}
+
 // Statistics are a projection of the journal, not a field in the run/save.
 export function summarizeLabRun(state) {
   need(isCustomRun(state) && state.lab, 'expected a Card Lab run');
-  const { seed, packIds, pool, lab, scene } = state;
+  const { seed, packIds, pool, lab, scene, loot } = state;
   const cardStats = {};
   const stat = cardId => cardStats[cardId] ??= { plays: 0, triggers: {} };
   const record = fact => {
@@ -631,9 +715,7 @@ export function summarizeLabRun(state) {
     const { triggers } = stat(cardId);
     triggers[trigger] = (triggers[trigger] ?? 0) + amount;
   };
-  const { schema, rules, jobCatalog, loot, heroId, runId } = state;
-  let replay = createCustomRun({ heroId, runId, seed, ...(pool ? { pool } : { packIds }), lab,
-    ...(schema === SANDBOX_MIX_SCHEMA ? { schema, rules, jobCatalog, loot } : {}) });
+  let replay = renewCustomRun(state);
   for (const command of customCommands(state)) {
     if (command[0] === 'play') {
       const { cardId } = replay.scene.combat.hand.find(card => card.id === command[1]);

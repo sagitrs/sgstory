@@ -1,7 +1,8 @@
+import { cupPairForGameId, G1c, G2c, isCupGameId, isCupPrintingId, replaceCupInPrintings } from '../engine/cup-version.js';
 import { DWARVEN_VEIN_DIG_V2 } from '../engine/dwarven-vein-dig.js';
 import { KILN_CUP_DUEL } from '../engine/kiln-cup-duel.js';
 import { cupText } from './kiln-cup-view.js';
-import { MINIGAME_PRINTINGS } from '../worlds/minigame-printings.js';
+import { LEGACY_DIG_PRINTING, MINIGAME_PRINTINGS, minigamePrinting, SABOTEUR_DIG_PRINTING } from '../worlds/minigame-printings.js';
 import { minigameControl, minigameRules, minigameText } from './minigame-view.js';
 import { sandboxPoolFromPreset } from '../engine/sandbox-deal.js';
 import { sandboxLabWarning } from '../engine/sandbox-policy.js';
@@ -11,6 +12,7 @@ import { getTravelerJob, TRAVELER_JOBS } from '../worlds/traveler-jobs.js';
 import { esc } from './components/primitives.js';
 import { formatSourceLine, sourceLabel } from './sandbox-source.js';
 import { endpointTargetName, sandboxName, sandboxText, sandboxTranslator } from './sandbox-pool-copy.js';
+import { cupRuleOptionCopy } from './table-labels.js';
 import { towerTranslator } from './tower-copy.js';
 import { button } from './worlds-view.js';
 
@@ -48,6 +50,64 @@ export function applyPreset(pool, id, union = false) {
   return union ? Object.fromEntries(ENCOUNTER_KINDS.map(kind => [kind, [...new Set([...pool[kind], ...next[kind]])]])) : next;
 }
 
+// Creation-boundary Cup table choice. The catalog stays untouched: every
+// projection maps the second printing and leaves Forge/Dig in their slots.
+export const DEFAULT_CUP_GAME_ID = G2c;
+const cupVersionTitle = { en: 'Cup table version', 'zh-CN': '酒桌版本' };
+export const cupVersionOptions = locale => [G2c, G1c].map(gameId => cupRuleOptionCopy(gameId, locale));
+export const minigamePrintingsFor = (cupGameId = DEFAULT_CUP_GAME_ID) =>
+  replaceCupInPrintings(MINIGAME_PRINTINGS, cupGameId);
+
+export function cupVersionPicker(cupGameId, locale) {
+  const current = isCupGameId(cupGameId) ? cupGameId : DEFAULT_CUP_GAME_ID;
+  const options = cupVersionOptions(locale).map(option => `<label class="sandbox-cup-option" data-cup-option="${option.gameId}">
+      <input type="radio" name="sandbox-cup-version" data-cup-version="${option.gameId}" value="${option.gameId}"${option.gameId === current ? ' checked' : ''}>
+      <span><strong>${esc(option.name)}</strong><small>${esc(option.badge)}</small><small>${esc(option.blurb)}</small></span></label>`);
+  return `<fieldset class="sandbox-cup-version" data-cup-version-picker>
+    <legend>${esc(sandboxText(cupVersionTitle, locale))}</legend>${options.join('')}</fieldset>`;
+}
+
+export function poolCupPrintingId(pool) {
+  const ids = pool?.event;
+  return Array.isArray(ids) ? ids.find(id => isCupPrintingId(id)) ?? null : null;
+}
+
+// A draft may only hold plain, dense ticket lists with at most one cup and one
+// mining version. Accessors and hidden entries are rejected without reading them.
+export function poolCupIssue(pool) {
+  if (!pool || typeof pool !== 'object' || Array.isArray(pool) || Reflect.ownKeys(pool).length !== ENCOUNTER_KINDS.length) return 'pool';
+  const seen = new Set();
+  let cups = 0, mines = 0;
+  for (const kind of ENCOUNTER_KINDS) {
+    const ids = pool[kind];
+    if (!Array.isArray(ids) || Reflect.ownKeys(ids).length !== ids.length + 1) return 'pool';
+    for (let i = 0; i < ids.length; i++) {
+      const descriptor = Object.getOwnPropertyDescriptor(ids, i);
+      if (!descriptor?.enumerable || !Object.hasOwn(descriptor, 'value') || typeof descriptor.value !== 'string') return 'ticket';
+      const id = descriptor.value;
+      if (seen.has(id)) return 'duplicate';
+      seen.add(id);
+      const printing = encounterPrinting(id);
+      if (!printing || printing.kind !== kind) return 'ticket';
+      if (kind !== 'event') continue;
+      if (isCupPrintingId(id) && ++cups > 1) return 'cups';
+      if ((id === LEGACY_DIG_PRINTING || id === SABOTEUR_DIG_PRINTING) && ++mines > 1) return 'mines';
+    }
+  }
+  return null;
+}
+
+// Replace the one existing cup ticket in place; never insert a cup into a pool
+// that does not already contain one. The event list stays in canonical order.
+export function applyCupVersion(pool, cupGameId) {
+  cupPairForGameId(cupGameId);
+  if (poolCupIssue(pool)) throw new TypeError('cupVersionConflict');
+  const event = pool.event.map(id => isCupPrintingId(id) ?
+    replaceCupInPrintings([minigamePrinting(id)], cupGameId)[0].id : id);
+  event.sort();
+  return { ...pool, event };
+}
+
 function printingMeta(printing, locale, expert = true) {
   const t = sandboxTranslator(locale);
   return `${sourceLines(printing, locale, expert).map(line => `<small>${esc(line)}</small>`).join('')}
@@ -64,14 +124,16 @@ function printingRow(printing, locale, checked) {
 
 const trialNotice = locale => locale === 'zh' ? '沙盘试桌，使用沙盘存档' : 'Sandbox trial using Sandbox save';
 
-export function encounterPicker(pool, locale) {
+export function encounterPicker(pool, locale, cupGameId = DEFAULT_CUP_GAME_ID) {
   const t = sandboxTranslator(locale), n = counts(pool);
+  const printings = minigamePrintingsFor(isCupGameId(cupGameId) ? cupGameId : DEFAULT_CUP_GAME_ID);
   return `<section class="sandbox-picker" aria-labelledby="sandbox-pool-heading"><h2 id="sandbox-pool-heading">${esc(t('pool'))}</h2>
+    ${cupVersionPicker(cupGameId, locale)}
     <section class="sandbox-minigames" aria-labelledby="sandbox-minigames-title">
       <h3 id="sandbox-minigames-title">${esc(minigameText('group', locale))}</h3>
-      ${MINIGAME_PRINTINGS.map(printing => `<div><strong>${esc(sandboxText(printing.title, locale))}</strong>
+      ${printings.map(printing => `<div><strong>${esc(sandboxText(printing.title, locale))}</strong>
         ${printingMeta(printing, locale)}${paragraph(minigameText('intro', locale, printing.gameId))}
-        ${paragraph(printing.gameId === KILN_CUP_DUEL ? cupText('prize', locale) :
+        ${paragraph(printing.gameId === KILN_CUP_DUEL || printing.gameId === G2c ? cupText('prize', locale) :
           printing.gameId === DWARVEN_VEIN_DIG_V2 ? minigameText('prize', locale, printing.gameId) : locale === 'zh' ? '0–17 金 · 完美出炉可升级' : '0–17G · Perfect can upgrade a card')}
         ${paragraph(trialNotice(locale))}
         <label><input type="checkbox" data-printing="${printing.id}">${esc(minigameText('include', locale))}</label>
@@ -130,7 +192,7 @@ export function syncPool(scope, draft, locale, projection, title, failed) {
     node.hidden = !value;
   };
   const practice = projection.instantPlaytest;
-  write('[data-testid="available-counts"]', practice ? sandboxText(MINIGAME_PRINTINGS.find(p => p.id === draft.printingId)?.title, locale) : line);
+  write('[data-testid="available-counts"]', practice ? sandboxText(minigamePrinting(draft.printingId)?.title, locale) : line);
   write('[data-testid="setup-refusal"]', sandboxText(projection.disabledReason, locale) ?? '');
   write('[data-pool-quiet]', practice ? '' : quiet);
   const warning = practice ? '' : sandboxText(sandboxLabWarning(pool, lab), locale) ?? '';
@@ -140,10 +202,10 @@ export function syncPool(scope, draft, locale, projection, title, failed) {
     start.disabled = !projection.canStart;
     start.textContent = (locale === 'zh' ? '开玩：' : 'Play: ') + title;
   }
-  if (scope.querySelector('.sandbox-picker')) syncExpert(scope, pool, mix, locale, n, write, failed);
+  if (scope.querySelector('.sandbox-picker')) syncExpert(scope, pool, mix, locale, n, write, failed, draft.cupGameId);
 }
 
-function syncExpert(scope, pool, mix, locale, n, write, failed) {
+function syncExpert(scope, pool, mix, locale, n, write, failed, cupGameId) {
   // An exact preset match is a label, not another piece of draft state.
   const ids = new Set(Object.values(pool).flat());
   const match = FLOOR_PRESETS.find(p => p.printingIds.length === ids.size && p.printingIds.every(id => ids.has(id)));
@@ -155,6 +217,8 @@ function syncExpert(scope, pool, mix, locale, n, write, failed) {
     const key = toggle.dataset.mixSetting;
     toggle.setAttribute('aria-pressed', String(Object.hasOwn(mix, key) ? mix[key] : mix.jobIds.includes(key)));
   }
+  const currentCup = isCupGameId(cupGameId) ? cupGameId : DEFAULT_CUP_GAME_ID;
+  for (const input of scope.querySelectorAll('[data-cup-version]')) input.checked = input.dataset.cupVersion === currentCup;
   for (const input of scope.querySelectorAll('[data-printing]')) input.checked = ids.has(input.dataset.printing);
   for (const play of scope.querySelectorAll('[data-play-printing]')) play.disabled = failed || !canStartMix(mix);
 }

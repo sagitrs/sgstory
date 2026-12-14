@@ -1,16 +1,19 @@
 import { LEGACY_DIG_PRINTING, SABOTEUR_DIG_PRINTING } from '../worlds/minigame-printings.js';
 import { FORGE_OVERHEAT } from '../engine/forge-overheat.js';
-import { KILN_CUP_DUEL } from '../engine/kiln-cup-duel.js';
-import { waitForSaveTurn } from './storage.js';
-import { handleMinigameControl, hasMinigameJournal, minigameAnnouncement, minigameControl, miningFocus, minigameRules, minigameReceiptText, minigameText } from './minigame-view.js';
+import { G1c, isCupGameId, P2 } from '../engine/cup-version.js';
+import { SANDBOX_SCHEMA_V2, SANDBOX_DEAL_RULES_V2 } from '../engine/sandbox-deal.js';
+import { mountSandboxTable } from './sandbox-table.js';
+import { sandboxRunPackages } from './table-packages.js';
+import { waitForDualSaveTurn } from './storage.js';
+import { handleMinigameControl, minigameAnnouncement, minigameControl, miningFocus, minigameRules, minigameReceiptText, minigameText } from './minigame-view.js';
 import { rewardDetailCopy, rewardDetailMarkup } from './reward-detail.js';
 import { createCustomRun, currentCustomEvent, customCupPrize, customMinigameEntry, customMinigameUpgrades, customStock, dispatchCustom,
   formatLabSummary, isInstantPlaytest, previewCustomPlay, resolveCustomDiscovery, resolveCustomOp,
-  SANDBOX_MIX_SCHEMA, SANDBOX_MIX_RULES, summarizeLabRun } from '../engine/custom-run.js';
+  isMix, isSandboxV2, renewCustomRun, SANDBOX_MIX_SCHEMA_V2, SANDBOX_MIX_RULES_V2, summarizeLabRun } from '../engine/custom-run.js';
 import { encounterPrinting } from '../worlds/encounter-catalog.js';
 import { LAB_CATALOG } from '../worlds/lab-catalog.js';
 import { getTravelerJob, TRAVELER_JOB_CATALOG } from '../worlds/traveler-jobs.js';
-import { CUSTOM_SAVE_KEY, openCoordinatedCustomSlot, readCustomSlot } from './custom-storage.js';
+import { CUSTOM_SAVE_KEY, CUSTOM_SAVE_KEY_V2, openCustomSlot, readCustomSlot } from './custom-storage.js';
 import { deriveCombatImpact } from './combat-impact.js';
 import { aimBattleStage, mountBattleTiles, paintBattleForecast } from './battle-stage-view.js';
 import { syncTravelerStandees } from './battle-standees.js';
@@ -27,6 +30,7 @@ import { LOCALE_KEY, loadLocale, saveLocale } from './i18n.js';
 import { labLanguage, labTranslator } from './lab-copy.js';
 import { copyLabText, labCombatPreview, labConfigText, labToggleText, paintLabDoom, paintLabHeld } from './lab-view.js';
 import { applyPreset, encounterDetails, filterPool, poolSummary, runPoolButton, runPoolMarkup, syncPool } from './sandbox-pool-view.js';
+import { formatSourceLine } from './sandbox-source.js';
 import { sandboxText, sandboxTranslator } from './sandbox-pool-copy.js';
 import { isSandboxRun, sandboxCombatPreview } from './sandbox-run-view.js';
 import { bindInteraction, dropStates } from './interaction.js';
@@ -36,7 +40,7 @@ import { eraText } from './worlds-era-story.js';
 import { button, combatContext } from './worlds-view.js';
 import { portalTranslator } from './portal-copy.js';
 import { CAMP_HREF, CUSTOM_HREF, SANDBOX_HREF, campReturnHref, resolveCustomEntry } from './portal-routes.js';
-import { SANDBOX_LANES, createLaneDrafts, projectStart } from './sandbox-lanes.js';
+import { SANDBOX_LANES, createLaneDrafts, projectStart, setCupVersion } from './sandbox-lanes.js';
 import { contextModel } from './context-model.js';
 import { mountPresentationLife } from './presentation-life.js';
 import { releasePanelModel, renderReleasePanel } from './release-panel.js';
@@ -78,7 +82,7 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
   if (!root.querySelector('.bands')) root.innerHTML = createHostTemplate();
   life ??= mountPresentationLife({ root, signal });
   let current = route;
-  let database, binding, savedTurn;
+  let binding, savedTurn, runSignature, previewLife;
   let frozen = false;
   const changes = [];
   let contextFrame, aimed, hover;
@@ -88,8 +92,9 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
   let page = 0, group = false;
   let storage;
   try { storage = window.localStorage; } catch { /* Report unavailable saving. */ }
-  let { raw: initialBytes, run: { state, recovery = false } } = readCustomSlot(storage);
-  let failed = initialBytes === undefined, saving = false, departing = false, setup, slot, renderedHash, closingToSettings;
+  let baseline = readCustomSlot(storage);
+  let { state, recovery = false, blockReplace = false } = baseline.run;
+  let failed = baseline.raw === undefined, saving = false, departing = false, setup, slot, renderedHash, closingToSettings;
   let locale = loadLocale(storage, navigator), t = customTranslator(locale), pt = portalTranslator(locale);
   let drawerOpen = false;
   let vm, selected, confirm, picker, opener, narrative, previewCache = new Map();
@@ -107,6 +112,9 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
     deferredPersona = battlePointer;
   }, { signal });
   const pace = mountCombatPace(storage, window, () => paintCombatPacePreferences(root, pace, locale), { signal });
+  const table = mountSandboxTable({ root, storage, life, pace, signal, locale: () => locale,
+    route: () => current.routeKey, fallback: () => render() });
+  scope.own(table.dispose);
   const impacts = mountCombatImpact(root, { signal, getPace: () => pace.pace });
   const arrow = mountTargetingArrow(root);
   const inspectorDialog = root.querySelector('.inspector');
@@ -116,7 +124,7 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
     life.setCovered('worlds-sheet', modal.open);
     life.setCovered('inspector', inspectorDialog.open);
     life.setCovered('save-conflict', conflict.open);
-    contextRails?.setCovered?.(dialogs.some(dialog => dialog.open));
+    contextRails?.setModal(dialogs.some(dialog => dialog.open));
   }
   for (const dialog of dialogs) scope.listen(dialog, 'close', coverage);
   scope.own(() => {
@@ -125,32 +133,36 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
     coverage();
     arrow.hide();
     root.querySelectorAll('.targeting-arrow, [data-line-preview]').forEach(node => node.remove());
-    database?.then(db => db.close(), () => {});
+    previewLife?.abort();
+    slot?.close?.();
   });
   const p = value => `<p>${esc(value)}</p>`;
   let awaitingPublication = false;
   const blocked = () => signal.aborted || awaitingPublication || saving || departing || conflict.open;
-  const readBytes = () => {
-    try { return storage?.getItem(CUSTOM_SAVE_KEY); } catch { return undefined; }
-  };
+  // Once v2 exists, changes to v1 are independent of this admission.
+  const matches = (next = readCustomSlot(storage)) =>
+    baseline !== null && next.activeKey === baseline.activeKey && next.raw === baseline.raw;
   const resolveEntry = () => resolveCustomEntry({
     hash: current.hash, runId: state?.runId, revision: state?.revision,
-    customStatus: recovery || initialBytes === undefined ? 'corrupt' :
+    customStatus: recovery || baseline?.raw === undefined ? 'corrupt' :
       state?.scene.kind === 'result' ? (isInstantPlaytest(state) ? 'playtest-receipt' : 'terminal') : state ? 'active' : 'empty',
   });
 
-  function reverify({ localeChanged = false } = {}) {
+  function reverify(next, { localeChanged = false } = {}) {
     if (blocked()) return;
-    const changed = readBytes() !== initialBytes;
+    const changed = !matches(next);
     if (vm && !changed && !localeChanged && renderedHash === current.hash) return;
     const focus = (modal.open ? opener : document.activeElement)?.dataset.control;
     closingToSettings = false;
     modal.close();
     root.querySelector('.inspector').close();
+    coverage();
     confirm = picker = opener = null;
     if (changed) {
-      ({ raw: initialBytes, run: { state, recovery = false } } = readCustomSlot(storage));
-      failed = initialBytes === undefined;
+      slot?.close?.();
+      baseline = next;
+      ({ state, recovery = false, blockReplace = false } = next.run);
+      failed = baseline.raw === undefined;
       slot = undefined;
       page = 0;
       group = false;
@@ -163,7 +175,26 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
     focusBoard(focus);
   }
 
-  function render() {
+  function syncRun() {
+    if (!release?.offline?.setRun) return;
+    const activeGameId = state?.scene.gameId ?? state?.minigameReceipt?.gameId;
+    // Old hand-authored pools may contain a Pantheon ticket that cannot open.
+    let pool = state?.pool;
+    if (pool && !isSandboxV2(state) && pool.event.includes(P2)) {
+      pool = { ...pool, event: pool.event.filter(id => id !== P2) };
+    }
+    const packages = pool ? sandboxRunPackages({ schema: state.schema, pool, activeGameId }) : [];
+    const signature = JSON.stringify([state?.runId, state?.schema, state?.cupGameId, packages]);
+    if (signature === runSignature) return;
+    runSignature = signature;
+    release.offline.setRun(['sandbox-editor', ...packages]);
+  }
+
+  function render(turn) {
+    if (!turn) table.cancel();
+    previewLife?.abort();
+    previewLife = new AbortController();
+    syncRun();
     const entry = resolveEntry();
     if (entry.kind === 'redirect') {
       bands.innerHTML = `<h1>${locale === 'zh' ? '回营' : 'Back to Camp'}</h1>`;
@@ -189,13 +220,13 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
     bands.toggleAttribute('data-f20-entry', setup);
     bands.toggleAttribute('data-card-lab', !setup && Boolean(state?.lab));
     root.toggleAttribute('data-sandbox-run', !setup && isSandboxRun(state));
-    root.toggleAttribute('data-sandbox-mix', !setup && state?.schema === SANDBOX_MIX_SCHEMA);
+    root.toggleAttribute('data-sandbox-mix', !setup && isMix(state));
     const scroller = setup ? '.portal-body' : vm.phase === 'shop' ? '.climb-story' : null;
     const scroll = scroller && bands.querySelector(scroller)?.scrollTop;
     const filterState = [...bands.querySelectorAll('[data-source-filter]')].map(select => select.value);
     const folds = [...bands.querySelectorAll('.sandbox-picker details')].map(detail => detail.open);
-    bands.innerHTML = setup ? customSetup(locale, { draft, practice: drafts['practice-encounter'], panel: entry.panel, state, failed, expertOpen, drawerOpen }) :
-      customMarkup(state, vm, { page, narrative: narrative?.(t, locale) });
+    bands.innerHTML = setup ? customSetup(locale, { draft, practice: drafts['practice-encounter'], panel: entry.panel, state, failed, blockReplace, expertOpen, drawerOpen }) :
+      customMarkup(state, vm, { page, host: table.context(state), before: turn?.beforePublic.view, action: turn?.action, narrative: narrative?.(t, locale) });
     if (setup) {
       bands.querySelectorAll('.sandbox-picker details').forEach((detail, i) => { detail.open = Boolean(folds[i]); });
       bands.querySelectorAll('[data-source-filter]').forEach((select, i) => {
@@ -208,7 +239,8 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
     syncTravelerStandees(bands, appearance.persona);
     notice.textContent = failed && !setup ? t('saveFailed') : '';
     notice.hidden = setup || !failed;
-    if (!setup) publish();
+    if (!setup && !turn && !frozen && vm.phase === 'minigame') table.cold(state);
+    if (!setup && !turn) publish();
   }
   function focusBoard(id) {
     const heading = bands.querySelector('h1, .battle-heading');
@@ -276,56 +308,31 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
     event.stopImmediatePropagation();
   }, true);
 
-  // The keyed slot owns the generation/nonce checks. Admission is lazy, so even
-  // repair of coordinator metadata cannot occur when discovering or reading a run.
-  function exclusive(operate) {
-    return (database ??= openDatabase()).then(db => new Promise((resolve, reject) => {
-      const tx = db.transaction('slots', 'readwrite', { durability: 'strict' });
-      const slots = tx.objectStore('slots');
-      const request = slots.get(CUSTOM_SAVE_KEY);
-      let result, error;
-      tx.oncomplete = () => resolve(result);
-      tx.onabort = () => reject(error ?? tx.error ?? new Error('Save coordinator aborted'));
-      request.onsuccess = () => {
-        try { result = operate(request.result, meta => slots.put(meta, CUSTOM_SAVE_KEY)); }
-        catch (cause) { error = cause; tx.abort(); }
-      };
-    }));
-  }
-  function openDatabase() {
-    return new Promise((resolve, reject) => {
-      const request = indexedDB.open('sgstory.save-coordinator', 1);
-      let blocked = false;
-      request.onblocked = () => { blocked = true; reject(new Error('Save coordinator blocked')); };
-      request.onerror = () => reject(request.error);
-      request.onupgradeneeded = () => blocked ? request.transaction.abort() : request.result.createObjectStore('slots');
-      request.onsuccess = () => {
-        const db = request.result;
-        if (blocked) return db.close();
-        db.onversionchange = () => db.close();
-        resolve(db);
-      };
-    });
-  }
-
-  // Capture the exact bytes accepted by our writer, not a subsequent tab's
-  // publication that might already be visible when its IDB turn completes.
-  let publishedBytes;
-  const writerStorage = storage && {
-    getItem: key => storage.getItem(key),
-    setItem(key, bytes) { storage.setItem(key, bytes); publishedBytes = bytes; },
-  };
   async function persist(next, { replace = false, op, facts = [], text, old } = {}) {
-    if (blocked()) return;
-    if (readBytes() !== initialBytes) return showConflict();
+    if (blocked() || blockReplace) return;
+    if (!matches()) return showConflict();
+    if (state?.scene.kind === 'minigame' && op && modal.open) {
+      modal.close();
+      coverage();
+    }
+    const turn = op && table.capture(state, op);
     saving = true;
     let finish;
     savedTurn = new Promise(resolve => { finish = resolve; });
     root.setAttribute('data-save-pending', '');
     try {
-      slot ??= await openCoordinatedCustomSlot(writerStorage, exclusive, initialBytes);
+      slot ??= await openCustomSlot(storage, baseline);
+      if (signal.aborted) return slot.close?.();
+      if (slot.blockReplace) {
+        table.cancel();
+        slot.close?.();
+        slot = undefined;
+        baseline = null;
+        return;
+      }
       const saved = await slot.commit(next, undefined, undefined, { replace });
       if (signal.aborted) return;
+      if (saved !== 'saved') table.cancel();
       if (saved === 'stale') return showConflict();
       if (saved !== 'saved') {
         if (setup) {
@@ -338,7 +345,13 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
         if (setup) updatePool();
         return;
       }
-      initialBytes = publishedBytes;
+      baseline = { activeKey: slot.activeKey, raws: slot.raws, raw: slot.raw };
+      if (!matches()) {
+        // A later writer won the next turn before our completion callback.
+        table.cancel();
+        baseline = null;
+        return;
+      }
       if (next.scene.kind === 'result' && !isInstantPlaytest(next)) {
         state = next;
         closingToSettings = false;
@@ -353,6 +366,7 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
       const focus = modal.open ? opener : document.activeElement;
       closingToSettings = false;
       modal.close();
+      coverage();
       opener = null;
       const hpChange = old && next.hp !== state.hp ? `HP ${state.hp} → ${next.hp}` : '';
       if (state?.runId !== next.runId) changes.length = 0;
@@ -363,18 +377,23 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
       page = 0;
       narrative = text;
       confirm = picker = null;
-      render();
+      render(turn);
       if (started) void navigate(CUSTOM_HREF, { replace: true });
-      focusBoard(miningFocus(...(op ?? [])) ?? focus?.dataset.control);
-      live.textContent = next.scene.kind === 'minigame' ? minigameAnnouncement(next.scene, locale) :
-        next.minigameReceipt ? minigameReceiptText(next.minigameReceipt, locale) : [text?.(t, locale), ...facts.filter(f => f.key === 'eraCurseCleared').map(f => t(f.key))].filter(Boolean).join(' ');
-      const change = [live.textContent, hpChange].filter(Boolean).join(' · ');
-      if (change) {
-        changes.push({ ...info('change', change), runId: next.runId, revision: next.revision,
-          eventId: next.revision, verified: true, committed: true });
-        if (changes.length > 5) changes.shift();
-        publish();
-      }
+      const align = () => {
+        if (signal.aborted || state !== next || frozen || departing) return;
+        focusBoard(miningFocus(...(op ?? [])) ?? focus?.dataset.control);
+        live.textContent = next.scene.kind === 'minigame' ? minigameAnnouncement(next.scene, locale) :
+          next.minigameReceipt ? minigameReceiptText(next.minigameReceipt, locale, table.context(next)) : [text?.(t, locale), ...facts.filter(f => f.key === 'eraCurseCleared').map(f => t(f.key))].filter(Boolean).join(' ');
+        const change = [live.textContent, hpChange].filter(Boolean).join(' · ');
+        if (change) {
+          changes.push({ ...info('change', change), runId: next.runId, revision: next.revision,
+            eventId: next.revision, verified: true, committed: true });
+          if (changes.length > 5) changes.shift();
+          publish();
+        }
+      };
+      if (!turn) align();
+      else table.publish(next, turn, saved, facts, align);
       if (impact) impacts.play(impact, old, t, action.targetId);
     } finally {
       saving = false;
@@ -396,15 +415,15 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
     const facts = [];
     const combatAction = state.scene.kind === 'fight' && ['play', 'end'].includes(op[0]);
     const old = combatAction ? impacts.capture(op[0] === 'play' ? op[1] : null) : null;
-    void persist(dispatchCustom(state, result.command, fact => facts.push(fact)), { op, facts, text, old });
+    return persist(dispatchCustom(state, result.command, fact => facts.push(fact)), { op, facts, text, old });
   }
   function project(candidate) {
-    return projectStart(candidate, { state, recovery, failed });
+    return projectStart(candidate, { state, recovery, failed: failed || blockReplace });
   }
   function start(origin, candidate = draft) {
     const plan = project(candidate);
     if (!setup || !plan.canStart || blocked() || modal.open) return;
-    const { hero, seedText, mix, pool, lab, instantPlaytest, needsReplaceConfirm } = plan;
+    const { hero, seedText, mix, pool, lab, instantPlaytest, needsReplaceConfirm, schema, rules, cupGameId } = plan;
     const begin = () => {
       // Resolve exactly once, after any replacement confirmation.
       const runId = crypto.getRandomValues(new Uint32Array(4)).join('-');
@@ -412,9 +431,8 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
       const number = Number(typed);
       const resolved = typed ? (/^(?:0|-?[1-9]\d*)$/.test(typed) && Number.isSafeInteger(number) ? number : typed) : crypto.getRandomValues(new Uint32Array(1))[0];
       const { jobIds, includeLocal } = mix;
-      const mixed = mix.enabled ? { schema: SANDBOX_MIX_SCHEMA, rules: SANDBOX_MIX_RULES,
-        jobCatalog: TRAVELER_JOB_CATALOG, loot: { jobIds, includeLocal } } : {};
-      void persist(createCustomRun({ runId, heroId: hero, seed: resolved, pool, lab, ...mixed },
+      const mixed = mix.enabled ? { jobCatalog: TRAVELER_JOB_CATALOG, loot: { jobIds, includeLocal } } : {};
+      void persist(createCustomRun({ runId, heroId: hero, seed: resolved, pool, lab, schema, rules, cupGameId, ...mixed },
         { instantPlaytest }), { replace: needsReplaceConfirm });
     };
     if (needsReplaceConfirm) ask('replace-custom', pt('replaceCustomTitle'), p(pt('replaceCustom')), begin, origin);
@@ -591,7 +609,7 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
       control(`play-${lane.id}`).disabled = !project(drafts[lane.id]).canStart;
     }
     const lane = SANDBOX_LANES.find(item => item.id === draft.lane);
-    syncPool(bands, draft, locale, project(draft), sandboxText(lane.title, locale), failed);
+    syncPool(bands, draft, locale, project(draft), sandboxText(lane.title, locale), failed || blockReplace);
     publish();
   }
   function updatePrintings(kind, ids, enabled) {
@@ -605,6 +623,11 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
     const { lab } = draft;
     if (event.target.id === 'custom-seed') draft.seedText = event.target.value;
     if (event.target.id === 'custom-hero') { draft.hero = event.target.value; publish(); }
+    if (event.target.matches('[data-cup-version]')) {
+      setCupVersion(draft, event.target.value);
+      render();
+      return bands.querySelector('[data-cup-version]:checked')?.focus({ preventScroll: true });
+    }
     if (event.target.id === 'custom-printing') {
       draft.printingId = event.target.value;
       render();
@@ -632,7 +655,7 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
     const clicked = event.target.closest('[data-control]'), id = clicked?.dataset.control;
     if (!id) return;
     if (id === 'reload-save') return location.reload();
-    if (!vm || blocked()) return;
+    if (!vm || blocked() || frozen) return;
     if (clicked.dataset.paceChoice && modal.open && modal.contains(clicked)) {
       return pace.select(clicked.dataset.paceChoice);
     }
@@ -640,7 +663,7 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
       return appearance.select(clicked.dataset.personaChoice);
     }
     if (renderedHash !== current.hash) return;
-    if (readBytes() !== initialBytes) return showConflict();
+    if (!matches()) return showConflict();
     if (id.startsWith('lang-')) {
       changes.length = 0;
       locale = id.slice(5);
@@ -654,26 +677,33 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
       const entrySheet = minigameControl(gameId, 'entry');
       const startId = minigameControl(gameId, 'start');
       if (gameId && id === minigameControl(gameId, 'enter') && !modal.open) {
-        const details = gameId === KILN_CUP_DUEL ? { prize: customCupPrize(state) } :
+        const details = isCupGameId(gameId) ? { prize: customCupPrize(state), host: table.context(state) } :
           gameId === FORGE_OVERHEAT ? { upgrades: customMinigameUpgrades(state).length } : {};
         return sheet(entrySheet, minigameText('title', locale, gameId), minigameRules(gameId, locale, details),
           button(startId, esc(minigameText('start', locale, gameId))), clicked);
       }
       if (gameId && id === startId && modal.open && modal.dataset.sheet === entrySheet) return submit('mg-start', gameId);
       if (id === 'forge-confirm-leave' && modal.open && modal.dataset.sheet === 'forge-leave') return submit('mg-forfeit');
-      if (handleMinigameControl(clicked, state.scene.gameId ?? state.minigameReceipt?.gameId, { view: state.scene.view, receipt: state.minigameReceipt, locale, modal, sheet, submit })) return;
+      if (id === 'pantheon-sound' && table.context(state).cinema) return table.toggleSound();
+      if (handleMinigameControl(clicked, state.scene.gameId ?? state.minigameReceipt?.gameId, {
+        view: state.scene.view, receipt: state.minigameReceipt, locale, modal, sheet, submit,
+        signal: previewLife.signal, host: table.context(state),
+      })) return;
       if (isInstantPlaytest(state) && state.scene.kind === 'result' && !modal.open) {
         if (id === minigameControl(state.minigameReceipt.gameId, 'picker')) {
           return navigate(SANDBOX_HREF, { replace: true });
         }
         if (id === minigameControl(state.minigameReceipt.gameId, 'again')) return ask('replace-custom', pt('replaceCustomTitle'), p(pt('replaceCustom')), () => {
-          const { heroId, lab, schema, rules, jobCatalog, loot } = state;
-          const pool = { ...state.pool, event: state.pool.event.map(id => id === LEGACY_DIG_PRINTING ? SABOTEUR_DIG_PRINTING : id) };
           let nextSeed, runId;
           do { [nextSeed] = crypto.getRandomValues(new Uint32Array(1)); } while (nextSeed === state.seed);
           do { runId = crypto.getRandomValues(new Uint32Array(4)).join('-'); } while (runId === state.runId);
-          const mixed = loot ? { schema, rules, jobCatalog, loot } : {};
-          void persist(createCustomRun({ runId, heroId, seed: nextSeed, pool, lab, ...mixed }, { instantPlaytest: true }), { replace: true });
+          if (isSandboxV2(state)) return persist(renewCustomRun(state, { runId, seed: nextSeed }), { replace: true });
+          const { heroId, lab, jobCatalog, loot } = state;
+          const pool = { ...state.pool, event: state.pool.event.map(id => id === LEGACY_DIG_PRINTING ? SABOTEUR_DIG_PRINTING : id) };
+          const identity = isMix(state) ? { schema: SANDBOX_MIX_SCHEMA_V2, rules: SANDBOX_MIX_RULES_V2, jobCatalog, loot } :
+            { schema: SANDBOX_SCHEMA_V2, rules: SANDBOX_DEAL_RULES_V2 };
+          return persist(createCustomRun({ runId, heroId, seed: nextSeed, pool, lab, cupGameId: G1c, ...identity },
+            { instantPlaytest: true }), { replace: true });
         }, clicked);
       }
     }
@@ -749,7 +779,10 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
       }
       if (id === 'encounter-details') {
         const printing = encounterPrinting(clicked.dataset.encounterDetails);
-        return sheet(id, sandboxText(printing.title, locale), encounterDetails(printing, locale), '', clicked);
+        const details = printing.id === P2 ?
+          p(formatSourceLine(printing, locale, { expert: true })) + p(printing.id) +
+          minigameRules(printing.gameId, locale, { host: { kind: 'sandbox' } }) : encounterDetails(printing, locale);
+        return sheet(id, sandboxText(printing.title, locale), details, '', clicked);
       }
       return;
     }
@@ -776,22 +809,31 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
     if (card.picker) return choose({ ...card.picker, title: card.name }, null, clicked);
     if (card.op) return propose(card.op, card.name, clicked);
   });
-  const revealSensitive = () => state?.scene.kind === 'minigame' || Boolean(state?.minigameReceipt);
-  async function refreshExternal(options) {
+  const revealSensitive = run => run?.scene.kind === 'minigame' || Boolean(run?.minigameReceipt);
+  async function refreshExternal({ initial = false, verify = false, localeChanged = false } = {}) {
     if (blocked()) return;
-    const next = readBytes();
-    if (next !== initialBytes && (revealSensitive() || hasMinigameJournal(next))) {
+    let next = readCustomSlot(storage);
+    // Passive discovery must not open the coordinator before a run exists.
+    if (initial ? revealSensitive(state) || revealSensitive(next.run.state) : verify || !matches(next)) {
+      if (!matches(next)) table.cancel();
       awaitingPublication = true;
-      await waitForSaveTurn(CUSTOM_SAVE_KEY);
+      do {
+        const prior = next;
+        await waitForDualSaveTurn(CUSTOM_SAVE_KEY, CUSTOM_SAVE_KEY_V2);
+        if (signal.aborted) return;
+        next = readCustomSlot(storage);
+        if (next.activeKey === prior.activeKey && next.raw === prior.raw) break;
+      } while (true);
       awaitingPublication = false;
-      if (signal.aborted) return;
-      if (next !== readBytes()) return refreshExternal(options);
+      localeChanged ||= locale !== loadLocale(storage, navigator);
     }
-    reverify(options);
+    reverify(next, { localeChanged });
   }
 
   scope.listen(window, 'storage', ({ key }) => {
-    if (key === null || key === CUSTOM_SAVE_KEY || key === LOCALE_KEY) void refreshExternal({ localeChanged: key !== CUSTOM_SAVE_KEY });
+    if (key === null || key === CUSTOM_SAVE_KEY || key === CUSTOM_SAVE_KEY_V2 || key === LOCALE_KEY) {
+      void refreshExternal({ verify: key !== LOCALE_KEY, localeChanged: key === LOCALE_KEY });
+    }
   });
 
   function redirect(href) {
@@ -853,6 +895,8 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
   });
   function suspend() {
     frozen = true;
+    previewLife?.abort();
+    table.cancel();
     if (vm) input.clear();
     impacts.clear();
     arrow.hide();
@@ -877,7 +921,7 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
         !(allowPreferences && dialog === modal && dialog.dataset.sheet === 'preferences'));
   }
   function safeForUpdate() {
-    if (!idle({ allowPreferences: true }) || departing || failed || recovery || frozen || root.inert || document.hidden || readBytes() !== initialBytes) return false;
+    if (table.busy() || !idle({ allowPreferences: true }) || departing || failed || recovery || frozen || root.inert || document.hidden || !matches()) return false;
     return setup ? (!state || state.scene.kind === 'result') && JSON.stringify(drafts) === defaults :
       state?.scene.kind === 'result';
   }
@@ -889,20 +933,20 @@ export async function mountHost({ root, route, pin, scope, navigate, publishCont
   async function refresh(next = current, { persisted = false, ui } = {}) {
     if (saving) await savedTurn;
     if (signal.aborted) return;
+    // The router calls refresh with persisted after it verifies the BFCache pin.
+    if (persisted || current.routeKey !== next.routeKey) {
+      table.cancel();
+      renderedHash = undefined;
+    }
     current = next;
     if (persisted) frozen = departing = false;
     if (ui && expertOpen !== ui.expandedKeys.includes('expert')) {
       expertOpen = ui.expandedKeys.includes('expert');
       renderedHash = undefined;
     }
-    await refreshExternal({ localeChanged: locale !== loadLocale(storage, navigator) });
+    await refreshExternal({ verify: persisted, localeChanged: locale !== loadLocale(storage, navigator) });
   }
-  if (revealSensitive()) {
-    awaitingPublication = true;
-    await waitForSaveTurn(CUSTOM_SAVE_KEY);
-    signal.throwIfAborted();
-    awaitingPublication = false;
-  }
-  reverify();
+  await refreshExternal({ initial: true });
+  signal.throwIfAborted();
   return { snapshotUI, canLeave, safeForUpdate, refresh, dispose: () => scope.abort() };
 }

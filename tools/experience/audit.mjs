@@ -12,6 +12,14 @@ export const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 export const pages = ENTRIES.map(name => name + '.html');
 export const probes = Array.from({ length: 64 }, (_, i) => 'checks/' + String(i).padStart(2, '0') + '.json');
 export const pointers = [...pages, 'manifest.webmanifest', 'sw.js', 'version.json', ...probes];
+// E4 history is pinned to one immutable manifest, independent of the current pointer.
+const BASELINE_B_BUILD_ID = 'be895a3a2814a9e22fe88ebca10a0cd3f1ae24ee-7f896fc0b7d988bc7758cb3faea407f1e5c5936314d63e7263fec292aa60c6bf';
+const BASELINE_B_MANIFEST_SHA256 = '8ee8d64d5a33424cc9470fd03828d5ad90b07f86e33ccb67a130c6105f6c087d';
+const BASELINE_B_MODES = [
+  'classic', 'custom', 'index', 'kiln', 'sandbox-editor', 'story-current', 'story-legacy', 'story-quick',
+  'story-returns', 'table-dwarven-vein-dig', 'table-forge-overheat', 'table-kiln-cup-duel', 'tavern', 'tavern-lobby', 'worlds',
+];
+
 const buildPattern = /^[a-f0-9]{40}-[a-f0-9]{64}$/;
 const digest = /^[a-f0-9]{64}$/;
 const mime = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.json': 'application/json',
@@ -143,8 +151,13 @@ function parseModules(sources) {
     { input: JSON.stringify(sources), maxBuffer: 16_777_216 }));
 }
 
-function validateGraph({ id, assets, entries, read, files, prefixes }) {
-  shape(entries, MODES);
+export function checkEntryModes(id, manifestSha256, entries) {
+  const baseline = id === BASELINE_B_BUILD_ID && manifestSha256 === BASELINE_B_MANIFEST_SHA256;
+  shape(entries, baseline ? BASELINE_B_MODES : MODES);
+}
+
+function validateGraph({ id, manifestSha256, assets, entries, read, files, prefixes }) {
+  checkEntryModes(id, manifestSha256, entries);
   assert(object(assets) && Object.keys(assets).length <= 16384, 'asset count');
   const dir = 'r/' + id + '/';
   const byPath = new Map(), required = new Map(), modules = [];
@@ -352,10 +365,12 @@ export function audit({ root, prefixes = ['/', '/sgstory/'], all = false }) {
     assert(buildPattern.test(id) && release.schema === 'release/1' && release.buildId === id);
     assert(typeof manifestSha256 === 'string' && digest.test(manifestSha256) && manifestUrl === dir + 'assets.' + manifestSha256 + '.json', 'manifest URL');
     assert.equal(files.get(manifestUrl)?.sha256, manifestSha256, 'manifest digest');
-    const graph = json(read(manifestUrl));
+    const bytes = readFileSync(join(root, manifestUrl));
+    assert.equal(sha(bytes), manifestSha256, 'manifest changed since inventory');
+    const graph = json(bytes.toString('utf8'));
     shape(graph, ['schema', 'buildId', 'entries', 'assets']);
     assert(graph.schema === 'assets/1' && graph.buildId === id);
-    const { paths, manifest } = validateGraph({ ...graph, id, read, files, prefixes });
+    const { paths, manifest } = validateGraph({ ...graph, id, manifestSha256, read, files, prefixes });
     paths.push(path, manifestUrl);
     for (const key of paths) expected.add(key);
     metafiles[id] = checkInputs(root, id, files);

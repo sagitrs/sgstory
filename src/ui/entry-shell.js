@@ -5,8 +5,9 @@ import { contextModel } from './context-model.js';
 import { loadLocale, saveLocale } from './i18n.js';
 import { createMountScope } from './mount-scope.js';
 import { CAMP_HREF } from './portal-routes.js';
-import { waitForSaveTurn } from './storage.js';
-import { WORLDS_SAVE_KEY } from './story-envelope.js';
+import { waitForDualSaveTurn } from './storage.js';
+import { DEFAULT_STORY_CUP } from './story-cup.js';
+import { WORLDS_SAVE_KEY, WORLDS_SAVE_KEY_V2 } from './story-envelope.js';
 import { appearanceMarkup, paintTravelerPreferences } from './traveler-copy.js';
 import { mountTravelerPersona } from './traveler-persona.js';
 
@@ -16,15 +17,21 @@ const kit = Object.freeze({ upgradedStarterIds: empty, vaultCardIds: empty, reli
 // Only null after admission qualifies. All other bytes belong to the host's
 // original reader, including legacy, unrecognized and corrupt envelopes.
 async function admit(storage, signal, { requireCoordinator = false } = {}) {
-  const raw = storage?.getItem(WORLDS_SAVE_KEY);
-  if (raw !== null && typeof raw !== 'string') throw new Error('Unreadable save');
-  if (raw !== null && !requireCoordinator) return { empty: false, generation: null };
-  const turn = await waitForSaveTurn(WORLDS_SAVE_KEY, { requireCoordinator });
+  function occupied() {
+    for (const key of [WORLDS_SAVE_KEY_V2, WORLDS_SAVE_KEY]) {
+      const raw = storage?.getItem(key);
+      if (typeof raw === 'string') return true;
+      if (raw !== null) throw new Error('Unreadable save');
+    }
+    return false;
+  }
+  if (!requireCoordinator && occupied()) return { empty: false };
+  const turn = await waitForDualSaveTurn(WORLDS_SAVE_KEY, WORLDS_SAVE_KEY_V2, { requireCoordinator });
   signal.throwIfAborted();
-  if (turn.status !== 'ready' || turn.generation === undefined) throw new Error('Save unavailable');
-  const live = storage?.getItem(WORLDS_SAVE_KEY);
-  if (live !== null && typeof live !== 'string') throw new Error('Unreadable save');
-  return { empty: live === null, generation: turn.generation };
+  const { generations } = turn;
+  if (turn.status !== 'ready' || ![generations?.v1, generations?.v2].every(
+    n => n === null || Number.isSafeInteger(n) && n >= 0)) throw new Error('Save unavailable');
+  return { empty: !occupied(), generations };
 }
 
 export async function mountEntryShell(options) {
@@ -34,10 +41,10 @@ export async function mountEntryShell(options) {
   const shell = createMountScope();
   const retire = scope.own(() => shell.abort());
   const { signal, listen } = shell;
-  const local = { seed: '', advanced: false, loadout: { ...kit, principal: 0 } };
+  const local = { seed: '', advanced: false, cupGameId: DEFAULT_STORY_CUP, loadout: { ...kit, principal: 0 } };
   let locale = loadLocale(storage, navigator);
   const t = (zh, en) => locale === 'zh' ? zh : en;
-  let epoch = 0, intent, handoff, host, panel, generation, loading;
+  let epoch = 0, intent, handoff, host, panel, generations, loading;
   const appearance = mountTravelerPersona(storage, window, () => {
     if (panel && !intent) render();
     if (dialog.open) paintTravelerPreferences(dialog, appearance, locale);
@@ -141,7 +148,9 @@ export async function mountEntryShell(options) {
     const request = intent = Object.freeze({
       job, seedText, value: seedText.trim() || crypto.getRandomValues(new Uint32Array(1))[0],
       loadout: Object.freeze({ ...local.loadout }), advanced: local.advanced,
-      routeToken: route.routeKey, generation, intentId: crypto.getRandomValues(new Uint32Array(4)).join('-'),
+      rules: 'arc/2', cupGameId: local.cupGameId, singleUse: true,
+      generations: Object.freeze({ ...generations }), generation: generations.v1,
+      routeToken: route.routeKey, intentId: crypto.getRandomValues(new Uint32Array(4)).join('-'),
       isCurrent: current, signal: scope.signal,
     });
     main.setAttribute('aria-busy', 'true');
@@ -153,7 +162,8 @@ export async function mountEntryShell(options) {
       if (intent !== request || signal.aborted) return;
       const check = await admit(storage, signal, { requireCoordinator: true });
       if (intent !== request) return;
-      if (!current() || token !== sequence() || !check.empty || check.generation !== generation) return recovery();
+      if (!current() || token !== sequence() || !check.empty || check.generations.v1 !== generations.v1 ||
+          check.generations.v2 !== generations.v2) return recovery();
       handoff = { prepared, request };
       if (!await navigate(route.href, { replace: true }) && !signal.aborted) recovery();
     } catch {
@@ -172,13 +182,14 @@ export async function mountEntryShell(options) {
     const action = panel?.actions[control.dataset.arcAction];
     if (action?.kind === 'start') void start(action.job);
     if (action?.id === 'advanced') {
-      local.advanced = !local.advanced;
+      if (action.value) local.cupGameId = action.value;
+      else local.advanced = !local.advanced;
       render();
-      main.querySelector('[data-arc-action=advanced]').focus({ preventScroll: true });
+      main.querySelector(`[data-arc-action="${control.dataset.arcAction}"]`).focus({ preventScroll: true });
     }
   });
   const stopWatching = scope.listen(window, 'storage', ({ key }) => {
-    if (key === null || key === WORLDS_SAVE_KEY || key.startsWith(WORLDS_SAVE_KEY + '.')) {
+    if (key === null || key === WORLDS_SAVE_KEY || key === WORLDS_SAVE_KEY_V2 || key.startsWith(WORLDS_SAVE_KEY + '.')) {
       if (signal.aborted) epoch++;
       else recovery();
     }
@@ -209,7 +220,7 @@ export async function mountEntryShell(options) {
         start.hash = '#start';
         return navigate(start.href, { replace: true });
       }
-      generation = read.generation;
+      generations = read.generations;
       render();
       // Let the class picker paint first. A click can still start loading immediately.
       shell.raf(() => shell.raf(() => {

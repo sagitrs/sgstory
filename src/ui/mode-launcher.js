@@ -4,18 +4,20 @@ import { createHostRouter } from './host-router.js';
 import { loadLocale } from './i18n.js';
 import { createOfflineRun } from './offline-run.js';
 import { mountPresentationLife } from './presentation-life.js';
+import { CINEMA_PACKAGE_KEY, TABLE_PACKAGE_KEYS } from './table-packages.js';
+import { validateManifest } from './release-schema.js';
 import { createReleaseClient } from './release-client.js';
 import { bindReleasePanel, releasePanelModel, renderReleasePanel } from './release-panel.js';
 
 // The immutable URL and the deployment directory may differ. Capture both
 // before the router canonicalizes the public address.
 const pin = globalThis.__SG_RELEASE__ ?? null;
-const base = new URL(pin?.base ?? './', location.href);
+const base = globalThis.location && new URL(pin?.base ?? './', location.href);
 const buildId = pin?.buildId ?? null;
 let storage;
 try { storage = window.localStorage; } catch { /* Settings remain available. */ }
-const locale = loadLocale(storage, navigator);
-document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
+const locale = loadLocale(storage, globalThis.navigator);
+if (globalThis.document) document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
 
 const shared = new Set(['./src/ui/styles/lifecycle.css', './src/ui/styles/context.css']);
 const modules = {
@@ -107,23 +109,74 @@ async function prepareHost(mode, captured, signal) {
   };
 }
 
-function createReleaseController() {
+const names = {
+  'table-forge-overheat': ['Forge', '锻炉'],
+  'table-dig-v1': ['Dig v1', '挖矿 v1'],
+  'table-dwarven-vein-dig': ['Dig v2', '挖矿 v2'],
+  'table-cup-v1': ['Cup v1', '杯局 v1'],
+  'table-kiln-cup-duel': ['Cup v2', '杯局 v2'],
+  [CINEMA_PACKAGE_KEY]: ['Optional cinema', '可选影院'],
+};
+const cup = 'table-kiln-cup-duel';
+
+// Host projections already contain the versioned table keys. Cinema is always
+// installed separately and never enters the minimum run or activation lease.
+export function runKeys(mode, keys = []) {
+  const result = new Set([mode]);
+  for (const key of keys) {
+    if (key !== mode && !TABLE_PACKAGE_KEYS.includes(key) &&
+        !['story-quick', 'story-current', 'story-legacy', 'story-returns', 'tavern-lobby', 'sandbox-editor'].includes(key)) {
+      throw new TypeError('Unknown run package');
+    }
+    if (key !== CINEMA_PACKAGE_KEY) result.add(key);
+  }
+  return [...result];
+}
+
+// Count each independent worker transaction, excluding version and manifest.
+export function packageBytes(manifest, mode, keys) {
+  const ids = new Set();
+  for (const key of ['index', mode, ...keys]) {
+    const { entry, critical } = manifest.entries[key];
+    ids.add(entry);
+    for (const id of critical) ids.add(id);
+  }
+  let bytes = 0;
+  for (const id of ids) bytes += manifest.assets[id].bytes;
+  return bytes;
+}
+
+export function createReleaseController({ evidenceFor, makeOffline = createOfflineRun,
+  routeSafe = () => router.safeForUpdate() } = {}) {
   let client, initializing, progress, permission, mode, safety, digest, checking, authorized;
   let run = [], confirming = false, failed = false, sequence = 0;
-  let offline = createOfflineRun();
+  let offline = makeOffline(), revision = 0;
   const listeners = new Set();
   const packages = new Map();
-  const uniqueKeys = keys => [...new Set(keys.filter(Boolean))];
-  const runKeys = () => uniqueKeys(run.length ? run : [mode]);
+  const selection = () => ({ entryKey: mode, packageKeys: runKeys(mode, run) });
   let manifest, gettingManifest;
   const notify = () => { for (const paint of listeners) paint(); };
-  const safe = () => !document.hidden && router.safeForUpdate() === true &&
+  const safe = () => !!globalThis.document && !document.hidden && routeSafe() === true &&
     (typeof safety === 'function' ? safety() : safety !== false);
-  const compatible = candidate => safety?.compatible?.(candidate) ?? candidate.schema === 'release/1';
+  // Always supply a resolver, including when no attestations have been issued.
+  // This enables the client's strict check before either host veto runs.
+  const lookup = candidate => (safety?.evidenceFor ?? evidenceFor)?.(candidate);
+  const compatible = (candidate, graph) => safety?.compatible?.(candidate, graph) ?? true;
+  const authorizeRollback = (latest, candidate, graph) =>
+    safety?.authorizeRollback?.(latest, candidate, graph) ?? true;
 
   function acquire() {
     if (!safe()) return null;
-    if (safety?.acquire) return safety.acquire();
+    const turn = revision;
+    if (safety?.acquire) {
+      const lease = safety.acquire();
+      if (!lease) return null;
+      const target = selection();
+      return { ...target, valid: () => revision === turn && lease.valid() &&
+        (lease.entryKey == null || lease.entryKey === target.entryKey) &&
+        (lease.packageKeys == null || lease.packageKeys.every(key => target.packageKeys.includes(key))),
+        drain: () => lease.drain(), release: () => lease.release() };
+    }
     const seq = router.navSeq, href = location.href;
     const game = document.getElementById('game');
     const lock = new AbortController();
@@ -134,9 +187,9 @@ function createReleaseController() {
       document.addEventListener(name, stop, { capture: true, signal: lock.signal });
     }
     return {
-      entryKey: mode, packageKeys: runKeys(),
+      ...selection(),
       drain: () => safety?.drain?.() ?? safe(),
-      valid: () => !changed && game.isConnected && seq === router.navSeq && href === location.href && safe(),
+      valid: () => revision === turn && !changed && game.isConnected && seq === router.navSeq && href === location.href && safe(),
       release: () => lock.abort(),
     };
   }
@@ -149,8 +202,19 @@ function createReleaseController() {
     const response = await fetch(url, { integrity: 'sha256-' + hash, redirect: 'error',
       cache: 'no-store', signal: AbortSignal.timeout(5000) });
     if (!response.ok || !response.headers.get('content-type')?.startsWith('application/json')) return;
-    const data = await response.json();
-    if (data.schema === 'assets/1' && data.buildId === buildId) manifest = data;
+    manifest = validateManifest(await response.text(), buildId);
+  }
+  function offered(tables = [], lang = locale) {
+    const rows = new Map();
+    for (const row of tables) if (TABLE_PACKAGE_KEYS.includes(row.key)) rows.set(row.key, row);
+    function offer(key) {
+      if (TABLE_PACKAGE_KEYS.includes(key) && !rows.has(key)) {
+        rows.set(key, { key, name: names[key][lang === 'zh' || lang === 'zh-CN' ? 1 : 0] });
+      }
+    }
+    run.forEach(offer);
+    if (rows.has(cup)) offer(CINEMA_PACKAGE_KEY);
+    return [...rows.values()];
   }
   function tableRow({ key, name }) {
     if (!manifest) return { key, name };
@@ -159,13 +223,13 @@ function createReleaseController() {
     if (status === 'unavailable') return { key, name };
     packages.set(key, table);
     const state = status === 'download' ? 'missing' : status === 'retry' ? 'failed' : status;
-    return { key, name, bytes: table.bytes, state };
+    return { key, name, bytes: packageBytes(manifest, mode, [key]), state };
   }
   function connectOffline() {
     packages.clear();
     offline.dispose();
-    offline = createOfflineRun({ built: true, root: base, buildId, manifestSha256: digest, entryKey: mode,
-      packageKeys: runKeys(), onChange: () => queueMicrotask(notify) });
+    offline = makeOffline({ built: true, root: base, buildId, manifestSha256: digest,
+      ...selection(), onChange: () => queueMicrotask(notify) });
     return offline.afterPaint().then(notify);
   }
 
@@ -178,7 +242,7 @@ function createReleaseController() {
     if (version.schema !== 'release/1' || version.buildId !== buildId || !/^[a-f0-9]{64}$/.test(manifestSha256) ||
         version.manifestUrl !== 'r/' + buildId + '/assets.' + manifestSha256 + '.json') throw new Error('Pin mismatch');
     client = createReleaseClient({
-      base, buildId, manifestSha256, safeForUpdate: safe, acquire, compatible,
+      base, buildId, manifestSha256, safeForUpdate: safe, acquire, evidenceFor: lookup, compatible, authorizeRollback,
       mode: ['localhost', '127.0.0.1'].includes(location.hostname) ? 'local' : 'pages',
       onProgress({ buildId: target, total, remaining }) {
         progress = { totalBytes: total, completedBytes: total - remaining };
@@ -190,9 +254,9 @@ function createReleaseController() {
         }
         notify();
       },
-      prepareOffline: candidate => !offline.state.available ||
-        offline.candidate({ ...candidate, entryKey: mode, packageKeys: uniqueKeys([mode, ...run]) }),
-      pinWorker: (_, message) => offline.candidate({ ...message, packageKeys: uniqueKeys([message.entryKey, ...run]) }, message.requestId),
+      prepareOffline: (candidate, signal, lease = selection()) => !offline.state.available ||
+        offline.candidate({ ...candidate, ...lease }),
+      pinWorker: (_, message) => offline.candidate(message, message.requestId),
     });
     digest = manifestSha256;
     failed = false;
@@ -205,11 +269,21 @@ function createReleaseController() {
       notify();
     });
   }
+  function qualification() {
+    const state = offline.state;
+    if (state.status !== 'ready' || !run.includes(cup) || packages.get(CINEMA_PACKAGE_KEY)?.status === 'ready') return state;
+    return { ...state, status: 'base-ready', label: '基础玩法可离线 / Base play available offline' };
+  }
   function read({ locale: lang = locale, tables, safe: beforeSettings } = {}) {
     const state = permission ? 'verify' : failed ? 'offline' : client?.status ?? (pin ? 'idle' : 'dev');
-    return { locale: lang, tables: tables?.map(tableRow), buildId, state, candidateId: client?.ready?.buildId,
+    const rows = offered(tables, lang).map(tableRow);
+    const { status } = qualification();
+    const runBytes = status === 'online' && manifest && run.every(key => Object.hasOwn(manifest.entries, key)) &&
+      run.some(key => TABLE_PACKAGE_KEYS.includes(key)) &&
+      rows.some(row => row.bytes) ? packageBytes(manifest, mode, run) : undefined;
+    return { locale: lang, tables: rows, buildId, state, candidateId: client?.ready?.buildId,
       safe: beforeSettings ?? safe(), confirming, ...progress, unverifiedBytes: progress?.totalBytes,
-      offline: offline.state.status === 'uncontrolled' ? 'pending' : offline.state.status };
+      runBytes, offline: status === 'uncontrolled' ? 'pending' : status };
   }
   function cancel() {
     sequence++;
@@ -328,12 +402,19 @@ function createReleaseController() {
       target?.focus({ preventScroll: true });
     }
     function onAction(action, value) {
+      if (action === 'download-run') void offline.prepare();
       if (action === 'download' && value) {
         const table = packages.get(value);
         if (!table) return;
+        const hadBase = offline.state.available;
         const pending = table.download();
         notify();
-        void pending.then(notify);
+        void pending.then(async ok => {
+          if (!ok && hadBase && packages.get(value) === table && !offline.state.available) {
+            await offline.verify();
+          }
+          notify();
+        });
       }
       if (action === 'check' || action === 'retry') void checkForUpdate();
       if (action === 'verify') permission?.resolve(true);
@@ -361,28 +442,50 @@ function createReleaseController() {
     signal?.addEventListener('abort', dispose, { once: true });
     root.addEventListener('close', dispose);
     paint();
-    if (pin && options.tables?.length && !manifest) {
+    if (pin && offered(options.tables).length && !manifest) {
       void afterPaint().then(() => {
         if (disposed || !digest || manifest) return;
         gettingManifest ??= loadManifest().catch(() => { /* Keep downloads unavailable. */ })
           .finally(() => { gettingManifest = null; notify(); });
       });
     }
-    if (offline.state.available) void offline.verify();
+    if (offline.state.available) {
+      const cinema = packages.get(CINEMA_PACKAGE_KEY);
+      const recheck = cinema?.status === 'ready';
+      void offline.verify().then(async ok => {
+        if (ok && recheck && packages.get(CINEMA_PACKAGE_KEY) === cinema) {
+          if (!await cinema.verify() && packages.get(CINEMA_PACKAGE_KEY) === cinema) await offline.verify();
+          notify();
+        }
+      });
+    }
     return { dispose, close() { binding.close(); dispose(); } };
   }
   return {
     buildId, afterPaint, cancel, checkForUpdate, activateReadyBuild, bindPanel,
     panelModel,
+    setEvidenceProvider(provider) { evidenceFor = provider; },
     offline: {
-      get state() { return offline.state; },
-      setRun(keys) { run = uniqueKeys(keys); offline.setRun(runKeys()); },
-      prepare: () => offline.prepare(), verify: () => offline.verify(), revoke: () => offline.revoke(),
+      get state() { return qualification(); },
+      get packageKeys() { return selection().packageKeys; },
+      setRun(keys) {
+        run = runKeys(mode, keys);
+        revision++;
+        packages.clear();
+        offline.setRun([...run]);
+      },
+      prepare: ({ userInitiated = false, auto = false } = {}) =>
+        !userInitiated && (auto || mode === 'tavern') && run.some(key => TABLE_PACKAGE_KEYS.includes(key))
+          ? Promise.resolve(false) : offline.prepare(),
+      verify: () => offline.verify(), revoke: () => offline.revoke(),
       status: () => offline.status(), invalidate: () => offline.invalidate(),
       table: (key, manifest) => offline.table(key, manifest),
     },
     setSafeForUpdate(value) { safety = value; notify(); },
     enter(next) {
+      if (mode && mode !== next) cancel();
+      revision++;
+      packages.clear();
       mode = next;
       safety = undefined;
       confirming = false;
@@ -393,11 +496,11 @@ function createReleaseController() {
 }
 
 const release = createReleaseController();
-const router = createHostRouter({ base, pin, prepareHost, release, onSuspend: release.cancel,
+const router = globalThis.document && createHostRouter({ base, pin, prepareHost, release, onSuspend: release.cancel,
   reverify: () => (globalThis.__SG_RELEASE__ ?? null) === pin,
   onTransition: () => requestAnimationFrame(() => requestAnimationFrame(() => release.afterPaint())),
 });
-void router.start().then(started => {
+if (router) void router.start().then(started => {
   if (started) return;
   const error = document.querySelector('body > [role="alert"]');
   if (!error) return;

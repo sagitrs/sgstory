@@ -39,13 +39,23 @@ function makeGraph(ctx) {
 const softEdges = { attack: 2, release: 1 };
 
 function recipe(id, overkill, short, act) {
-  const scale = short ? .65 : 1;
+  const table = typeof id === 'string' && (id.startsWith('forge.') || id.startsWith('dig.'));
+  const scale = short ? (table ? .4 : .65) : 1;
   function story(priority, ...parts) {
     return parts.map(([hz, length, peak, offset = 0, filter], i) => ({
       hz, length: length * scale, peak, offset: offset * scale, filter, priority: Math.max(1, priority - i),
+      ...(table && softEdges), table,
     }));
   }
   switch (id) {
+    case 'forge.drop': return story(3, [[142, 52], 155, .125], [480, 65, .085, 0, 'lowpass']);
+    case 'forge.hammer': return story(4, [1240, 92, .085], [3190, 56, .045], [2600, 25, .055, 0, 'highpass']);
+    case 'forge.steam': return story(2, [[4200, 1450], 210, .095, 0, 'bandpass']);
+    case 'dig.join': return story(3, [784, 65, .060], [1175, 100, .055, 42]);
+    case 'dig.plug': return story(3, [[196, 90], 78, .095], [720, 35, .065, 0, 'lowpass']);
+    case 'dig.collapse': return story(3, [[3400, 620], 64, .095, 0, 'bandpass'],
+      [[245, 80], 95, .075, 18], [880, 48, .055, 70, 'lowpass']);
+    case 'dig.deploy': return story(4, [294, 190, .085], [440, 165, .055, 25], [880, 135, .040, 65]);
     case 'combat.draw': return story(1, [[1500, 3200], 48, .050, 0, 'bandpass']);
     case 'combat.play': return story(1, [2100, 35, .050, 0, 'highpass'], [[330, 220], 38, .035]);
     case 'combat.cut1': return story(3, [[3900, 1100], 49, .090, 0, 'bandpass'], [[770, 360], 36, .055]);
@@ -194,7 +204,19 @@ function sweep(param, hz, start, end) {
 }
 
 // Check simultaneous sources at each onset, even when a whole sequence is scheduled at once.
-function reserve(voices, start, end, priority) {
+function reserve(bus, start, end, priority) {
+  const { voices } = bus;
+  // Table playback counts even disjoint future tails. Legacy sequences alone
+  // reserve by interval so long pre-scheduled Pantheon scores stay intact.
+  if (voices.size < 8) return true;
+  if (bus.tableMix) {
+    const ranked = [...voices].sort((a, b) => b.priority - a.priority || a.start - b.start);
+    // A legacy score may already have reserved more than eight future nodes.
+    for (const excess of ranked.slice(8)) excess.cancel(true);
+    if (ranked[7].priority > priority) return false;
+    ranked[7].cancel(true);
+    return true;
+  }
   const overlap = [...voices].filter(v => v.start < end && start < v.end);
   const victims = new Set();
   for (const at of [start, ...overlap.map(v => v.start)]) {
@@ -218,7 +240,8 @@ function schedule(bus, cue, part, pan) {
   const priority = cue.ambient ? -1 : part.priority;
   const start = cue.batch.base + (cue.delayMs + offset) / 1000;
   const end = cue.batch.base + (cue.delayMs + offset + length) / 1000;
-  if (!reserve(voices, start, end, priority)) return;
+  if (cue.table) bus.tableMix = true;
+  if (!reserve(bus, start, end, priority)) return;
   const source = filter ? ctx.createBufferSource() : ctx.createOscillator();
   const nodes = [source];
   const voice = { cue, start, end, priority, cancel };
@@ -227,6 +250,7 @@ function schedule(bus, cue, part, pan) {
     source.onended = null;
     for (const node of nodes) node.disconnect();
     voices.delete(voice);
+    if (!voices.size) bus.tableMix = false;
     cue.parts.delete(voice);
     cue.batch.voices.delete(voice);
     if (!cue.batch.voices.size) cue.batch.signal?.removeEventListener('abort', cue.batch.abort);
@@ -397,7 +421,7 @@ function makePage(doc, events, storage) {
     }
   }
   return {
-    owners, remove, unlock, setEnabled, batches: new WeakMap(),
+    owners, remove, unlock, setEnabled, batches: new WeakMap(), confirmed: new WeakSet(),
     get enabled() { return enabled; },
     get pageOnly() { return pageOnly; },
     get graph() { return graph; },
@@ -408,7 +432,8 @@ function makePage(doc, events, storage) {
 function makeBatch(ctx, now, signal) {
   const voices = new Set();
   function abort() {
-    for (const voice of voices) quietly(() => voice.cancel());
+    const immediate = [...voices].some(v => v.cue.table);
+    for (const voice of voices) quietly(() => voice.cancel(immediate));
   }
   return { base: ctx.currentTime, time: now(), voices, signal, abort };
 }
@@ -427,10 +452,12 @@ export function mountGameAudio({
   const owner = { onChange, clear };
   page.owners.add(owner);
 
-  function clear(immediate, ambientOnly = false) {
-    ambientBatches = new WeakMap();
+  function clear(immediate, ambientOnly = false, tag) {
+    if (tag === undefined) ambientBatches = new WeakMap();
     for (const voice of page.graph?.voices ?? []) {
-      if (voice.cue.owner === owner && (!ambientOnly || voice.cue.ambient)) quietly(() => voice.cancel(immediate));
+      const { cue } = voice;
+      if (cue.owner !== owner || (ambientOnly && !cue.ambient) || (tag !== undefined && tag !== cue.tag)) continue;
+      quietly(() => voice.cancel(immediate || cue.table));
     }
   }
   function setAmbientSuspended(value) {
@@ -439,18 +466,19 @@ export function mountGameAudio({
     if (ambientSuspended) clear(true, true);
   }
   function play(id, {
-    ambient = false, delayMs = 0, pan = 0, signal, reduced = false, overkill = false, short = false, act = 1,
+    ambient = false, delayMs = 0, pan = 0, signal, reduced = false, overkill = false, short = false, act = 1, owner: tag,
   } = {}) {
     if (disposed || !page.audible || signal?.aborted || (ambient && ambientSuspended)) return;
     if (id === 'bell-overkill') { id = 'bell'; overkill = true; }
     let parts = recipe(id, overkill, short, act);
     if (!parts.length) return;
+    const table = Boolean(parts[0].table);
     const bus = page.graph;
     const batches = ambient ? ambientBatches : page.batches;
     const batch = batches.get(signal) ?? makeBatch(bus.ctx, now, signal);
     // Pantheon already sends its single paper tap as a plain deal.
     if (reduced) {
-      if (id === 'pulse' || batch.confirmed) return;
+      if (id === 'pulse' || page.confirmed.has(signal)) return;
       id = 'confirm';
       parts = recipe(id);
     }
@@ -463,7 +491,7 @@ export function mountGameAudio({
       if (id === 'pulse' && foreground.has(cue.id)) return;
       if (cue.id === 'pulse' && foreground.has(id)) cue.abort();
     }
-    const cue = { id, owner, ambient, start, end, batch, delayMs, parts: new Set() };
+    const cue = { id, owner, tag, table, ambient, start, end, batch, delayMs, parts: new Set() };
     cue.abort = () => {
       for (const voice of cue.parts) quietly(() => voice.cancel());
     };
@@ -471,7 +499,7 @@ export function mountGameAudio({
       for (const part of parts) schedule(bus, cue, part, Math.max(-1, Math.min(1, pan)));
       if (!cue.parts.size) return;
       if (signal) batches.set(signal, batch);
-      if (reduced) batch.confirmed = true;
+      if (reduced && signal) page.confirmed.add(signal);
       if (!ambient && id === 'pulse') bus.lastPulse = time;
     }, cue.abort);
   }
@@ -496,6 +524,6 @@ export function mountGameAudio({
     get pageOnly() { return page.pageOnly; },
     unlock(event) { if (!disposed) page.unlock(event, open); },
     setEnabled(on) { if (!disposed) page.setEnabled(Boolean(on)); },
-    play, stop() { if (!disposed) clear(false); }, dispose,
+    play, stop(tag) { if (!disposed) clear(false, false, tag); }, dispose,
   };
 }

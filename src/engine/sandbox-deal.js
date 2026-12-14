@@ -8,6 +8,9 @@ import { encounterPreset } from '../worlds/encounter-presets.js';
 
 export const SANDBOX_SCHEMA = 'custom/3';
 export const SANDBOX_DEAL_RULES = 'sandbox-deal/1';
+export const SANDBOX_SCHEMA_V2 = 'custom/5';
+export const SANDBOX_DEAL_RULES_V2 = 'sandbox-deal/2';
+export const isSandboxDealSchema = schema => schema === SANDBOX_SCHEMA || schema === SANDBOX_SCHEMA_V2;
 const path = 'sandbox deal';
 const need = (ok, reason) => check(ok, path, reason);
 
@@ -42,6 +45,7 @@ export function sandboxPoolFromPreset(id) {
     [kind, preset.printingIds.filter(id => encounterPrinting(id).kind === kind).sort()])));
 }
 
+// The release rules change independently of the original deal stream.
 export function sandboxRng(seed) {
   need(validWorldSeed(seed), 'invalid seed');
   return (...domain) => createRng(JSON.stringify([SANDBOX_DEAL_RULES, ENCOUNTER_CATALOG_VERSION, seed, ...domain]));

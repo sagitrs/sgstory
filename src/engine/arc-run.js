@@ -1,5 +1,6 @@
 import { createTraveler, dispatchTraveler, previewJobSwitch, travelerTowerView } from './traveler-run.js';
 import { applyArcEffect, currentTowerNode, resolveTowerVerb, towerReachable, withArcPorts, withoutArcPorts } from './tower-run.js';
+import { G2c, isCupGameId, resolveCupVersion } from './cup-version.js';
 import { isDigCellAction } from './dwarven-vein-dig.js';
 import { inspectTowerPlay } from './tower-combat.js';
 import { custodyAfter, custodyBefore, custodyPending, custodyPorts, joinHeld, splitHeld } from './arc-custody.js';
@@ -12,11 +13,13 @@ import { getTravelerJob } from '../worlds/traveler-jobs.js';
 export { arcPublic, storyCopy } from './arc-read.js';
 
 const need = (ok, reason = 'wrongScene') => { if (!ok) throw Error(reason); };
+const v2 = { schema: 'worlds/10', rules: 'arc/2' };
+const kilnDepth = id => ['tower:21', 'tower:22', 'tower:23'].includes(id);
 const jobs = ['warrior', 'rogue'];
 const owners = [
   [custodyBefore, custodyAfter, ['act', 'job', 'nextDepth', 'held', 'pairs', 'kitId']],
   [escortBefore, escortAfter, ['contracts']],
-  [storyBefore, storyAfter, ['flags', 'deployment', 'spent', 'plays', 'letters', 'gains', 'notice']],
+  [storyBefore, storyAfter, ['flags', 'deployment', 'spent', 'plays', 'letters', 'gains', 'notice', 'toleranceXP']],
 ];
 const stamp = (s, intent) => ({ ...intent, campaignId: s.campaignId, revision: s.revision });
 const main = leg => leg?.routeKind === 'chronicle' && !leg.peaceful && !leg.transit && /^tower:2[1-9]$/.test(leg.depthId);
@@ -38,12 +41,18 @@ function plain(value, depth = 0) {
 
 function validate(s) {
   const { actor, meta, revision } = s;
-  need(s.schema === 'worlds/9' && s.rules === 'arc/1' && s.mode === 'arc' && validCampaignId(s.campaignId) &&
+  const leg = actor.activeLeg;
+  if (s.rules === v2.rules) {
+    need(s.schema === v2.schema);
+    integer(meta.toleranceXP, 'toleranceXP', 0, 100);
+    need(main(leg) && kilnDepth(leg.depthId) ? isCupGameId(meta.cupGameId) : meta.cupGameId === null, 'cupVersionConflict');
+  } else need(s.schema === 'worlds/9' && s.rules === 'arc/1' &&
+    !Object.hasOwn(meta, 'cupGameId') && !Object.hasOwn(meta, 'toleranceXP'));
+  need(s.mode === 'arc' && validCampaignId(s.campaignId) &&
     actor.campaignId === s.campaignId && actor.revision === revision && actor.seed === s.seed &&
     actor.initialJobId === s.initialJobId && jobs.includes(actor.equippedJobId) && !actor.ledgerHead.pendingEntries.length);
   integer(revision, 'revision', 0, MAX_WORLD_REVISION - 1);
   need(validWorldSeed(s.seed) && actor.schema === 'worlds/8' && actor.mode === 'traveler');
-  const leg = actor.activeLeg;
   const last = actor.milestones.at(-1);
   const count = actor.milestones.length - Number(main(leg) && leg.scene.kind === 'clear');
   need(meta.nextDepth === (count === 9 ? null : 'tower:' + (21 + count)));
@@ -78,9 +87,21 @@ export function arcTower(s) {
   return deepFreeze(travelerTowerView(bind(s, s.actor, true)));
 }
 
+export function cupDeparture(s, intent) {
+  return intent.type === 'VERB' && intent.verbId === 'embark' && s.actor.activeLeg === null &&
+    kilnDepth(intent.entityId) && intent.entityId === s.meta.nextDepth &&
+    (intent.selection?.routeKind ?? 'chronicle') === 'chronicle';
+}
+
 function prepare(s, input) {
   const intent = { ...input };
   const { type, op, verbId, entityId, selection } = intent;
+  const selectsCup = Object.hasOwn(intent, 'cupGameId');
+  const departure = cupDeparture(s, intent);
+  if (selectsCup || departure && s.rules === v2.rules) {
+    need(departure && selectsCup && Object.hasOwn(intent, 'selection') && isCupGameId(intent.cupGameId),
+      'cupVersionConflict');
+  }
   const p = s.meta.pending;
   const recall = type === 'RETURN' || type === 'VERB' && ['recall', 'return'].includes(verbId);
   if (p) need(type === 'ARC' && op === p.kind || recall && ['contract', 'deploy'].includes(p.kind), 'pendingChoice');
@@ -96,7 +117,7 @@ function prepare(s, input) {
       intent.confirmed = true;
     }
   } else if (type === 'VERB') {
-    shape(intent, ['type', 'verbId', 'entityId'], ['selection', 'confirmed'], 'verb');
+    shape(intent, ['type', 'verbId', 'entityId'], ['selection', 'confirmed', 'cupGameId'], 'verb');
     need(typeof verbId === 'string' && (entityId === null || typeof entityId === 'string'));
     if (verbId.startsWith('mg-')) need(!Object.hasOwn(intent, 'confirmed') &&
       (selection === undefined || isDigCellAction(verbId)), 'invalidSelection');
@@ -125,6 +146,11 @@ function prepare(s, input) {
     const q = type === 'VERB' ? resolveTowerVerb(tower, verbId, entityId, selection) : previewJobSwitch(actor, intent.jobId);
     if (!q.allowed && q.offers) throw Object.assign(Error(q.reasonKey), { offers: q.offers.map(card => card.id) });
     need(q.allowed, q.reasonKey);
+    // F22 and F23 record the selection but have no cup source or port.
+    if (selectsCup && entityId === 'tower:21') {
+      resolveCupVersion({ host: 'story', rules: { ...v2, cupGameId: intent.cupGameId },
+        opening: null, sourceId: q.params.routeId });
+    }
     confirm = !!q.requiresConfirm;
     readOnly = !!q.readOnly;
     if (type === 'SWITCH_JOB') {
@@ -195,7 +221,15 @@ function substep(s, input, receipts, record) {
       entries.push(...result.entries);
     }
   } else {
-    actor = dispatchTraveler(actor, quote.command, record);
+    // The outer journal owns the selection. Traveler still accepts worlds/8 commands only.
+    const { cupGameId, ...command } = quote.command;
+    actor = dispatchTraveler(actor, command, record);
+    if (cupGameId !== undefined) {
+      need(main(actor.activeLeg) && actor.activeLeg.depthId === command.entityId, 'cupVersionConflict');
+      meta.cupGameId = cupGameId;
+      if (s.rules === 'arc/1') meta.toleranceXP = 0;
+    }
+    if (!actor.activeLeg && s.rules === v2.rules) meta.cupGameId = null;
     entries = actor.ledgerHead.pendingEntries.at(-1).receipts;
   }
   actor = { ...withoutArcPorts(actor), revision: s.revision, ledgerHead: s.actor.ledgerHead };
@@ -218,6 +252,7 @@ function substep(s, input, receipts, record) {
   const split = splitHeld({ meta }, actor);
   Object.assign(meta, { held: split.held, pairs: split.pairs });
   const state = { ...s, actor: split.actor, meta };
+  if (Object.hasOwn(input, 'cupGameId')) Object.assign(state, v2);
   const tower = travelerTowerView(split.actor);
   const story = storyPending(state, tower, witness);
   meta.pending = (witness && (story?.kind === 'letter' ? story : custodyPending(state, tower, witness))) ??
@@ -230,7 +265,7 @@ function execute(s, intent, revision, record) {
   const capture = record && (event => events.push(event));
   let state = substep(s, intent, receipts, capture);
   while (!state.meta.pending && main(state.actor.activeLeg) && ['junction', 'map'].includes(state.actor.activeLeg.scene.kind)) {
-    const doors = towerReachable(travelerTowerView(state.actor));
+    const doors = towerReachable(travelerTowerView(bind(state, state.actor)));
     if (doors.length !== 1) break;
     const entityId = doors[0].id;
     need(seen.size < 11 && !seen.has(entityId), 'door cycle');
@@ -250,7 +285,12 @@ export function stepArc(s, cmd, record) {
   return execute(s, intent, revision + 1, record);
 }
 
-export function createArc(init) {
+export function createArc(init, options = {}) {
+  plain(options);
+  shape(options, [], ['rules', 'startCup'], 'arc options');
+  const { rules = 'arc/1' } = options;
+  const modern = rules === v2.rules;
+  need(modern || rules === 'arc/1' && !Object.hasOwn(options, 'startCup'), 'cupVersionConflict');
   plain(init);
   shape(init, ['campaignId', 'seed', 'initialJobId', 'start', 'loadout'], [], 'init');
   const { campaignId, seed, initialJobId, start, loadout } = init;
@@ -262,10 +302,16 @@ export function createArc(init) {
   const meta = { act: null, job: null, nextDepth: 'tower:21', pending: null, contracts: {}, held: [], pairs: [], kitId: null,
     flags: { helpedBardin: false, refitDone: false, refitId: null }, deployment: null, spent: [], plays: {}, letters: [], gains: [], notice: null };
   const state = { schema: 'worlds/9', rules: 'arc/1', mode: 'arc', campaignId, seed, initialJobId, actor, meta, revision: 0 };
+  const { startCup = start === 'quick' ? G2c : null } = options;
+  if (modern) {
+    need(start === 'camp' ? startCup === null : isCupGameId(startCup), 'cupVersionConflict');
+    Object.assign(state, v2);
+    Object.assign(meta, { cupGameId: null, toleranceXP: 0 });
+  }
   if (start === 'camp') {
     need(loadout.principal === 0 && loadout.activeKeepsake === null && lists.every(key => !loadout[key].length));
     return deepFreeze(state);
   }
   return execute(state, { type: 'VERB', verbId: 'embark', entityId: 'tower:21', confirmed: true,
-    selection: { routeKind: 'chronicle', loadout } }, 0).state;
+    ...(modern && { cupGameId: startCup }), selection: { routeKind: 'chronicle', loadout } }, 0).state;
 }

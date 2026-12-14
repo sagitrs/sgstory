@@ -1,12 +1,13 @@
 // CHROMIUM_BIN=... FONTCONFIG_FILE=... node tests/browser/card-lab.mjs [/external/screenshots]
 import { assertSandbox, expandExpert, monitorStoryReads, observedWrites as writes, sourceRoute } from './e4-sandbox.mjs';
 import assert from 'node:assert/strict';
+import { assertCreated, savedCustom, creationKey, customBytes, customKeyFor, defaultCup, installCustom } from './e5-codecs.mjs';
 import { execFileSync } from 'node:child_process';
 import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
-import { card, closeModal, control, install, modal, navigate, openSandbox, press, raw, ready, reload,
+import { card, closeModal, control, install, modal, navigate, openSandbox, press, ready, reload,
   target, text, viewport, waitModal } from './worlds.mjs';
 import { portalOrigin, watch } from '../fixtures/portal-origin.mjs';
 import { readyForAct3 } from '../fixtures/tower-act3-policy.js';
@@ -19,7 +20,8 @@ import { previewLabEndTurn } from '../../src/engine/lab-combat.js';
 import { createRng } from '../../src/engine/rng.js';
 import { sealTowerLedgerPages } from '../../src/engine/tower-serialize.js';
 import { LAB_CATALOG, labCard } from '../../src/worlds/lab-catalog.js';
-import { CUSTOM_SAVE_KEY as KEY, customCodec } from '../../src/ui/custom-storage.js';
+import { serializeCustom } from '../../src/engine/custom-serialize.js';
+import { CUSTOM_SAVE_KEY as KEY } from '../../src/ui/custom-storage.js';
 import { KILN_SAVE_KEY } from '../../src/ui/kiln-storage.js';
 import { SAVE_KEY } from '../../src/ui/storage.js';
 import { towerPageKey, WORLDS_SAVE_KEY, worldsTowerCodec } from '../../src/ui/tower-storage.js';
@@ -62,12 +64,11 @@ const setupPath = '/sgstory/' + SANDBOX_HREF.slice(2), campPath = '/sgstory/worl
 const camp = '[data-portal-camp]';
 const tap = (p, id) => press(p, control(id));
 const has = (p, selector) => p.evaluate(s => !!document.querySelector(s), selector);
-const save = p => raw(p, KEY);
-const saved = async p => customCodec.decode(await save(p)).run.state;
+const save = customBytes;
+const saved = savedCustom;
 const clean = async p => assert.deepEqual(await writes(p), [], 'storage mutation or IDB open during read-only UI');
 const clear = p => p.evaluate(() => { window.writes = []; });
-const setSlot = (p, state) => p.evaluate((key, bytes) => bytes === null ? localStorage.removeItem(key) : localStorage.setItem(key, bytes),
-  KEY, typeof state === 'string' ? state : state ? customCodec.encode(state) : null);
+const setSlot = installCustom;
 const phase = state => state.scene.kind === 'fight' ? 'combat' : state.scene.kind;
 async function load(p, path, selector) {
   const url = new URL(path, p.url).href;
@@ -106,16 +107,18 @@ const abandon = async p => { await settings(p); await tap(p, 'abandon'); };
 async function receipt(p, state, locale) {
   const href = new URL(campReturnHref(state.runId, state.revision), new URL('/sgstory/', p.url)).href;
   await p.until((href, s) => location.href === href && !!document.querySelector(s), href, camp);
-  const t = portalTranslator(locale);
-  assert.equal(await text(p, '.camp-status'), `${t('customReturn', t(state.scene.result))} · ${t('unchangedRow', state.scene.r)}`);
+  if (customKeyFor(state) === KEY) {
+    const t = portalTranslator(locale);
+    assert.equal(await text(p, '.camp-status'), `${t('customReturn', t(state.scene.result))} · ${t('unchangedRow', state.scene.r)}`);
+  }
   assert.deepEqual(await saved(p), state);
   // The E4 router may keep the publishing document alive at Camp.
   // Check that publication, then cold-read the receipt with a fresh ledger.
   const published = await writes(p);
   if (published.length) {
-    assert.deepEqual(published.filter(([type]) => type === 'storage'), [['storage', 'setItem', KEY]]);
+    assert.deepEqual(published.filter(([type]) => type === 'storage'), [['storage', 'setItem', customKeyFor(state)]]);
     assert.ok(published.every(([type, op, key]) => type === 'storage' ||
-      (op === 'put' ? key === KEY : op === 'open' && key === 'sgstory.save-coordinator')));
+      (op === 'put' ? [KEY, creationKey].includes(key) : op === 'open' && key === 'sgstory.save-coordinator')));
     await load(p, href, camp);
     assert.deepEqual(await saved(p), state);
   }
@@ -266,6 +269,7 @@ async function matrix(p, baseline) {
     await setSeed(p, 0); await clean(p);
     await p.tap(control('start-custom')); await ready(p, 'map');
     let state = await saved(p);
+    assertCreated(state);
     assert.deepEqual(state.lab, lab);
     await tap(p, 'node-1-0'); await ready(p, 'combat');
     state = step(state, ['node', 1, 0]);
@@ -379,7 +383,16 @@ async function matrix(p, baseline) {
     }
     await setSlot(p, state); await showRun(p, state);
     await abandon(p); await tap(p, 'confirm-custom');
-    await receipt(p, step(state, ['abandon']), locale); await snap('08-f20-receipt');
+    await receipt(p, step(state, ['abandon']), locale);
+    assert.equal(await p.evaluate(key => localStorage.getItem(key), KEY), null);
+
+    // Story reads v1 receipts. Replay the same actions on a real custom/3 run.
+    const legacy = JSON.parse(serializeCustom(state)).commands.reduce((run, op) => step(run, op),
+      createSandboxRun({ seed: 0, lab }));
+    assert.equal(legacy.schema, 'custom/3');
+    await setSlot(p, legacy); await showRun(p, legacy);
+    await abandon(p); await tap(p, 'confirm-custom');
+    await receipt(p, step(legacy, ['abandon']), locale); await snap('08-f20-receipt');
     await tap(p, 'camp-returns');
     assert.ok(await has(p, '[data-returns-group="custom"][data-return-highlight]'));
     assert.deepEqual(await isolated(p), baseline);
@@ -492,14 +505,14 @@ async function reverse(p) {
   await tap(p, 'start-custom'); await ready(p, 'map');
   const { runId } = await saved(p);
   const envelope = JSON.parse(await save(p));
-  assert.equal(envelope.snapshot, JSON.parse(customCodec.encode(createSandboxRun({ seed: base.seed, runId }))).snapshot);
-  assert.equal(JSON.parse(JSON.parse(await save(p)).snapshot).schema, 'custom/3');
+  assert.equal(envelope.snapshot, serializeCustom(createSandboxRun({ ...defaultCup, seed: base.seed, runId })));
+  assertCreated(JSON.parse(JSON.parse(await save(p)).snapshot));
 }
 
-async function race(a, b, first, second, { abort = false, terminalResult } = {}) {
+async function race(a, b, first, second, { abort = false, terminalResult, key = KEY } = {}) {
   const bytes = await save(a);
   await holdAdmission(a);
-  await observeTurns(a, abort, KEY); await observeTurns(b, abort, KEY);
+  await observeTurns(a, abort, key); await observeTurns(b, abort, key);
   for (const [p, trigger] of [[a, first], [b, second]]) {
     await trigger(p);
     await p.until(() => window.race.queued === 1 && document.querySelector('#game[data-save-pending]'));
@@ -509,7 +522,7 @@ async function race(a, b, first, second, { abort = false, terminalResult } = {})
   const conflicted = p => p.until(() => document.querySelector('.save-conflict')?.open);
   const publications = p => p.evaluate(() => window.race?.writes.length);
   if (abort) {
-    await a.until((key, bytes) => localStorage.getItem(key) !== bytes, KEY, bytes);
+    await a.until((key, bytes) => localStorage.getItem(key) !== bytes, key, bytes);
     const winner = await publications(a) ? a : b;
     assert.equal(await winner.evaluate(() => location.pathname), '/sgstory/custom.html');
     assert.ok(await has(winner, `${control('buy-class-card')}:enabled`));
@@ -549,9 +562,10 @@ async function races(a, b, baseline) {
       await clean(p);
     }
     const trigger = p => tap(p, replace ? 'confirm-custom' : 'start-custom');
-    const { winner, loser } = await race(a, b, trigger, trigger);
+    const { winner, loser } = await race(a, b, trigger, trigger, { key: creationKey });
     await ready(winner, 'map');
     const result = await saved(winner);
+    assertCreated(result);
     assert.deepEqual(result.lab, { ...lab, mechanicIds: winner === a ? ['verdict', 'margins'] : ['cadence'] });
     assert.equal(result.revision, 0);
     assert.notEqual(result.runId, state.runId);
@@ -624,6 +638,6 @@ try {
       `FONTCONFIG_FILE: ${process.env.FONTCONFIG_FILE ?? '(default)'}\n${run('fc-match', 'sans-serif')}\n${run('fc-match', 'sans-serif:lang=zh-cn')}\n` +
       `Viewports: ${sizes.map(size => size.join('x')).join(', ')}; locales: ${locales.join(', ')}\n${pngs.join('\n')}\n`);
   }
-  console.log(`Card Lab: owner flow, exact clipboard, custom/3 Lab-off start, isolated bytes, races, 48 geometry states${dir ? ' / 48 PNGs' : ''}; ` +
+  console.log(`Card Lab: owner flow, exact clipboard, Lab-off start, isolated bytes, races, 48 geometry states${dir ? ' / 48 PNGs' : ''}; ` +
     `${audit.length} allowlisted requests, no Chromium errors (${((performance.now() - clock) / 1000).toFixed(2)}s).`);
 } finally { await browser.close(); await server.close(); }

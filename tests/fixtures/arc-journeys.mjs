@@ -1,17 +1,19 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { makeArcJournal, arcPageKey } from '../../src/engine/arc-journal.js';
-import { towerEnvelopeFor, WORLDS_SAVE_KEY as key } from '../../src/ui/tower-storage.js';
+import { groupsFor, readBase } from '../../src/engine/arc-journal-v2.js';
+import { makeArcJournal, inspectArcSnapshot, listArcRefs } from '../../src/engine/arc-journal.js';
+import { towerEnvelopeFor, WORLDS_SAVE_KEY as key, WORLDS_SAVE_KEY_V2 as keyV2 } from '../../src/ui/story-envelope.js';
 import { createArcStore } from '../../src/ui/arc-storage.js';
 import { openChromium } from '../browser/chromium.mjs';
 import { portalOrigin } from './portal-origin.mjs';
 import { panelCase, sizes, locales } from './arc-panels.mjs';
 import { stageCase, STAGE_TEXTS, STAGE_ITEMS } from './arc-stage.mjs';
 
-export { key, sizes, locales };
+export { key, keyV2, sizes, locales };
 export const sha = () => execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 export const action = id => `[data-arc-action="${id}"]`;
 export const control = id => `[data-control="${id}"]`;
@@ -26,31 +28,99 @@ export function selected({ shard = '0/1' }, index) {
   return index % +match[2] === +match[1];
 }
 
-export function rootOf({ root }) {
+// Accept H.monitor().snapshot() directly. Keep the dormant root and even
+// unreachable parts in the evidence, but never use them as a fallback.
+const digest = raw => raw === null ? null : createHash('sha256').update(raw).digest('hex');
+const storyKey = id => id === key || id === keyV2 || id.startsWith(key + '.') || id.startsWith(keyV2 + '.');
+
+export function storyWitness(snapshot) {
+  const v2 = snapshot[keyV2], v1 = snapshot[key];
+  for (const raw of [v2, v1]) assert.ok(raw === null || typeof raw === 'string', 'unreadable Story root');
+  const parts = Object.entries(snapshot).filter(([id]) => id !== key && id !== keyV2 && storyKey(id)).sort();
+  const sha256 = Object.fromEntries([[key, v1], [keyV2, v2], ...parts].map(([id, raw]) => [id, digest(raw)]));
+  const keys = parts.map(([id]) => id);
+  const arc9 = keys.filter(id => id.startsWith(key + '.arc9.'));
+  const arc10 = keys.filter(id => id.startsWith(key + '.arc10.'));
+  const bases = arc10.filter(id => /\.base\.[^.]+$/.test(id));
+  const pages = arc10.filter(id => !bases.includes(id));
+  return { v1, v2, arc9, bases, pages, activeKey: v2 !== null ? keyV2 : v1 !== null ? key : null,
+    root: v2 === null ? v1 : v2, parts, sha256 };
+}
+
+// Historical {root, parts} fixtures always represent v1. A v2 fixture
+// explicitly carries both physical roots, including an absent v1.
+export function storySnapshot(bytes) {
+  const dual = Object.hasOwn(bytes, 'v2');
+  const v1 = dual ? bytes.v1 : bytes.root, v2 = dual ? bytes.v2 : null;
+  assert.equal(bytes.root, v2 === null ? v1 : v2, 'wrong active root');
+  return { ...Object.fromEntries(bytes.parts ?? []), [key]: v1, [keyV2]: v2 };
+}
+
+export function storyBytes(snapshot) {
+  const witness = storyWitness(snapshot);
+  const { root, parts } = witness;
+  return witness.v2 === null ? { root, parts } : witness;
+}
+
+export async function readStory(p) {
+  return storyBytes(await p.evaluate((one, two) => {
+    const v2 = localStorage.getItem(two);
+    const parts = Object.keys(localStorage).filter(k => k.startsWith(one + '.') || k.startsWith(two + '.'));
+    return { [two]: v2, [one]: localStorage.getItem(one), ...Object.fromEntries(parts.map(k => [k, localStorage.getItem(k)])) };
+  }, key, keyV2));
+}
+
+export const installStory = (p, fixture) => p.evaluate(snapshot => {
+  for (const [id, value] of Object.entries(snapshot)) if (value !== null) localStorage.setItem(id, value);
+}, storySnapshot(fixture));
+
+export function rootOf(bytes) {
+  const { root } = bytes;
   const { snapshot } = JSON.parse(root);
   const data = JSON.parse(snapshot);
-  assert.equal(data.schema, 'worlds/9', 'wrong Story save version');
-  assert.equal(data.rules, 'arc/1');
+  if (Object.hasOwn(bytes, 'v2')) assert.equal(root, bytes.v2 === null ? bytes.v1 : bytes.v2);
+  if (Object.hasOwn(bytes, 'v2') && bytes.v2 !== null) {
+    assert.equal(data.schema, 'worlds/10', 'wrong Story save version');
+    assert.equal(data.rules, 'arc/2');
+  } else {
+    assert.equal(data.schema, 'worlds/9', 'wrong Story save version');
+    assert.equal(data.rules, 'arc/1');
+  }
   assert.equal(root, towerEnvelopeFor(snapshot));
-  return data;
+  return inspectArcSnapshot(snapshot);
 }
 
 export function unpack(bytes) {
   const root = rootOf(bytes), parts = new Map(bytes.parts);
-  let hash = root.head;
-  const groups = [root.tail];
-  for (let i = root.count - 1; i >= 0; i--) {
-    const page = JSON.parse(parts.get(arcPageKey(root.init.campaignId, i, hash)));
-    groups.unshift(page.entries);
-    hash = page.prev;
+  const read = id => parts.get(id);
+  const groups = root.base ? groupsFor(readBase(root, read), read) : [];
+  return groups.concat(groupsFor(root, read)).flat();
+}
+
+// Match every attempted operation, including duplicates and failed writes.
+// Newly reachable immutable bytes must precede exactly one publication.
+export function verifyStoryWrite(before, after, operations) {
+  const old = storySnapshot(before), next = storySnapshot(after);
+  const root = rootOf(after), target = root.schema === 'worlds/10' ? keyV2 : key;
+  if (old[keyV2] !== null) assert.equal(target, keyV2);
+  const refs = listArcRefs(JSON.parse(after.root).snapshot, id => next[id]);
+  const expected = [];
+  for (const [id, raw] of refs) if (!Object.hasOwn(old, id)) expected.push([id, raw]);
+  if (root.base && old[keyV2] === null) {
+    assert.equal(root.base, digest(JSON.parse(old[key]).snapshot));
   }
-  return groups.flat();
+  expected.push([target, after.root]);
+  assert.deepEqual(next, { ...old, ...Object.fromEntries(expected) }, 'unexpected physical Story change');
+  const rows = operations.filter(row => row.key === null || storyKey(row.key));
+  assert.deepEqual(rows.map(({ op, key, before, after, success }) => [op, key, before, after, success]),
+    expected.map(([id, raw]) => ['setItem', id, old[id] ?? null, raw, true]), 'Story write sequence');
+  return { before: storyWitness(old), after: storyWitness(next), writes: rows };
 }
 
 export function project(api, bytes) {
   const root = rootOf(bytes), parts = new Map(bytes.parts);
   const store = createArcStore({ getItem: k => parts.get(k) ?? null }, api);
-  const { kind, state } = store.inspect(bytes.root);
+  const { kind, state } = store.inspect(Object.hasOwn(bytes, 'v2') ? bytes : { v1: bytes.root, v2: null });
   assert.equal(kind, 'arc', 'journal replay failed');
   const view = api.arcPublic(state);
   assert.equal(view.revision, root.revision);
@@ -63,13 +133,21 @@ export function project(api, bytes) {
 export function prefix(api, fixture, count, replace = null) {
   project(api, fixture);
   const journal = makeArcJournal(api), parts = [];
-  let live = journal.begin(rootOf(fixture).init);
+  const root = rootOf(fixture);
+  const modern = root.schema === 'worlds/10' && !root.base;
+  let live = journal.begin(root.init, modern ? { rules: root.rules, startCup: root.startCup } : undefined);
+  let v1 = modern ? fixture.v1 : null;
   for (const { command } of unpack(fixture).slice(0, count)) {
-    live = journal.append(live.verified, replace?.(live.state, command) ?? command);
+    const input = replace?.(live.state, command) ?? command;
+    if (live.state.schema === 'worlds/9' && input.cupGameId) v1 = towerEnvelopeFor(live.snapshot);
+    live = journal.append(live.verified, input);
     for (const p of live.pages) parts.push([p.key, p.bytes]);
   }
   assert.equal(live.state.revision, count);
-  return { root: towerEnvelopeFor(live.snapshot), parts, expected: api.arcPublic(live.state) };
+  const raw = towerEnvelopeFor(live.snapshot);
+  const bytes = live.state.schema === 'worlds/10'
+    ? storyBytes({ [key]: v1, [keyV2]: raw, ...Object.fromEntries(parts) }) : { root: raw, parts };
+  return { ...bytes, expected: api.arcPublic(live.state) };
 }
 
 // The small deterministic controller is served only to contract pages. Both
@@ -241,12 +319,7 @@ export function contract({ browser, baseURL, outDir }) {
       }
       return { root: towerEnvelopeFor(live.snapshot), parts, expected: api.arcPublic(live.state) };
     },
-    install: (page, fixture) => page.evaluate((key, { root, parts }) => {
-      for (const [k, v] of parts) localStorage.setItem(k, v);
-      if (root !== null) localStorage.setItem(key, root);
-    }, key, fixture),
-    read: page => page.evaluate(key => ({ root: localStorage.getItem(key),
-      parts: Object.entries(localStorage).filter(([k]) => k.startsWith(key + '.arc9.')) }), key),
+    install: installStory, read: readStory,
   };
 }
 
@@ -308,10 +381,10 @@ export async function context(h, suite) {
     return p;
   }
   async function load(p, fixture, entry = 'worlds.html#start', beforeNavigate) {
-    await p.evaluate((key, locale) => {
-      for (const k of Object.keys(localStorage)) if (k === key || k.startsWith(key + '.arc9.')) localStorage.removeItem(k);
+    await p.evaluate((key, keyV2, locale) => {
+      for (const k of Object.keys(localStorage)) if (k === key || k === keyV2 || k.startsWith(key + '.arc9.') || k.startsWith(key + '.arc10.')) localStorage.removeItem(k);
       localStorage.setItem('sgstory.locale.v1', locale);
-    }, key, p.locale);
+    }, key, keyV2, p.locale);
     if (fixture.root !== null) await h.install(p, fixture);
     if (beforeNavigate) await beforeNavigate(p);
     const installed = performance.now();
@@ -511,7 +584,8 @@ async function commit(h, ctx, p, previous, selector, op, picker = false) {
   }
   if (take || direct && !draft) assert.equal(await visible(p, control('confirm-verb')), false);
   else if (await visible(p, control('confirm-verb'))) await click(p, control('confirm-verb'));
-  await p.until((key, raw) => !document.querySelector('[data-save-pending]') && localStorage.getItem(key) !== raw, key, previous.bytes.root);
+  await p.until((one, two, raw) => !document.querySelector('[data-save-pending]') &&
+    (localStorage.getItem(two) ?? localStorage.getItem(one)) !== raw, key, keyV2, previous.bytes.root);
   const next = await checkpoint(h, ctx, p, { revision: previous.view.revision + 1 });
   const entries = unpack(next.bytes);
   assert.deepEqual(entries.slice(0, -1), unpack(previous.bytes));

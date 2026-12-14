@@ -18,7 +18,8 @@ import { KILN_SAVE_KEY } from '../../src/ui/kiln-storage.js';
 import { SAVE_KEY } from '../../src/ui/storage.js';
 import { WORLDS_SAVE_KEY as KEY, travelerCarryKey, worldsTravelerCodec } from '../../src/ui/traveler-storage.js';
 import * as arcApi from '../../src/engine/arc-run.js';
-import { createArcStore } from '../../src/ui/arc-storage.js';
+import { WORLDS_SAVE_KEY_V2 as KEY2 } from '../../src/ui/story-envelope.js';
+import { project, readStory } from '../fixtures/arc-journeys.mjs';
 import { createTraveler } from '../../src/engine/traveler-run.js';
 import { towerEnvelopeFor, towerPageKey, worldsTowerCodec } from '../../src/ui/tower-storage.js';
 import { carryTower } from '../../src/engine/tower-serialize.js';
@@ -31,7 +32,21 @@ export const card = id => `[data-card-id="${id}"]`;
 export const modal = '.worlds-sheet[open]';
 export const live = '[data-testid="story-live"]';
 export const text = (p, selector) => p.evaluate(s => document.querySelector(s)?.textContent.trim(), selector);
-export const raw = (p, key = KEY) => p.evaluate(k => localStorage.getItem(k), key);
+export const raw = (p, key) => key === undefined
+  ? p.evaluate((one, two) => localStorage.getItem(two) ?? localStorage.getItem(one), KEY, KEY2)
+  : p.evaluate(k => localStorage.getItem(k), key);
+
+export async function campStartKey(p, state, prior = null) {
+  const modern = state.schema === 'worlds/10';
+  assert.equal(state.schema, modern ? 'worlds/10' : 'worlds/9');
+  assert.equal(state.rules, modern ? 'arc/2' : 'arc/1');
+  if (modern) {
+    assert.equal(await raw(p, KEY), prior);
+    assert.equal(state.meta.cupGameId, null);
+    assert.equal(state.meta.toleranceXP, 0);
+  }
+  return modern ? KEY2 : KEY;
+}
 export const waitTravelerArt = (p, selector, ...keys) => p.until((selector, keys) => {
   const stands = [...document.querySelectorAll(selector)];
   return stands.length === keys.length && stands.every((node, index) => {
@@ -75,12 +90,10 @@ export const saved = async p => {
   const bytes = await raw(p);
   let head, campaignId, origin, schema;
   try { ({ ledgerHead: head, campaignId, origin, schema } = JSON.parse(JSON.parse(bytes).snapshot)); } catch { /* Let the codec handle recovery. */ }
-  if (schema === 'worlds/9') {
-    const pages = await p.evaluate(key => Object.fromEntries(Object.entries(localStorage)
-      .filter(([k]) => k.startsWith(key + '.arc9.'))), KEY);
-    const result = createArcStore({ getItem: k => pages[k] ?? null }, arcApi).inspect(bytes);
-    assert.equal(result.kind, 'arc');
-    return result.state;
+  if (schema === 'worlds/9' || schema === 'worlds/10') {
+    const disk = await readStory(p);
+    assert.equal(disk.root, bytes);
+    return project(arcApi, disk).state;
   }
   const keys = Array.from({ length: head?.pageCount ?? 0 }, (_, i) => towerPageKey(campaignId, i));
   if (origin?.kind === 'carry') {
@@ -106,7 +119,12 @@ export async function openPortal(p, section = 'chronicle') {
   let current = await p.evaluate(() => document.querySelector('[data-portal-section]')?.dataset.portalSection);
   const waitSection = id => p.until(id => document.querySelector('[data-portal-section]')?.dataset.portalSection === id, id);
   if (!current) {
-    await press(p, control('camp-portal'));
+    if (await p.evaluate(() => !!document.querySelector('[data-portal-camp="no-traveler"]'))) {
+      const buildings = '[data-camp-disclosure="buildings"]';
+      if (await p.evaluate(s => !document.querySelector(s).open, buildings)) await press(p, buildings + ' summary');
+      await press(p, control('hamlet-building-hearth-infirmary'));
+      await press(p, control('camp-register'));
+    } else await press(p, control('camp-portal'));
     await waitSection('chronicle');
     current = 'chronicle';
   }
@@ -189,13 +207,16 @@ export async function monitor(p) {
 }
 export const viewport = (p, width, height) => p.command('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
 export async function install(p, bytes, locale = 'en') {
-  await p.evaluate((key, value, langKey, lang, other) => {
+  let modern = false;
+  try { modern = JSON.parse(JSON.parse(bytes).snapshot).schema === 'worlds/10'; } catch { /* legacy recovery */ }
+  await p.evaluate((key, inactive, value, langKey, lang, other) => {
+    if (localStorage.getItem(inactive) !== null) localStorage.removeItem(inactive);
     for (const [id, raw] of Object.entries(other)) localStorage.setItem(id, raw);
     if (value === null) localStorage.removeItem(key);
     else localStorage.setItem(key, value);
     localStorage.setItem(langKey, lang);
     if (location.pathname.endsWith('/worlds.html')) history.replaceState(null, '', './worlds.html');
-  }, KEY, bytes, LOCALE_KEY, locale, { [KILN_SAVE_KEY]: legacyKilnExchange, [SAVE_KEY]: historicalCombat.raw });
+  }, modern ? KEY2 : KEY, modern ? KEY : KEY2, bytes, LOCALE_KEY, locale, { [KILN_SAVE_KEY]: legacyKilnExchange, [SAVE_KEY]: historicalCombat.raw });
 }
 
 export { watch };
@@ -355,7 +376,14 @@ async function main() {
       await assertOtherSlots(p);
       checkpoints++;
     }
-    const corrupt = '{ not a worlds save';
+    const unknown = '{ not a worlds save';
+    await install(p, unknown);
+    await reload(p, 'base');
+    assert.equal(await raw(p), unknown);
+    assert.deepEqual(await writes(p), []);
+    // Unknown generations are protected. Use an identifiable damaged
+    // arc/1 for the confirmed replacement path.
+    const corrupt = towerEnvelopeFor(JSON.stringify({ schema: 'worlds/9', rules: 'arc/1' }));
     await install(p, corrupt);
     await reload(p, 'base');
     assert.equal(await raw(p), corrupt);
@@ -367,7 +395,7 @@ async function main() {
     await p.tap(control('camp-recovery')); await p.tap(control('replace-rogue')); await ready(p, 'base');
     assert.match(JSON.parse(await raw(p)).revision, /^\d+(?:-\d+){3}$/);
     const replacement = await saved(p);
-    assert.equal(replacement.schema, 'worlds/9');
+    await campStartKey(p, replacement, corrupt);
     assert.equal(replacement.actor.equippedJobId, 'rogue');
     assert.equal(replacement.actor.base.treasury, 99);
     assert.equal(replacement.revision, 0);

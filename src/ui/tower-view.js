@@ -1,3 +1,4 @@
+import { tableVersionLabel } from './table-labels.js';
 import { minigameControl, minigameMarkup, minigameReceiptText, minigameText } from './minigame-view.js';
 import { attackDamage, decayTimedDebuffs, getEnemyIntent, resolveCardDefinition } from '../engine/effects.js';
 import { inspectTowerPlay, resolveTowerCardDef } from '../engine/tower-combat.js';
@@ -280,7 +281,7 @@ export function towerOutcome(state) {
   const last = routeOf(state)?.rows.at(-1);
   if (kind === 'map' && last?.receipt?.[0] === 'minigame') {
     const receipt = last.receipt[1];
-    return { minigame: receipt, event: { title: { en: minigameText('title', 'en', receipt.gameId), 'zh-CN': minigameText('title', 'zh', receipt.gameId) } },
+    return { minigame: receipt, event: { title: { en: tableVersionLabel(receipt.gameId, 'en'), 'zh-CN': tableVersionLabel(receipt.gameId, 'zh') } },
       text: { en: minigameReceiptText(receipt, 'en'), 'zh-CN': minigameReceiptText(receipt, 'zh') } };
   }
   const event = kind === 'district' && address ? currentTowerEvent(state) : kind === 'map' && last && [3, 6].includes(last.r) ?
@@ -496,7 +497,8 @@ export function towerMarkup(state, vm, { page, narrative, arcStage, arcArt, stor
   if (!leg) return hamletMarkup(state, vm, { page, narrative });
   const { scene } = leg, { kind } = scene;
   if (kind === 'minigame') {
-    const game = minigameMarkup(scene.view, locale, { story: true, gameId: scene.gameId });
+    const game = minigameMarkup(scene.view, locale, { story: true, gameId: scene.gameId, host: story?.table ?? { kind: 'story' },
+      ...story?.transition });
     return arcStage ? game.replace('</header>', () => arcStage + '</header>') : game;
   }
   if (phase === 'combat' && vm.storyBattle) {
@@ -523,6 +525,16 @@ export function towerMarkup(state, vm, { page, narrative, arcStage, arcArt, stor
   const svg = arcArt?.backdrop?.(arcArt.depth, 'tower');
   const background = svg ? `<span class="art backdrop" aria-hidden="true">${svg}</span>` : art(towerBackdrop(vm), 'backdrop');
   const block = (body, cls = '') => `<main class="stage ${cls}" data-testid="stage">${background}${body}</main>`;
+  if (arcStage && leg.world === 'kiln' && leg.routeKind === 'chronicle' && !leg.transit && !leg.peaceful &&
+      ['tower:21', 'tower:22', 'tower:23'].includes(leg.depthId)) {
+    const receipt = kind === 'map' && towerOutcome(state)?.minigame;
+    const xp = story?.toleranceXP;
+    const cue = receipt ? `<details data-story-table-result><summary>${esc(tableVersionLabel(receipt.gameId, locale))}</summary>
+      ${p(minigameReceiptText(receipt, locale))}</details>` :
+      Number.isInteger(xp) && towerMinigameEntry(state) === 'kiln-cup-duel/2' ?
+        `<p class="arc-note" data-tolerance-xp="${xp}">${locale === 'zh' ? '酒量' : 'Tolerance'} · ${xp} XP</p>` : '';
+    if (cue) arcStage = arcStage.replace('<div class="arc-stage-body">', match => match + cue);
+  }
   if (arcStage != null) return `<div style="grid-row:1/-1;display:flex;flex-direction:column;min-height:0;height:100%">
     ${hud}<main class="stage" data-testid="stage" data-arc="tower" style="min-height:0;flex:1;padding:0">
     ${background}<div data-arc-stage-host>${arcStage}</div></main></div>`;
@@ -563,7 +575,7 @@ export function towerMarkup(state, vm, { page, narrative, arcStage, arcArt, stor
     <div class="worlds-forecast" data-testid="worlds-forecast"><div data-forecast-lane="narrative" data-testid="forecast-narrative">${esc(narrative)}</div>
       <div data-forecast-lane="mechanics" data-testid="forecast-mechanics">${esc(vm.stillness ? t('restHint') : vm.entities.length ? t('gesture') : '')}</div></div>
     ${hand}${nav(...actions, gameId && button(minigameControl(gameId, 'enter'),
-      esc(minigameText('enter', locale, gameId)),
+      esc(tableVersionLabel(gameId, locale)),
       'class="minigame-entry" aria-haspopup="dialog"'), recall)}`;
 }
 

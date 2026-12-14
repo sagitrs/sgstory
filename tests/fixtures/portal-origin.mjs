@@ -76,8 +76,9 @@ const storyModules = [
       worlds-era-storage worlds-era-view worlds-era-story worlds-era-copy floor-pack-view portal-copy portal-routes portal-view custom-copy custom-storage relic-format reward-detail`)];
 const launcher = ['/assets/icon.svg', '/manifest.webmanifest', '/src/ui/styles/lifecycle.css', '/src/ui/styles/context.css',
   ...js('ui', `mode-launcher host-router mount-scope portal-routes asset-url presentation-life context-model context-view
-    release-panel release-client release-schema version-probe offline-run cache-protocol`)];
-const storyEntry = ['/src/ui/styles/entry.css',
+    release-panel release-client release-schema version-probe offline-run cache-protocol table-packages`)];
+const storyEntry = ['/src/ui/styles/entry.css', ...js('engine', 'arc-journal-v2 cup-version'),
+  ...js('ui', 'story-cup table-labels'),
   ...js('ui', 'story-lazy story-envelope arc-store-core camp-priority entry-shell story-host story-legacy')];
 const storyOnly = new Set([...arcModules, ...js('ui', 'worlds-app worlds-storage worlds-climb-view worlds-climb-story worlds-era-storage hamlet-view hamlet-storage tower-storage tower-view'),
   ...js('engine', 'world-expedition-serialize world-pool-serialize world-v3-serialize world-climb-serialize world-era-serialize')]);
@@ -96,10 +97,7 @@ const paths = {
     ...js('ui', 'custom-app custom-view custom-copy custom-storage lab-view lab-copy sandbox-pool-view sandbox-pool-copy sandbox-run-view'), ...js('engine', 'custom-run custom-serialize')]),
   '/tavern.html': new Set(['/tavern.html', '/assets/icon.svg', '/src/ui/styles/main.css', '/src/ui/styles/worlds.css', '/src/ui/styles/minigame.css',
     '/src/ui/styles/tavern.css', ...js('ui/components', 'primitives'),
-    ...js('ui', 'pantheon-art pantheon-audio pantheon-fx audio-bus'),
-    ...images('pantheon', `table-backdrop keeper-calm keeper-flushed keeper-reeling keeper-ko
-      brew-hermes brew-hecate brew-dionysus brew-ares brew-heracles brew-zeus brew-cupid cup-cloche cup-smashed
-      tarot-hermes tarot-hecate tarot-dionysus tarot-ares tarot-heracles tarot-zeus tarot-cupid tarot-back`),
+    ...js('ui', 'audio-bus'),
     ...images('cards', 'grit twin-cut cleave opening marked-cut riposte brace hold-fast shield-bash venom-blade deadly-flask viper-strike quick-shiv fan-of-knives blade-dance blur-step caltrops evasive-roll'),
     ...js('engine', `combat effects floor-pack-deal forge-overheat job-policy pantheon-cup-duel kiln-cup-duel dwarven-vein-dig dwarven-saboteur-duel lab-run-policy minigames rng run
       sandbox-deal sandbox-policy serialize tavern topology types world-climb-combat world-climb-events world-climb-map
@@ -122,16 +120,41 @@ for (const entry of ['/', '/index.html']) {
   paths[entry].add(entry);
 }
 
+// Index shares the Story entry shell. Keep host-only grants below the index copy.
+const hosts = ['/worlds.html', '/custom.html', '/tavern.html'];
+const hostApps = new Map([
+  ['/src/ui/worlds-app.js', '/worlds.html'], ['/src/ui/custom-app.js', '/custom.html'],
+  ['/src/ui/tavern-app.js', '/tavern.html'],
+]);
+const cinema = new Set([
+  ...js('ui', 'table-cinema pantheon-art pantheon-audio pantheon-fx'),
+  ...images('pantheon', `table-backdrop keeper-calm keeper-flushed keeper-reeling keeper-ko
+      brew-hermes brew-hecate brew-dionysus brew-ares brew-heracles brew-zeus brew-cupid cup-cloche cup-smashed
+      tarot-hermes tarot-hecate tarot-dionysus tarot-ares tarot-heracles tarot-zeus tarot-cupid tarot-back`),
+]);
+const tables = [
+  ...js('engine', 'cup-version'),
+  ...js('ui', 'cup-risk table-result forge-stage dig-stage table-labels table-motion audio-bus'),
+  ...['forge-stage', 'dig-stage', 'cup-cues', 'deployment'].map(name => `/src/ui/styles/${name}.css`),
+];
+for (const host of hosts) for (const path of tables) paths[host].add(path);
+for (const path of js('ui', 'tavern-lobby tavern-retry')) paths['/tavern.html'].add(path);
+for (const path of js('ui', 'story-table deployment-view'))
+  paths['/worlds.html'].add(path);
+paths['/custom.html'].add('/src/ui/sandbox-table.js');
+
 // The caller supplies the currently committed route and a phase-specific Set of
 // deployment-relative URLs (or Map to expected digests). Resolve at request time,
 // including worker sessions, so a later route change cannot reclassify a response.
-function releaseWatch(p, audit, release) {
-  const pending = new Map(), pins = new Map(), operations = new Map();
+function releaseWatch(p, audit, release, { pins = new Map(), operations = new Map() } = {}) {
+  const pending = trackResponses(p);
   let count = 0;
   p.on('Network.requestWillBeSent', event => {
     const { request, requestId, loaderId, initiator, type, timestamp, wallTime } = event;
     const { prefix, buildId, mode, phase, routeToken, workerTarget = null, operationId = null,
-      allow, tab = null } = typeof release === 'function' ? release(event) : release;
+      allowMap, allow: legacyAllow, tab = null } = typeof release === 'function' ? release(event) : release;
+    const allow = allowMap ?? legacyAllow;
+    if (allowMap !== undefined) assert.ok(allowMap instanceof Map && !legacyAllow, 'Expected phase allowMap');
     const url = new URL(request.url);
     const path = url.pathname.slice(prefix.length);
     const row = { requestId, loaderId, initiator, type, timestamp, wallTime, url: request.url,
@@ -146,13 +169,14 @@ function releaseWatch(p, audit, release) {
       (!version || version[1] === buildId) && (allow instanceof Set || allow instanceof Map) && allow.has(path),
     `Unexpected ${mode}/${phase} request: ${request.url}`);
     const operation = ['prepare', 'check', 'offline'].includes(phase);
-    assert.equal(!!operationId, operation, 'operationId required only for prepare/check/offline');
+    assert.ok(operation ? !!operationId : operationId === null, 'operationId required only for prepare/check/offline');
     if (operation) {
-      const scope = [prefix, phase, mode, routeToken, loaderId, workerTarget];
+      const scope = [prefix, buildId, phase, mode, routeToken, loaderId, workerTarget, tab];
+      if (allowMap) scope.push(new Map(allowMap));
       if (!operations.has(operationId)) operations.set(operationId, scope);
       assert.deepEqual(operations.get(operationId), scope, 'operation scope changed');
     } else {
-      const target = loaderId || workerTarget;
+      const target = workerTarget ? 'worker:' + workerTarget : 'loader:' + loaderId;
       const pin = prefix + buildId;
       if (!pins.has(target)) pins.set(target, pin);
       assert.equal(pins.get(target), pin, 'document pin changed');
@@ -160,6 +184,11 @@ function releaseWatch(p, audit, release) {
     pending.set(requestId, row);
     count++;
   });
+  return () => count;
+}
+
+function trackResponses(p) {
+  const pending = new Map();
   p.on('Network.requestServedFromCache', ({ requestId }) => {
     if (pending.has(requestId)) pending.get(requestId).cached = true;
   });
@@ -179,14 +208,14 @@ function releaseWatch(p, audit, release) {
       error: event.errorText });
     pending.delete(event.requestId);
   });
-  return () => count;
+  return pending;
 }
 
 // Source mode retains the original loader and audit format. A same-document
 // host switch may select its own allowlist explicitly after route commit.
-export function watch(p, { audit = [], release, route } = {}) {
-  if (release) return releaseWatch(p, audit, release);
-  const documents = new Map();
+export function watch(p, { audit = [], release, route, source, scopes } = {}) {
+  if (release) return releaseWatch(p, audit, release, scopes);
+  const documents = new Map(), preparing = new Map(), pending = source && trackResponses(p);
   let requests = 0;
   p.on('Network.requestWillBeSent', event => {
     const { loaderId, request, type, documentURL } = event;
@@ -194,21 +223,48 @@ export function watch(p, { audit = [], release, route } = {}) {
     if (type === 'Document') documents.set(loaderId, url.pathname);
     const from = documents.get(loaderId) ?? new URL(documentURL).pathname;
     const prefix = prefixOf(from);
+    const state = source?.(event);
+    const row = { from, prefix: source ? prefix + '/' : prefix || '/', path: url.pathname,
+      ...(source && { ...state, loaderId, requestId: event.requestId, type, timestamp: event.timestamp }) };
+
     // K Custom has no icon link. Chrome requests its implicit favicon at the
     // origin root even on the nested mount (also tracked by arc-combat-feel).
     if (type === 'Other' && event.initiator?.type === 'other' && request.method === 'GET' &&
         request.url === new URL('/favicon.ico', p.url).href && relativePath(from) === '/custom.html' &&
         new URL(documentURL).pathname === from) {
-      audit.push({ from, prefix: '/', path: url.pathname });
+      row.prefix = '/';
+      pending?.set(event.requestId, row);
+      audit.push(row);
       requests++;
       return;
     }
-    const mode = type !== 'Document' && route ? route(event) : relativePath(from);
+    const path = relativePath(url.pathname);
+    let mode = state?.mode ?? relativePath(from);
+    if (!source && type !== 'Document' && (hosts.includes(mode) || mode === '/' || mode === '/index.html')) {
+      // A history callback can still report index after Chrome canonicalizes Story.
+      const current = documentURL ? relativePath(new URL(documentURL).pathname) : mode;
+      if (route) {
+        mode = route(event);
+        if ((mode === '/' || mode === '/index.html') && current === '/worlds.html') mode = current;
+      } else {
+        // Older callers without a route ledger also see imports before history commits.
+        const target = hostApps.get(path);
+        if (target && event.initiator?.stack?.callFrames?.[0]?.url === url.origin + prefix + '/src/ui/mode-launcher.js')
+          preparing.set(loaderId, target);
+        if (preparing.get(loaderId) === current) preparing.delete(loaderId);
+        mode = preparing.get(loaderId) ?? (hosts.includes(current) ? current : mode);
+      }
+    }
+    const authorized = cinema.has(path)
+      ? hosts.includes(mode) && state?.committed === mode && state.routeKey &&
+        state.phase === 'table' && state.gameId === 'kiln-cup-duel/2'
+      : paths[mode]?.has(path);
     assert.ok(url.origin === new URL(p.url).origin && !url.search && !url.hash &&
       request.method === 'GET' && prefix === prefixOf(url.pathname) &&
-      paths[mode]?.has(relativePath(url.pathname)),
+      authorized,
     `Unexpected ${from} request: ${request.method} ${request.url}`);
-    audit.push({ from, prefix: prefix || '/', path: url.pathname });
+    pending?.set(event.requestId, row);
+    audit.push(row);
     requests++;
   });
   p.on('Network.loadingFailed', ({ blockedReason }) => assert.equal(blockedReason, undefined));

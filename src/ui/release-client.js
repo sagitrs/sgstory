@@ -1,5 +1,44 @@
 import { entryKeys, requireValid, validateBuildId, validateManifest, validateRelease } from './release-schema.js';
 import { createVersionProbe, decodeJson, deploymentRoot, fetchEntity, OfflineError } from './version-probe.js';
+import { CINEMA_PACKAGE_KEY, TABLE_PACKAGE_KEYS } from './table-packages.js';
+
+export const BASELINE_B_BUILD_ID = 'be895a3a2814a9e22fe88ebca10a0cd3f1ae24ee-7f896fc0b7d988bc7758cb3faea407f1e5c5936314d63e7263fec292aa60c6bf';
+export const BASELINE_B_MANIFEST_SHA256 = '8ee8d64d5a33424cc9470fd03828d5ad90b07f86e33ccb67a130c6105f6c087d';
+
+const baseline = pin => pin.buildId === BASELINE_B_BUILD_ID || pin.manifestSha256 === BASELINE_B_MANIFEST_SHA256;
+const verifiedGraphs = new WeakMap();
+
+function freezeGraph(value) {
+  if (value && typeof value === 'object') {
+    for (const child of Object.values(value)) freezeGraph(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+function e5Graph(pin, manifest) {
+  if (baseline(pin) || manifest.buildId !== pin.buildId) return false;
+  if (verifiedGraphs.has(manifest)) {
+    if (verifiedGraphs.get(manifest) !== pin.manifestSha256) return false;
+  } else validateManifest(manifest, pin.buildId);
+  const { entries } = manifest;
+  return Object.keys(entries).length === 18 && Object.hasOwn(entries, 'story-returns') &&
+    TABLE_PACKAGE_KEYS.every(key => Object.hasOwn(entries, key)) &&
+    entries['table-kiln-cup-duel'].optional.includes(entries[CINEMA_PACKAGE_KEY].entry);
+}
+
+// Evidence comes from an independent reader audit, never from the target graph.
+// expiresAt is UTC epoch milliseconds. Re-read revocation on every live guard.
+export function verifyDualGenCompatibility(pin, manifest, evidence) {
+  try {
+    if (!evidence || !same(pin, evidence) || typeof pin.manifestSha256 !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(pin.manifestSha256) || evidence.invalidated || evidence.expired ||
+        evidence.revoked || evidence.valid === false || ('expiresAt' in evidence &&
+          (!Number.isSafeInteger(evidence.expiresAt) || evidence.expiresAt <= Date.now()))) return false;
+    return ['worldsV1V2', 'customV1V2', 'replay', 'continuation'].every(key =>
+      Object.hasOwn(evidence.capabilities, key) && evidence.capabilities[key] === true) && e5Graph(pin, manifest);
+  } catch { return false; }
+}
 
 async function verify(bytes, digest, guard) {
   const hash = await globalThis.crypto.subtle.digest('SHA-256', bytes);
@@ -16,7 +55,7 @@ function same(a, b) {
 // refs and route with live state. The release client never receives slot data.
 export function createReleaseClient(options = {}) {
   const { base, buildId, manifestSha256, fetch, mode, observe, onWait, now, sleep,
-    onProgress = () => {}, safeForUpdate, acquire, compatible, prepareOffline,
+    onProgress = () => {}, safeForUpdate, acquire, evidenceFor, compatible, prepareOffline,
     authorizeRollback, location = globalThis.location, document = globalThis.document,
     worker = () => globalThis.navigator?.serviceWorker?.controller } = options;
   if (!buildId) return {
@@ -28,8 +67,9 @@ export function createReleaseClient(options = {}) {
   const root = deploymentRoot(base);
   const probe = createVersionProbe({ base: root, fetch, mode, observe, onWait, now, sleep });
   let checking, activating, candidate, navigationLease, disposed = false, status = 'idle';
-  const seen = new Map([[buildId, manifestSha256]]);
-  let latest = buildId;
+  const digests = new Map([[buildId, manifestSha256]]);
+  const seen = new Set([buildId]);
+  let latest = buildId, rollbackSource;
 
   function cancel() {
     checking?.abort();
@@ -51,14 +91,19 @@ export function createReleaseClient(options = {}) {
   async function published(signal, guard) {
     const pin = await probe(signal);
     guard();
-    const known = seen.get(pin.buildId);
+    const known = digests.get(pin.buildId);
     requireValid(known === undefined || known === pin.manifestSha256);
-    if (latest !== pin.buildId && seen.has(pin.buildId)) {
-      requireValid(authorizeRollback?.(latest, pin) === true);
-    }
-    latest = pin.buildId;
-    seen.set(latest, pin.manifestSha256);
+    requireValid(!baseline(pin));
+    digests.set(pin.buildId, pin.manifestSha256);
     return pin;
+  }
+
+  function approved(pin, manifest, rollbackFrom) {
+    // Only forward checks may delegate the entire policy to a legacy caller.
+    if ((rollbackFrom || evidenceFor || !compatible) &&
+        !verifyDualGenCompatibility(pin, manifest, evidenceFor?.(pin))) return false;
+    if (rollbackFrom && authorizeRollback?.(rollbackFrom, pin, manifest) !== true) return false;
+    return !compatible || compatible(pin, manifest) === true;
   }
 
   function resources(signal, guard) {
@@ -76,7 +121,9 @@ export function createReleaseClient(options = {}) {
       guard();
       await verify(data, pin.manifestSha256, guard);
       guard();
-      return validateManifest(decodeJson(data), pin.buildId);
+      const manifest = freezeGraph(validateManifest(decodeJson(data), pin.buildId));
+      verifiedGraphs.set(manifest, pin.manifestSha256);
+      return manifest;
     }
     async function assets(manifest, ids, report) {
       let index = 0, remaining = ids.reduce((n, id) => n + manifest.assets[id].bytes, 0);
@@ -114,9 +161,10 @@ export function createReleaseClient(options = {}) {
       const manifest = await reader.graph(pin);
       guard();
       const current = pin.buildId === buildId;
-      if (!current) requireValid(compatible?.(pin) === true);
+      const rollbackFrom = latest === pin.buildId ? rollbackSource : seen.has(pin.buildId) ? latest : null;
       await reader.assets(manifest, Object.keys(manifest.assets), true);
       guard();
+      if (!current || rollbackFrom) requireValid(approved(pin, manifest, rollbackFrom));
       if (!current && prepareOffline) {
         requireValid(await prepareOffline(pin, signal) === true);
         guard();
@@ -124,7 +172,11 @@ export function createReleaseClient(options = {}) {
       const final = await published(signal, guard);
       guard();
       requireValid(same(pin, final));
-      if (!current) candidate = { pin, manifest };
+      if (!current || rollbackFrom) requireValid(approved(pin, manifest, rollbackFrom));
+      if (!current) candidate = { pin, manifest, rollbackFrom };
+      latest = pin.buildId;
+      rollbackSource = rollbackFrom;
+      seen.add(latest);
       return current ? 'current' : 'ready';
     } catch (error) {
       return signal.aborted || error instanceof OfflineError ? 'offline' : 'invalid';
@@ -156,7 +208,7 @@ export function createReleaseClient(options = {}) {
     let lease, navigating = false;
     function guard() {
       requireValid(!task.signal.aborted && candidate === target && !document?.hidden &&
-        safeForUpdate?.() === true && lease.valid() === true && compatible(pin) === true);
+        safeForUpdate?.() === true && lease.valid() === true && approved(pin, manifest, target.rollbackFrom));
     }
     try {
       if (safeForUpdate?.() !== true || !acquire) return false;
@@ -174,11 +226,12 @@ export function createReleaseClient(options = {}) {
         ids.add(entry);
         for (const id of critical) ids.add(id);
       }
+      const selection = { entryKey, packageKeys: [...packageKeys] };
       const reader = resources(task.signal, guard);
       await reader.assets(manifest, [...ids], false);
       guard();
       if (prepareOffline) {
-        requireValid(await prepareOffline(pin, task.signal) === true);
+        requireValid(await prepareOffline(pin, task.signal, selection) === true);
         guard();
       }
       const final = await published(task.signal, guard);
@@ -189,7 +242,8 @@ export function createReleaseClient(options = {}) {
       const controller = worker();
       if (controller) {
         const message = { schema: 'cache-protocol/1', op: 'PIN', requestId: crypto.randomUUID(),
-          base: root, buildId: pin.buildId, manifestSha256: pin.manifestSha256, entryKey, packageKeys: [] };
+          base: root, buildId: pin.buildId, manifestSha256: pin.manifestSha256, entryKey,
+          packageKeys: options.pinWorker ? selection.packageKeys : [] };
         if (options.pinWorker) {
           requireValid(await options.pinWorker(controller, message, task.signal) === true);
           guard();

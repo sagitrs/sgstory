@@ -1,10 +1,11 @@
 import { towerMap } from '../engine/tower-run.js';
 import { storyFace, draftHint, effectiveFaceKey, upgradeComparison } from './arc-faces.js';
-import { eventLine, shopDelta, routeStrip, routeSummary } from './arc-route-copy.js';
+import { DEPLOY_GAME, detectDeploymentTrigger, projectDeploymentChoice, renderDeploymentTrigger } from './deployment-view.js';
+import { arcTableLabel, eventLine, shopDelta, routeStrip, routeSummary } from './arc-route-copy.js';
 import { legacyIntent, legacyModel } from './arc-legacy.js';
 import { cardVisual } from './components/card-visual.js';
 import * as relicFormat from './relic-format.js';
-import { deepFreeze, sameData } from '../engine/types.js';
+import { COMBAT_PHASES, deepFreeze, sameData } from '../engine/types.js';
 import { arcBackdrop, arcEnemy } from './arc-art.js';
 import { arcPanel, arcText, localeOf } from './arc-panels.js';
 import { arcStage, arcStageText } from './arc-stage.js';
@@ -104,7 +105,7 @@ function panelScreen(name, view, local, locale, persona, vm, leg, flow, bindings
 
 // Public9 leaves copy keys empty for native verbs. Resolve only display
 // text here. The original choice key still belongs to the controller.
-function nativeCopy(choice, vm) {
+function nativeCopy(choice, vm, view) {
   const { locale, event } = vm, t = towerTranslator(locale);
   const [verb, entity, option] = choice.key.split('/');
   const { args } = choice;
@@ -130,7 +131,10 @@ function nativeCopy(choice, vm) {
     }
     case 'rest': return choice.picker ? [t('upgrade')] : [t('rest'), t('healed', args.heal)];
     case 'pass': return [t('leaveNode')];
-    case 'mg-start': return [minigameText('enter', locale, entity)];
+    case 'mg-start': {
+      const table = arcTableLabel(view.depth, view.row, choice.intent?.entityId, locale);
+      return [table ? local('Play ', '进入') + table : minigameText('enter', locale, entity)];
+    }
     case 'return': return [t('finishReturn')];
     case 'next-floor': return [t('onwardCamp')];
     case 'freight': return [t('freight'), vm.item(entity).name];
@@ -148,11 +152,13 @@ function nativeCopy(choice, vm) {
   }
 }
 
-function publicRoute(leg, tower, { depth, row, contract }, locale) {
+function publicRoute(leg, tower, { depth, row, contract, doors, choices }, locale) {
   if (leg?.routeKind !== 'chronicle' || leg.peaceful || leg.transit || !/^tower:2[1-9]$/.test(leg.depthId)) return null;
   const rows = Number.isInteger(row) ? towerMap(tower).slice(row, row + 2).map(nodes =>
     ({ row: nodes[0]?.r, types: nodes.map(node => node.type) })) : [];
-  return { depth, row, contract, rows, locale };
+  const table = row === 6 && /^tower:2[123]$/.test(depth) && choices.find(c => c.args?.gameId &&
+    doors.some(d => d.type === 'minigame' && d.id === c.intent?.entityId));
+  return { depth, row, contract, rows, locale, gameId: table?.args?.gameId };
 }
 
 function transition({ pending, depth }, locale) {
@@ -257,7 +263,7 @@ function stageScreen(view, local, vm, copy, flow) {
         args: { ...choice.args, shortfall: Math.max(0, gold - vm.view.gold) } };
     }
     if (choice.titleKey) return choice;
-    const [title, body] = nativeCopy(choice, vm);
+    const [title, body] = nativeCopy(choice, vm, view);
     if (!title) return choice;
     const titleKey = choice.key.startsWith('pass/') ? 'leave' : 'title/' + choice.key;
     const bodyKey = choice.bodyKey || (body ? 'body/' + choice.key : '');
@@ -313,8 +319,54 @@ function stageScreen(view, local, vm, copy, flow) {
   return stage;
 }
 
+// W3 retains this callback from the armed screen until the matching commit.
+// A restored combat screen has no callback and cannot replay an opening.
+function openingHook({ campaignId, revision }, leg, deployment, locale) {
+  let used = false;
+  return ({ state, receipts, signal, replay = false }) => {
+    if (used || signal?.aborted || replay || state?.campaignId !== campaignId ||
+        state.revision !== revision + 1 || state.meta.deployment !== null) return null;
+    const next = state.actor.activeLeg, fight = next?.scene;
+    if (next?.legId !== leg.legId || next.depthId !== leg.depthId || next.routeKey !== leg.routeKey ||
+        fight.kind !== 'fight' || fight.combat.phase !== COMBAT_PHASES.PLAYER ||
+        fight.combat.turn !== 1 || fight.inputs.length) return null;
+    const trigger = detectDeploymentTrigger({ deployment, receipts, fight, locale });
+    if (!trigger) return null;
+    used = true;
+    return deepFreeze({ ...trigger, html: renderDeploymentTrigger(trigger) });
+  };
+}
+
+function deploymentFlow(flow, bindings, view, tower, meta, locale, receipts) {
+  if (view.pending?.kind === 'deploy') flow.deploymentChoice = null;
+  const leg = tower.activeLeg;
+  if (view.depth !== 'tower:22' || leg?.depthId !== view.depth || leg.routeKind !== 'chronicle' ||
+      leg.peaceful || leg.transit || !['kiln:year10', 'kiln:rebel1'].includes(leg.routeId)) return;
+  const rows = tower.chronicleLedger.routes[leg.routeKey].rows;
+  const audit = view.pending?.kind === 'deploy' ? rows.at(-1) : rows.find(row => row.r === 6);
+  if (!audit?.done || audit.r !== 6 || audit.gameId !== DEPLOY_GAME || audit.receipt?.[0] !== 'minigame') return;
+  const entry = audit.receipt[1];
+  if (entry?.gameId !== DEPLOY_GAME || !['gold-vein', 'minor-ore'].includes(entry.outcome) ||
+      entry.r !== audit.r || entry.col !== audit.col) return;
+  const node = towerMap(tower)[5][audit.col];
+  if (!node || (entry.sourceNodeId != null && entry.sourceNodeId !== node.id)) return;
+  const key = [leg.routeKey, node.id, DEPLOY_GAME].join('/');
+  if (view.pending?.key === key && meta.pending?.kind === 'deploy' && meta.pending.key === key &&
+      meta.notice === 'deploy' && view.notice === 'deploy') {
+    flow.deploymentChoice = projectDeploymentChoice({ locale, leg, audit, pending: view.pending,
+      deployment: meta.deployment, spent: meta.spent, notice: meta.notice });
+  }
+  const armed = Object.hasOwn(meta, 'deployment') ? meta.deployment :
+    receipts.find(r => r.source === 'story' && r.kind === 'deploy')?.data;
+  if (armed?.key === key && meta.spent.includes(key)) {
+    const deployment = { key, pick: armed.pick };
+    flow.deploymentBadge = deployment;
+    bindings.takeDeploymentTrigger = openingHook(view, leg, deployment, locale);
+  }
+}
+
 export function presentArc({ api, state, local = {}, locale = 'zh', persona, page = 0, narrative = '', subhand, story,
-  memories = [], routeMotion = null, publicView, towerView }) {
+  memories = [], receipts = [], routeMotion = null, publicView, towerView }) {
   locale = localeOf(locale);
   if (state === null) return panelScreen('start', null, local, locale, persona, null, null, { memories });
   const view = publicView ?? api.arcPublic(state), tower = towerView ?? api.arcTower(state);
@@ -378,7 +430,11 @@ export function presentArc({ api, state, local = {}, locale = 'zh', persona, pag
   const combat = vm.phase === 'combat';
   const native = !view.pending && (combat || vm.phase === 'minigame');
   const flow = { route };
-  if (!native) stageFlow(flow, view, vm, local, api, state);
+  if (!native) {
+    stageFlow(flow, view, vm, local, api, state);
+    if (state.meta && (view.pending?.kind === 'deploy' || state.meta.deployment || receipts.length))
+      deploymentFlow(flow, bindings, view, tower, state.meta, locale, receipts);
+  }
   if (flow.rest) bindings.verifyRest = (choice, result) => flow.rest.direct &&
     pureRest(view, choice, flow.rest.before, vm.view.maxHP, result) && result.params.heal === flow.rest.heal;
   const stage = native ? { html: '', actions: {} } : stageScreen(view, local, vm, api.storyCopy, flow);

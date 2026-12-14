@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { openChromium } from './chromium.mjs';
 import { holdAdmission, observeTurns } from './r3-races.mjs';
 import { card, closeModal, control, install, modal, monitor, navigate, openPortal, openSandbox, press, raw,
-  ready, reload, saved, target, text, viewport, waitModal, writes } from './worlds.mjs';
+  ready, reload, campStartKey, saved, target, text, viewport, waitModal, writes } from './worlds.mjs';
 import { watchHosts } from './e4-navigation.mjs';
 import { portalOrigin } from '../fixtures/portal-origin.mjs';
 import { at, crossMix, fight, inHand, serve, start, until } from '../fixtures/custom-policy.js';
@@ -22,6 +22,7 @@ import { CUSTOM_SAVE_KEY, customCodec } from '../../src/ui/custom-storage.js';
 import { towerPageKey, WORLDS_SAVE_KEY, worldsTowerCodec } from '../../src/ui/tower-storage.js';
 import { campReturnHref, SANDBOX_HREF, TAVERN_HREF } from '../../src/ui/portal-routes.js';
 import { portalTranslator } from '../../src/ui/portal-copy.js';
+import { WORLDS_SAVE_KEY_V2 } from '../../src/ui/story-envelope.js';
 import { SAVE_KEY } from '../../src/ui/storage.js';
 import { KILN_SAVE_KEY } from '../../src/ui/kiln-storage.js';
 
@@ -161,9 +162,9 @@ async function seed(p, story, custom, locale = 'en') {
   await p.evaluate(pages => { for (const [key, bytes] of Object.entries(pages)) localStorage.setItem(key, bytes); }, snapshot.pages);
   await setCustom(p, custom);
 }
-const isolated = p => p.evaluate((story, slots) => Object.fromEntries([...Object.keys(localStorage)].sort()
-  .filter(key => key.startsWith(`${story}.page.`) || key.startsWith(`${story}.carry8.`) || slots.includes(key)).map(key => [key, localStorage.getItem(key)])),
-WORLDS_SAVE_KEY, [WORLDS_SAVE_KEY, SAVE_KEY, KILN_SAVE_KEY]);
+const isolated = p => p.evaluate((roots, slots) => Object.fromEntries([...Object.keys(localStorage)].sort()
+  .filter(key => roots.some(root => key === root || key.startsWith(root + '.')) || slots.includes(key)).map(key => [key, localStorage.getItem(key)])),
+[WORLDS_SAVE_KEY, WORLDS_SAVE_KEY_V2], [SAVE_KEY, KILN_SAVE_KEY]);
 async function assertCamp(p, identity, locale) {
   const t = portalTranslator(locale);
   assert.deepEqual(await p.evaluate(() => {
@@ -489,10 +490,10 @@ async function reentry(p, other) {
   await click(p, 'start-warrior'); await p.settled();
   assert.equal(await locationOf(p), '/sgstory/worlds.html#portal/echo');
   const created = await saved(p);
-  assert.equal(created.schema, 'worlds/9');
+  const publishedKey = await campStartKey(p, created);
   assert.equal(created.actor.schema, 'worlds/8');
   assert.equal(created.actor.activeLeg, null); assert.equal(created.revision, 0);
-  assert.deepEqual((await writes(p)).filter(([store]) => store === 'storage'), [['storage', 'setItem', WORLDS_SAVE_KEY]]);
+  assert.deepEqual((await writes(p)).filter(([store]) => store === 'storage'), [['storage', 'setItem', publishedKey]]);
 
   const broken = '{unreadable Story';
   await install(p, broken, 'en'); await open(p, 'worlds.html#camp', campSelector);

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createCustomRun, isInstantPlaytest } from '../../src/engine/custom-run.js';
+import { G1c, G2c, P1, cupPairForPrintingId, isCupPrintingId } from '../../src/engine/cup-version.js';
+import { createCustomRun, isInstantPlaytest, isSandboxV2 } from '../../src/engine/custom-run.js';
 import { encounterEndpoint, encounterPrinting } from '../../src/worlds/encounter-catalog.js';
 import { DEFAULT_ENCOUNTER_PRESET_ID } from '../../src/worlds/encounter-presets.js';
 import { LEGACY_DIG_PRINTING, MINIGAME_PRINTINGS } from '../../src/worlds/minigame-printings.js';
@@ -43,10 +44,14 @@ test('exact defaults feed the real creator for both maps and the Forge table', (
       lane, hero, seedText: '', pool, lab,
       mix: { enabled: false, jobIds: ['rogue', 'warrior'], includeLocal: true },
       printingId: instantPlaytest ? forge : null, instantPlaytest,
+      cupGameId: G2c, schema: 'custom/5', rules: 'sandbox-deal/2',
       needsReplaceConfirm: false, canStart: true, disabledReason: null,
     });
-    const run = createCustomRun({ heroId: start.hero, seed: 42, pool: start.pool, lab: start.lab },
-      { instantPlaytest: start.instantPlaytest });
+    const run = createCustomRun({ heroId: start.hero, seed: 42, pool: start.pool, lab: start.lab,
+      schema: start.schema, rules: start.rules, cupGameId: start.cupGameId },
+    { instantPlaytest: start.instantPlaytest });
+    assert.equal(isSandboxV2(run), true);
+    assert.equal(run.cupGameId, G2c);
     assert.equal(run.heroId, hero);
     assert.equal(isInstantPlaytest(run), instantPlaytest);
     assert.equal(run.scene.kind, instantPlaytest ? 'minigame' : 'map');
@@ -104,10 +109,21 @@ test('practice uses only current playtest printings, independent of regular pool
   draft.pool.normal = draft.pool.boss = [];
   for (const { id } of MINIGAME_PRINTINGS) {
     draft.printingId = id;
+    draft.cupGameId = isCupPrintingId(id) ? cupPairForPrintingId(id).gameId : G2c;
     const start = projectStart(draft);
-    assert.equal(start.canStart, true);
+    assert.equal(start.canStart, true, id);
+    assert.equal(start.cupGameId, draft.cupGameId);
     assert.deepEqual(start.pool, { normal: [], elite: [], event: [id], boss: [] });
   }
+  // Explicit legacy direct play needs the matching creation-boundary choice.
+  draft.cupGameId = G2c;
+  draft.printingId = P1;
+  const mismatch = projectStart(draft);
+  assert.equal(mismatch.canStart, false);
+  assert.ok(mismatch.disabledReason.en && mismatch.disabledReason['zh-CN']);
+  draft.cupGameId = G1c;
+  assert.equal(projectStart(draft).canStart, true);
+  draft.cupGameId = G2c;
   draft.pool = structuredClone(initialPool());
   for (const id of [null, '', 'missing', LEGACY_DIG_PRINTING, draft.pool.elite[0], draft.pool.event[0]]) {
     draft.printingId = id;

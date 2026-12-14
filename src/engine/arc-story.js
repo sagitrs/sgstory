@@ -1,4 +1,5 @@
 import { DWARVEN_VEIN_DIG_V2 } from './dwarven-vein-dig.js';
+import { G2c, resolveCupVersion } from './cup-version.js';
 import { resolveCardDefinition } from './effects.js';
 import { canAcquire, canEmbark, canOffer, classifyCard, classifyCardInstance, storyCardDefinition } from './job-policy.js';
 import { towerMap, towerMinigameEntry, towerReachable } from './tower-run.js';
@@ -71,13 +72,23 @@ function originals(meta, leg) {
   });
 }
 
-export function storyPorts({ meta }) {
-  return { floor, draft, opening({ activeLeg: leg }) {
+export function storyPorts({ meta, actor, schema, rules }) {
+  const active = actor?.activeLeg;
+  const ports = { floor, draft, opening({ activeLeg: leg }) {
     const pick = belly(leg) ? meta.deployment?.pick : null;
     const id = meta.flags.refitId;
     return { block: pick === 'block' ? 6 : 0, energy: pick === 'energy' ? 1 : 0,
       refitId: belly(leg) && id && originals(meta, leg).includes(id) ? id : null };
   } };
+  if (rules === 'arc/2' && main(active) && active.depthId === 'tower:21') {
+    const { cupGameId, toleranceXP: xpStart } = meta;
+    need(first(active) && active.world === 'kiln' && Number.isInteger(xpStart) && xpStart >= 0 && xpStart <= 100,
+      'cupVersionConflict');
+    const pair = resolveCupVersion({ host: 'story', rules: { schema, rules, cupGameId }, opening: null, sourceId: active.routeId });
+    ports.rules = rules;
+    ports.cup = Object.freeze({ ...pair, xpStart });
+  }
+  return ports;
 }
 
 const ore = entry => entry?.gameId === DWARVEN_VEIN_DIG_V2 && ['gold-vein', 'minor-ore'].includes(entry.outcome);
@@ -163,9 +174,29 @@ function signature(plays, job) {
     (job === 'warrior' ? 'breaching-blow' : 'neutralize');
 }
 
-export function storyAfter({ before: { state: { meta }, tower, intent, node }, actor, entries }) {
+function foldCupXP({ state, tower, node }, entries, patch) {
+  const leg = tower.activeLeg;
+  if (state.rules !== 'arc/2' || !first(leg) || leg.scene.kind !== 'minigame' || leg.scene.gameId !== G2c) return;
+  const audits = entries.filter(e => e.kind === 'minigame');
+  if (!audits.length) return;
+  const [audit] = audits;
+  const { xpStart, xpGain, xpEnd, playerTipsy, outcome } = audit;
+  need(audits.length === 1 && audit.revision === state.revision + 1 && audit.legId === leg.legId &&
+    audit.gameId === G2c && state.meta.cupGameId === G2c && node && audit.sourceNodeId === node.id &&
+    audit.r === 6 && leg.scene.r === 6 && audit.col === leg.scene.col &&
+    ['win', 'draw', 'passout', 'points-loss', 'forfeit'].includes(outcome) &&
+    xpStart === state.meta.toleranceXP && xpStart === leg.scene.view.xpStart &&
+    Number.isInteger(xpStart) && xpStart >= 0 && xpStart <= 100 && Number.isSafeInteger(playerTipsy) && playerTipsy >= 0 &&
+    xpGain === (outcome === 'forfeit' ? 0 : Math.min(100 - xpStart, playerTipsy)) && xpEnd === xpStart + xpGain,
+    'invalid cup settlement');
+  patch.toleranceXP = xpEnd;
+}
+
+export function storyAfter({ before, actor, entries }) {
+  const { state: { meta }, tower, intent, node } = before;
   const leg = tower.activeLeg, next = actor.activeLeg;
   const patch = {}, receipts = [];
+  foldCupXP(before, entries, patch);
   const gains = entries.flatMap(({ kind, spoil }) => kind === 'loot' && ['relic', 'keepsake'].includes(spoil.kind) &&
     towerRelicDefinition(spoil.relicId) ? [spoil.relicId] : []);
   const inline = (meta.notice || meta.gains.length) && intent.verbId === 'select-node' && main(leg) && towerReachable(tower).length === 1;

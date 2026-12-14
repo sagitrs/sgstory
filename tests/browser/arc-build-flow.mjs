@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import * as api from '../../src/engine/arc-run.js';
 import { fixture, FORMAL_STATES } from '../fixtures/arc-build-flow.mjs';
-import { key, project, ready, rootOf, unpack } from '../fixtures/arc-journeys.mjs';
+import { key, keyV2, readStory as read, storySnapshot, storyBytes, verifyStoryWrite, project, ready, rootOf, unpack } from '../fixtures/arc-journeys.mjs';
 import { portalOrigin, watch } from '../fixtures/portal-origin.mjs';
 import { openChromium } from './chromium.mjs';
 
@@ -49,27 +49,30 @@ export async function configure(p, sample) {
   return p;
 }
 
-function install(k, bytes, prefs) {
-  if (bytes) {
+function install(k, v2, snapshot, prefs) {
+  if (snapshot) {
     localStorage.clear();
-    for (const [id, value] of bytes.parts) localStorage.setItem(id, value);
-    if (bytes.root) localStorage.setItem(k, bytes.root);
+    for (const [id, value] of Object.entries(snapshot)) if (value !== null) localStorage.setItem(id, value);
     for (const [id, value] of Object.entries(prefs)) localStorage.setItem(id, value);
   }
   window.arcWrites = [];
+  window.storyOperations = [];
   for (const op of ['setItem', 'removeItem', 'clear']) {
     const native = Storage.prototype[op];
     Storage.prototype[op] = function (...args) {
+      const id = op === 'clear' ? null : args[0];
+      if (this !== localStorage || !(id === null || id === k || id === v2 ||
+        id.startsWith(k + '.') || id.startsWith(v2 + '.'))) return native.apply(this, args);
+      const before = id === null ? { ...this } : this[id] ?? null;
       const result = native.apply(this, args);
-      if (this === localStorage && (op === 'clear' || args[0] === k || args[0]?.startsWith(k + '.arc9.')))
-        arcWrites.push([op, args[0]]);
+      arcWrites.push([op, args[0]]);
+      storyOperations.push({ op, key: id, before, after: id === null ? {} : this[id] ?? null, success: true });
       return result;
     };
   }
 }
 
-export const read = p => p.evaluate(k => ({ root: localStorage.getItem(k),
-  parts: Object.entries(localStorage).filter(([id]) => id.startsWith(k + '.arc9.')).sort() }), key);
+export { read };
 const writes = p => p.evaluate(() => window.arcWrites);
 const settle = p => p.evaluate(async () => {
   await document.fonts.ready;
@@ -84,14 +87,14 @@ export async function load(p, source, opts = {}) {
   const resetAt = performance.now();
   const f = typeof source === 'string' ? await fixture(source, opts) : source;
   const { locale, prefix, mode } = p.sample;
-  const bytes = opts.peer ? null : { root: f?.root ?? null, parts: f?.parts ?? [] };
+  const bytes = opts.peer ? null : storyBytes(storySnapshot(f ?? { root: null, parts: [] }));
   if (bytes?.root) project(api, bytes);
   const prefs = { 'sgstory.locale.v1': locale, 'sgstory.combat.pace.v1': opts.pace ?? 'standard',
     ...(mode === 'mute' && { 'sgstory.sound.v1': '0' }), ...opts.prefs };
   await p.command('Page.navigate', { url: 'about:blank' });
   await p.until(() => location.href === 'about:blank');
   const { identifier } = await p.command('Page.addScriptToEvaluateOnNewDocument',
-    { source: '(' + install + ')(...' + JSON.stringify([key, bytes, prefs]) + ')' });
+    { source: '(' + install + ')(...' + JSON.stringify([key, keyV2, bytes && storySnapshot(bytes), prefs]) + ')' });
   const url = new URL(prefix + (opts.path ?? 'worlds.html#start'), p.url);
   try {
     await p.command('Page.navigate', { url: url.href });
@@ -137,7 +140,7 @@ async function pageReady(p, selector) {
 // Replay the browser's own persisted slot and check for writes on cold restore.
 export async function reload(p, selector) {
   const { identifier } = await p.command('Page.addScriptToEvaluateOnNewDocument',
-    { source: '(' + install + ')(' + JSON.stringify(key) + ', null)' });
+    { source: '(' + install + ')(...' + JSON.stringify([key, keyV2, null]) + ')' });
   try {
     await p.evaluate(() => { window.arcLeaving = true; });
     await p.command('Page.reload');
@@ -158,22 +161,31 @@ export async function unchanged(p) {
 }
 
 export async function committed(p, intent) {
-  await p.until((k, r) => {
-    const data = localStorage.getItem(k);
+  await p.until((k, v2, r) => {
+    const data = localStorage.getItem(v2) ?? localStorage.getItem(k);
     return data && JSON.parse(JSON.parse(data).snapshot).revision > r;
-  }, key, p.revision);
+  }, key, keyV2, p.revision);
   await p.settled();
+  // The desktop context rail updates on the frame after the bands redraw.
+  await p.evaluate(() => new Promise(requestAnimationFrame));
   const bytes = await read(p), log = await writes(p);
   const { revision } = rootOf(bytes);
   assert.equal(revision, p.revision + 1);
-  assert.deepEqual(log.slice(p.writes.length).filter(([, id]) => id === key), [['setItem', key]]);
+  if (bytes.v2 === undefined) {
+    assert.deepEqual(log.slice(p.writes.length).filter(([, id]) => id === key), [['setItem', key]]);
+  }
+  const operations = await p.evaluate(offset => window.storyOperations.slice(offset), p.writes.length);
+  p.lastPublication = verifyStoryWrite(p.before, bytes, operations);
   const { state } = project(api, bytes);
   if (revision) {
     const previous = project(api, p.before).state;
     const entries = unpack(bytes), command = entries.at(-1).command;
     assert.deepEqual(entries.slice(0, -1), unpack(p.before));
     const { campaignId, revision: from, ...input } = intent ?? command;
-    const quote = api.quoteArc(previous, input);
+    const bridgeEmbark = intent && !Object.hasOwn(intent, 'cupGameId') &&
+      previous.schema === 'worlds/9' && state.schema === 'worlds/10' &&
+      input.type === 'VERB' && input.verbId === 'embark' && command.cupGameId === 'kiln-cup-duel/2';
+    const quote = api.quoteArc(previous, bridgeEmbark ? { ...input, cupGameId: command.cupGameId } : input);
     assert.deepEqual(command, quote.command, quote.reasonKey);
     assert.deepEqual(state, api.stepArc(previous, command).state);
     p.steps.push(command);
@@ -445,6 +457,31 @@ async function runner(caseId) {
   return mod.run;
 }
 
+// E4 moved keepsakes into Camp’s Archive disclosure. The legacy journey
+// revisits the opener after filing, cold reload and BFCache restoration.
+function legacyCamp(p) {
+  const until = p.until;
+  const opener = '[data-arc-local="memory-open"]';
+  const archive = '[data-camp-disclosure="archive"]';
+  p.until = async (check, ...args) => {
+    const [selector] = args;
+    if (selector === opener) {
+      await until(s => !!document.querySelector(s), opener);
+      if (await p.evaluate(s => !!document.querySelector(s + ':not([open])'), archive)) {
+        const summary = archive + ' > summary';
+        await p.evaluate(s => document.querySelector(s).scrollIntoView({ block: 'center' }), summary);
+        await settle(p);
+        await press(p, summary);
+      }
+    }
+    await until(check, ...args);
+    if (selector === opener || selector === '[data-control="camp-portal"]') {
+      await p.evaluate(s => document.querySelector(s).scrollIntoView({ block: 'center' }), selector);
+      await settle(p);
+    }
+  };
+}
+
 // One call per selected sample. Audit samples have exactly one .formal state.
 // A new browser owns the profile. peer() is the explicit same-storage exception.
 export async function execute(h, origin, sample, caseId, groupRun) {
@@ -462,6 +499,7 @@ export async function execute(h, origin, sample, caseId, groupRun) {
       return configure(page, sample);
     };
     await configure(p, sample);
+    if (caseId === 'legacy') legacyCamp(p);
     const ctx = { ...h, p, sample, peer, origin, V6, prefixes, matrix, FORMAL_STATES,
       press, tap, drag, keyboard, load, reload, read, committed, unchanged, settle, point };
     p.harness = ctx;

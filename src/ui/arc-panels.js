@@ -1,3 +1,4 @@
+import { DEFAULT_STORY_CUP, storyCupOptions } from './story-cup.js';
 import { assetUrl } from './asset-url.js';
 import { storyCopy } from '../engine/arc-run.js';
 import { worldCopy } from './i18n.js';
@@ -156,6 +157,7 @@ const clampInt = value => {
   return Number.isFinite(number) ? Math.max(0, Math.min(200, number)) : 0;
 };
 const safeLocal = local => ({
+  cupGameId: local?.cupGameId ?? DEFAULT_STORY_CUP,
   advanced: local?.advanced === true,
   expanded: local?.expanded === true,
   dialog: typeof local?.dialog === 'string' ? local.dialog : null,
@@ -277,6 +279,25 @@ function startPanel({ view, local, lang, persona }) {
   };
 }
 
+function cupControls(lang, selected, add) {
+  const buttons = storyCupOptions(lang).map(({ gameId, name, badge, legacy }) => {
+    const key = add(legacy ? 'cup-classic' : 'cup-pantheon', { kind: 'local', id: 'advanced', value: gameId });
+    return control(key, `${esc(name)} · ${esc(badge)}`, { value: gameId, pressed: selected === gameId });
+  });
+  return `<fieldset class="arc-loadout"><legend>${lang === 'zh' ? '酒桌规则' : 'Cup rules'}</legend>
+    ${buttons.join('')}</fieldset>`;
+}
+
+// Camp's loadout sheet owns its actions separately from the active Story screen.
+// The host supplies this section only for an eligible, editable departure.
+export function embarkCupPanel({ locale, cupGameId = DEFAULT_STORY_CUP } = {}) {
+  const { actions, add } = registry();
+  const lang = localeOf(locale);
+  const html = `<details><summary>${esc(arcText('advanced', lang))}</summary>
+    <div data-arc="advanced">${cupControls(lang, cupGameId, add)}</div></details>`;
+  return { html, actions };
+}
+
 function advancedBody({ view, local, lang, add, ownHead = false }) {
   const loadout = local.loadout;
   const empty = !view || (view.job == null && !local.loadout.upgradedStarterIds.length &&
@@ -294,6 +315,7 @@ function advancedBody({ view, local, lang, add, ownHead = false }) {
       `<p class="arc-note">${esc(arcText('advancedLead', lang))}</p>`;
   return `<section class="arc-advanced" data-arc-expanded="true" aria-label="${esc(arcText('advancedTitle', lang))}">
     ${head}
+    ${cupControls(lang, local.cupGameId, add)}
     <label class="arc-field"><span>${esc(arcText('seed', lang))}</span>
       <input type="text" inputmode="text" autocomplete="off" spellcheck="false" class="arc-input"
         data-arc-action="${esc(seedKey)}" value="${esc(local.seed)}" placeholder="${esc(arcText('seedNote', lang))}"></label>

@@ -1,4 +1,6 @@
 // Full Chrome, DPR 1. Only the separate evidence pass seeks live animations.
+import * as driver from '../fixtures/e5-driver.mjs';
+import { hostArt, m0Source } from './e5-parity.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -214,7 +216,7 @@ function probe() {
 
 async function instrument(p, name) {
   p.audit = [];
-  watch(p, { audit: p.audit });
+  watch(p, { source: m0Source(p), audit: p.audit });
   await inject(p, probe);
   if (name !== 'motion') await inject(p, mockAudio);
   if (name === 'storage') await inject(p, protect);
@@ -1187,6 +1189,16 @@ async function offline(p) {
   }
 }
 
+async function openPractice(p, id) {
+  if (id === 2) await p.tap(control('play-2'));
+  else await press(p, control('play-' + id));
+  await p.until(() => !!document.querySelector('.minigame-scene, [data-control=job-confirm]'));
+  if (await p.evaluate(() => !!document.querySelector('[data-control=job-confirm]'))) {
+    await p.tap(control('job-warrior'));
+    await p.tap(control('job-confirm'));
+  }
+}
+
 async function audio(p) {
   await go(p);
   const initial = async () => eq(await p.evaluate(() => [soundLog.contexts,soundLog.voices.length]),[0,0]);
@@ -1197,7 +1209,7 @@ async function audio(p) {
   await initial();
   await press(p,control('tavern-close'));
   await p.evaluate(s => document.querySelector(s).scrollIntoView({ block:'center' }), control('play-2'));
-  await p.tap(control('play-2'));
+  await openPractice(p, 2);
   await ready(p);
   await initial();
   await p.tap(button('sound'));
@@ -1360,7 +1372,6 @@ async function faults(p, mode) {
       }
     };
   },artPath,mode);
-  await p.command('Network.setCacheDisabled',{ cacheDisabled:true });
   await p.command('Fetch.enable',{ patterns:[{ urlPattern:'*/assets/art/pantheon/*.webp',resourceType:'Image' }] });
   const audit = () => p.evaluate(() => {
     const boxes = [...document.querySelectorAll('[data-cinema] [data-art-key]')];
@@ -1377,6 +1388,8 @@ async function faults(p, mode) {
   });
   try {
     for (const e of [events.lock, events.smash, events.toast, events.strength]) {
+      // Start cold without disabling caching during the table module import.
+      await p.command('Network.clearBrowserCache');
       await load(p,e.state);
       const held = e === events.smash ? 'cup-smashed' : e === events.toast ? 'tarot-back' : null;
       await p.evaluate(key => { window.holdKey = key; },held);
@@ -1384,6 +1397,7 @@ async function faults(p, mode) {
       const before = await audit();
       eq(before.keys.length,5 + 2*e.before.hand.length);
       if (mode === 'repeat') {
+        await p.command('Network.setCacheDisabled',{ cacheDisabled:true });
         await idleArt(p);
         await p.evaluate(async () => {
           const img = new Image();
@@ -1392,6 +1406,7 @@ async function faults(p, mode) {
         });
         await p.until(() => performance.getEntriesByType('resource').filter(r =>
           r.name.endsWith('/tarot-back.webp') && r.transferSize > 0).length > 1);
+        await p.command('Network.setCacheDisabled',{ cacheDisabled:false });
       } else assert.ok(before.fallback && !before.broken,mode);
       if (mode === 'late' || mode === 'abort') {
         await p.until(() => decoded.length === 3);
@@ -1448,6 +1463,7 @@ async function faults(p, mode) {
       eq(requests(p).slice(count),[],mode+' '+held+' '+requests(p).slice(count));
       await p.tap(button('skip'));
       await settled(p,e.next);
+      if (mode === 'late' || mode === 'repeat') await idleArt(p);
       if (['404','corrupt'].includes(mode)) {
         await p.until(() => new Set(decoded.slice(22)).size === 22);
         await sleep(100);
@@ -1510,6 +1526,8 @@ async function art(p, evidence, origin) {
   const { entries } = JSON.parse(await readFile(new URL('../../assets/art/pantheon/ledger.json', import.meta.url)));
   eq(entries.length,22);
   eq(entries.map(e => e.key),Object.keys(PANTHEON_ART));
+  // Audit Custom before the Story entry shell starts its background preload.
+  for (const mount of ['/','/sgstory/']) await customAudit(p,mount,origin);
   for (const mount of ['/','/sgstory/']) {
     const start = requests(p).length;
     for (const url of ['', 'index.html', 'worlds.html']) {
@@ -1517,7 +1535,7 @@ async function art(p, evidence, origin) {
       // The launcher replaces itself with ./worlds.html#start on both mounts.
       await p.until(path => location.pathname === path && document.readyState === 'complete',mount+'worlds.html');
     }
-    await customAudit(p,mount,origin);
+    await hostArt({ ...driver, binary: bin }, origin, mount);
     await navigate(p,mount+'kiln.html');
     await p.until(path => location.pathname === path && document.readyState === 'complete',mount+'kiln.html');
     await go(p,mount+'tavern.html');
@@ -1528,7 +1546,7 @@ async function art(p, evidence, origin) {
       await p.evaluate(k => { localStorage.removeItem(k); window.loading = true; },key);
       await p.command('Page.reload');
       await ready(p,lobby);
-      await press(p,control('play-'+id));
+      await openPractice(p, id);
       await ready(p,'.minigame-scene');
       await press(p,control('settings'));
       await press(p,control('tavern-back'));
